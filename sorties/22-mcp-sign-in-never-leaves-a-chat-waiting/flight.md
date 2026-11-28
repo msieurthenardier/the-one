@@ -1,6 +1,6 @@
 # Sortie: MCP sign-in never leaves a chat waiting
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
@@ -227,7 +227,7 @@ Verified against `78b4b079` (main after v1.1.0); rows marked A re-checked by the
 - [x] Charter success criteria checked off with evidence
 - [x] Docs updated (agents.md "Synthetic csid pattern", the sortie 04 sign-in paragraph, "Auth-pause state is set before the yield", the stub-modes list; the module docstrings named in the Technical Approach)
 - [x] Unit tier and every matching browser lane green (12445 passed / 0 failed; `chats`, `chats-transcript`, `shared`)
-- [ ] Debrief written
+- [x] Debrief written ([flight-debrief.md](flight-debrief.md), 2026-11-28)
 
 ### Verification
 Unit tests against `OAuthASStub` (legs 1 and 2), the matching browser lanes, and the operator HAT against the real Cloudflare MCP on a dev instance (leg 3).
