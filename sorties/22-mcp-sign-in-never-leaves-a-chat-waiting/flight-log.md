@@ -93,6 +93,30 @@ Planning started 2026-11-27.
   - Its pytest set passed (77), and lint is clean.
   - Non-blocking nits accepted: flight status and checklist flip at landing; some leg-2 tests not falsified (recorded); one long `noqa` line.
   - Legs 1 and 2 → `completed` and committed. Leg 3 (HAT) remains.
+- **Committed and PR.** Legs 1-2 committed as `2d018fce`; draft PR #405.
+- **HAT operator calls (2026-11-28).** Revoke at Cloudflare and accept a production re-sign-in afterwards; dev-mode `mock` provider; run now. HAT leg `03-hat` written (interactive, low design weight).
+
+### Leg 3 (HAT)
+- **Setup.**
+  - Dev instance on port 8490, PID 2676057, confirmed via `ss` and `/proc/<pid>/environ`: data dir `$HOME/the-one-hat-s22/data`, cwd `$HOME/the-one-hat-s22/cwd`, `THE_ONE_DEV_MODE=true`, run from the sortie worktree venv.
+  - Credential minted, not printed.
+  - Created through the API: provider `hat-mock` (mock, `3e5c0f96006a`), source "Cloudflare MCP" (streamable-http `https://mcp.cloudflare.com/mcp`, `e994128bd87c`), and agent "HAT Cloudflare" with the source attached.
+  - One-time handoff link written to a scratchpad file (mode 600), not printed. When the operator asked for a link, a fresh one was opened directly in a Goldfinch tab, which used it up on load.
+- **Step 1 passed.** Library Test connection → Cloudflare sign-in → 5 tools listed (`docs`, `search`, `execute`, `whoami`, `submit_feedback`). The popup closed before the operator could read it, so the neutral detail line was not seen live; it is pinned by `test_callback_success_resolves_the_code_and_broadcasts_nothing`.
+- **Step 2 passed.** The mock was scripted to call `mcp__Cloudflare_MCP__whoami`; the chat ran it with no sign-in prompt.
+- **Step 3 changed (operator decision).** The operator asked whether Library "Reset connection" would do. It would not: it strips `dcr_credentials`, after which `/api/oauth/start` answers 400. Instead of revoking at Cloudflare, the Flight Director overwrote the dev instance's stored access and refresh tokens with junk and expired them, keeping the registration. A scratchpad helper uses the app's own repository, refuses any data dir but `~/the-one-hat-s22/data`, and prints no secrets. The instance was restarted.
+  - So nothing was revoked at Cloudflare, and production needs no re-sign-in.
+  - Slip: the stop signal took longer than the helper's 10 s wait (an open WebSocket delayed shutdown), so the write landed while the server was shutting down. The write was verified afterwards (registration kept, junk tokens, expired). The helper also hung on exit (open DB thread); it was stopped and fixed.
+- **Step 4 passed (criterion 3, routine half).** A manual routine run ended `outcome=failed reason='Needs a sign-in…'` 1.27 s after starting; production on 2026-11-27 took about 40 s. The SDK logged "Token refresh failed: 400" (squawk 0444's refresh tried first) and no "OAuth flow error" traceback.
+  - **Finding:** an ERROR "Task exception was never retrieved … Attempted to exit cancel scope in a different task" appears per refusal, the same traceback as production 18:02:24, from `MCPClient._connect_once` abandoning the transport stack. Fix-vs-feature call: a fix, but out of this sortie's scope (the cleanup is in `MCPClient`'s connect path, and `client.py` is at its ceiling). Logged as **squawk 0446** (routine, deferred).
+- **Step 5 passed (criterion 4, Test connection).** On the dead tokens, Library Test connection went straight to its sign-in ("appeared right away"), and the sign-in completed (a fresh registration).
+- **Step 6 passed (criteria 1 and 4).** Tokens were scrambled again (no warm pool entry held the old ones). In a new chat:
+  - **Sign in** appeared at once (pause at 14:40:54, followed directly by the one `POST /api/oauth/start`);
+  - after consent, the start flow's own refresh attempt failed, then the interactive sign-in and the callback;
+  - the chat resumed once: the saved transcript has exactly one `whoami` call, one real tool result and "Done: the whoami tool ran.";
+  - no second **Sign in** and no "OAuth failed".
+- **Step 7.** Dev instance stopped by its recorded PID. No production re-sign-in is needed.
+- **HAT result: all criteria the HAT walks are met.** 1 (resume once after sign-in), 3 routine half (1.27 s) and 4 (open chat and Test connection show Sign in at once) live; 2 and the connector half of 3 by test. Leg 3 → `completed`.
 
 ### Leg 1: nothing waits for a sign-in no one can give
 

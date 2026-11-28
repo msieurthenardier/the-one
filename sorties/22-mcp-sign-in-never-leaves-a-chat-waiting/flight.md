@@ -1,6 +1,6 @@
 # Sortie: MCP sign-in never leaves a chat waiting
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,18 @@ When an MCP source needs a sign-in, no chat sits waiting on it: after you sign i
 Production Cloudflare MCP, 2026-11-27: after a successful in-chat sign-in the chat hung and then asked to sign in again, and each failed routine run spent about 30 s waiting before "Needs a sign-in to Cloudflare MCP". Squawk 0444 (PR #404: stored tokens are now refreshed) makes a sign-in rare, but not gone: an expired or revoked refresh token still needs one.
 
 ### Success Criteria
-- [ ] Signing in from a chat's sign-in prompt resumes the paused turn exactly once, its tool call uses the new tokens, and no second sign-in prompt appears.
-- [ ] If the code exchange fails after the callback, the chat shows the sign-in failed instead of resuming or asking again.
-- [ ] A routine run whose MCP source needs an interactive sign-in ends with "Needs a sign-in", and a connector chat's turn ends paused, in under 5 s, not after the 30 s connect timeout.
-- [ ] A chat you have open still shows the sign-in prompt and can sign in as today.
+- [x] Signing in from a chat's sign-in prompt resumes the paused turn exactly once, its tool call uses the new tokens, and no second sign-in prompt appears.
+- [x] If the code exchange fails after the callback, the chat shows the sign-in failed instead of resuming or asking again.
+- [x] A routine run whose MCP source needs an interactive sign-in ends with "Needs a sign-in", and a connector chat's turn ends paused, in under 5 s, not after the 30 s connect timeout.
+- [x] A chat you have open still shows the sign-in prompt and can sign in as today.
+
+*Evidence (2026-11-28):*
+- **Criterion 1:** HAT step 6, plus leg 2's `test_resume_waits_for_the_token_save_then_happens_once`.
+- **Criterion 2:** by test, leg 2's failure tests (token endpoint 400, non-2xx with no save, IdP denial).
+- **Criterion 3:** HAT step 4 (routine run 1.27 s), plus leg 1's routine and connector tests (each under 5 s on both stale-token shapes).
+- **Criterion 4:** HAT steps 5 and 6, plus leg 1's pause-at-once tests.
+
+Details in the flight log, "Leg 3 (HAT)".
 
 *(Criterion 3 reworded by the operator after Architect review cycle 1: only routine runs produce "Needs a sign-in"; a paused connector turn sends the peer nothing, and adding a peer message would be a new surface.)*
 
@@ -43,7 +51,7 @@ The chat's **Sign in** flow (`/api/oauth/start`) is the one place a chat sign-in
 - [x] The popup claims "Tokens have been securely persisted" before the exchange → neutral detail line (DD4; operator).
 - [x] HAT: how to force "registration kept, refresh rejected"? → the operator revokes the app's grant at Cloudflare; "Reset connection" cannot be used because it also strips `dcr_credentials` (DD5; operator, Architect cycle 1).
 - [x] HAT leg? → yes, against the real Cloudflare MCP on a dev instance, operator present (operator).
-- [ ] Does a raw cancel ever reach the chat turn? → leg 1 reproduces through the real `MCPClient` first; DD2 lands only if it does.
+- [x] Does a raw cancel ever reach the chat turn? (No: leg 1 reproduction; DD2 dropped.) → leg 1 reproduces through the real `MCPClient` first; DD2 lands only if it does.
 
 ### Design Decisions
 
@@ -164,15 +172,15 @@ Verified against `78b4b079` (main after v1.1.0); rows marked A re-checked by the
 
 ### Prerequisites
 - [x] Squawk 0444 (PR #404) merged (`a02c80f6`), and this branch fast-forwarded onto it (2026-11-28)
-- [ ] A dev instance for the HAT: port 8490 or higher, scratch data dir under `$HOME`, scratch cwd; re-verify at HAT start
-- [ ] The operator available to sign in to Cloudflare, and Cloudflare offering a way to revoke the app's grant; checked at HAT start
+- [x] A dev instance for the HAT: port 8490 or higher, scratch data dir under `$HOME`, scratch cwd; re-verify at HAT start (verified: PID owns 8490, `/proc/<pid>/environ` data dir `~/the-one-hat-s22/data`)
+- [x] The operator available to sign in to Cloudflare. A Cloudflare revoke was not needed: the operator chose to have the dev instance's stored tokens scrambled instead (flight log, HAT step 3)
 - [x] Branch `sortie/22-mcp-sign-in-never-leaves-a-chat-waiting` from `main` (worktree `/home/cprch/projects/the-one-sortie-22`; the main checkout is left to other sessions)
 
 ### Pre-Flight Checklist
 - [x] All open questions resolved (DD2's premise is resolved by leg 1's reproduction, by design)
 - [x] Design decisions documented
 - [x] Citation Audit complete — every code-asserting design decision verified
-- [ ] Prerequisites verified (0444 merge; the HAT checks at HAT start)
+- [x] Prerequisites verified (0444 merge; the HAT checks at HAT start)
 - [x] Validation approach defined
 - [x] Legs defined
 
@@ -195,10 +203,10 @@ Verified against `78b4b079` (main after v1.1.0); rows marked A re-checked by the
 3. **HAT (leg 3).** A guided session on the dev instance with the real Cloudflare MCP, through the fix-vs-feature gate.
 
 ### Checkpoints
-- [ ] A chat tool call on a source needing sign-in pauses at once and shows **Sign in**; a routine run ends "Needs a sign-in" and a connector turn ends paused, each in under 5 s; Test connection skips the 30 s wait
+- [x] A chat tool call on a source needing sign-in pauses at once and shows **Sign in**; a routine run ends "Needs a sign-in" and a connector turn ends paused, each in under 5 s; Test connection skips the 30 s wait
 - [x] (DD2, DROPPED: not reproduced; leg 1 pins that a torn-down worker already gives the turn a pause or a tool error, never a cancel)
-- [ ] Signing in resumes the turn exactly once, after the tokens are saved; a failed exchange shows the failure once and does not resume
-- [ ] The HAT walks charter criteria 1, 4 and the routine half of 3 against Cloudflare; criterion 2 and the connector half of 3 by test
+- [x] Signing in resumes the turn exactly once, after the tokens are saved; a failed exchange shows the failure once and does not resume
+- [x] The HAT walks charter criteria 1, 4 and the routine half of 3 against Cloudflare; criterion 2 and the connector half of 3 by test
 
 ### Adaptation Criteria
 - If leg 1 cannot reproduce a raw cancel reaching the turn, record what it found, keep DD1, and drop DD2 and its checkpoint rather than fix an unproven path.
@@ -206,19 +214,19 @@ Verified against `78b4b079` (main after v1.1.0); rows marked A re-checked by the
 - A second, independent design cluster surfacing (for example, reworking the hand-built OAuth drivers) is not folded in: it becomes its own sortie.
 
 ### Legs
-- [ ] `01-nothing-waits-for-a-sign-in-no-one-can-give` — DD1, DD2 (charter criteria 3, 4)
-- [ ] `02-resume-after-the-token-save` — DD3, DD4 (charter criteria 1, 2, 4)
-- [ ] `03-hat` — operator HAT against Cloudflare on a dev instance (criteria 1, 4 and the routine half of 3 live; 2 and the connector half of 3 by test)
+- [x] `01-nothing-waits-for-a-sign-in-no-one-can-give` — DD1, DD2 (charter criteria 3, 4)
+- [x] `02-resume-after-the-token-save` — DD3, DD4 (charter criteria 1, 2, 4)
+- [x] `03-hat` — operator HAT against Cloudflare on a dev instance (criteria 1, 4 and the routine half of 3 live; 2 and the connector half of 3 by test)
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs landed
-- [ ] Charter success criteria checked off with evidence
-- [ ] Docs updated (agents.md "Synthetic csid pattern", the sortie 04 sign-in paragraph, "Auth-pause state is set before the yield", the stub-modes list; the module docstrings named in the Technical Approach)
-- [ ] Unit tier and every matching browser lane green
+- [x] All legs landed
+- [x] Charter success criteria checked off with evidence
+- [x] Docs updated (agents.md "Synthetic csid pattern", the sortie 04 sign-in paragraph, "Auth-pause state is set before the yield", the stub-modes list; the module docstrings named in the Technical Approach)
+- [x] Unit tier and every matching browser lane green (12445 passed / 0 failed; `chats`, `chats-transcript`, `shared`)
 - [ ] Debrief written
 
 ### Verification
