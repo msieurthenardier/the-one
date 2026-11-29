@@ -1,4 +1,5 @@
-"""Inbound pipeline: admission → pairing → ``/new`` → reply policy →
+"""Inbound pipeline: per-entry admission and agent resolution (Sortie 23) → pairing →
+``/new`` → reply policy →
 session resolution → per-session-locked agent dispatch → auto-reply
 mechanical fallback (DD-1, DD-3, DD-5, DD-6, DD-10). Platform gateway
 listeners (spawned inside ``plugin.connect``) call :func:`dispatch_inbound`
@@ -46,9 +47,9 @@ from the_one.connectors.delivery import (  # noqa: F401  (STEP_LIMIT_LINE re-exp
     send_step_limit_line,
 )
 from the_one.db.codec import decode_messages, encode_messages
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector, now_iso
 from the_one.llm.base import Message, Role, tag_post_step_visibility
-from the_one.naming import is_reserved_agent_name
 from the_one.sessions import broadcast_to_session, track_turn
 
 if TYPE_CHECKING:
@@ -110,43 +111,23 @@ def is_continuable(row: ChatSession, continuation_seconds: int, now: datetime) -
     return (now - last).total_seconds() < continuation_seconds
 
 
-def is_admitted(connector: Connector, envelope: InboundEnvelope) -> bool:
-    """Flat allowlist admission (DD-2/DD-3): peer OR channel on the allowlist."""
-    allowlist = connector.config.get("allowlist") or {}
-    peers = allowlist.get("peers") or []
-    channels = allowlist.get("channels") or []
-    return envelope.peer_id in peers or envelope.channel_id in channels
-
-
-def should_reply(connector: Connector, envelope: InboundEnvelope) -> bool:
-    """DD-6: reply iff DM, mention, or an always-listen channel. No engine."""
+def should_reply(envelope: InboundEnvelope, always_listen: bool) -> bool:
+    """DD6/DD4: reply iff DM, mention, or the channel row's ``always_listen``. No engine."""
     if envelope.is_dm:
         return True
-    if envelope.mentions_bot:
-        return True
-    always_listen = connector.config.get("always_listen") or []
-    return envelope.channel_id in always_listen
+    return envelope.mentions_bot or always_listen
 
 
-async def _pair_peer(connector: Connector, peer_id: str, repo) -> None:
-    """Append ``peer_id`` to ``allowlist.peers`` and persist (DD-3)."""
-    config = dict(connector.config)
-    allowlist = dict(config.get("allowlist") or {})
-    peers = list(allowlist.get("peers") or [])
-    if peer_id not in peers:
-        peers.append(peer_id)
-    allowlist["peers"] = peers
-    config["allowlist"] = allowlist
-    await repo.update(connector.model_copy(update={"config": config}))
-
-
-async def _handle_new(connector: Connector, envelope: InboundEnvelope, chat_repo) -> None:
-    """``/new``: write the ``ended_at`` sentinel on the matching session, if any."""
+async def _handle_new(
+    connector: Connector, envelope: InboundEnvelope, chat_repo, agent_name: str
+) -> None:
+    """``/new``: write the ``ended_at`` sentinel on the routed agent's matching session."""
     existing = await chat_repo.find_most_recent_by_external_key(
         platform=envelope.platform,
         connector_id=connector.id,
         channel_id=envelope.channel_id,
         thread_id=envelope.thread_id,
+        agent_name=agent_name,
     )
     if existing is not None:
         await chat_repo.set_session_metadata_key(existing.id, "ended_at", now_iso())
@@ -198,6 +179,7 @@ async def resolve_session(
         connector_id=connector.id,
         channel_id=envelope.channel_id,
         thread_id=envelope.thread_id,
+        agent_name=agent_name,
     )
     if existing is not None and is_continuable(existing, continuation, datetime.now(timezone.utc)):
         return existing
@@ -317,17 +299,6 @@ async def _auto_deliver_reply(
     )
 
 
-def _resolve_agent_name(connector: Connector, envelope: InboundEnvelope) -> str | None:
-    """DD-2: channel_map entry for a channel target, else default_agent. DMs
-    never consult channel_map — the default agent is the sole DM recipient."""
-    if not envelope.is_dm:
-        channel_map = connector.config.get("channel_map") or {}
-        mapped = channel_map.get(envelope.channel_id)
-        if mapped:
-            return mapped
-    return connector.config.get("default_agent")
-
-
 async def dispatch_inbound(
     connector_id: str,
     envelope: InboundEnvelope,
@@ -364,52 +335,57 @@ async def dispatch_inbound(
         logger.warning("dispatch_inbound: connector %s not found", connector_id)
         return
 
-    if not is_admitted(connector, envelope):
-        # Unknown sender: silence, nothing persisted — EXCEPT the one
-        # narrow case of a correct pairing code, which persists the
-        # allowlist append and nothing else (DD-3).
-        if envelope.is_dm and manager.consume_pairing_code(connector_id, envelope.text.strip()):
-            await _pair_peer(connector, envelope.peer_id, conn_repo)
-        return
+    # DD4: admission and agent resolution come first, one rule per surface. A DM routes to
+    # the owner of the sender's peer row; a channel message to the owner of the channel's row
+    # (a thread arrives as its parent). Nothing owned means dropped.
+    entries = ConnectorEntryRepository(conn)
+    peer_row = await entries.peer(connector_id, envelope.peer_id)
+    # DD-4 (Mission 23 Flight 4), narrowed by Sortie 23: record the peer into the directory
+    # only when it has a row (owned or not), never for a stranger, so the only thing an
+    # unadmitted sender can cause is a pairing. Fallback chain: peer_name, else the
+    # platform-supplied username, else the raw peer id — never an empty-string name.
+    if peer_row is not None:
+        await dir_repo.upsert(
+            connector_id=connector_id,
+            kind="peer",
+            platform_id=envelope.peer_id,
+            thread_id=None,
+            display_name=envelope.peer_name or envelope.peer_username or envelope.peer_id,
+            username=envelope.peer_username,
+        )
 
-    # DD-4 (Mission 23 Flight 4): record every ADMITTED envelope's peer
-    # into the directory — immediately after admission, BEFORE the
-    # ``/new`` and ``should_reply`` early returns below, so a peer who
-    # says ``/new`` or speaks in a channel the reply policy ignores is
-    # still observed (design review 2026-09-02: "every admitted envelope"
-    # means every admitted envelope). The silence guarantee for
-    # UNadmitted traffic holds because the admission check above already
-    # returned. Fallback chain mirrors the edge case: peer_name, else the
-    # platform-supplied username, else the raw peer id — never an
-    # empty-string name in the directory.
-    display_name = envelope.peer_name or envelope.peer_username or envelope.peer_id
-    await dir_repo.upsert(
-        connector_id=connector_id,
-        kind="peer",
-        platform_id=envelope.peer_id,
-        thread_id=None,
-        display_name=display_name,
-        username=envelope.peer_username,
-    )
+    always_listen = False
+    if envelope.is_dm:
+        agent_name = peer_row.agent_name if peer_row is not None else None
+        if not agent_name:
+            # A stranger or an unowned peer: silence, EXCEPT a correct live pairing code.
+            match = manager.consume_pairing_code(connector_id, envelope.text.strip())
+            if match is not None:
+                await entries.pair_peer(
+                    connector_id,
+                    envelope.peer_id,
+                    match.agent_name,
+                    name=envelope.peer_name or envelope.peer_username or envelope.peer_id,
+                    username=envelope.peer_username,
+                )
+            return
+    else:
+        channel_row = await entries.channel(connector_id, envelope.channel_id)
+        agent_name = channel_row.agent_name if channel_row is not None else None
+        if not agent_name:
+            logger.debug(
+                "dispatch_inbound: connector %s channel %s is not switched on for an agent",
+                connector_id,
+                envelope.channel_id,
+            )
+            return
+        always_listen = channel_row.always_listen
 
     if envelope.text.strip() == "/new":
-        await _handle_new(connector, envelope, chat_repo)
+        await _handle_new(connector, envelope, chat_repo, agent_name)
         return
 
-    if not should_reply(connector, envelope):
-        return
-
-    agent_name = _resolve_agent_name(connector, envelope)
-    if not agent_name:
-        logger.warning("dispatch_inbound: connector %s has no default_agent", connector_id)
-        return
-
-    if is_reserved_agent_name(agent_name):
-        logger.warning(
-            "dispatch_inbound: connector %s is bound to the reserved agent name %r; dropping",
-            connector_id,
-            agent_name,
-        )
+    if not should_reply(envelope, always_listen):
         return
 
     factory = get_factory()

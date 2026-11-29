@@ -174,22 +174,20 @@
     return out;
   }
 
-  // The DISTINCT agent names a connector routes to: config.default_agent plus
-  // every config.channel_map value (inbound routing reads channel_map first,
-  // then the default).  Empty and non-string values are skipped.  Returns the
-  // names, in first-seen order; its length is the count.
+  // The DISTINCT agent names a connector routes to (Sortie 23): the owner of each paired
+  // person (`peers[].agent`) and of each channel (`channels[].agent`).  Unowned rows (a
+  // null agent) and non-string values are skipped.  Returns the names, in first-seen
+  // order (peers, then channels); its length is the count.
   function connectorAgents(connector) {
-    var cfg = (connector && connector.config) || {};
     var out = [];
     function add(name) {
       if (typeof name !== 'string' || name === '' || out.indexOf(name) !== -1) return;
       out.push(name);
     }
-    add(cfg.default_agent);
-    var map = cfg.channel_map;
-    if (map && typeof map === 'object') {
-      for (var k in map) if (Object.prototype.hasOwnProperty.call(map, k)) add(map[k]);
-    }
+    var peers = connector && connector.peers;
+    var channels = connector && connector.channels;
+    arr(peers).forEach(function (p) { add(p && p.agent); });
+    arr(channels).forEach(function (c) { add(c && c.agent); });
     return out;
   }
 

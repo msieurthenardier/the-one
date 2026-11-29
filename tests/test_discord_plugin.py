@@ -32,7 +32,10 @@ def _account(account_id: str = "acc-1", token: str = "tok") -> Connector:
 async def _channel_type_handler(request: httpx.Request) -> httpx.Response:
     channel_id = request.url.path.rsplit("/", 1)[-1]
     types = {"guild-text-1": 0, "thread-1": 11}
-    return httpx.Response(200, json={"id": channel_id, "type": types.get(channel_id, 0)})
+    body = {"id": channel_id, "type": types.get(channel_id, 0)}
+    if channel_id == "thread-1":
+        body["parent_id"] = "guild-text-1"  # DD3: a thread names its parent channel
+    return httpx.Response(200, json=body)
 
 
 @pytest.fixture(autouse=True)
@@ -45,14 +48,13 @@ def _reset_registry():
 # ── AC-7: envelope translation ──────────────────────────────────────────
 
 
-async def test_translate_message_create_fields_and_self_webhook_unallowlisted_bot_drop(
+async def test_translate_message_create_fields_and_self_webhook_unpaired_bot_drop(
     tmp_path: Path,
 ):
     """DD-4 amended 2026-09-01: self/webhook drop unconditionally; a
-    foreign bot with no `config.allowlist.peers` entry (this account has
-    none configured) also drops — see
-    ``test_foreign_bot_on_allowlist_is_translated_like_a_peer`` for the
-    admitted-bot counterpart, which this test used to blanket-forbid."""
+    foreign bot that is not a paired peer (this account has none) also drops — see
+    ``test_foreign_bot_that_is_paired_is_translated_like_a_peer`` for the
+    paired-bot counterpart, which this test used to blanket-forbid."""
 
     async def gw_handler(session):
         await session.send_hello(heartbeat_interval_ms=10_000)
@@ -136,7 +138,7 @@ async def test_translate_message_create_fields_and_self_webhook_unallowlisted_bo
     client = await plugin.connect(account, encryptor, on_inbound)
     try:
         await asyncio.sleep(0.3)
-        assert len(inbound) == 3  # unallowlisted-bot/self/webhook messages dropped
+        assert len(inbound) == 3  # unpaired-bot/self/webhook messages dropped
         dm, mention, thread_msg = inbound
 
         assert dm.is_dm is True
@@ -153,7 +155,8 @@ async def test_translate_message_create_fields_and_self_webhook_unallowlisted_bo
 
         assert thread_msg.is_dm is False
         assert thread_msg.thread_id == "thread-1"
-        assert thread_msg.channel_id == "thread-1"
+        # DD3: a thread routes as its parent channel; the thread id stays in thread_id.
+        assert thread_msg.channel_id == "guild-text-1"
     finally:
         await plugin.disconnect(client)
         await gw.stop()
@@ -179,16 +182,16 @@ async def test_message_create_before_ready_processed_is_dropped_not_dispatched(t
         await rest.aclose()
 
 
-# ── DD-4 amendment (2026-09-01): self/webhook vs. allowlisted-bot admission ──
+# ── DD-4 amendment (2026-09-01): self/webhook vs. paired-bot admission ──
 
 
 async def test_self_authored_message_is_dropped_unconditionally():
     """(a) The bot's own author id drops even when (implausibly)
-    allowlisted — self-drop is unconditional, checked before the
-    allowlist."""
+    paired — self-drop is unconditional, checked before the
+    paired-peer pass-through."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, allowlist_peers=frozenset({BOT_ID}))
+    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({BOT_ID}))
     rest = RestClient("tok", base_url="https://discord.test/api/v10")
     try:
         envelope = await _translate_message_create(
@@ -209,10 +212,10 @@ async def test_self_authored_message_is_dropped_unconditionally():
 
 async def test_webhook_authored_message_is_dropped_unconditionally():
     """(b) A webhook-authored message drops even when its author id is
-    allowlisted — webhook-drop is unconditional, same as self."""
+    paired — webhook-drop is unconditional, same as self."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, allowlist_peers=frozenset({"webhook-user"}))
+    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"webhook-user"}))
     rest = RestClient("tok", base_url="https://discord.test/api/v10")
     try:
         envelope = await _translate_message_create(
@@ -232,11 +235,11 @@ async def test_webhook_authored_message_is_dropped_unconditionally():
         await rest.aclose()
 
 
-async def test_foreign_bot_not_on_allowlist_is_dropped():
-    """(c) A foreign bot author absent from ``allowlist_peers`` drops."""
+async def test_foreign_bot_that_is_not_paired_is_dropped():
+    """(c) A foreign bot author absent from ``paired_peers`` drops."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, allowlist_peers=frozenset({"some-other-bot"}))
+    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"some-other-bot"}))
     rest = RestClient("tok", base_url="https://discord.test/api/v10")
     try:
         envelope = await _translate_message_create(
@@ -255,14 +258,14 @@ async def test_foreign_bot_not_on_allowlist_is_dropped():
         await rest.aclose()
 
 
-async def test_foreign_bot_on_allowlist_is_translated_like_a_peer():
-    """(d) A foreign bot author present in ``allowlist_peers`` is
+async def test_foreign_bot_that_is_paired_is_translated_like_a_peer():
+    """(d) A foreign bot author present in ``paired_peers`` is
     translated into an ``InboundEnvelope`` exactly like a human peer —
-    the pipeline's own ``is_admitted`` allowlist check then applies from
+    the pipeline's own per-entry admission then applies from
     there, as usual."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, allowlist_peers=frozenset({"driver-bot"}))
+    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"driver-bot"}))
     rest = RestClient(
         "tok",
         base_url="https://discord.test/api/v10",
@@ -293,7 +296,7 @@ async def test_human_authored_message_is_unaffected_by_the_amendment():
     the amendment only touches bot/webhook authors."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID)  # allowlist_peers empty
+    state = _AccountState(bot_user_id=BOT_ID)  # paired_peers empty
     rest = RestClient(
         "tok",
         base_url="https://discord.test/api/v10",
@@ -356,7 +359,8 @@ async def _channel_type_and_name_handler(request: httpx.Request) -> httpx.Respon
     channel_id = request.url.path.rsplit("/", 1)[-1]
     catalog = {
         "guild-text-1": {"type": 0, "name": "general"},
-        "thread-1": {"type": 11, "name": "my-thread"},
+        "thread-1": {"type": 11, "name": "my-thread", "parent_id": "guild-text-1"},
+        "orphan-thread": {"type": 11, "name": "orphan"},  # get_channel gave no parent
         "dm-channel-1": {"type": 1},  # Discord DMs carry no "name".
         # Group DMs (type=3) differ in shape from a 1:1 DM: Discord's
         # schema carries a "name" key that is nullable rather than
@@ -432,6 +436,8 @@ async def test_channel_name_capture_thread_shape_stores_thread_id_alongside(isol
         )
         assert envelope is not None
         assert envelope.thread_id == "thread-1"
+        # DD3: emitted as its parent channel; the thread's directory row carries parent_id
+        assert envelope.channel_id == "guild-text-1"
     finally:
         await rest.aclose()
 
@@ -440,6 +446,232 @@ async def test_channel_name_capture_thread_shape_stores_thread_id_alongside(isol
     assert entry is not None
     assert entry.display_name == "my-thread"
     assert entry.thread_id == "thread-1"
+    assert entry.parent_id == "guild-text-1"
+    plain = await ConnectorDirectoryRepository(conn).get("acc-1", "channel", "guild-text-1")
+    assert plain is None or plain.parent_id is None
+
+
+# ── Sortie 23 DD13: list_channels / describe_channel (recorded request/response fakes) ──
+
+_GUILDS = [
+    {"id": "g1", "name": "Alpha"},
+    {"id": "g2", "name": "Beta"},
+    {"id": "g3", "name": "Gone"},
+]
+_GUILD_CHANNELS = {
+    "g1": [
+        {"id": "c-text", "type": 0, "name": "general"},
+        {"id": "c-news", "type": 5, "name": "news"},
+        {"id": "c-voice", "type": 2, "name": "voice"},
+        {"id": "c-cat", "type": 4, "name": "category"},
+        {"id": "c-thread", "type": 11, "name": "a-thread", "parent_id": "c-text"},
+    ],
+    "g2": [{"id": "c-b", "type": 0, "name": "random"}],
+}
+_CHANNEL_OBJECTS = {
+    "c-text": {"id": "c-text", "type": 0, "name": "general", "guild_id": "g1"},
+    "c-news": {"id": "c-news", "type": 5, "name": "news", "guild_id": "g1"},
+    "th-1": {"id": "th-1", "type": 11, "name": "a-thread", "guild_id": "g1", "parent_id": "c-text"},
+    "dm-1": {"id": "dm-1", "type": 1},
+    "gdm-1": {"id": "gdm-1", "type": 3, "name": None},
+}
+
+
+def _listing_client(calls: list[str]) -> tuple[DiscordClient, _AccountState, RestClient]:
+    async def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v10")
+        calls.append(path)
+        if path == "/users/@me/guilds":
+            return httpx.Response(200, json=_GUILDS)
+        if path.startswith("/guilds/"):
+            guild_id = path.split("/")[2]
+            if guild_id == "g3":
+                return httpx.Response(403, json={"message": "Missing Access"})
+            return httpx.Response(200, json=_GUILD_CHANNELS[guild_id])
+        if path.startswith("/channels/"):
+            body = _CHANNEL_OBJECTS.get(path.rsplit("/", 1)[-1])
+            return httpx.Response(200, json=body) if body else httpx.Response(404, json={})
+        return httpx.Response(404, json={})
+
+    state = _AccountState(bot_user_id=BOT_ID)
+    rest = RestClient(
+        "tok", base_url="https://discord.test/api/v10", transport=httpx.MockTransport(handler)
+    )
+    return (
+        DiscordClient(gw=None, rest=rest, task=None, account_id="acc-1", state=state),
+        state,
+        rest,
+    )  # type: ignore[arg-type]
+
+
+async def test_list_channels_filters_types_groups_by_server_and_upserts(isolated_db):
+    """AC1: text (0) and announcement (5) only, each with its server name; a server whose
+    channels cannot be read (403) is skipped, the others kept; the directory is upserted."""
+    from the_one.db.connection import get_connection
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    calls: list[str] = []
+    client, state, rest = _listing_client(calls)
+    try:
+        options = await client.list_channels()
+    finally:
+        await rest.aclose()
+    assert [(o.channel_id, o.name, o.group, o.kind, o.parent_id) for o in options] == [
+        ("c-text", "general", "Alpha", "channel", None),
+        ("c-news", "news", "Alpha", "channel", None),
+        ("c-b", "random", "Beta", "channel", None),
+    ]
+    assert calls == [
+        "/users/@me/guilds",
+        "/guilds/g1/channels",
+        "/guilds/g2/channels",
+        "/guilds/g3/channels",
+    ]
+    assert state.guild_names == {"g1": "Alpha", "g2": "Beta", "g3": "Gone"}
+    repo = ConnectorDirectoryRepository(await get_connection())
+    row = await repo.get("acc-1", "channel", "c-news")
+    assert (row.display_name, row.group_name) == ("news", "Alpha")
+    assert (await repo.get("acc-1", "channel", "c-b")).group_name == "Beta"
+    assert await repo.get("acc-1", "channel", "c-voice") is None
+    assert await repo.get("acc-1", "channel", "c-thread") is None
+
+
+async def test_list_channels_with_no_guilds_is_empty():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=[])
+
+    rest = RestClient(
+        "tok", base_url="https://discord.test/api/v10", transport=httpx.MockTransport(handler)
+    )
+    client = DiscordClient(gw=None, rest=rest, task=None, account_id="acc-1")  # type: ignore[arg-type]
+    try:
+        assert await client.list_channels() == []
+    finally:
+        await rest.aclose()
+
+
+async def test_list_channels_raises_when_the_guild_list_itself_fails():
+    from the_one.connectors.discord._rest import DiscordRestError
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"message": "401: Unauthorized"})
+
+    rest = RestClient(
+        "tok", base_url="https://discord.test/api/v10", transport=httpx.MockTransport(handler)
+    )
+    client = DiscordClient(gw=None, rest=rest, task=None, account_id="acc-1")  # type: ignore[arg-type]
+    try:
+        with pytest.raises(DiscordRestError) as exc:
+            await client.list_channels()
+    finally:
+        await rest.aclose()
+    assert exc.value.status == 401
+
+
+async def test_describe_channel_kinds_caches_and_directory(isolated_db):
+    """AC2: a channel gets its server name (from list_channels' cache; None when unknown), a
+    thread its parent, a DM or group DM kind 'dm'; type and parent caches are filled so a pasted
+    thread routes inbound; channels and threads are upserted (threads with parent_id)."""
+    from the_one.db.connection import get_connection
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    calls: list[str] = []
+    client, state, rest = _listing_client(calls)
+    try:
+        before = await client.describe_channel("c-text")
+        assert (before.kind, before.name, before.group) == ("channel", "general", None)
+        await client.list_channels()  # fills the guild-name cache
+        channel = await client.describe_channel("c-news")
+        thread = await client.describe_channel("th-1")
+        dm = await client.describe_channel("dm-1")
+        group_dm = await client.describe_channel("gdm-1")
+    finally:
+        await rest.aclose()
+    assert (channel.kind, channel.name, channel.group) == ("channel", "news", "Alpha")
+    assert (thread.kind, thread.name, thread.group, thread.parent_id) == (
+        "thread",
+        "a-thread",
+        "Alpha",
+        "c-text",
+    )
+    assert dm.kind == "dm" and group_dm.kind == "dm"
+    assert state.channel_type_cache["th-1"] == 11 and state.channel_type_cache["c-news"] == 5
+    assert state.channel_parent_cache == {"th-1": "c-text"}
+    repo = ConnectorDirectoryRepository(await get_connection())
+    t = await repo.get("acc-1", "channel", "th-1")
+    assert (t.display_name, t.parent_id, t.thread_id, t.group_name) == (
+        "a-thread",
+        "c-text",
+        "th-1",
+        "Alpha",
+    )
+    assert (await repo.get("acc-1", "channel", "c-news")).group_name == "Alpha"
+    assert await repo.get("acc-1", "channel", "dm-1") is None
+    assert await repo.get("acc-1", "channel", "gdm-1") is None
+
+
+async def test_a_described_thread_then_routes_inbound_as_its_parent(isolated_db):
+    """AC2: describe_channel fills the same caches inbound translation reads."""
+    from the_one.connectors.discord.plugin import _translate_message_create
+
+    client, state, rest = _listing_client([])
+    try:
+        await client.describe_channel("th-1")
+        envelope = await _translate_message_create(
+            state,
+            rest,
+            {
+                "channel_id": "th-1",
+                "content": "x",
+                "author": {"id": "peer-9", "username": "Dana"},
+                "mentions": [],
+            },
+            "acc-1",
+        )
+    finally:
+        await rest.aclose()
+    assert (envelope.channel_id, envelope.thread_id) == ("c-text", "th-1")
+
+
+async def test_a_thread_whose_parent_is_unknown_is_emitted_as_itself(isolated_db):
+    """DD3 edge: ``get_channel`` gave no ``parent_id`` -- emit as today (the thread as the
+    channel); it simply has no row and drops downstream."""
+    from the_one.connectors.discord.plugin import _translate_message_create
+
+    state = _AccountState(bot_user_id=BOT_ID)
+    rest = RestClient(
+        "tok",
+        base_url="https://discord.test/api/v10",
+        transport=httpx.MockTransport(_channel_type_and_name_handler),
+    )
+    try:
+        envelope = await _translate_message_create(
+            state,
+            rest,
+            {
+                "channel_id": "orphan-thread",
+                "content": "hi",
+                "author": {"id": "peer-9", "username": "Dana"},
+                "mentions": [],
+            },
+            "acc-1",
+        )
+    finally:
+        await rest.aclose()
+    assert envelope is not None
+    assert (envelope.channel_id, envelope.thread_id) == ("orphan-thread", "orphan-thread")
+
+
+async def test_send_and_history_post_to_the_thread_when_thread_id_is_set():
+    """DD3: ``_resolve_channel_id`` returns ``thread_id`` when set (it feeds send,
+    send_visual and history); a plain channel target keeps its channel id."""
+    from the_one.connectors.base import ChannelTarget
+    from the_one.connectors.discord.plugin import DiscordClient
+
+    client = DiscordClient(gw=None, rest=None, task=None, account_id="acc-1")  # type: ignore[arg-type]
+    assert await client._resolve_channel_id(ChannelTarget("acc-1", "parent", "th-1")) == "th-1"
+    assert await client._resolve_channel_id(ChannelTarget("acc-1", "parent", None)) == "parent"
+    assert await client._resolve_channel_id(ChannelTarget("acc-1", "th-1", "th-1")) == "th-1"
 
 
 async def test_dm_channel_carries_no_name_and_is_not_captured(isolated_db):
@@ -564,11 +796,9 @@ async def test_channel_name_captured_once_per_process_lifetime_not_on_every_mess
     assert entry.display_name == "name-at-call-1"
 
 
-async def test_connect_threads_config_allowlist_peers_into_account_state(tmp_path: Path):
-    """Wiring: ``connect()`` populates ``_AccountState.allowlist_peers``
-    from ``account.config.allowlist.peers`` on every (re)connect, so a
-    PUT-driven allowlist change takes effect on the listener restart the
-    PUT already performs."""
+async def test_connect_threads_paired_peers_into_account_state(tmp_path: Path):
+    """Wiring: ``connect()`` populates ``_AccountState.paired_peers`` from the
+    ``paired_peers`` the manager passes in, on every (re)connect."""
 
     async def gw_handler(session):
         await session.send_hello(heartbeat_interval_ms=10_000)
@@ -585,11 +815,12 @@ async def test_connect_threads_config_allowlist_peers_into_account_state(tmp_pat
         name="Test Discord",
         type="discord",
         secrets={"token": "tok"},
-        config={"allowlist": {"peers": ["driver-bot"]}},
     )
-    client = await plugin.connect(account, encryptor, lambda _e: asyncio.sleep(0))
+    client = await plugin.connect(
+        account, encryptor, lambda _e: asyncio.sleep(0), paired_peers=frozenset({"driver-bot"})
+    )
     try:
-        assert plugin._state_for(account.id).allowlist_peers == frozenset({"driver-bot"})
+        assert plugin._state_for(account.id).paired_peers == frozenset({"driver-bot"})
     finally:
         await plugin.disconnect(client)
         await gw.stop()

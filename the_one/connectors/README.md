@@ -20,7 +20,7 @@ Two structural `Protocol`s (`the_one/agents.md`'s
 `structural-Protocol-satisfaction` convention — no inheritance required):
 
 - **`ConnectorPlugin`** — the type-level adapter for a platform. `connect(account, encryptor, on_inbound) -> ConnectorClient` returns once the plugin's gateway listener is live; it does not block for the connection's lifetime. `disconnect(client)` is idempotent teardown. `doctor(account, encryptor) -> DoctorReport` is a cheap health probe.
-- **`ConnectorClient`** — one instance per running listener. `is_alive()` is polled by the manager's supervisor loop. `send(target, content) -> SendResult` delivers outbound content. `history(target, limit) -> list[HistoryMessage]` is OPTIONAL (DD-8) — discovered via `getattr(client, "history", None)`, not declared on the Protocol, so a plugin that doesn't support history carries no stub method. `sever_for_test()` is another OPTIONAL hook, same discovery pattern (DD-7, Mission 23 Flight 3 Leg 3) — the Discord client's controlled-disconnect test seam; see "Test seams" below.
+- **`ConnectorClient`** — one instance per running listener. `is_alive()` is polled by the manager's supervisor loop. `send(target, content) -> SendResult` delivers outbound content. `history(target, limit) -> list[HistoryMessage]` is OPTIONAL (DD-8) — discovered via `getattr(client, "history", None)`, not declared on the Protocol, so a plugin that doesn't support history carries no stub method. `sever_for_test()` is another OPTIONAL hook, same discovery pattern (DD-7, Mission 23 Flight 3 Leg 3) — the Discord client's controlled-disconnect test seam; see "Test seams" below. Two more OPTIONAL methods (Sortie 23 DD13), discovered the same way and returning `ChannelOption(channel_id, name, group, kind, parent_id)` (`base.py`; `kind` is `"channel"`, `"thread"` or `"dm"`): `list_channels() -> list[ChannelOption]` (Discord only) and `describe_channel(channel_id) -> ChannelOption | None` (Discord and Telegram). See "Channel options" below.
 
 `InboundCallback = Callable[[InboundEnvelope], Awaitable[None]]` — the
 callback a plugin invokes (from inside its own gateway-listener task) for
@@ -28,6 +28,42 @@ every inbound message. `ConnectorManager` threads this callback into every
 `plugin.connect()` call; plugins never import `the_one.connectors.inbound`
 directly (that would invert the dependency direction — plugins are leaves,
 the manager wires them up).
+
+## Channel options (Sortie 23 DD13, leg 2)
+
+The agent page and the Library add a channel by name. Two optional client methods feed that, run
+through `the_one/connectors/channel_lookup.py` (plugins stay leaves; nothing imports `inbound`):
+
+- **`list_channels()`**: Discord calls `GET /users/@me/guilds` (a bot token needs no OAuth scope) and
+  `get_guild_channels` per guild, one guild at a time under the REST rate limiter, and returns
+  text (type 0) and announcement (type 5) channels only, each with its server name as `group`; it
+  upserts each into `connector_directory` (`display_name`, `group_name`). A guild whose channels
+  answer 403 or 404 is skipped (logged once); any other failure, or a failed guild list, raises.
+  A bot in no guild returns `[]`. Channels the bot cannot view may appear (no permission
+  computation); picking one never receives messages, and the doctor is the diagnostic. Telegram
+  has none (the Bot API cannot list a bot's chats).
+- **`describe_channel(id)`**: Discord uses `get_channel` (text or announcement: `kind="channel"`
+  with the server name from the account's guild-name cache, filled by `list_channels`, `None` when
+  unknown; a thread type: `kind="thread"` with `parent_id`; type 1 or 3: `kind="dm"`), and fills
+  the channel-type and parent caches, so a pasted thread then routes inbound as its parent.
+  Telegram uses `getChat` (`private` is `kind="dm"`, anything else a channel named by its title,
+  no group; `-100...` supergroup ids pass through unchanged). Both upsert the directory.
+
+**Routes.** `GET /api/connectors/{id}/channel-options` returns `{options: [{channel_id, name,
+group, agent}], source}`: `"platform"` from `list_channels` when the connector has a live client
+that has it, else `"observed"` from the directory (`kind='channel'`, `parent_id IS NULL`: no
+people, no threads). Owned channels are included, with `agent` set. **Degradation contract**: the
+route never answers an error for a platform problem. A missing client, a client without the
+method, a `DiscordRestError` (401, 403, 429), a transport error, any other exception or
+`CHANNEL_LOOKUP_TIMEOUT_SECONDS` (5, a module attribute shared by every lookup; tests patch it)
+gives `source="observed"` and one warning naming only the connector id. Pasted ids: `POST
+/connectors/{id}/channels` and `PUT /agents/{name}/connectors` look an unknown id up BEFORE their
+lock (never a network call inside the write lock or an agent lock), best-effort: a thread is
+stored as its parent channel (the parent is described once more for its name; unnamed when that
+fails; the thread's name is never written under the parent's id), a direct message is a 422
+("That's a direct message, not a channel"; in the agent save the whole save is refused), and a
+failed or timed-out lookup, or no live client, stores the id as given with the name unknown. The
+agent save's lookups run at most four at a time under one deadline.
 
 ## Envelope flags (`InboundEnvelope`, `base.py`)
 
@@ -37,8 +73,8 @@ and `mentions_bot` are set by the *platform client's own translation layer* —
 the inbound pipeline never infers them from `channel_id` shape.
 
 `SendTarget = ChannelTarget | PeerTarget` — a channel-keyed or peer-keyed
-(DM) send destination. `channel_map` (below) never applies to a `PeerTarget`
-(DD-4).
+(DM) send destination. A `PeerTarget` is authorized through the peer's row,
+never a channel's (DD-4, Sortie 23 DD7).
 
 ## Manager lifecycle (`manager.py`)
 
@@ -64,20 +100,28 @@ One `ConnectorManager` instance is installed at lifespan startup
 `dispatch_inbound(connector_id, envelope, manager=...)` runs one inbound
 envelope through, in order:
 
-1. **Admission** — `is_admitted`: flat allowlist check (peer OR channel).
-   Unadmitted → silent drop, with one exception: a DM whose body is the
-   live pairing code consumes it and appends the sender to
-   `allowlist.peers`. Nothing else persists for an unadmitted sender.
-2. **`/new` interception** — an admitted DM/channel message that is exactly
-   `/new` writes an `ended_at` sentinel on the matching session (if any) and
+1. **Admission and agent resolution** (Sortie 23 DD4) — one rule per surface,
+   through `db/connector_entries.py::ConnectorEntryRepository`. A **DM** routes
+   to the owner of the sender's `connector_peers` row; a **channel message**
+   (a Discord thread arrives as its parent channel, DD3) to the owner of the
+   `connector_channels` row. No row, or a row with no owner → silent drop,
+   with one exception: a DM from a sender with no row (or an unowned row)
+   whose body is the live pairing code consumes it and pairs the peer (see
+   Pairing). The peer's directory name is recorded only for a peer that has a
+   row, never for a stranger; peer rows play no part in channel admission.
+2. **`/new` interception** — runs *after* resolution (it needs the routed
+   agent): a routed DM/channel message that is exactly `/new` writes an
+   `ended_at` sentinel on that agent's matching session (if any) and
    returns; no agent turn runs. Any other `/foo` command is not
    intercepted — it reaches the agent as ordinary text.
-3. **Reply policy** — `should_reply`: DM, `@mention`, or an
-   `always_listen` channel. Otherwise the message is admitted (and could
-   pair/append to history) but gets no agent turn.
+3. **Reply policy** — `should_reply(envelope, always_listen)`: DM, `@mention`,
+   or a channel row with `always_listen`. Otherwise the message is admitted
+   but gets no agent turn.
 4. **Session resolution** — `resolve_session`: keyed on
-   `(platform, connector_id, channel_id, thread_id)` — **not** `peer_id`,
-   which is stored on the row but not part of the lookup. Reuses the most
+   `(platform, connector_id, channel_id, thread_id, agent_name)` — **not**
+   `peer_id`, which is stored on the row but not part of the lookup. The
+   agent is the routed one (DD5): an entry that moves to another agent starts
+   that agent's own chat; the old chat stays under its agent. Reuses the most
    recent matching row within the continuation window
    (`session_continuation_seconds` override, else
    `THE_ONE_SESSION_CONTINUATION_SECONDS` env var, else 24h) unless it
@@ -102,11 +146,19 @@ command-handler protocol beyond `/new`, no LLM-inferred engagement filter.
 `POST /api/connectors/{id}/pairing-code` (operator-only) mints a
 `secrets.token_hex(4)` code with a 10-minute TTL
 (`ConnectorManager.PAIRING_TTL_SECONDS`), replacing any prior code for that
-connector. Consumption (`consume_pairing_code`) has no `await` between check
-and delete, so concurrent submissions of the same code resolve atomically
-under asyncio's cooperative scheduling — first caller wins. A second
-submission (wrong, expired, or already-consumed) is a silent no-op, exactly
-like any other unadmitted message.
+connector. An optional body `{"agent": "<name>"}` (Sortie 23 DD6; an unknown
+agent is a 422, a reserved name the name-rule 422) is stored with the code.
+Consumption (`consume_pairing_code(connector_id, candidate) ->
+PairingMatch | None`; a match carries `agent_name`, `None` meaning no agent)
+has no `await` between check and delete, so concurrent submissions of the same
+code resolve atomically under asyncio's cooperative scheduling — first caller
+wins. The pipeline then calls `ConnectorEntryRepository.pair_peer` in one
+write transaction: the peer row is owned by the code's agent if that agent
+still exists (a renamed or deleted one → no owner, never a foreign-key error);
+a peer already present keeps its owner unless it has none (re-pairing never
+takes over). A second submission (wrong, expired, or already-consumed) is a
+silent no-op, exactly like any other dropped message. Foreign bots are dropped
+by the plugins before dispatch, so a bot cannot be newly paired.
 
 ## Reply visibility
 
@@ -148,8 +200,9 @@ persisted messages hold no such line.
 **Delivery primitives (M33 F1 L2).** `connectors/delivery.py` holds the
 envelope-free pieces: `deliver_final_reply(messages, pre_step_len, target,
 connector_id, manager)` (the skip rule and the send above; it returns nothing
-and never raises), `send_step_limit_line(target, ...)` and `authorized_agent_for(connector,
-channel_id=...)` (the send tool's authorization rule). It has no dependency on
+and never raises), `send_step_limit_line(target, ...)` and the async
+`authorized_agent_for(conn, connector_id, *, channel_id=None, peer_id=None, thread_id=None)` (the one
+authorization rule of send and history, below). It has no dependency on
 `inbound.py`; `_auto_deliver_reply` and `_send_step_limit_line` are thin
 wrappers that build the target from the envelope.
 
@@ -199,24 +252,16 @@ no generic `platform_id` ever reaches the model. Zero matches returns a
 clear message naming the query, not an empty array. An empty/whitespace
 query is a clear `[error] [constraint] ...`, never a full-table dump.
 
-**Authorization is CONNECTOR-LEVEL** (`ConnectorDirectoryRepository.search`,
-`db/repositories.py`) — quoting the repository's own scoping ruling
-verbatim:
+**Scoping is PER ENTRY** (Sortie 23 DD7; `ConnectorDirectoryRepository.search`,
+`db/repositories.py`, replacing the connector-level ruling of 2026-09-02): only
+directory rows of the peers and channels the calling agent owns are returned,
+and a thread is found through its owned parent channel (the join is on
+`COALESCE(parent_id, platform_id)`). It is the same ownership that send and
+history authorize on.
 
-> Search scoping is CONNECTOR-LEVEL by design (designer ruling,
-> 2026-09-02): a connector is in scope when `agent_name` appears ANYWHERE
-> in its binding (`config.default_agent` OR any `config.channel_map`
-> value) — a deliberate simplification, NOT per-target precision.
-> Rationale: send-time authorization remains the real per-target gate
-> (unchanged, enforced in `tools/connector_send.py`); this lookup exposes
-> only names within one connector, which is one operator trust domain; a
-> per-target search filter would duplicate the send matrix for marginal
-> privacy inside a domain the operator already configured.
-
-Read-only: NO authorization error paths beyond scoping — an out-of-scope
-connector's rows are simply absent from results (enumeration reveals
-nothing). An unbound agent (no connector names it) gets an empty result,
-not an error.
+Read-only: NO authorization error paths beyond scoping — an unowned entry's
+rows (or another agent's) are simply absent from results (enumeration reveals
+nothing). An agent that owns nothing gets an empty result, not an error.
 
 Seeded via the DD-6 baseline-visibility carve-out, same as
 `send_to_platform_channel` — see `agent/factory.py`'s seed loop and
@@ -229,49 +274,58 @@ operator-chosen shape for name-addressed sends; see
 
 `send_to_platform_channel` (`tools/connector_send.py`) and
 `fetch_channel_history` (`tools/connector_history.py`, DD-8) share one
-binding-derived authorization rule, re-checked against the live `Connector`
-row at call time — a union across the two target shapes:
+per-entry authorization rule (Sortie 23 DD7), `delivery.authorized_agent_for(conn,
+connector_id, *, channel_id=None, peer_id=None, thread_id=None)`, re-read from the entry rows at
+call time:
 
-- **Channel target** — sendable/readable by `channel_map[channel_id]`'s
-  agent if that channel has a mapping, else by `default_agent`: the same
-  agent that would *receive* an inbound message on that channel.
-- **DM (peer) target** — sendable/readable **only** by `default_agent` —
-  `channel_map` never applies to DMs — and only to a peer already on
-  `allowlist.peers`.
+- **Channel target** — the owner of the channel's `connector_channels` row. A
+  channel id with no row of its own (a thread) resolves through the
+  directory's `parent_id` to its parent's row (DD3).
+- **Thread on a channel target** — a `thread_id` must also belong to the
+  channel: Discord and the stub post to the thread id itself, so the directory
+  must know it with `parent_id == channel_id` (an unknown id, another channel's
+  thread or a channel id is refused; no network lookup). A Telegram topic id is a
+  `message_thread_id` inside the chat and cannot leave it, so the chat's owner
+  suffices. The send tool is the only caller that passes a `thread_id`
+  (explicit or defaulted from the session); history and lookup take none.
+- **DM (peer) target** — the owner of the peer's `connector_peers` row.
 
-Any other calling agent, or a DM target outside the allowlist, gets an
+An unowned or unknown entry, or another agent's, gets an
 `[error] [constraint] ...` string back — never an exception, never a
-platform call.
+platform call. First contact needs no earlier message: an agent may DM or
+post to any person or channel switched on for it.
 
-**DM channel ids and the bound-agent rule.** Discord DMs are channels
-under the hood (see "Discord (Flight 3)" below). The two rules above are
-keyed on which field the caller sets, not on what the id "really" points
-to: if a raw DM channel id is passed as `target.channel_id` (a Channel
-target), it authorizes under the **bound-agent rule** —
-`channel_map[channel_id]`'s agent, else `default_agent` — same as any
-other channel target, **not** the peer allowlist; the allowlist only
-applies to the `peer_id`-shaped target. This is a stated property of the
-design (HAT-verified 2026-09-02), not a gap: the peer-allowlist guarantee
-holds in practice regardless, because a DM channel id is only ever
-learnable through an already allowlist-gated path — a `Create DM` call
-against an allowlisted peer (the `PeerTarget` send path's own REST call,
-see "Discord (Flight 3)" below) or an admitted inbound DM. An unadmitted
-DM is dropped at Admission before anything persists, so its channel id
-never reaches the agent or the stored history — there is no route by
-which a model could learn a DM channel id for a peer it isn't already
-allowed to reach.
+**DM channel ids.** Discord DMs are channels under the hood (see "Discord
+(Flight 3)" below). The two rules above are keyed on which field the caller
+sets, not on what the id "really" points to: a raw DM channel id passed as
+`target.channel_id` is looked up as a channel row (and finds none unless the
+operator added that id as a channel), never as a peer row, so a DM channel id
+cannot be used to reach a peer the agent does not own.
 
 ## Config schema (DD-2)
 
-`Connector.config` is a closed reserved-key dict — unknown top-level keys
-are rejected at validation time:
+`Connector.config` is closed over one key (Sortie 23): any other top-level key
+is rejected at validation time, so the old routing keys (`default_agent`,
+`channel_map`, `allowlist`, `always_listen`) are a 422.
 
 | Key | Shape | Meaning |
 |-----|-------|---------|
-| `default_agent` | `str` | The DM recipient/sender; the channel fallback when no `channel_map` entry matches. A dangling reference (renamed/deleted agent) is a doctor-reported warning, not a validator error. |
-| `channel_map` | `dict[str, str]` | `channel_id -> agent_name`, channel targets only. |
-| `allowlist` | `{"peers"?: [str], "channels"?: [str]}` | Admission list (see above). |
-| `always_listen` | `list[str]` | Channel ids that get a reply with no `@mention`. |
+| `enabled` | `bool` | Pauses a connector without deleting it (below). |
+
+Routing lives in two tables (schema v58), not in config:
+
+| Table | Row | Owner |
+|-------|-----|-------|
+| `connector_peers` | `(connector_id, peer_id, agent_name, paired_at)` — a paired person | `agent_name`: the one agent whose DMs it is; `NULL` = nobody |
+| `connector_channels` | `(connector_id, channel_id, agent_name, always_listen, added_at)` — a channel | `agent_name` as above; `always_listen` (default on) belongs to the current ownership and resets to on whenever the owner changes |
+
+Foreign keys carry the bookkeeping: deleting an agent clears its rows' owner
+(`ON DELETE SET NULL`), renaming it carries them (`ON UPDATE CASCADE`), deleting a
+connector deletes its rows. `connector_directory` gained `group_name` (the Discord
+server) and `parent_id` (a thread's parent channel). Every entry write is one
+repository method in one `write_transaction`
+(`db/connector_entries.py`). The v58 migration converted each old config (see
+`the_one/agents.md`).
 
 `Connector.secrets` is a free-form dict (the platform credential, e.g.
 `{"token": "..."}"`), Fernet-encrypted at rest and masked on every API
@@ -484,7 +538,10 @@ from the real services: the first `getUpdates` after a `getMe` answers at once (
 resolves), later empty polls are held; READY carries no `resume_gateway_url`, so the Discord
 client always re-IDENTIFYs. Start it with `.venv/bin/python scripts/fake_platforms.py` (first
 stdout line `{"port": P, "pid": N}`; `--port` 0 or at least 8490, `--save-dir` outside the repo,
-`--heartbeat-ms`). Leg 6 adds the app seam that points the real clients at it.
+`--heartbeat-ms`). Leg 6 adds the app seam that points the real clients at it. Sortie 23 adds a
+static channel fixture (two guilds, text, announcement and voice channels, one thread; ids and
+names in the module docstring), Discord `GET /users/@me/guilds`, `GET /guilds/{id}/channels` and
+fixture `GET /channels/{id}`, Telegram `getChat`, and a `mentions` list on the Discord inject.
 
 ## Telegram (Flight 4)
 
@@ -514,8 +571,8 @@ at lifespan startup, same block pattern as Discord.
   `peer_name` from `first_name [+ last_name]`; `peer_username` from
   `from.username`; channel/group targets keyed by `str(chat.id)`; a
   `message_thread_id` becomes the envelope's `thread_id` (forum topics);
-  bot-authored messages drop unless allowlisted (Flight 3's DD-4
-  parity); text-less messages (joins, stickers, captionless media) drop.
+  bot-authored messages drop unless the bot is a paired peer (Flight 3's DD-4
+  parity; the manager passes the connector's paired peers to `connect`); text-less messages (joins, stickers, captionless media) drop.
 - **Directory**: every group/supergroup message carries `chat.title` —
   upserted into the channel directory unconditionally (not
   admission-gated, per the flight's DD-4 cycle-2 ruling — see

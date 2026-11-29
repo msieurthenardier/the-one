@@ -687,16 +687,15 @@ class AgentFactory:
         # that is not exposed; an exposed agent (sortie 11 DD1, below) gets it with the
         # pair when connector-bound, like every other enabled tool.
         #
-        # Flight 2 leg 1c (DD7): the connector pair is seeded only for an
-        # agent some connector's binding names (default_agent or a
-        # channel_map value). Others still find the pair through
-        # `search_tools`. An agent mapped after its web session started sees
+        # Flight 2 leg 1c (DD7), Sortie 23 DD9: the connector pair is seeded only for an
+        # agent that owns a peer or channel row. Others still find the pair through
+        # `search_tools`. An agent given a row after its web session started sees
         # the pair seeded on rejoin (accepted staleness). `current_time`
         # stays seeded for everyone.
-        from the_one.db.repositories import agent_names_in_use
+        from the_one.db.connector_entries import agent_names_in_use
 
         try:
-            # A connector cannot bind GleepGlorp (M36 F1 L02), so it never gets the pair.
+            # No row can name GleepGlorp (M36 F1 L02), so it never gets the pair.
             connector_bound = not gleepglorp and config.name in await agent_names_in_use(conn)
         except (sqlite3.Error, ValueError):  # fail open to the pre-DD7 behaviour (seed the pair)
             logger.warning("Could not read connector bindings; seeding the pair", exc_info=True)

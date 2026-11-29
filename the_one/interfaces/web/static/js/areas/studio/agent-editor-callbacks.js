@@ -53,6 +53,13 @@
         // Sortie 10: the Secrets section's list + load flag (agent-data.js owns them).
         allSecrets: self._allSecrets || [],
         secretsLoaded: self._secretsLoaded === true,
+        // Sortie 23: the Connectors section's list + load flag (agent-data.js owns the flag;
+        // the list is the store's copy, which the Save chain primes with the PUT response).
+        allConnectors: (function () {
+          var p = App.store.peek('connectors');
+          return p.loaded && p.ok && p.value ? p.value : (self._allConnectors || []);
+        })(),
+        connectorsLoaded: self._connectorsLoaded === true,
         // F8 L3 — MCP source list + per-source tools fetcher for Tools tab.
         allMcpSources: self._allMcpSources,
         testMcpAsAgent: agentData.testMcpAsAgent,

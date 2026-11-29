@@ -1,7 +1,8 @@
-"""Tests for the DD-2 config validator on ``Connector.config``.
+"""Tests for the validator on ``Connector.config``.
 
-Mission 23 Flight 2 Leg 1. Replaces the pre-reset 430-line ACL/routing
-schema with a compact reserved-key validator.
+Mission 23 Flight 2 Leg 1 introduced a compact reserved-key validator; Sortie 23 (DD2)
+closed it over ``enabled`` alone: routing (peers, channels, owners, always-listen) lives
+in ``connector_peers`` / ``connector_channels``, so any old routing key is an error.
 """
 
 from __future__ import annotations
@@ -21,16 +22,8 @@ def test_empty_config_is_valid() -> None:
     assert conn.config == {}
 
 
-def test_all_reserved_keys_accepted() -> None:
-    config = {
-        "default_agent": "bot",
-        "channel_map": {"ch-1": "bot"},
-        "allowlist": {"peers": ["p1"], "channels": ["ch-1"]},
-        "always_listen": ["ch-1"],
-        "enabled": False,
-    }
-    conn = _connector(config)
-    assert conn.config == config
+def test_only_enabled_is_accepted() -> None:
+    assert _connector({"enabled": False}).config == {"enabled": False}
 
 
 def test_unknown_top_level_key_rejected() -> None:
@@ -38,41 +31,23 @@ def test_unknown_top_level_key_rejected() -> None:
         _connector({"routing_rules": []})
 
 
-def test_default_agent_must_be_string() -> None:
-    with pytest.raises(ValidationError, match="default_agent"):
-        _connector({"default_agent": 123})
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("default_agent", "bot"),
+        ("channel_map", {"ch-1": "bot"}),
+        ("allowlist", {"peers": ["p1"], "channels": ["ch-1"]}),
+        ("always_listen", ["ch-1"]),
+    ],
+)
+def test_every_retired_routing_key_is_rejected(key: str, value: object) -> None:
+    """The old binding keys are a validation error, even when well-formed."""
+    with pytest.raises(ValidationError, match="unknown key"):
+        _connector({key: value})
 
 
-def test_channel_map_must_be_str_to_str() -> None:
-    with pytest.raises(ValidationError, match="channel_map"):
-        _connector({"channel_map": {"ch-1": 123}})
-
-
-def test_allowlist_rejects_unknown_axis() -> None:
-    with pytest.raises(ValidationError, match="allowlist"):
-        _connector({"allowlist": {"roles": ["r1"]}})
-
-
-def test_allowlist_peers_must_be_list_of_str() -> None:
-    with pytest.raises(ValidationError, match="allowlist"):
-        _connector({"allowlist": {"peers": [1, 2]}})
-
-
-def test_allowlist_channels_must_be_list_of_str() -> None:
-    with pytest.raises(ValidationError, match="allowlist"):
-        _connector({"allowlist": {"channels": "not-a-list"}})
-
-
-def test_always_listen_must_be_list_of_str() -> None:
-    with pytest.raises(ValidationError, match="always_listen"):
-        _connector({"always_listen": "ch-1"})
-
-
-# ── AC-6 (Mission 23 Flight 3 Leg 2, DD-6): the ``enabled`` key ───────────
-
-
-def test_enabled_key_absent_validates_as_before() -> None:
-    conn = _connector({"default_agent": "bot"})
+def test_enabled_key_absent_validates() -> None:
+    conn = _connector({})
     assert "enabled" not in conn.config
 
 

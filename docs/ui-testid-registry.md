@@ -251,11 +251,6 @@ caught — but it cannot see where the attribute is emitted.
 | `chats-new-btn` | chat | The Chats list's full-width New chat button (the pane's header block); opens the agent picker; natively disabled while setup is incomplete (M25 F4 L4a) |
 | `confirm-dialog-overlay` | shell | |
 | `connector-card` | studio | Library list connector row (an `<a href="#library/connectors/{id}">`, M25 F3 L4a; was the Connectors grid tile, M23 F02 L02) |
-| `connector-channel-map-add-btn` | studio | Connector-editor channel→agent map "+ Add row" (`App.ui.keyValueTable` `addTestid`) (M23 F02 L02; M31 F3 L07b) |
-| `connector-channel-map-agent` | studio | Connector-editor channel→agent map, a row's agent input (`inputTestid`) (M31 F3 L07b) |
-| `connector-channel-map-channel` | studio | Connector-editor channel→agent map, a row's channel-id input (`inputTestid`) (M31 F3 L07b) |
-| `connector-channel-map-remove-btn` | studio | Connector-editor channel→agent map per-row remove, an icon button named "Remove row {n}" (`removeTestid`) (M23 F02 L02; M31 F3 L07b) |
-| `connector-channel-map-row` | studio | Connector-editor channel→agent map, one row (M23 F02 L02) |
 | `connector-delete-error` | studio | Connector-editor Danger Zone failed-DELETE notice (`App.ui.dangerZone` `notice`, role=alert) (M31 F3 L07b) |
 | `connector-doctor-result` | studio | Connector-editor doctor probe result, an `App.ui.status` line (hidden until a run; danger with the response's error text on a non-OK response) (M23 F02 L02; M31 F3 L07a) |
 | `connector-pairing-btn` | studio | Connector-editor "Generate pairing code" (`App.ui.button`) (M23 F02 L02; M31 F3 L07b) |
@@ -305,6 +300,47 @@ caught — but it cannot see where the attribute is emitted.
 | `agent-secrets-empty-state` | studio | "No secrets yet." with a Library link |
 | `agent-secrets-load-error` | studio | Danger status when the secrets list failed to load (no loaded marker; Save omits `secret_ids`) |
 | `agent-secrets-error` | studio | Section error line for a 422 on `["secret_ids", i]` (hidden until shown) |
+| `agent-tools-connectors-section` | studio | Agent Tools tab "Connectors" section (`h2`), after MCP servers and before Built-in tools (sortie 23 leg 3, DD15) |
+| `agent-tools-connectors-host` | studio | The div the Connectors section module fills inside that section |
+| `agent-connectors-root` | studio | Connectors section content root |
+| `agent-connectors-list` | studio | The group of connector tiles (one `App.ui.groupTile` per Library connector) |
+| `agent-connectors-empty-state` | studio | "No connectors yet. Set one up in Library." with a Library link |
+| `agent-connectors-load-error` | studio | Danger status when the connectors list failed to load (Save sends no connector change) |
+| `agent-connector-tile` | studio | One connector's tile (`data-connector-id`); disabled connectors included, subtitle "Discord · Disabled" |
+| `agent-connector-master` | studio | The tile's tristate master switch: on switches on every unowned row, off switches off this agent's rows; disabled when every row is another agent's |
+| `agent-connector-expand` | studio | The tile's expand button, named "3 peers, 4 channels for {connector}" |
+| `agent-connector-body` | studio | The tile's body (Peers, Channels, add box) |
+| `agent-connector-peers` | studio | The Peers list of this agent's and unowned rows (role=list); other agents' rows follow the hint, in their own list |
+| `agent-connector-channels` | studio | The Channels list (same layout) |
+| `agent-connector-other-hint` | studio | "On for other agents. Switch them off on that agent first, or take them over here." |
+| `agent-connector-row` | studio | One peer or channel row (`data-kind`, `data-entry-id`) |
+| `agent-connector-switch` | studio | A row's switch, named "{name} on {connector}" |
+| `agent-connector-always-listen` | studio | A channel row's Always listen checkbox, named "Always listen in {channel} on {connector}"; enabled only while the row is on |
+| `agent-connector-owner` | studio | The owning agent's chip on a row that is on another agent |
+| `agent-connector-take-over` | studio | A row's Take over button; the same element reads Undo while the take over is staged |
+| `agent-connector-take-note` | studio | "Moves from {agent} when you save. {agent} stops answering here." (staged take over; role=status, always rendered, empty when none; the Take over / Undo button is described by it) |
+| `agent-connector-row-error` | studio | A refused Save's message on its row (role=alert, always rendered, empty until shown; the row's switch is `aria-invalid` and described by it meanwhile) |
+| `agent-connector-tile-error` | studio | A refused Save's message that names no row, on the tile (role=alert, always rendered) |
+| `connector-add-box` | studio | The channel add box (an inline `App.ui.searchList`), on the Library page and in each agent tile |
+| `connector-add-input` | studio | The add box's search input (combobox) |
+| `connector-add-option` | studio | One add-box option (row `rowTestid`); meta shows the owner or "Already added" |
+| `connector-add-status` | studio | The add box's status line ("Already added", a failed paste) |
+| `connector-add-paste-btn` | studio | **Paste an id** link button below the add box (`aria-expanded`) |
+| `connector-add-paste-input` | studio | The pasted channel id input |
+| `connector-add-paste-go` | studio | The pasted id's Add button |
+| `connector-pair-agent` | studio | Library connector page, Pairing: the **Pair with** select ("No agent yet" and each non-reserved agent); no `data-field` |
+| `connector-pairing-agent` | studio | The pairing code line naming the agent whoever pairs is switched on for |
+| `connector-peers-section` | studio | Library connector page "Paired people" section (`h2`) |
+| `connector-peers-list` | studio | The paired people rows (role=list) |
+| `connector-peers-error` | studio | A failed Library unpair (role=alert, hidden until shown) |
+| `connector-channels-section` | studio | Library connector page "Channels" section (`h2`) |
+| `connector-channels-list` | studio | The channel rows (role=list) |
+| `connector-channels-error` | studio | A failed Library channel delete (role=alert, hidden until shown) |
+| `connector-entry-row` | studio | A Library paired person or channel row (`data-entry-kind`, `data-entry-id`) |
+| `connector-entry-owner` | studio | The owner chip on a Library row |
+| `connector-entry-warning` | studio | The warning chip "No agent, DMs dropped" / "No agent, messages dropped" |
+| `connector-entry-remove-btn` | studio | The row's icon-only trash, named "Unpair {person}" / "Delete {channel}", two-step `App.ui.confirm` |
+| `connector-entries-empty` | studio | A Library list's empty line ("No paired people yet. Generate a pairing code above." / "No channels yet.") |
 | `delete-knowledge-base-btn` | studio | Knowledge detail view Danger Zone (M24 F06 L01) |
 | `kb-delete-error` | studio | Knowledge detail view Danger Zone notice, role=alert, shows why a Delete failed (M31 F3 L05b) |
 | `delete-mcp-source-btn` | studio | The MCP editor's Danger zone Delete (`App.ui.dangerZone`, label "Delete MCP server", armed "Confirm delete?", `data-name`); a failed Delete shows in the header's editor error (`role=alert`), reverts the button and returns focus to it (M31 F5 L10, row 29) |

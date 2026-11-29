@@ -17,12 +17,16 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 
+from the_one.agent.service import agent_write_lock
 from the_one.agent.write_checks import validation_detail as _validation_detail
+from the_one.connectors import channel_lookup
 from the_one.connectors import registry as connector_registry
 from the_one.connectors.base import ConnectorClientError, DoctorReport
 from the_one.connectors.manager import PAIRING_TTL_SECONDS
 from the_one.connectors.manager import get_manager as get_connector_manager
+from the_one.db.connector_entries import ConnectorEntryRepository, EntryChangeError
 from the_one.db.models import Connector
+from the_one.naming import is_reserved_agent_name, name_rule_detail
 from the_one.secret_mask import looks_masked as _looks_masked
 
 
@@ -39,6 +43,8 @@ _api = _ApiModule()
 
 router = APIRouter()
 
+_DIRECT_MESSAGE_MESSAGE = "That's a direct message, not a channel"
+
 # ── Connector Accounts (Mission 23 Flight 2 Leg 2, DD-7) ───────────────────
 #
 # Seven CRUD/doctor/pairing routes over the kept ``connectors`` table, plus
@@ -53,7 +59,11 @@ router = APIRouter()
 # variation that satisfies this without a connection-relevant-change diff).
 
 
-def _connector_response(account: Connector) -> dict[str, Any]:
+async def _entries() -> ConnectorEntryRepository:
+    return ConnectorEntryRepository(await _api.get_connection())
+
+
+async def _connector_response(account: Connector) -> dict[str, Any]:
     """Render a Connector into the masked HTTP response shape.
 
     Mirrors ``_mcp_source_response`` minus the OAuth-managed-keys strip
@@ -61,11 +71,36 @@ def _connector_response(account: Connector) -> dict[str, Any]:
     lazy-install cache to reflect). ``model_dump()`` populates
     ``data["secrets"]`` with the decrypted plaintext dict; the overwrite
     below is the load-bearing anti-leak step — see
-    ``tests/test_api_secret_mask_roundtrip.py``.
+    ``tests/test_api_secret_mask_roundtrip.py``. ``peers`` and ``channels``
+    (Sortie 23 DD12) are the connector's entry rows with their owning agent.
     """
     data = account.model_dump()
     data["secrets"] = _api._mask_secrets(account.secrets)
+    entries = await _entries()
+    data["peers"] = await entries.list_peers(account.id)
+    data["channels"] = await entries.list_channels(account.id)
     return data
+
+
+async def _checked_owner(value: object, loc: list[str]) -> str | None:
+    """Validate an optional owning-agent name: 422 when it is not a string, reserved
+    (the name-rule refusal) or unknown. ``None`` passes (no agent)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise HTTPException(
+            status_code=422, detail=[{"type": "value_error", "loc": loc, "msg": "Choose an agent."}]
+        )
+    if is_reserved_agent_name(value):
+        msg = _api._reserved_binding_message(value)
+        raise HTTPException(status_code=422, detail=[{"type": "name_rule", "loc": loc, "msg": msg}])
+    store = await _api._agent_store()
+    if not await store.exists(value):
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "value_error", "loc": loc, "msg": f"Agent '{value}' not found."}],
+        )
+    return value
 
 
 def _creatable_connector_types() -> set[str]:
@@ -88,31 +123,41 @@ def _creatable_connector_types() -> set[str]:
 
 
 async def _connector_doctor_warnings(account: Connector) -> list[str]:
-    """Binding-health warnings (DD-4 trade-offs): a connector's
-    ``default_agent`` may not exist, or may exist but lack the send tool
-    — both are operator foot-guns the doctor probe surfaces alongside the
-    plugin's own report, never as a crash."""
+    """Routing-health warnings (DD-4 trade-offs, Sortie 23 DD12): nothing on the
+    connector may be switched on for an agent, or an owning agent may lack the send
+    tool — operator foot-guns the doctor probe surfaces alongside the plugin's own
+    report, never as a crash."""
     from the_one.tools.connector_send import SEND_TO_PLATFORM_CHANNEL_TOOL_NAME
 
     warnings: list[str] = []
-    default_agent = account.config.get("default_agent")
-    if not default_agent:
-        warnings.append("no default_agent configured — this connector cannot serve traffic")
+    entries = await _entries()
+    owners = sorted(
+        {
+            row["agent"]
+            for row in [
+                *await entries.list_peers(account.id),
+                *await entries.list_channels(account.id),
+            ]
+            if row["agent"]
+        }
+    )
+    if not owners:
+        warnings.append("nothing on this connector is switched on for an agent")
         return warnings
     store = await _api._agent_store()
-    if not await store.exists(default_agent):
-        warnings.append(f"default_agent {default_agent!r} does not exist")
-        return warnings
-    agent_cfg = await store.load(default_agent)
-    if not agent_cfg.is_tool_enabled(SEND_TO_PLATFORM_CHANNEL_TOOL_NAME):
-        warnings.append(f"agent {default_agent!r} does not have the send tool enabled")
+    for owner in owners:
+        if not await store.exists(owner):
+            continue
+        agent_cfg = await store.load(owner)
+        if not agent_cfg.is_tool_enabled(SEND_TO_PLATFORM_CHANNEL_TOOL_NAME):
+            warnings.append(f"agent {owner!r} does not have the send tool enabled")
     return warnings
 
 
 @router.get("/connectors")
 async def list_connectors() -> list[dict[str, Any]]:
     repo = await _api._connector_repo()
-    return [_connector_response(a) for a in await repo.list()]
+    return [await _connector_response(a) for a in await repo.list()]
 
 
 @router.get("/connectors/types")
@@ -131,7 +176,7 @@ async def get_connector(connector_id: str) -> dict[str, Any]:
         account = await repo.get(connector_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Connector not found: {connector_id}")
-    return _connector_response(account)
+    return await _connector_response(account)
 
 
 @router.post("/connectors", status_code=201)
@@ -161,7 +206,6 @@ async def create_connector(request: Request) -> dict[str, Any]:
             status_code=422,
             detail=f"Connector type {account.type!r} is not creatable on this instance.",
         )
-    _api._reject_reserved_binding(account.config)
     repo = await _api._connector_repo()
     await repo.create(account)
     # Edge Case: a connector must start listening on create, not only on
@@ -170,44 +214,7 @@ async def create_connector(request: Request) -> dict[str, Any]:
     manager = get_connector_manager()
     if manager is not None and account.config.get("enabled", True) is not False:
         manager.start(account, _api.get_encryptor(_api.settings.data_dir), repo=repo)
-    return _connector_response(account)
-
-
-def _merge_paired_peers(stored_config: Any, incoming: Any, base: list[str]) -> Any:
-    """Three-way merge of ``allowlist.peers`` (squawk 0288).
-
-    Result: the operator's incoming peers, then peers present in the stored
-    config but not in ``base`` (paired since the editor loaded). Returns a
-    copy of ``incoming`` with the merged peers, or ``incoming`` itself when
-    its shape is malformed so the model validator raises its usual 422.
-    Never mutates its arguments.
-    """
-    if not isinstance(incoming, dict):
-        return incoming
-    allowlist = incoming.get("allowlist")
-    if allowlist is not None and not isinstance(allowlist, dict):
-        return incoming
-    in_peers = (allowlist or {}).get("peers")
-    if in_peers is None:
-        in_peers = []
-    if not isinstance(in_peers, list) or not all(isinstance(p, str) for p in in_peers):
-        return incoming
-    stored_al = stored_config.get("allowlist") if isinstance(stored_config, dict) else None
-    stored_peers = stored_al.get("peers") if isinstance(stored_al, dict) else None
-    if not isinstance(stored_peers, list):
-        stored_peers = []
-    base_set = set(base)
-    merged_peers = list(dict.fromkeys(in_peers))
-    for p in stored_peers:
-        if isinstance(p, str) and p not in base_set and p not in merged_peers:
-            merged_peers.append(p)
-    if not merged_peers:
-        return incoming
-    out = dict(incoming)
-    out_al = dict(allowlist or {})
-    out_al["peers"] = merged_peers
-    out["allowlist"] = out_al
-    return out
+    return await _connector_response(account)
 
 
 @router.put("/connectors/{connector_id}")
@@ -238,16 +245,6 @@ async def update_connector(connector_id: str, request: Request) -> dict[str, Any
                 resolved_secrets[key] = value
         data["secrets"] = resolved_secrets
 
-    # Squawk 0288: the editor sends the peers it last loaded/saved so a peer
-    # paired meanwhile (``_pair_peer``) survives a stale Save. Never stored.
-    peers_base = data.pop("allowlist_peers_base", None)
-    if peers_base is not None:
-        if not isinstance(peers_base, list) or not all(isinstance(p, str) for p in peers_base):
-            raise HTTPException(
-                status_code=422, detail="allowlist_peers_base must be a list of strings."
-            )
-        data["config"] = _merge_paired_peers(existing.config, data.get("config"), peers_base)
-
     # ``model_copy(update=...)`` does NOT re-run field validators in
     # Pydantic v2 — round-trip through model_dump()|data→model_validate so
     # the DD-2 config validator fires on the merged payload. Mirrors
@@ -263,7 +260,6 @@ async def update_connector(connector_id: str, request: Request) -> dict[str, Any
             status_code=422,
             detail=f"Connector type {updated.type!r} is not creatable on this instance.",
         )
-    _api._reject_reserved_binding(updated.config)
     await repo.update(updated)
 
     # PUT restarting semantics (DD-6, amended leg-2 design review
@@ -286,7 +282,7 @@ async def update_connector(connector_id: str, request: Request) -> dict[str, Any
         if updated.config.get("enabled", True) is not False:
             manager.start(updated, _api.get_encryptor(_api.settings.data_dir), repo=repo)
 
-    return _connector_response(updated)
+    return await _connector_response(updated)
 
 
 @router.delete("/connectors/{connector_id}")
@@ -359,8 +355,14 @@ async def test_connector(connector_id: str) -> dict[str, Any]:
 
 
 @router.post("/connectors/{connector_id}/pairing-code")
-async def generate_connector_pairing_code(connector_id: str) -> dict[str, str]:
+async def generate_connector_pairing_code(
+    connector_id: str, request: Request
+) -> dict[str, str | None]:
     """Generate (or regenerate) the one-time pairing code (DD-3).
+
+    An optional body ``{"agent": "<name>"}`` (Sortie 23 DD6) stores that agent with the
+    code: whoever pairs with it is switched on for that agent. An unknown agent is a 422,
+    a reserved name the name-rule 422.
 
     404s on an unknown connector id — repo-checked FIRST, before touching
     the manager's in-memory pairing store. A second request replaces
@@ -375,11 +377,212 @@ async def generate_connector_pairing_code(connector_id: str) -> dict[str, str]:
         await repo.get(connector_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Connector not found: {connector_id}")
+    agent_name: str | None = None
+    if await request.body():
+        body = await _api._read_json(request)
+        agent_name = await _checked_owner(body.get("agent"), ["agent"])
     manager = get_connector_manager()
     if manager is None:
         raise HTTPException(status_code=503, detail="connector manager is not running")
-    code = manager.generate_pairing_code(connector_id)
+    code = manager.generate_pairing_code(connector_id, agent_name)
     from datetime import datetime, timedelta, timezone
 
     expires_at = (datetime.now(timezone.utc) + timedelta(seconds=PAIRING_TTL_SECONDS)).isoformat()
-    return {"code": code, "expires_at": expires_at}
+    return {"code": code, "expires_at": expires_at, "agent": agent_name}
+
+
+async def _require_connector(connector_id: str) -> None:
+    repo = await _api._connector_repo()
+    try:
+        await repo.get(connector_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Connector not found: {connector_id}")
+
+
+@router.delete("/connectors/{connector_id}/peers/{peer_id}")
+async def delete_connector_peer(connector_id: str, peer_id: str) -> dict[str, str]:
+    """Remove a paired person from the connector, for every agent (Library trash)."""
+    await _require_connector(connector_id)
+    if not await (await _entries()).delete_peer(connector_id, peer_id):
+        raise HTTPException(status_code=404, detail=f"Peer not found: {peer_id}")
+    return {"status": "ok"}
+
+
+@router.delete("/connectors/{connector_id}/channels/{channel_id}")
+async def delete_connector_channel(connector_id: str, channel_id: str) -> dict[str, str]:
+    """Remove a channel from the connector, for every agent (Library trash)."""
+    await _require_connector(connector_id)
+    if not await (await _entries()).delete_channel(connector_id, channel_id):
+        raise HTTPException(status_code=404, detail=f"Channel not found: {channel_id}")
+    return {"status": "ok"}
+
+
+@router.post("/connectors/{connector_id}/channels", status_code=201)
+async def add_connector_channel(connector_id: str, request: Request) -> dict[str, Any]:
+    """Add a channel by id (Library add), optionally switched on for an agent. An existing
+    row is a 409."""
+    await _require_connector(connector_id)
+    data = await _api._read_json(request)
+    channel_id = data.get("channel_id")
+    if not isinstance(channel_id, str) or not channel_id.strip():
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "value_error", "loc": ["channel_id"], "msg": "Enter a channel id."}],
+        )
+    channel_id = channel_id.strip()
+    agent_name = await _checked_owner(data.get("agent"), ["agent"])
+    # DD11/DD13: look the id up (best-effort) BEFORE the write transaction. A thread is stored
+    # as its parent channel; a direct message is refused; a failed lookup stores the id as given.
+    option, parent = await channel_lookup.describe_pasted(connector_id, channel_id)
+    name = group = None
+    if option is not None and option.kind == "dm":
+        raise HTTPException(
+            status_code=422,
+            detail=[{"type": "value_error", "loc": ["channel_id"], "msg": _DIRECT_MESSAGE_MESSAGE}],
+        )
+    if option is not None and option.kind == "thread" and parent is not None:
+        channel_id, name, group = parent.channel_id, parent.name, parent.group
+    elif option is not None:
+        name, group = option.name, option.group
+    entries = await _entries()
+    if not await entries.add_channel(
+        connector_id, channel_id, agent_name, name=name, group_name=group
+    ):
+        raise HTTPException(status_code=409, detail="That channel is already on this connector.")
+    return next(
+        c for c in await entries.list_channels(connector_id) if c["channel_id"] == channel_id
+    )
+
+
+@router.get("/connectors/{connector_id}/channel-options")
+async def get_connector_channel_options(connector_id: str) -> dict[str, Any]:
+    """The channels the add box can offer by name (DD13). ``source`` is ``"platform"`` when the
+    connector has a live client whose ``list_channels`` answered, else ``"observed"`` (the
+    directory's channels, never threads or people). A platform failure of any kind (401, 403,
+    429, transport, timeout) falls back to observed: this route never answers an error for it.
+    Channels that already have a row are included, with their owner in ``agent``."""
+    await _require_connector(connector_id)
+    entries = await _entries()
+    listed = await channel_lookup.list_channels(connector_id)
+    if listed is None:
+        return {"options": await entries.observed_channels(connector_id), "source": "observed"}
+    owners = {c["channel_id"]: c["agent"] for c in await entries.list_channels(connector_id)}
+    options = [
+        {
+            "channel_id": o.channel_id,
+            "name": o.name,
+            "group": o.group,
+            "agent": owners.get(o.channel_id),
+        }
+        for o in listed
+    ]
+    return {"options": options, "source": "platform"}
+
+
+def _bad_connectors_body(loc: list[str], msg: str) -> HTTPException:
+    return HTTPException(
+        status_code=422, detail=[{"type": "value_error", "loc": ["body", *loc], "msg": msg}]
+    )
+
+
+def _parse_agent_connectors(data: dict) -> dict[str, dict]:
+    """Shape-check the agent connectors PUT body; a bad part is a 422 with its ``loc``."""
+    out: dict[str, dict] = {}
+    for cid, spec in data.items():
+        if not isinstance(spec, dict):
+            raise _bad_connectors_body([cid], "Expected an object.")
+        parsed: dict[str, Any] = {}
+        peers = spec.get("peers")
+        if peers is not None:
+            if not isinstance(peers, dict):
+                raise _bad_connectors_body([cid, "peers"], "Expected an object.")
+            for pid, on in peers.items():
+                if not isinstance(on, bool):
+                    raise _bad_connectors_body([cid, "peers", pid], "Expected true or false.")
+            parsed["peers"] = peers
+        channels = spec.get("channels")
+        if channels is not None:
+            if not isinstance(channels, dict):
+                raise _bad_connectors_body([cid, "channels"], "Expected an object.")
+            for chid, state in channels.items():
+                if not isinstance(state, dict) or not isinstance(state.get("on"), bool):
+                    raise _bad_connectors_body(
+                        [cid, "channels", chid], 'Expected {"on": true or false}.'
+                    )
+                if "always_listen" in state and not isinstance(state["always_listen"], bool):
+                    raise _bad_connectors_body(
+                        [cid, "channels", chid, "always_listen"], "Expected true or false."
+                    )
+            parsed["channels"] = channels
+        take = spec.get("take_over")
+        if take is not None:
+            if not isinstance(take, dict):
+                raise _bad_connectors_body([cid, "take_over"], "Expected an object.")
+            parsed_take: dict[str, dict] = {}
+            for axis in ("peers", "channels"):
+                owners = take.get(axis)
+                if owners is None:
+                    continue
+                if not isinstance(owners, dict) or not all(
+                    isinstance(v, str) and v for v in owners.values()
+                ):
+                    raise _bad_connectors_body(
+                        [cid, "take_over", axis], "Expected an object of owner names."
+                    )
+                parsed_take[axis] = owners
+            parsed["take_over"] = parsed_take
+        out[cid] = parsed
+    return out
+
+
+@router.put("/agents/{name}/connectors")
+async def update_agent_connectors(name: str, request: Request) -> dict[str, Any]:
+    """The agent page's Save for its Connectors section (Sortie 23 DD12, DD11).
+
+    Body ``{connector_id: {"peers": {id: bool}, "channels": {id: {"on", "always_listen"}},
+    "take_over": {"peers": {id: owner}, "channels": {id: owner}}}}``; entries left out are
+    unchanged. All-or-nothing across connectors, in one write transaction under the agent's
+    write lock. Returns the connectors list and any switch-offs that were no-ops.
+    """
+    data = await _api._read_json(request)
+    if is_reserved_agent_name(name):
+        raise HTTPException(
+            status_code=422, detail=name_rule_detail(_api._reserved_binding_message(name))
+        )
+    # 404 before any network I/O; the transaction below re-checks (the agent could vanish).
+    if not await (await _api._agent_store()).exists(name):
+        raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+    body = _parse_agent_connectors(data)
+    entries = await _entries()
+    # DD11/DD13: channels switched on that have no row yet are looked up BEFORE any lock; a
+    # thread is rewritten to its parent, a direct message refuses the whole save.
+    pairs = [
+        (cid, chid)
+        for cid, spec in body.items()
+        for chid, state in (spec.get("channels") or {}).items()
+        if state["on"]
+    ]
+    unknown = await entries.unknown_channels(pairs) if pairs else []
+    try:
+        body, learned = await channel_lookup.resolve_unknown_channels(
+            body, unknown, entries.unknown_channels
+        )
+    except channel_lookup.PastedDirectMessage as e:
+        raise _bad_connectors_body(
+            [e.connector_id, "channels", e.channel_id], _DIRECT_MESSAGE_MESSAGE
+        ) from None
+    async with agent_write_lock(name):
+        if not await (await _api._agent_store()).exists(name):
+            raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+        try:
+            result = await entries.apply_agent_changes(name, body, learned)
+        except EntryChangeError as e:
+            loc = e.loc if e.loc[0] in ("body", "path") else ["body", *e.loc]
+            raise HTTPException(
+                status_code=e.status, detail=[{"type": "value_error", "loc": loc, "msg": e.msg}]
+            ) from None
+    repo = await _api._connector_repo()
+    return {
+        "connectors": [await _connector_response(a) for a in await repo.list()],
+        "skipped": result.skipped,
+    }

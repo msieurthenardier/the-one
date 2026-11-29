@@ -12,6 +12,8 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
+import aiosqlite
+
 from the_one.connectors.base import (
     ConnectorClientError,
     OutboundImage,
@@ -19,7 +21,7 @@ from the_one.connectors.base import (
     SendTarget,
     VisualUploadError,
 )
-from the_one.db.models import Connector
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.llm.base import Message, Role
 from the_one.visuals.outbound import plan_outbound
 
@@ -37,18 +39,41 @@ _SEND_TO_PLATFORM_CHANNEL_TOOL_NAME = "send_to_platform_channel"
 _PLATFORM_SEND_OK_PREFIX = "[platform-send-ok]"
 
 
-def authorized_agent_for(connector: Connector, *, channel_id: str | None) -> str | None:
-    """The agent a connector authorizes for a target.
+async def authorized_agent_for(
+    conn: aiosqlite.Connection,
+    connector_id: str,
+    *,
+    channel_id: str | None = None,
+    peer_id: str | None = None,
+    thread_id: str | None = None,
+) -> str | None:
+    """The one agent allowed to send to, read the history of and look up a target (DD7).
 
-    A channel target (``channel_id`` not ``None``, including ``""``) uses
-    ``channel_map[channel_id]`` then ``default_agent``; ``None`` (a peer/DM
-    target) uses ``default_agent`` alone.
+    Reads the entry rows at call time: a channel target (a thread resolves to its parent
+    channel through the directory's ``parent_id``) is authorized for the channel's owner, a
+    peer target for the peer's owner. ``None`` for an unknown or unowned entry, or when
+    neither id is given. ``channel_id`` wins when both are given.
+
+    ``thread_id`` (channel targets only) is authorized too: on Telegram a topic id is a
+    ``message_thread_id`` inside the chat and cannot leave it, so the channel's owner is
+    enough; on every other connector the platform posts to the thread id itself, so the
+    directory must know ``thread_id`` with ``parent_id == channel_id``, else ``None``.
     """
-    default = connector.config.get("default_agent")
-    if channel_id is None:
-        return default
-    channel_map = connector.config.get("channel_map") or {}
-    return channel_map.get(channel_id) or default
+    entries = ConnectorEntryRepository(conn)
+    if channel_id is not None:
+        owner = await entries.channel_owner(connector_id, channel_id)
+        if owner is None or not thread_id:
+            return owner
+        async with conn.execute("SELECT type FROM connectors WHERE id = ?", (connector_id,)) as cur:
+            row = await cur.fetchone()
+        if row is not None and row[0] == "telegram":
+            return owner
+        if await entries.thread_parent(connector_id, thread_id) != channel_id:
+            return None
+        return owner
+    if peer_id is not None:
+        return await entries.peer_owner(connector_id, peer_id)
+    return None
 
 
 def _draw_all(candidates: tuple, connector_id: str) -> dict[int, Any]:

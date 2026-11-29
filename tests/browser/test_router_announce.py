@@ -183,7 +183,7 @@ def _seed_items(app: SeededApp) -> dict[str, tuple[str, str]]:
         {
             "name": "Warm Connector",
             "type": "discord",
-            "config": {"default_agent": app.agent_name, "enabled": False},
+            "config": {"enabled": False},
             "secrets": {},
         },
     )

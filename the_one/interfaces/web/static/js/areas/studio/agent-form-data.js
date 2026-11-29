@@ -28,9 +28,17 @@
       return JSON.stringify(data);
     }
 
+    // The mounted Connectors section's staged change (no section mounted: false).
+    function sectionDirty() {
+      var section = ctx.connectors ? ctx.connectors() : null;
+      return !!section && section.isDirty();
+    }
+
     function checkDirty() {
       var current = getFormSnapshot();
-      state.dirty = current !== state.snapshot;
+      // The Connectors section is staged beside the form (sortie 23, DD16): its own
+      // change counts, so Save, Cancel and the leave guard see a section-only edit.
+      state.dirty = (current !== state.snapshot) || sectionDirty();
       // The shell (M31 F2 L06a) derives the unsaved caption, Save and Cancel from
       // the dirty flag: Save follows it, Cancel follows it on an open agent and
       // stays enabled on the create form (enabledWhenClean), which abandons

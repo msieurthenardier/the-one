@@ -113,11 +113,12 @@ async def test_measured_prompt_fingerprint_is_stable_and_follows_tool_text(
 
 # ── Mission 36 F1 L09: the GleepGlorp set did not move the other sets' fingerprints ──
 
-# Recorded before the GleepGlorp builder, measure directory and checks landed (the default
-# measure-prompt document was also byte-identical before and after). A DELIBERATE platform prompt
-# or scenario change moves these: re-record them together with the notes-* baselines.
+# Recorded before the GleepGlorp builder, measure directory and checks landed; re-pinned by the
+# operator decision on sortie 23 leg 1 (2026-11-28, eval accepted with no regression) after the
+# connector routing moved onto the agent. A DELIBERATE platform prompt or scenario change moves
+# these: re-record them together with the notes-* baselines.
 DEFAULT_MEASURE_PROMPT_FINGERPRINT = (
-    "1d02c15609fc99f0a4361aaff7cf46930852a5339e2e0c518f5661b42fe91a15"
+    "42dc853436fb3f4771ac353de81c2c03d031c76b8610e7ab3a791a677eb30860"
 )
 OTHER_SETS_SCENARIO_FINGERPRINTS = {
     "scenarios": "fc6050eb85e8d443f0e6e3ea19c5fe666917fec9641aaa68fe3ef9926e8d1595",
@@ -127,10 +128,9 @@ OTHER_SETS_SCENARIO_FINGERPRINTS = {
 }
 
 
-async def test_default_measure_fingerprint_is_the_pre_gleepglorp_value(evals_isolation):
+async def test_default_measure_fingerprint_is_the_pinned_value(evals_isolation):
     """``evals/measure`` (the platform, routines, visuals and widgets sets' prompt) measures to
-    the same prompt fingerprint it did before the GleepGlorp builder, so the ``notes-*`` baselines
-    stay valid and ``compare --same-prompt`` keeps working for them."""
+    the pinned prompt fingerprint, and the GleepGlorp builder does not move it."""
     opts = tokens.MeasureOptions(counter=tokens.StandInCounter(), run_dir=evals_isolation / "m")
     doc = await tokens.measure_prompt(opts)
     assert doc["fingerprints"]["prompt"] == DEFAULT_MEASURE_PROMPT_FINGERPRINT

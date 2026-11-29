@@ -42,21 +42,36 @@ def _account(account_id: str = "acc-1") -> Connector:
 def test_generate_and_consume_pairing_code() -> None:
     mgr = ConnectorManager()
     code = mgr.generate_pairing_code("conn-1")
-    assert mgr.consume_pairing_code("conn-1", code) is True
+    match = mgr.consume_pairing_code("conn-1", code)
+    # A match is a value (never a bare bool) carrying the code's agent: None for "no agent".
+    assert match is not None and match.agent_name is None
+
+
+def test_a_code_carries_its_agent_to_consumption() -> None:
+    mgr = ConnectorManager()
+    code = mgr.generate_pairing_code("conn-1", "bot")
+    match = mgr.consume_pairing_code("conn-1", code)
+    assert match is not None and match.agent_name == "bot"
+    # a regenerated code replaces the earlier one, agent and all
+    first = mgr.generate_pairing_code("conn-1", "bot")
+    second = mgr.generate_pairing_code("conn-1", None)
+    assert mgr.consume_pairing_code("conn-1", first) is None
+    again = mgr.consume_pairing_code("conn-1", second)
+    assert again is not None and again.agent_name is None
 
 
 def test_consume_pairing_code_wrong_code_fails() -> None:
     mgr = ConnectorManager()
     mgr.generate_pairing_code("conn-1")
-    assert mgr.consume_pairing_code("conn-1", "wrong") is False
+    assert mgr.consume_pairing_code("conn-1", "wrong") is None
 
 
 def test_consume_pairing_code_is_one_time() -> None:
     mgr = ConnectorManager()
     code = mgr.generate_pairing_code("conn-1")
-    assert mgr.consume_pairing_code("conn-1", code) is True
+    assert mgr.consume_pairing_code("conn-1", code) is not None
     # Second use of the same code fails silently.
-    assert mgr.consume_pairing_code("conn-1", code) is False
+    assert mgr.consume_pairing_code("conn-1", code) is None
 
 
 def test_consume_pairing_code_expires(monkeypatch) -> None:
@@ -69,12 +84,12 @@ def test_consume_pairing_code_expires(monkeypatch) -> None:
     # off the same module object).
     real_now = time_mod.monotonic()
     monkeypatch.setattr(time_mod, "monotonic", lambda: real_now + 700)
-    assert mgr.consume_pairing_code("conn-1", code) is False
+    assert mgr.consume_pairing_code("conn-1", code) is None
 
 
 def test_consume_pairing_code_unknown_connector_fails() -> None:
     mgr = ConnectorManager()
-    assert mgr.consume_pairing_code("no-such-connector", "anything") is False
+    assert mgr.consume_pairing_code("no-such-connector", "anything") is None
 
 
 def test_pairing_race_first_wins_second_silent() -> None:
@@ -85,7 +100,7 @@ def test_pairing_race_first_wins_second_silent() -> None:
     code = mgr.generate_pairing_code("conn-1")
     first = mgr.consume_pairing_code("conn-1", code)
     second = mgr.consume_pairing_code("conn-1", code)
-    assert (first, second) == (True, False)
+    assert first is not None and second is None
 
 
 # ── listener lifecycle ──────────────────────────────────────────────────

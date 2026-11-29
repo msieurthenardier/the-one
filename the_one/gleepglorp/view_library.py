@@ -109,18 +109,26 @@ async def connectors_view(ctx: Ctx, name: str | None = None) -> Any:
 
     async def detail(key: str, item_name: str) -> dict[str, Any]:
         ctype, cfg = parse(key)
-        cmap = cfg.get("channel_map")
-        default = cfg.get("default_agent")
+        # Sortie 23 DD19: the channel rows with their owning agent (a name the platform
+        # writes, so the channel text is outside content) and a count of paired people.
+        async with conn.execute(
+            "SELECT c.channel_id, d.display_name, c.agent_name FROM connector_channels c "
+            "LEFT JOIN connector_directory d ON d.connector_id = c.connector_id "
+            "AND d.kind = 'channel' AND d.platform_id = c.channel_id "
+            "WHERE c.connector_id = ? ORDER BY c.added_at, c.channel_id",
+            (key,),
+        ) as cur:
+            channel_rows = await cur.fetchall()
+        async with conn.execute(
+            "SELECT COUNT(*) FROM connector_peers WHERE connector_id = ?", (key,)
+        ) as cur:
+            peer_count = (await cur.fetchone())[0]
         return {
             "name": item_name,
             "type": ctype,
             "enabled": cfg.get("enabled", True) is True,
-            "default_agent": default if isinstance(default, str) else None,
-            "channel_bindings": [
-                {"channel": str(c), "agent": a}
-                for c, a in (cmap.items() if isinstance(cmap, dict) else [])
-                if isinstance(a, str)
-            ],
+            "channels": [{"channel": str(r[1] or r[0]), "agent": r[2]} for r in channel_rows],
+            "peer_count": peer_count,
         }
 
     return await _list_or_detail("connectors", entries, summarize, detail, name)

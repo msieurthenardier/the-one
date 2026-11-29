@@ -28,7 +28,6 @@ from the_one.connectors.inbound import (
     _DEFAULT_CONTINUATION_SECONDS,
     _resolve_continuation_seconds,
     dispatch_inbound,
-    is_admitted,
     resolve_session,
     should_reply,
 )
@@ -36,6 +35,7 @@ from the_one.connectors.manager import ConnectorManager, set_manager
 from the_one.connectors.stub import StubPlugin
 from the_one.db.codec import decode_messages
 from the_one.db.connection import get_connection
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector, LLMProviderConfig
 from the_one.db.repositories import (
     AgentRuleRepository,
@@ -88,61 +88,23 @@ def _reset_stub_and_registry():
     set_manager(None)
 
 
-# ── admission (pure function) ────────────────────────────────────────────
-
-
-def test_is_admitted_true_for_allowlisted_peer() -> None:
-    conn = _connector({"allowlist": {"peers": ["peer-1"]}})
-    assert is_admitted(conn, _envelope(peer_id="peer-1", channel_id="unknown-ch")) is True
-
-
-def test_is_admitted_true_for_allowlisted_channel() -> None:
-    conn = _connector({"allowlist": {"channels": ["ch-1"]}})
-    assert is_admitted(conn, _envelope(peer_id="unknown-peer", channel_id="ch-1")) is True
-
-
-def test_is_admitted_false_for_unknown_peer_and_channel() -> None:
-    conn = _connector({"allowlist": {"peers": ["someone-else"], "channels": ["other-ch"]}})
-    assert is_admitted(conn, _envelope(peer_id="peer-1", channel_id="ch-1")) is False
-
-
-def test_is_admitted_false_with_no_allowlist_at_all() -> None:
-    conn = _connector({})
-    assert is_admitted(conn, _envelope()) is False
-
-
-# ── reply policy matrix (DD-6) ───────────────────────────────────────────
+# ── reply policy matrix (DD-6, DD4: a channel replies on a mention OR its always_listen) ──
 
 
 def test_should_reply_true_for_dm() -> None:
-    conn = _connector({})
-    assert should_reply(conn, _envelope(is_dm=True, mentions_bot=False)) is True
+    assert should_reply(_envelope(is_dm=True, mentions_bot=False), False) is True
 
 
 def test_should_reply_true_for_mention() -> None:
-    conn = _connector({})
-    assert should_reply(conn, _envelope(is_dm=False, mentions_bot=True)) is True
+    assert should_reply(_envelope(is_dm=False, mentions_bot=True), False) is True
 
 
-def test_should_reply_true_for_always_listen_channel() -> None:
-    conn = _connector({"always_listen": ["ch-1"]})
-    envelope = _envelope(is_dm=False, mentions_bot=False, channel_id="ch-1")
-    assert should_reply(conn, envelope) is True
+def test_should_reply_true_for_an_always_listen_channel() -> None:
+    assert should_reply(_envelope(is_dm=False, mentions_bot=False), True) is True
 
 
 def test_should_reply_false_when_none_apply() -> None:
-    conn = _connector({"always_listen": ["other-ch"]})
-    assert (
-        should_reply(conn, _envelope(is_dm=False, mentions_bot=False, channel_id="ch-1")) is False
-    )
-
-
-def test_should_reply_false_paired_peer_non_always_listen_channel_no_mention() -> None:
-    """Edge case: paired ≠ always answered."""
-    conn = _connector({"allowlist": {"peers": ["peer-1"]}})
-    envelope = _envelope(peer_id="peer-1", is_dm=False, mentions_bot=False, channel_id="ch-1")
-    assert is_admitted(conn, envelope) is True
-    assert should_reply(conn, envelope) is False
+    assert should_reply(_envelope(is_dm=False, mentions_bot=False), False) is False
 
 
 # ── continuation-seconds resolution ──────────────────────────────────────
@@ -202,6 +164,23 @@ def dir_repo(conn) -> ConnectorDirectoryRepository:
 async def seeded_agent(conn) -> str:
     await SQLiteAgentStore(conn).save(AgentConfig(name="bot"))
     return "bot"
+
+
+async def _own(
+    conn_repo, *, peers=(), channels=(), agent: str = "bot", always_listen: bool = True
+) -> None:
+    """Switch peers (paired) and channels on for ``agent`` on ``conn-1``.
+
+    Call after the connector row exists. The agent row is created bare when absent; a later
+    ``AgentStore.save`` upserts it without touching the entry rows."""
+    conn = conn_repo.conn
+    await conn.execute("INSERT OR IGNORE INTO agents (name) VALUES (?)", (agent,))
+    await conn.commit()
+    entries = ConnectorEntryRepository(conn)
+    for peer_id in peers:
+        await entries.pair_peer("conn-1", peer_id, agent)
+    for channel_id in channels:
+        await entries.add_channel("conn-1", channel_id, agent, always_listen=always_listen)
 
 
 # ── resolve_session — ported scenarios (DD-5) ────────────────────────────
@@ -414,8 +393,9 @@ async def test_resolve_session_skips_reuse_when_ended_at_is_set(chat_repo, seede
 async def test_new_ends_session_next_inbound_gets_fresh_row(
     chat_repo, conn_repo, seeded_agent
 ) -> None:
-    connector = _connector({"allowlist": {"channels": ["ch-1"]}, "always_listen": ["ch-1"]})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1"])
 
     original = await resolve_session(_envelope(), connector, chat_repo, agent_name=seeded_agent)
 
@@ -430,15 +410,40 @@ async def test_new_ends_session_next_inbound_gets_fresh_row(
     assert fresh.id != original.id
 
 
-async def test_new_from_unpaired_peer_is_silent(chat_repo, conn_repo) -> None:
-    """Admission runs FIRST — unknown senders get silence even for commands."""
-    connector = _connector({"allowlist": {}})
+async def test_new_from_an_unowned_channel_is_silent(chat_repo, conn_repo, seeded_agent) -> None:
+    """Resolution runs FIRST (DD4): an unowned target drops before ``/new``, so the
+    command ends nothing."""
+    connector = _connector()
     await conn_repo.create(connector)
+    await conn_repo.conn.commit()
+    await ConnectorEntryRepository(conn_repo.conn).add_channel("conn-1", "ch-1", None)
+    original = await resolve_session(_envelope(), connector, chat_repo, agent_name=seeded_agent)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
     await dispatch_inbound("conn-1", _envelope(text="/new"), manager=mgr)
-    assert await chat_repo.list() == []
+    assert "ended_at" not in ((await chat_repo.get(original.id)).session_metadata or {})
+    await dispatch_inbound("conn-1", _envelope(text="/new", channel_id="nowhere"), manager=mgr)
+    assert len(await chat_repo.list()) == 1
+
+
+async def test_new_ends_only_the_routed_agents_chat(chat_repo, conn_repo) -> None:
+    """DD5: ``/new`` looks the chat up with the routed agent, so a leftover chat of another
+    agent on the same key is not ended."""
+    connector = _connector()
+    await conn_repo.create(connector)
+    await SQLiteAgentStore(conn_repo.conn).save(AgentConfig(name="old"))
+    await SQLiteAgentStore(conn_repo.conn).save(AgentConfig(name="bot"))
+    await _own(conn_repo, channels=["ch-1"], agent="bot")
+    old = await resolve_session(_envelope(), connector, chat_repo, agent_name="old")
+    mine = await resolve_session(_envelope(), connector, chat_repo, agent_name="bot")
+    assert old.id != mine.id
+
+    registry.register_for_test("stub", StubPlugin())
+    await dispatch_inbound("conn-1", _envelope(text="/new"), manager=ConnectorManager())
+
+    assert "ended_at" in ((await chat_repo.get(mine.id)).session_metadata or {})
+    assert "ended_at" not in ((await chat_repo.get(old.id)).session_metadata or {})
 
 
 # ── AC-4: directory peer-hook placement (DD-4) ───────────────────────────
@@ -447,8 +452,9 @@ async def test_new_from_unpaired_peer_is_silent(chat_repo, conn_repo) -> None:
 async def test_admitted_peer_new_message_records_directory_entry(conn_repo, dir_repo) -> None:
     """An admitted peer's ``/new`` message is still directory-recorded —
     the hook runs BEFORE the ``/new`` early return."""
-    connector = _connector({"allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -469,15 +475,16 @@ async def test_admitted_peer_non_replying_channel_records_directory_entry(
     """An admitted peer's message in a channel the reply policy ignores
     (paired peer, no mention, not always-listen) is still recorded — the
     hook runs BEFORE the ``should_reply`` early return."""
-    connector = _connector({"allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"], channels=["ch-1"], always_listen=False)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
     envelope = _envelope(
         peer_id="peer-1", peer_name="Alice", is_dm=False, mentions_bot=False, channel_id="ch-1"
     )
-    assert should_reply(connector, envelope) is False  # sanity: this IS the ignored-reply case
+    assert should_reply(envelope, False) is False  # sanity: this IS the ignored-reply case
 
     await dispatch_inbound("conn-1", envelope, manager=mgr)
 
@@ -486,19 +493,47 @@ async def test_admitted_peer_non_replying_channel_records_directory_entry(
     assert entry.display_name == "Alice"
 
 
-async def test_unadmitted_peer_records_nothing_in_directory(conn_repo, dir_repo) -> None:
-    """The silence guarantee's directory extension: an unadmitted peer's
-    message records NOTHING, directory included."""
-    connector = _connector({"allowlist": {}})
+async def test_a_strangers_dm_records_nothing_in_directory(conn_repo, dir_repo, chat_repo) -> None:
+    """DD4's silence guarantee: a peer with no row (a stranger) causes nothing — no chat, no
+    directory row — in a DM or in a channel somebody owns."""
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
     await dispatch_inbound(
-        "conn-1", _envelope(peer_id="unknown-peer", peer_name="Mallory"), manager=mgr
+        "conn-1",
+        _envelope(peer_id="unknown-peer", peer_name="Mallory", is_dm=True, channel_id="dm-x"),
+        manager=mgr,
+    )
+    await dispatch_inbound(
+        "conn-1",
+        _envelope(peer_id="unknown-peer", peer_name="Mallory", is_dm=False, channel_id="ch-9"),
+        manager=mgr,
     )
 
     assert await dir_repo.get("conn-1", "peer", "unknown-peer") is None
+    assert await chat_repo.list() == []
+
+
+async def test_a_peer_with_an_unowned_row_is_recorded_but_not_answered(
+    conn_repo, dir_repo, chat_repo
+) -> None:
+    connector = _connector()
+    await conn_repo.create(connector)
+    await ConnectorEntryRepository(conn_repo.conn).pair_peer("conn-1", "peer-1", None)
+    registry.register_for_test("stub", StubPlugin())
+
+    await dispatch_inbound(
+        "conn-1",
+        _envelope(peer_id="peer-1", peer_name="Alice", is_dm=True, channel_id="dm-1"),
+        manager=ConnectorManager(),
+    )
+
+    entry = await dir_repo.get("conn-1", "peer", "peer-1")
+    assert entry is not None and entry.display_name == "Alice"
+    assert await chat_repo.list() == []
 
 
 async def test_directory_peer_upsert_uses_username_when_peer_name_carries_it(
@@ -506,8 +541,9 @@ async def test_directory_peer_upsert_uses_username_when_peer_name_carries_it(
 ) -> None:
     """DD-4: the platform-supplied username flows into the directory row
     alongside display_name."""
-    connector = _connector({"allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -528,8 +564,9 @@ async def test_directory_upsert_survives_a_later_agent_step_failure(
     """Edge case: the directory upsert commits independently of the
     later agent dispatch — a subsequent ``agent.step`` failure does not
     roll it back (observation is observation)."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -559,28 +596,6 @@ async def test_directory_upsert_survives_a_later_agent_step_failure(
     assert entry.display_name == "Alice"
 
 
-@pytest.mark.parametrize("reserved", ["default", "Default", "GleepGlorp"])
-async def test_inbound_bound_to_a_reserved_agent_is_dropped_with_no_chat_row(
-    conn_repo, chat_repo, caplog, reserved
-) -> None:
-    """Mission 36 F1 L02: a stored reserved binding drops the message before resolve_session."""
-    connector = _connector({"default_agent": reserved, "allowlist": {"peers": ["peer-1"]}})
-    await conn_repo.create(connector)
-    registry.register_for_test("stub", StubPlugin())
-    mgr = ConnectorManager()
-    set_factory(AgentFactory(store=SQLiteAgentStore(conn_repo.conn)))
-
-    with caplog.at_level("WARNING", logger="the_one.connectors.inbound"):
-        await dispatch_inbound(
-            "conn-1",
-            _envelope(peer_id="peer-1", peer_name="Alice", is_dm=True, text="hello"),
-            manager=mgr,
-        )
-
-    assert await chat_repo.list() == []
-    assert len([r for r in caplog.records if "reserved agent name" in r.getMessage()]) == 1
-
-
 async def test_connector_session_system_message_carries_enabled_rules(
     conn_repo, chat_repo, frozen_clock
 ) -> None:
@@ -589,8 +604,9 @@ async def test_connector_session_system_message_carries_enabled_rules(
     base + persona + the agent's enabled rules in order, no disabled rule."""
     from the_one.agent.config import compose_system_prompt
 
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -636,29 +652,83 @@ async def test_connector_session_system_message_carries_enabled_rules(
 # ── pairing, end to end through dispatch_inbound ─────────────────────────
 
 
-async def test_pairing_correct_code_persists_allowlist_and_consumes(conn_repo) -> None:
-    connector = _connector({"allowlist": {}})
+async def _peers(conn_repo) -> list[tuple[str, str | None]]:
+    return [
+        (p["peer_id"], p["agent"])
+        for p in await ConnectorEntryRepository(conn_repo.conn).list_peers("conn-1")
+    ]
+
+
+async def test_pairing_correct_code_creates_the_peer_row_and_consumes(conn_repo, dir_repo) -> None:
+    connector = _connector()
     await conn_repo.create(connector)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
     code = mgr.generate_pairing_code("conn-1")
 
     await dispatch_inbound(
-        "conn-1", _envelope(is_dm=True, text=code, peer_id="peer-1"), manager=mgr
+        "conn-1",
+        _envelope(is_dm=True, text=code, peer_id="peer-1", peer_name="Alice"),
+        manager=mgr,
     )
 
-    reloaded = await conn_repo.get("conn-1")
-    assert reloaded.config["allowlist"]["peers"] == ["peer-1"]
+    assert await _peers(conn_repo) == [("peer-1", None)]  # paired with no agent
+    # the sender's name is recorded at pairing
+    assert (await dir_repo.get("conn-1", "peer", "peer-1")).display_name == "Alice"
     # Consumed — a second use by a DIFFERENT unlisted peer is silent.
     await dispatch_inbound(
         "conn-1", _envelope(is_dm=True, text=code, peer_id="peer-2"), manager=mgr
     )
-    reloaded_again = await conn_repo.get("conn-1")
-    assert reloaded_again.config["allowlist"]["peers"] == ["peer-1"]
+    assert await _peers(conn_repo) == [("peer-1", None)]
+    assert await dir_repo.get("conn-1", "peer", "peer-2") is None
+
+
+async def test_pairing_code_made_for_an_agent_switches_the_peer_on_for_it(conn_repo) -> None:
+    await conn_repo.create(_connector())
+    await SQLiteAgentStore(conn_repo.conn).save(AgentConfig(name="bot"))
+    registry.register_for_test("stub", StubPlugin())
+    mgr = ConnectorManager()
+    code = mgr.generate_pairing_code("conn-1", "bot")
+
+    await dispatch_inbound("conn-1", _envelope(is_dm=True, text=code), manager=mgr)
+
+    assert await _peers(conn_repo) == [("peer-1", "bot")]
+
+
+async def test_pairing_code_for_an_agent_deleted_since_leaves_the_peer_unowned(conn_repo) -> None:
+    """DD6: the stored agent is re-checked at consumption; never an FK error."""
+    await conn_repo.create(_connector())
+    registry.register_for_test("stub", StubPlugin())
+    mgr = ConnectorManager()
+    code = mgr.generate_pairing_code("conn-1", "gone-agent")
+
+    await dispatch_inbound("conn-1", _envelope(is_dm=True, text=code), manager=mgr)
+
+    assert await _peers(conn_repo) == [("peer-1", None)]
+
+
+async def test_repairing_never_takes_over_but_fills_an_empty_owner(conn_repo) -> None:
+    await conn_repo.create(_connector())
+    store = SQLiteAgentStore(conn_repo.conn)
+    await store.save(AgentConfig(name="bot"))
+    await store.save(AgentConfig(name="other"))
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.pair_peer("conn-1", "owned", "bot")
+    await entries.pair_peer("conn-1", "empty", None)
+    registry.register_for_test("stub", StubPlugin())
+    mgr = ConnectorManager()
+
+    # an owned peer's DM is routed to its agent, never read as a code
+    assert await entries.pair_peer("conn-1", "owned", "other") == "unchanged"
+    # an unowned peer sending the live code gets the code's agent
+    code = mgr.generate_pairing_code("conn-1", "other")
+    await dispatch_inbound("conn-1", _envelope(is_dm=True, text=code, peer_id="empty"), manager=mgr)
+
+    assert sorted(await _peers(conn_repo)) == [("empty", "other"), ("owned", "bot")]
 
 
 async def test_pairing_wrong_code_persists_nothing(conn_repo) -> None:
-    connector = _connector({"allowlist": {}})
+    connector = _connector()
     await conn_repo.create(connector)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
@@ -667,14 +737,26 @@ async def test_pairing_wrong_code_persists_nothing(conn_repo) -> None:
     await dispatch_inbound(
         "conn-1", _envelope(is_dm=True, text="wrong-code", peer_id="peer-1"), manager=mgr
     )
-    reloaded = await conn_repo.get("conn-1")
-    assert reloaded.config.get("allowlist", {}).get("peers", []) == []
+    assert await _peers(conn_repo) == []
+
+
+async def test_pairing_code_in_a_channel_pairs_nobody(conn_repo) -> None:
+    await conn_repo.create(_connector())
+    await _own(conn_repo, channels=["ch-1"])
+    registry.register_for_test("stub", StubPlugin())
+    mgr = ConnectorManager()
+    code = mgr.generate_pairing_code("conn-1")
+
+    await dispatch_inbound(
+        "conn-1", _envelope(is_dm=False, text=code, mentions_bot=False, peer_id="p9"), manager=mgr
+    )
+    assert await _peers(conn_repo) == []
 
 
 async def test_pairing_expired_code_persists_nothing(conn_repo, monkeypatch) -> None:
     import time as time_mod
 
-    connector = _connector({"allowlist": {}})
+    connector = _connector()
     await conn_repo.create(connector)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
@@ -685,8 +767,7 @@ async def test_pairing_expired_code_persists_nothing(conn_repo, monkeypatch) -> 
     await dispatch_inbound(
         "conn-1", _envelope(is_dm=True, text=code, peer_id="peer-1"), manager=mgr
     )
-    reloaded = await conn_repo.get("conn-1")
-    assert reloaded.config.get("allowlist", {}).get("peers", []) == []
+    assert await _peers(conn_repo) == []
 
 
 # ── concurrency: session_locks serialize inbound vs. a concurrent write ──
@@ -695,8 +776,9 @@ async def test_pairing_expired_code_persists_nothing(conn_repo, monkeypatch) -> 
 async def test_dispatch_inbound_serializes_via_session_locks(
     conn_repo, chat_repo, seeded_agent
 ) -> None:
-    connector = _connector({"default_agent": "bot", "allowlist": {"channels": ["ch-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1"], always_listen=False)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -753,8 +835,9 @@ async def test_round_trip_paired_peer_gets_reply(conn_repo, chat_repo) -> None:
     ``send_to_platform_channel`` result must suppress ``_auto_deliver_reply``
     for the turn's trailing plain-text message (``done``) — exactly one
     outbound record (the tool's own), and ``done`` stays operator-only."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
 
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
@@ -818,8 +901,9 @@ async def test_round_trip_cross_channel_tool_send_suppresses_auto_reply(
     came in on. The originating channel (``ch-1``) gets no auto-delivered
     reply; outbound gains only the tool's own record (to ``ch-2``); the
     turn's trailing plain-text ``done`` stays operator-only."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"channels": ["ch-1", "ch-2"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1", "ch-2"], always_listen=False)
     registry.register_for_test("stub", StubPlugin())
 
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
@@ -889,8 +973,9 @@ async def test_round_trip_peer_message_persists_attribution(conn_repo, chat_repo
     test passed while the real pipeline's output could not render
     attribution at all.
     """
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
 
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
@@ -928,8 +1013,9 @@ async def test_round_trip_peer_message_persists_attribution(conn_repo, chat_repo
 
 
 async def test_round_trip_unknown_peer_no_reply_nothing_persisted(conn_repo, chat_repo) -> None:
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["someone-else"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["someone-else"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager(poll_interval=0.01)
     set_manager(mgr)
@@ -948,8 +1034,9 @@ async def test_round_trip_unknown_peer_no_reply_nothing_persisted(conn_repo, cha
 
 async def test_unknown_command_reaches_agent_as_text(conn_repo) -> None:
     """``/foo`` (not ``/new``) is not intercepted — the agent sees it."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"channels": ["ch-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1"], always_listen=False)
     registry.register_for_test("stub", StubPlugin())
 
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
@@ -993,10 +1080,9 @@ async def test_auto_reply_delivers_plain_text_channel_target_with_thread_id(
     plugin's live client — the outbound record carries a ``ChannelTarget``
     with the envelope's own ``channel_id``/``thread_id``, and the persisted
     assistant message is peer-visible."""
-    connector = _connector(
-        {"default_agent": "bot", "allowlist": {"channels": ["ch-1"]}, "always_listen": ["ch-1"]}
-    )
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, channels=["ch-1"], always_listen=True)
     registry.register_for_test("stub", StubPlugin())
     agent_store = SQLiteAgentStore(conn_repo.conn)
     await _seed_provider_and_agent(conn_repo, agent_store)
@@ -1039,8 +1125,9 @@ async def test_auto_reply_delivers_plain_text_channel_target_with_thread_id(
 
 async def test_auto_reply_delivers_plain_text_dm_peer_target(conn_repo, chat_repo) -> None:
     """(b) A DM envelope resolves a ``PeerTarget`` (not ``ChannelTarget``)."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     agent_store = SQLiteAgentStore(conn_repo.conn)
     await _seed_provider_and_agent(conn_repo, agent_store)
@@ -1076,8 +1163,9 @@ async def test_auto_reply_no_live_client_stays_operator_only_no_raise(conn_repo,
     (``manager.client_for`` returns ``None``) — logs and leaves the text
     operator-only; ``dispatch_inbound`` does not raise, and the turn is
     still persisted."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     agent_store = SQLiteAgentStore(conn_repo.conn)
     await _seed_provider_and_agent(conn_repo, agent_store)
@@ -1104,8 +1192,9 @@ async def test_auto_reply_send_raises_connector_client_error_stays_operator_only
     """(d) Delivery failure — a live client whose ``send()`` raises
     ``ConnectorClientError`` — also logs and leaves the text operator-only,
     with no raise and the turn still persisted."""
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     StubPlugin.send_should_raise = ConnectorClientError("platform unreachable")
     agent_store = SQLiteAgentStore(conn_repo.conn)
@@ -1137,31 +1226,25 @@ async def test_silence_paths_never_auto_deliver(conn_repo, chat_repo) -> None:
     """(e) Unadmitted sender, ``should_reply`` false, and ``/new`` all
     short-circuit ``dispatch_inbound`` before ``agent.step`` ever runs —
     no possible auto-delivery, and nothing outbound or persisted."""
-    connector = _connector(
-        {
-            "default_agent": "bot",
-            "allowlist": {"peers": ["peer-1"], "channels": ["ch-1"]},
-            # ch-1 is admitted (on the allowlist) but NOT always-listen, and
-            # the envelopes below never set mentions_bot/is_dm for it — so
-            # should_reply is False for that channel.
-            "always_listen": ["other-ch"],
-        }
-    )
+    connector = _connector()
     await conn_repo.create(connector)
+    # ch-1 is owned but NOT always-listen, and the envelope below sets no mention, so
+    # should_reply is False for that channel.
+    await _own(conn_repo, peers=["peer-1"], channels=["ch-1"], always_listen=False)
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
-    # Unadmitted sender: silence at the admission gate.
+    # Unadmitted sender and an unknown channel: silence at admission.
     await dispatch_inbound(
         "conn-1", _envelope(peer_id="unknown-peer", channel_id="unknown-ch"), manager=mgr
     )
-    # Admitted channel, but should_reply() is False (no mention/always-listen/dm).
+    # Owned channel, but should_reply is False (no mention, no always-listen, not a DM).
     await dispatch_inbound(
         "conn-1",
         _envelope(channel_id="ch-1", is_dm=False, mentions_bot=False),
         manager=mgr,
     )
-    # ``/new`` is intercepted before should_reply is even consulted.
+    # ``/new`` is intercepted before should_reply is even consulted, and ends nothing here.
     await dispatch_inbound(
         "conn-1", _envelope(is_dm=True, peer_id="peer-1", text="/new"), manager=mgr
     )
@@ -1179,8 +1262,9 @@ async def test_dispatch_inbound_sets_turn_context_with_the_envelope_peer(
     from the_one.agent.core import Agent
     from the_one.tools.base import Tool, ToolRegistry
 
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 
@@ -1240,8 +1324,9 @@ def _always_tool_call(tool: str = "current_time", args: dict | None = None, n: i
 
 
 async def _run_one_turn(conn_repo, responses, *, max_iterations=1, live=True) -> None:
-    connector = _connector({"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}})
+    connector = _connector()
     await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
     registry.register_for_test("stub", StubPlugin())
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
     await provider_repo.create(
@@ -1312,3 +1397,126 @@ async def test_step_limit_line_with_no_live_client_is_dropped(conn_repo, chat_re
     assert "step-limit line skipped" in caplog.text
     sessions = await chat_repo.list()
     assert len(sessions) == 1
+
+
+# ── Sortie 23: per-entry routing (DD4, DD5) ──────────────────────────────
+
+
+async def _two_agents(conn_repo) -> AgentFactory:
+    """The connector, a provider and two agents (``bot`` and ``bot2``); a factory for them."""
+    await conn_repo.create(_connector())
+    await LLMProviderRepository(conn_repo.conn, conn_repo.encryptor).create(
+        LLMProviderConfig(id="prov-1", name="p", type="ollama", base_url="http://x")
+    )
+    store = SQLiteAgentStore(conn_repo.conn)
+    for name in ("bot", "bot2"):
+        await store.save(AgentConfig(name=name, provider_config_id="prov-1"))
+    registry.register_for_test("stub", StubPlugin())
+    return AgentFactory(store=store)
+
+
+async def _send(factory, envelope, replies=1) -> FakeLLM:
+    llm = FakeLLM(responses=[Message.assistant(content="ok") for _ in range(replies)])
+    with patch("the_one.agent.factory.get_provider", lambda name, **kw: llm):
+        set_factory(factory)
+        await dispatch_inbound("conn-1", envelope, manager=ConnectorManager())
+    return llm
+
+
+async def test_a_dm_reaches_the_peers_owner_only(conn_repo, chat_repo) -> None:
+    factory = await _two_agents(conn_repo)
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.pair_peer("conn-1", "peer-1", "bot2")
+    await entries.pair_peer("conn-1", "peer-2", "bot")
+
+    llm = await _send(factory, _envelope(is_dm=True, peer_id="peer-1", channel_id="dm-1"))
+
+    assert len(llm.calls) == 1
+    assert [s.agent_name for s in await chat_repo.list()] == ["bot2"]
+
+
+async def test_a_dm_from_an_unowned_or_unknown_peer_is_dropped(conn_repo, chat_repo) -> None:
+    factory = await _two_agents(conn_repo)
+    await ConnectorEntryRepository(conn_repo.conn).pair_peer("conn-1", "free", None)
+
+    for peer in ("free", "stranger"):
+        llm = await _send(factory, _envelope(is_dm=True, peer_id=peer, channel_id=f"dm-{peer}"))
+        assert llm.calls == []
+    assert await chat_repo.list() == []
+    assert await _peers(conn_repo) == [("free", None)]
+
+
+async def test_a_paired_person_is_not_answered_in_a_channel_nobody_owns(
+    conn_repo, chat_repo
+) -> None:
+    """DD4: peer rows play no part in channel admission (accepted narrowing, DD18 (b))."""
+    factory = await _two_agents(conn_repo)
+    await ConnectorEntryRepository(conn_repo.conn).pair_peer("conn-1", "peer-1", "bot")
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.add_channel("conn-1", "free-room", None)
+
+    for channel in ("free-room", "unlisted-room"):
+        llm = await _send(factory, _envelope(channel_id=channel, mentions_bot=True))
+        assert llm.calls == []
+    assert await chat_repo.list() == []
+
+
+async def test_a_channel_message_reaches_the_channels_owner_only(conn_repo, chat_repo) -> None:
+    factory = await _two_agents(conn_repo)
+    await ConnectorEntryRepository(conn_repo.conn).add_channel("conn-1", "ch-1", "bot2")
+
+    llm = await _send(factory, _envelope(channel_id="ch-1", mentions_bot=True))
+
+    assert len(llm.calls) == 1
+    assert [s.agent_name for s in await chat_repo.list()] == ["bot2"]
+
+
+async def test_a_channel_replies_on_a_mention_or_always_listen_only(conn_repo, chat_repo) -> None:
+    factory = await _two_agents(conn_repo)
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.add_channel("conn-1", "quiet", "bot", always_listen=False)
+    await entries.add_channel("conn-1", "loud", "bot", always_listen=True)
+
+    assert (await _send(factory, _envelope(channel_id="quiet"))).calls == []
+    assert len((await _send(factory, _envelope(channel_id="quiet", mentions_bot=True))).calls) == 1
+    assert len((await _send(factory, _envelope(channel_id="loud"))).calls) == 1
+
+
+async def test_a_thread_message_routes_as_its_parent_channel_row(conn_repo, chat_repo) -> None:
+    """DD3: the Discord plugin emits ``channel_id`` = parent, ``thread_id`` = thread, so the
+    parent's row admits it and the chat is keyed (parent, thread)."""
+    factory = await _two_agents(conn_repo)
+    await ConnectorEntryRepository(conn_repo.conn).add_channel("conn-1", "parent", "bot")
+
+    await _send(factory, _envelope(channel_id="parent", thread_id="th-1"))
+
+    [session] = await chat_repo.list()
+    assert (session.channel_id, session.thread_id, session.agent_name) == ("parent", "th-1", "bot")
+
+
+async def test_a_channel_moved_to_another_agent_starts_that_agents_own_chat(
+    conn_repo, chat_repo, monkeypatch
+) -> None:
+    """DD5: inside the continuation window the new owner does NOT load or save into the old
+    owner's chat; the old chat stays under its agent."""
+    monkeypatch.setenv("THE_ONE_SESSION_CONTINUATION_SECONDS", "3600")
+    factory = await _two_agents(conn_repo)
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.add_channel("conn-1", "ch-1", "bot")
+
+    await _send(factory, _envelope(channel_id="ch-1", mentions_bot=True, text="one"))
+    [first] = await chat_repo.list()
+    assert first.agent_name == "bot"
+
+    await conn_repo.conn.execute(
+        "UPDATE connector_channels SET agent_name = 'bot2' WHERE channel_id = 'ch-1'"
+    )
+    await conn_repo.conn.commit()
+    await _send(factory, _envelope(channel_id="ch-1", mentions_bot=True, text="two"))
+
+    sessions = {s.agent_name: s for s in await chat_repo.list()}
+    assert set(sessions) == {"bot", "bot2"}
+    old = decode_messages((await chat_repo.get(sessions["bot"].id)).messages)
+    new = decode_messages((await chat_repo.get(sessions["bot2"].id)).messages)
+    assert [m.content for m in old if m.role == Role.USER] == ["one"]
+    assert [m.content for m in new if m.role == Role.USER] == ["two"]

@@ -79,7 +79,6 @@ SECRET_SLOTS = [
     "mcp_sandbox_writable_path",
     "connector_token",
     "connector_config_decoy_peer",
-    "connector_config_decoy_listen",
     "agent_tool_override",
     "agent_mcp_override_credential",
     "agent_mcp_tool_cache_description",
@@ -249,12 +248,7 @@ async def seed(tmp_path) -> SimpleNamespace:
             id="c-discord",
             name="Team Discord",
             type="discord",
-            config={
-                "default_agent": "wide",
-                "channel_map": {"chan-555": "plain"},
-                "allowlist": {"peers": [s["connector_config_decoy_peer"]], "channels": []},
-                "always_listen": [s["connector_config_decoy_listen"]],
-            },
+            config={},
             secrets={"token": s["connector_token"]},
         )
     )
@@ -309,6 +303,13 @@ async def seed(tmp_path) -> SimpleNamespace:
         )
     )
     await store.save(AgentConfig(name="plain", provider_config_id="p-local", llm_model="m"))
+    # Sortie 23: routing lives on entry rows. One paired person (a decoy id the view must
+    # never show; the view only counts peers) and one channel owned by "plain".
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    entries = ConnectorEntryRepository(conn)
+    await entries.pair_peer("c-discord", s["connector_config_decoy_peer"], "wide")
+    await entries.add_channel("c-discord", "chan-555", "plain")
     await AgentRuleRepository(conn).create("wide", "Always answer briefly.")
     await AgentRoutineRepository(conn).create(
         "wide",

@@ -138,7 +138,7 @@ def test_mcp_http_create_survives_the_auto_run_refresh(app_clean: str, page: Pag
 
 def test_connector_save_and_cancel(app_with_agent: SeededApp, page: Page) -> None:
     base = app_with_agent.base_url
-    cid = seed_connector(base, "focus-conn", default_agent=app_with_agent.agent_name)
+    cid = seed_connector(base, "focus-conn", channels={"c1": app_with_agent.agent_name})
     _nav.goto_settled(page, base, f"library/connectors/{_nav.seg(cid)}")
     expect(page.locator('[data-testid="save-connector-btn"]')).to_be_visible(timeout=8000)
     page.locator('[data-field="name"]').fill("reverted-conn")
@@ -158,7 +158,6 @@ def test_connector_create_lands_on_the_new_title(app_with_agent: SeededApp, page
     _lists.library_add(page, "connectors")
     expect(page.locator('[data-testid="save-connector-btn"]')).to_be_visible(timeout=8000)
     page.locator('[data-field="name"]').fill("created-conn")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     _press(page, "save-connector-btn")
     expect(page.locator(TITLE)).to_have_text("created-conn", timeout=8000)
     expect(page.locator('[data-testid="delete-connector-btn"]')).to_be_visible(timeout=8000)

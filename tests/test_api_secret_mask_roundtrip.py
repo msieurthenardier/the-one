@@ -244,7 +244,7 @@ class TestConnectorRoundTrip:
             json={
                 "name": "RT",
                 "type": "discord",
-                "config": {"default_agent": "bot-1"},
+                "config": {"enabled": True},
                 "secrets": {"token": real_value},
             },
         )
@@ -375,7 +375,7 @@ class TestSentinelPathStillWorks:
             json={
                 "name": "S",
                 "type": "discord",
-                "config": {"default_agent": "bot-1"},
+                "config": {"enabled": True},
                 "secrets": {"token": "ghp_realconnectorsecret"},
             },
         )
@@ -385,7 +385,7 @@ class TestSentinelPathStillWorks:
             json={
                 "name": "S",
                 "type": "discord",
-                "config": {"default_agent": "bot-1"},
+                "config": {"enabled": True},
                 "secrets": {"token": "__MASKED__"},
             },
         )
@@ -492,7 +492,7 @@ class TestNonMaskValuesPassThrough:
             json={
                 "name": "S",
                 "type": "discord",
-                "config": {"default_agent": "bot-1"},
+                "config": {"enabled": True},
                 "secrets": {"token": "original-connector-token"},
             },
         )
@@ -502,7 +502,7 @@ class TestNonMaskValuesPassThrough:
             json={
                 "name": "S",
                 "type": "discord",
-                "config": {"default_agent": "bot-1"},
+                "config": {"enabled": True},
                 "secrets": {"token": "***hello"},
             },
         )

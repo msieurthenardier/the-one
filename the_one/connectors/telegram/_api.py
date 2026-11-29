@@ -156,6 +156,11 @@ class TelegramApiClient:
         resp = await self._post("getMe", {}, timeout=_ORDINARY_HTTP_TIMEOUT)
         return self._handle_response("getMe", resp)
 
+    async def get_chat(self, chat_id: str) -> dict[str, Any]:
+        """``getChat``: a chat's type and title. ``-100...`` ids pass through as given."""
+        resp = await self._post("getChat", {"chat_id": chat_id}, timeout=_ORDINARY_HTTP_TIMEOUT)
+        return self._handle_response("getChat", resp)
+
     async def get_updates(
         self, *, offset: int | None, timeout: int, allowed_updates: tuple[str, ...] = ("message",)
     ) -> list[dict[str, Any]]:

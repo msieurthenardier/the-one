@@ -20,7 +20,7 @@ set -euo pipefail
 
 # --- Per-area browser test lanes (F5; re-mapped to destinations in M25 F2) ---
 # `--lane <lane>` runs just one slice of the browser suite. The canonical lanes
-# are chats, chats-transcript, chats-widgets, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
+# are chats, chats-transcript, chats-widgets, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, connectors, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
 # Aliases (kept for muscle memory and older docs):
 #   chat = chats + chats-transcript + chats-widgets, studio = agents + agent-tabs + agent-routines + library + knowledge + mcp + mcp-connection,
 #   system = settings + settings-tools + providers, gleepglorp = gleepglorp-chat + gleepglorp-fill + gleepglorp-kinds,
@@ -56,8 +56,8 @@ set -euo pipefail
 # parent SIGKILLed before its first child has started its watchdog (well under a
 # second) can leak that one child's pytest group.
 
-LANE_LIST="chats|chats-transcript|chats-widgets|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
-CANON_LANES=(chats chats-transcript chats-widgets gleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
+LANE_LIST="chats|chats-transcript|chats-widgets|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
+CANON_LANES=(chats chats-transcript chats-widgets gleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library connectors knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
 
 # Per-lane wall-clock budgets in seconds (M35 F1 L1: contracts-chat re-budgeted 90 to 120 s when the two chart contract files joined it, measured 83 s solo on a host at load 1.2-2.4, not a quiet --parallel 3 reading, so M35's closing gate re-measures it; earlier: M33 F3 leg 8 --parallel 3 run, start load 1.11, total 1885 s, 17 lanes: routing 720 and agents 630 re-budgeted for headroom; others within 15%; earlier: re-measured in the M31 F6 L09b --parallel 3 run (start load 0.94, total 1763 s, 16 lanes): chats 329 s, chats-transcript 191 s, contracts-controls 463 s, contracts-overlay 241 s, contracts-chat 71 s (budgeted purely from this run); every other lane moved under 15% and kept its budget; earlier rows from the M31 F6 L01 run 2 after the chats and mcp splits;  earlier rows from the M31 F5 L12 --parallel 3 run after moving the library-list file from mcp to library, and from the M31 F4 L11 run; earlier rows from the M31 F3 L09 and M31 F2 L11 --parallel 3
 # gate run, plus about 25% headroom, rounded up to 30 s). Over budget is a warning, not a failure.
@@ -75,6 +75,7 @@ declare -A BUDGET=(
   [agent-tabs]=750   # M36 F4 L8, 2026-11-23, wall 598 s, quiet --parallel 3 (was 600, measured 466 s)
   [agent-routines]=360   # M36 F4 L8, 2026-11-23, wall 279 s, quiet --parallel 3 (was 300, measured 236 s)
   [library]=570   # M36 F4 L8, 2026-11-23, wall 440 s, quiet --parallel 3 (was 480, measured 379 s)
+  [connectors]=300   # sortie 23 L3 provisional (the Library paired people and channels, the agent Connectors section); re-measured at the sortie's closing gate
   [knowledge]=420
   [mcp]=450   # M36 F4 L8, 2026-11-23, wall 350 s, quiet --parallel 3 (was 330)
   [mcp-connection]=390
@@ -223,6 +224,11 @@ chats_widgets_pat=('test_flow_chat_widgets.py' 'test_flow_chat_widgets_scroll.py
 library_pat=('test_flow_studio_mcp_navigation.py' 'test_mcp_test_connection_button.py' \
              'test_studio_connector_editor.py' 'test_flow_studio_secrets.py' \
              'test_flow_studio_library_focus.py' 'test_flow_studio_library_list.py')
+# Connectors lane (sortie 23 L3, DD20): the Library connector page's Paired people and Channels
+# and the agent Tools tab's Connectors section, a glob so each later file joins without an edit.
+# It matches no studio glob (`test_flow_connectors_*` is neither `test_flow_studio_*` nor
+# `test_flow_agent_*`), so no lane is shrunk; `shared` excludes it below.
+connectors_pat=('test_flow_connectors_*')
 # Knowledge lane (M31 F3 L09, split from library when it ran 1.32x over budget): the
 # knowledge-base inventory file alone, about 60% of the old library lane's time.
 knowledge_pat=('test_flow_studio_knowledge_inventory.py')
@@ -328,6 +334,7 @@ resolve_lane() {
     agent-tabs)    mapfile -t lane_files < <(expand_lane "${agent_tabs_pat[@]}" | sort -u) ;;
     agent-routines) mapfile -t lane_files < <(expand_lane "${agent_routines_pat[@]}" | sort -u) ;;
     library)       mapfile -t lane_files < <(expand_lane "${library_pat[@]}" | sort -u) ;;
+    connectors)    mapfile -t lane_files < <(expand_lane "${connectors_pat[@]}" | sort -u) ;;
     knowledge)     mapfile -t lane_files < <(expand_lane "${knowledge_pat[@]}" | sort -u) ;;
     mcp)           mapfile -t lane_files < <(expand_lane "${mcp_pat[@]}" | sort -u) ;;
     mcp-connection) mapfile -t lane_files < <(expand_lane "${mcp_connection_pat[@]}" | sort -u) ;;
@@ -352,7 +359,7 @@ resolve_lane() {
       mapfile -t _assigned < <(
         expand_lane "${chats_pat[@]}" "${gleepglorp_pat[@]}" "${studio_pat[@]}" "${routing_pat[@]}" \
                     "${settings_all_pat[@]}" "${providers_pat[@]}" "${contracts_all_pat[@]}" \
-                    "${layout_pat[@]}" 'test_visual_snapshots.py' | sort -u)
+                    "${layout_pat[@]}" "${connectors_pat[@]}" 'test_visual_snapshots.py' | sort -u)
       mapfile -t _all < <(for f in "$browser_dir/"test_*.py; do printf '%s\n' "$f"; done | sort -u)
       mapfile -t lane_files < <(comm -23 \
         <(printf '%s\n' "${_all[@]}") <(printf '%s\n' "${_assigned[@]}"))

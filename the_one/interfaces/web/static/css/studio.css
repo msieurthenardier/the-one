@@ -663,7 +663,8 @@
     flex-direction: column;
     gap: var(--space-2);
   }
-  .area-studio .connector-pairing-expiry {
+  .area-studio .connector-pairing-expiry,
+  .area-studio .connector-pairing-agent-line {
     font-size: var(--font-size-caption);
     color: var(--fg-secondary);
   }
@@ -689,6 +690,83 @@
      not a link — no route serves `docs/` over HTTP (see the JS comment at
      its render site). The rule above carries the muted caption styling and
      sets it on its own line under the list. */
+
+  /* === Connectors per agent (sortie 23 leg 3) ===
+     The Library page's Paired people and Channels rows (connector-entries.js) and the
+     agent Tools tab's Connectors section (agent-connectors.js). Rows wrap: the owner
+     chip and the Take over / trash controls drop below the name in a narrow window. */
+  .area-studio .connector-entry-list,
+  .area-studio .agent-connector-list { display: flex; flex-direction: column; }
+  .area-studio .connector-entry-row,
+  .area-studio .agent-connector-row-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-2) 0;
+  }
+  .area-studio .connector-entry-row { border-bottom: 1px solid var(--border); }
+  .area-studio .connector-entry-row:last-child { border-bottom: none; }
+  .area-studio .connector-entry-text,
+  .area-studio .agent-connector-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .area-studio .connector-entry-id,
+  .area-studio .agent-connector-sub,
+  .area-studio .connector-entry-mono,
+  .area-studio .agent-connector-mono {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+  }
+  .area-studio .connector-entry-note,
+  .area-studio .agent-connector-note {
+    font-size: var(--font-size-caption);
+    color: var(--fg-muted);
+  }
+  .area-studio .connector-entry-row [hidden],
+  .area-studio .connector-entry-list[hidden],
+  .area-studio .agent-connector-axis [hidden],
+  .area-studio .agent-connector-row [hidden] { display: none; }
+  .area-studio .agent-connector-axis { margin-top: var(--space-3); }
+  .area-studio .agent-connector-axis-title {
+    margin: 0 0 var(--space-1);
+    font-size: var(--font-size-body-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--fg-secondary);
+  }
+  .area-studio .agent-connector-row { border-bottom: 1px solid var(--border); }
+  .area-studio .agent-connector-row:last-child { border-bottom: none; }
+  /* Another agent's row is marked by its owner chip, the hint line and the disabled switch,
+     never by dimming the text (an opacity drops the sub and note lines under 4.5:1). */
+  .area-studio .agent-connector-take-note:empty,
+  .area-studio .agent-connector-row-error:empty { margin: 0; }
+  .area-studio .agent-connector-hint,
+  .area-studio .agent-connector-empty,
+  .area-studio .agent-connector-take-note {
+    margin: var(--space-2) 0;
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+  }
+  .area-studio .agent-connector-row-error {
+    margin: 0 0 var(--space-2);
+    font-size: var(--font-size-caption);
+    color: var(--status-danger);
+  }
+  /* Below 768px (the single-pane shell, sortie 21) the name takes its own line beside the
+     switch, so the owner chip, Take over, Always listen and the trash drop below it. */
+  @media (max-width: 767.98px) {
+    .area-studio .connector-entry-text { flex-basis: 100%; }
+    .area-studio .agent-connector-text { flex-basis: calc(100% - 4rem); }
+  }
+  .area-studio .connector-add { margin-top: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+  .area-studio .connector-add > button { align-self: flex-start; }
+  .area-studio .connector-add-paste { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
+  .area-studio .connector-add-paste[hidden] { display: none; }
 
   /* === Studio Knowledge section (Mission 24 Flight 6 Leg 1) ===========
      The create form + detail view reuse the existing `.editor-header` /

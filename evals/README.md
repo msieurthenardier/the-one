@@ -555,7 +555,7 @@ takes a function `text -> [(id, text)]` to split the platform text into sections
 
 `measure-prompt` builds three configurations, each defined once as a scenario in
 `evals/measure/` (plus, from Flight 2, `bare-connector` and `all-on-connector`: the bare and
-all-on agents again with a connector row whose `default_agent` is the variant's own agent
+all-on agents again with a connector whose channel row is owned by the variant's own agent
 name, attempt 90 and 91, inserted for the measurement and deleted after, so plain bare and
 all-on are never mapped): **bare** (no rules, notes or knowledge base), **all-on** (one knowledge
 base, notes on with two notes, two rules, every built-in except the ones the runner

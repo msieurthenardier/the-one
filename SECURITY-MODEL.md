@@ -636,52 +636,69 @@ platform peer, who is by construction untrusted relative to the operator —
 so admission and authorization are separate concerns from the operator-vs-API
 model above.
 
-**Admission (DD-2/DD-3)**: a flat, per-connector allowlist —
-`Connector.config["allowlist"]` holds `peers` and `channels` lists.
-`the_one/connectors/inbound.py::is_admitted` checks membership before
-anything else runs; an unadmitted sender's message is silently dropped —
-nothing is persisted, no chat session is created, no agent turn runs. The
-one exception is a correctly-typed pairing code: `POST
+**Admission (Sortie 23 DD1/DD4)**: routing is per entry, in two tables,
+`connector_peers` (paired people) and `connector_channels`. Each row names at
+most one owning agent (`agent_name`; `NULL` means nobody answers it); the
+`Connector.config` holds no routing at all (it is closed over `enabled`).
+`the_one/connectors/inbound.py::dispatch_inbound` resolves the owner before
+anything else runs: a **DM** goes to the owner of the sender's peer row, a
+**channel message** (a Discord thread arrives as its parent channel) to the
+owner of the channel's row. A message whose target has no row, or a row with
+no owner, is silently dropped — nothing is persisted, no chat session is
+created, no agent turn runs, and no directory row is written for a stranger.
+A paired person is therefore *not* answered in a channel nobody owns. The one
+exception is a correctly-typed pairing code: `POST
 /api/connectors/{id}/pairing-code` (operator-only, behind the credential
-gate) mints a short hex code with a 10-minute TTL
+gate; an optional `{"agent"}` stores an existing, non-reserved agent with the
+code) mints a short hex code with a 10-minute TTL
 (`ConnectorManager.PAIRING_TTL_SECONDS`), held in-memory keyed by connector
-id. An unadmitted DM whose body matches the live code consumes it
-atomically (no `await` between check and consume, so concurrent submissions
-resolve first-caller-wins) and appends the sender to `allowlist.peers` —
-the *only* side effect an unadmitted sender can trigger. A second
-submission of an already-consumed (or expired, or wrong) code is a silent
-no-op, same as any other unadmitted message.
+id. A DM from a sender with no peer row, or a row with no owner, whose body
+matches the live code consumes it atomically (no `await` between check and
+consume, so concurrent submissions resolve first-caller-wins) and writes the
+peer row, owned by the code's agent if it still exists (re-checked inside the
+write transaction), else by nobody. Re-pairing never changes an existing
+owner; it only fills an empty one. That pairing — with the sender's name
+recorded in the connector directory — is the *only* side effect an
+unadmitted sender can trigger. A second submission of an already-consumed (or
+expired, or wrong) code is a silent no-op, same as any other dropped message.
+A bot (Discord and Telegram plugins drop foreign bots before dispatch) cannot
+be newly paired; a bot peer survives only from the v58 upgrade.
 
 **Reply policy (DD-6)** is a separate, non-security gate layered on top of
 admission: an admitted sender still only gets a reply when the message is a
-DM, `@mention`s the bot, or targets a channel on `config["always_listen"]`.
-This bounds agent-loop invocations (and therefore LLM spend), not access —
-an admitted-but-not-replied-to message still passed the allowlist check
-above.
+DM, `@mention`s the bot, or targets a channel whose row has `always_listen`
+set. This bounds agent-loop invocations (and therefore LLM spend), not access.
 
-**Send-tool authorization (DD-4)** — `the_one/tools/connector_send.py`'s
-`SendToPlatformChannelTool.execute()` re-checks the live `Connector` row at
-call time (not cached at agent-construction time), and the rule is a union
-across the two target shapes:
+**Send, history and lookup authorization (DD7)** — one rule,
+`the_one/connectors/delivery.py::authorized_agent_for(conn, connector_id,
+*, channel_id=None, peer_id=None, thread_id=None)`, read from the entry rows at call time
+(never cached at agent construction): a channel target (a thread resolves to
+its parent channel through the directory's `parent_id`) is authorized for the
+channel row's owner, a DM target for the peer row's owner. **A `thread_id` on a
+channel target is authorized as well**, because Discord and the stub post to the
+thread id itself: the directory must know `thread_id` with `parent_id ==
+channel_id`, so another agent's channel, an unowned channel, an unknown id or a
+thread of a different channel is refused. A Telegram topic id is a
+`message_thread_id` inside the chat (`chat_id=channel_id`), cannot leave it, and
+needs only the chat's owner. `send_to_platform_channel`
+and `fetch_channel_history` both call it; `find_platform_destination` returns only
+directory rows of entries the calling agent owns (threads of owned channels
+included). An agent can therefore reach exactly the people and channels switched
+on for it, and an unowned or unknown target is refused for everyone. Any other
+calling agent gets a `[error] [constraint] ...` string back (never an
+exception). The doctor probe warns proactively (`_connector_doctor_warnings` in
+`the_one/interfaces/web/connectors_api.py`: nothing on the connector is switched
+on for an agent, or an owning agent lacks the send tool enabled) rather than
+failing silently at send time.
 
-- **Channel target**: sendable by the agent named in `channel_map[channel_id]`
-  if that channel has a mapping, else by `default_agent` — i.e. the same
-  agent that would have *received* an inbound message on that channel is the
-  only one authorized to send on it.
-- **DM target**: sendable *only* by `default_agent` — `channel_map` never
-  applies to DMs (DD-4) — and only to a peer already on
-  `allowlist.peers`. An agent cannot DM an unpaired peer even if it is
-  `default_agent`.
-
-Any other calling agent, or any DM target not on the allowlist, gets a
-`[error] [constraint] ...` string back (never an exception) — the same
-binding-derived check the doctor probe's warnings surface proactively
-(`_connector_doctor_warnings` in `the_one/interfaces/web/api.py`: a missing
-`default_agent`, or a `default_agent` that exists but lacks the send tool
-enabled, both render as operator-visible warnings rather than failing
-silently at send time). `the_one/tools/connector_history.py`'s
-`fetch_channel_history` (DD-8, optional per-plugin) is authorized
-identically.
+**Entry writes (DD11)**: the Library routes (`DELETE .../peers/{id}`,
+`DELETE .../channels/{id}`, `POST .../channels`) and the agent page's
+`PUT /api/agents/{name}/connectors` are operator-only like every route. Each runs
+its checks and writes inside one write transaction (the agent route also under the
+agent's write lock), so check-then-write is atomic against agent delete or rename and
+connector delete; the agent route is all-or-nothing, never silently takes an entry
+from a third agent (a take-over names the expected owner) and switches off only rows
+the agent still owns.
 
 **Dual-gated test seams**: `POST /api/_test/stub/inbound` and
 `GET /api/_test/stub/outbound` require **both** `settings.dev_mode` and
@@ -821,7 +838,7 @@ An agent can connect to a shared Library MCP server with its own header values
 A routine is an operator-defined scheduled prompt (`the_one/routines/`). What it adds to the threat model:
 
 - **Unattended turns run with the agent's full tool access.** A scheduled run is an ordinary agent turn started by the scheduler instead of a person, so it can use every tool the agent has (including the shell and file tools under the agent's configured containment) with no human watching. The operator who creates a routine is authorizing that.
-- **A routine posts to a platform only through the agent's own tool.** Every run is a new web chat; nothing is delivered to a connector by the routine mechanism. If the prompt asks for a message, the agent uses `send_to_platform_channel`, which is authorized at call time by the connector's binding (the agent must be its `default_agent`) and allowlist rule, with no human present. The operator who writes such a prompt is authorizing that.
+- **A routine posts to a platform only through the agent's own tool.** Every run is a new web chat; nothing is delivered to a connector by the routine mechanism. If the prompt asks for a message, the agent uses `send_to_platform_channel`, which is authorized at call time by the connector's entry rows (the agent must own the target peer or channel), with no human present. The operator who writes such a prompt is authorizing that.
 - **Every outcome is recorded.** Each run, including missed, skipped, interrupted and failed ones, has a row in `agent_routine_runs` with a plain reason; nothing is silently dropped, except the accepted one-occurrence loss in a crash between a routine's advance write and its spawn (`agents.md` "Routines (M33)").
 - **Routines are operator-written by default.** An agent can write its own only while the operator turns on its Routines item (below).
 
@@ -838,7 +855,7 @@ A routine is an operator-defined scheduled prompt (`the_one/routines/`). What it
 
 - **The app log records routine activity.** Each scheduler decision, run outcome, agent-change decision and purge sweep writes one INFO line carrying ids, counts, times and the agent's name repr-quoted (so a name holding a newline or quote cannot forge a log line); it never carries a prompt, tool output, message text or schedule (M34 F2).
 
-**Residual risks.** An approved routine, or one applied with approval off, runs with the agent's full tool access: approval is only as good as the operator's reading of it. A flagged routine's run is only flagged, never blocked, and the flag marks what it writes afterwards rather than preventing it. A routine whose run schedules more routines is bounded by the active and per-turn caps, not prevented. Turning the item on reaches an open web chat only after a rebuild. The operator's own connector DM is flagged like any peer (an allowlisted-peer exemption is a recorded option, not built). `search_tools` is in `TRUSTED_TOOL_NAMES`, so its result never raises the flag, but what it surfaces is partly server-authored: it matches on tool descriptions, its result lists the matching MCP tool names (named by the remote server), and a match loads that tool's full schema, description included, into what the model sees next. A malicious or compromised MCP server can therefore plant instructions in a tool name or description that the agent reads with no "Check this" flag on a later note or routine write. This is accepted: the operator chose and attached the server, and the same text already reaches the model as tool schemas whenever its tools are loaded. The taint rule is unchanged.
+**Residual risks.** An approved routine, or one applied with approval off, runs with the agent's full tool access: approval is only as good as the operator's reading of it. A flagged routine's run is only flagged, never blocked, and the flag marks what it writes afterwards rather than preventing it. A routine whose run schedules more routines is bounded by the active and per-turn caps, not prevented. Turning the item on reaches an open web chat only after a rebuild. The operator's own connector DM is flagged like any peer (a paired-peer exemption is a recorded option, not built). `search_tools` is in `TRUSTED_TOOL_NAMES`, so its result never raises the flag, but what it surfaces is partly server-authored: it matches on tool descriptions, its result lists the matching MCP tool names (named by the remote server), and a match loads that tool's full schema, description included, into what the model sees next. A malicious or compromised MCP server can therefore plant instructions in a tool name or description that the agent reads with no "Check this" flag on a later note or routine write. This is accepted: the operator chose and attached the server, and the same text already reaches the model as tool schemas whenever its tools are loaded. The taint rule is unchanged.
 
 ## Ollama library and registry fetches
 

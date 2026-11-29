@@ -109,6 +109,8 @@ class StubPlugin:
         account: Connector,
         encryptor: Encryptor,
         on_inbound: InboundCallback,
+        *,
+        paired_peers: frozenset[str] = frozenset(),
     ) -> StubClient:
         StubPlugin.connect_calls.append(account.id)
         if StubPlugin.connect_should_fail is not None:

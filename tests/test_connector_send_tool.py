@@ -19,6 +19,7 @@ from the_one.connectors.base import ChannelTarget, PeerTarget
 from the_one.connectors.manager import ConnectorManager, set_manager
 from the_one.connectors.stub import StubPlugin
 from the_one.db.connection import get_connection
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector
 from the_one.db.repositories import ChatSessionRepository, ConnectorRepository, SQLiteAgentStore
 from the_one.encryption import get_encryptor
@@ -121,15 +122,31 @@ async def _seed_session(chat_repo: ChatSessionRepository, **overrides: object) -
     return session
 
 
-async def test_mapped_channel_mapped_agent_allowed(conn_repo) -> None:
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "channel_map": {"ch-1": "agent-a"}},
-    )
+async def _own(conn_repo, cid: str, *, peers=(), channels=()) -> None:
+    """Switch entries on: ``peers`` / ``channels`` are ``(id, agent)`` pairs (agent ``None``
+    leaves the row unowned). Creates the agent rows."""
+    conn = conn_repo.conn
+    for _id, agent in (*peers, *channels):
+        if agent:
+            await conn.execute("INSERT OR IGNORE INTO agents (name) VALUES (?)", (agent,))
+    await conn.commit()
+    entries = ConnectorEntryRepository(conn)
+    for peer_id, agent in peers:
+        await entries.pair_peer(cid, peer_id, agent)
+    for channel_id, agent in channels:
+        await entries.add_channel(cid, channel_id, agent)
+
+
+async def _setup(conn_repo, *, peers=(), channels=()) -> Connector:
+    connector = Connector(id="c1", name="t", type="stub")
     await conn_repo.create(connector)
+    await _own(conn_repo, "c1", peers=peers, channels=channels)
     await _connected_manager(connector)
+    return connector
+
+
+async def test_owned_channel_owner_allowed(conn_repo) -> None:
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
 
     result = await _tool("agent-a").execute(
         target={"connector_id": "c1", "channel_id": "ch-1"}, content="hi"
@@ -140,139 +157,150 @@ async def test_mapped_channel_mapped_agent_allowed(conn_repo) -> None:
     )
 
 
-async def test_mapped_channel_other_agent_refused_incl_default(conn_repo) -> None:
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "channel_map": {"ch-1": "agent-a"}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+async def test_channel_owned_by_another_agent_is_refused(conn_repo) -> None:
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
 
     for other in ("default", "agent-b"):
         result = await _tool(other).execute(
             target={"connector_id": "c1", "channel_id": "ch-1"}, content="hi"
         )
-        assert "[error]" in result
+        assert "[error]" in result and "not authorized" in result
     assert StubPlugin.outbound_records == []
 
 
-async def test_unmapped_channel_default_agent_allowed(conn_repo) -> None:
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "default"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+async def test_unowned_and_unknown_channels_are_refused_for_every_agent(conn_repo) -> None:
+    """DD7: no row, or a row nobody owns, is refused: nobody can send there."""
+    await _setup(conn_repo, channels=[("free-ch", None), ("ch-1", "agent-a")])
 
-    result = await _tool("default").execute(
-        target={"connector_id": "c1", "channel_id": "unmapped-ch"}, content="hi"
-    )
-    assert result.startswith(PLATFORM_SEND_OK_PREFIX)
-
-
-async def test_unmapped_channel_non_default_agent_refused(conn_repo) -> None:
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "default"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
-
-    result = await _tool("someone-else").execute(
-        target={"connector_id": "c1", "channel_id": "unmapped-ch"}, content="hi"
-    )
-    assert "[error]" in result
+    for channel in ("free-ch", "unknown-ch"):
+        for agent in ("agent-a", "agent-b"):
+            result = await _tool(agent).execute(
+                target={"connector_id": "c1", "channel_id": channel}, content="hi"
+            )
+            assert "[error]" in result and "not authorized" in result
     assert StubPlugin.outbound_records == []
 
 
-async def test_dm_default_agent_allowlisted_peer_allowed(conn_repo) -> None:
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "allowlist": {"peers": ["peer-1"]}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+async def test_thread_authorizes_through_its_parent_channel(conn_repo) -> None:
+    from the_one.db.repositories import ConnectorDirectoryRepository
 
-    result = await _tool("default").execute(
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
+    await ConnectorDirectoryRepository(conn_repo.conn).upsert(
+        connector_id="c1",
+        kind="channel",
+        platform_id="th-1",
+        thread_id="th-1",
+        display_name="a thread",
+        username=None,
+        parent_id="ch-1",
+    )
+    ok = await _tool("agent-a").execute(
+        target={"connector_id": "c1", "channel_id": "th-1"}, content="hi"
+    )
+    assert ok.startswith(PLATFORM_SEND_OK_PREFIX)
+    refused = await _tool("agent-b").execute(
+        target={"connector_id": "c1", "channel_id": "th-1"}, content="hi"
+    )
+    assert "[error]" in refused
+    explicit = await _tool("agent-a").execute(
+        target={"connector_id": "c1", "channel_id": "ch-1", "thread_id": "th-1"}, content="hi"
+    )
+    assert explicit.startswith(PLATFORM_SEND_OK_PREFIX)
+    assert [r[0] for r in StubPlugin.outbound_records] == [
+        ChannelTarget("c1", "th-1", None),
+        ChannelTarget("c1", "ch-1", "th-1"),
+    ]
+
+
+async def test_explicit_thread_id_must_belong_to_the_authorized_channel(conn_repo) -> None:
+    """A ``thread_id`` is posted to as an id of its own, so it is authorized too: the
+    directory must know it with ``parent_id == channel_id``. Nothing is sent otherwise."""
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    await _setup(
+        conn_repo,
+        channels=[("ch-a", "agent-a"), ("ch-b", "agent-b"), ("free-ch", None)],
+    )
+    directory = ConnectorDirectoryRepository(conn_repo.conn)
+    for pid, parent in (("th-a", "ch-a"), ("th-b", "ch-b"), ("ch-a", None), ("ch-b", None)):
+        await directory.upsert(
+            connector_id="c1",
+            kind="channel",
+            platform_id=pid,
+            thread_id=pid if parent else None,
+            display_name=pid,
+            username=None,
+            parent_id=parent,
+        )
+
+    for bad in ("ch-b", "free-ch", "th-b", "no-such-thread", "ch-a"):
+        result = await _tool("agent-a").execute(
+            target={"connector_id": "c1", "channel_id": "ch-a", "thread_id": bad}, content="hi"
+        )
+        assert "[error]" in result and "not authorized" in result, bad
+    assert StubPlugin.outbound_records == []
+
+    ok = await _tool("agent-a").execute(
+        target={"connector_id": "c1", "channel_id": "ch-a", "thread_id": "th-a"}, content="hi"
+    )
+    assert ok.startswith(PLATFORM_SEND_OK_PREFIX)
+    assert [r[0] for r in StubPlugin.outbound_records] == [ChannelTarget("c1", "ch-a", "th-a")]
+
+
+async def test_dm_to_an_owned_peer_is_allowed_for_the_owner_only(conn_repo) -> None:
+    await _setup(conn_repo, peers=[("peer-1", "agent-a")])
+
+    result = await _tool("agent-a").execute(
         target={"connector_id": "c1", "peer_id": "peer-1"}, content="hi"
     )
     assert result.startswith(PLATFORM_SEND_OK_PREFIX)
     assert StubPlugin.outbound_records[0][0] == PeerTarget(connector_id="c1", peer_id="peer-1")
-
-
-async def test_dm_default_agent_non_allowlisted_peer_refused(conn_repo) -> None:
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "allowlist": {"peers": ["someone-else"]}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
-
-    result = await _tool("default").execute(
+    other = await _tool("agent-b").execute(
         target={"connector_id": "c1", "peer_id": "peer-1"}, content="hi"
     )
-    assert "[error]" in result
+    assert "[error]" in other and "not authorized" in other
+    assert len(StubPlugin.outbound_records) == 1
+
+
+async def test_dm_to_an_unowned_or_unknown_peer_is_refused(conn_repo) -> None:
+    await _setup(conn_repo, peers=[("free-peer", None), ("peer-1", "agent-a")])
+
+    for peer in ("free-peer", "stranger"):
+        result = await _tool("agent-a").execute(
+            target={"connector_id": "c1", "peer_id": peer}, content="hi"
+        )
+        assert "[error]" in result and "not authorized" in result
     assert StubPlugin.outbound_records == []
 
 
-async def test_dm_non_default_agent_refused(conn_repo) -> None:
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "allowlist": {"peers": ["peer-1"]}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+async def test_a_peer_id_is_not_a_channel_id_nor_the_reverse(conn_repo) -> None:
+    """A Telegram DM uses one id for both; each kind authorizes through its own table."""
+    await _setup(conn_repo, peers=[("same-id", "agent-a")], channels=[("room", "agent-b")])
 
-    result = await _tool("someone-else").execute(
-        target={"connector_id": "c1", "peer_id": "peer-1"}, content="hi"
+    as_channel = await _tool("agent-a").execute(
+        target={"connector_id": "c1", "channel_id": "same-id"}, content="hi"
     )
-    assert "[error]" in result
-    assert StubPlugin.outbound_records == []
+    as_peer = await _tool("agent-b").execute(
+        target={"connector_id": "c1", "peer_id": "room"}, content="hi"
+    )
+    assert "[error]" in as_channel and "[error]" in as_peer
 
 
-async def test_dangling_default_agent_unmapped_and_dm_refused_but_mapped_still_ok(
-    conn_repo,
-) -> None:
-    """A dangling ``default_agent`` (renamed/deleted) refuses unmapped-channel
-    and DM sends, but a mapped-channel send by the mapped agent still
-    succeeds — resolution never touches ``default_agent`` for a mapped
-    channel."""
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={
-            "default_agent": "gone-agent",
-            "channel_map": {"ch-1": "agent-a"},
-            "allowlist": {"peers": ["peer-1"]},
-        },
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+async def test_a_deleted_owner_leaves_the_entry_unowned_and_refused(conn_repo) -> None:
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
+    await SQLiteAgentStore(conn_repo.conn).delete("agent-a")
 
-    unmapped = await _tool("agent-a").execute(
-        target={"connector_id": "c1", "channel_id": "other-ch"}, content="hi"
-    )
-    assert "[error]" in unmapped
-    dm = await _tool("agent-a").execute(
-        target={"connector_id": "c1", "peer_id": "peer-1"}, content="hi"
-    )
-    assert "[error]" in dm
-
-    mapped = await _tool("agent-a").execute(
+    result = await _tool("agent-a").execute(
         target={"connector_id": "c1", "channel_id": "ch-1"}, content="hi"
     )
-    assert mapped.startswith(PLATFORM_SEND_OK_PREFIX)
+    assert "[error]" in result
+    assert StubPlugin.outbound_records == []
 
 
 async def test_result_carries_platform_send_ok_prefix(conn_repo) -> None:
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "default"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
 
-    result = await _tool("default").execute(
+    result = await _tool("agent-a").execute(
         target={"connector_id": "c1", "channel_id": "ch-1"}, content="hello"
     )
     assert result.startswith(PLATFORM_SEND_OK_PREFIX)
@@ -315,16 +343,26 @@ def test_schema_target_optional() -> None:
 async def test_default_target_channel_keyed_session(conn_repo, chat_repo) -> None:
     """(a) omitted target, channel-keyed session -> ChannelTarget incl.
     thread_id passthrough."""
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "default"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
+    # the inbound pipeline's directory upsert: the session's thread is a known thread of ch-1
+    await ConnectorDirectoryRepository(conn_repo.conn).upsert(
+        connector_id="c1",
+        kind="channel",
+        platform_id="th-1",
+        thread_id="th-1",
+        display_name="a thread",
+        username=None,
+        parent_id="ch-1",
+    )
     await _seed_session(
         chat_repo, id="sess-a", connector_id="c1", channel_id="ch-1", thread_id="th-1"
     )
 
     token = current_chat_session_id.set("sess-a")
     try:
-        result = await _tool("default").execute(content="hi")
+        result = await _tool("agent-a").execute(content="hi")
     finally:
         current_chat_session_id.reset(token)
 
@@ -336,19 +374,12 @@ async def test_default_target_channel_keyed_session(conn_repo, chat_repo) -> Non
 
 async def test_default_target_peer_keyed_session(conn_repo, chat_repo) -> None:
     """(b) omitted target, DM/peer-keyed session (no channel_id) -> PeerTarget."""
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "allowlist": {"peers": ["peer-1"]}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    await _setup(conn_repo, peers=[("peer-1", "agent-a")])
     await _seed_session(chat_repo, id="sess-b", connector_id="c1", peer_id="peer-1")
 
     token = current_chat_session_id.set("sess-b")
     try:
-        result = await _tool("default").execute(content="hi")
+        result = await _tool("agent-a").execute(content="hi")
     finally:
         current_chat_session_id.reset(token)
 
@@ -421,14 +452,7 @@ async def test_default_target_channel_authorization_enforced(conn_repo, chat_rep
     """(e) a defaulted channel target still runs the existing authorization
     check -- an unauthorized agent is refused the same as an explicit
     target would be."""
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "channel_map": {"ch-1": "agent-a"}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
     await _seed_session(chat_repo, id="sess-e", connector_id="c1", channel_id="ch-1")
 
     token = current_chat_session_id.set("sess-e")
@@ -442,16 +466,9 @@ async def test_default_target_channel_authorization_enforced(conn_repo, chat_rep
 
 
 async def test_default_target_dm_authorization_enforced(conn_repo, chat_repo) -> None:
-    """(e) a defaulted DM target still runs the allowlist check -- a peer
-    that fell off the allowlist is refused the same as an explicit target."""
-    connector = Connector(
-        id="c1",
-        name="t",
-        type="stub",
-        config={"default_agent": "default", "allowlist": {"peers": ["someone-else"]}},
-    )
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    """(e) a defaulted DM target still runs the ownership check -- a peer whose
+    row another agent now owns is refused the same as an explicit target."""
+    await _setup(conn_repo, peers=[("peer-1", "agent-a")])
     await _seed_session(chat_repo, id="sess-f", connector_id="c1", peer_id="peer-1")
 
     token = current_chat_session_id.set("sess-f")
@@ -461,21 +478,19 @@ async def test_default_target_dm_authorization_enforced(conn_repo, chat_repo) ->
         current_chat_session_id.reset(token)
 
     assert "[error]" in result
-    assert "not on the allowlist" in result
+    assert "not authorized" in result
     assert StubPlugin.outbound_records == []
 
 
 async def test_explicit_target_still_works_channel(conn_repo, chat_repo) -> None:
     """(e) explicit target unchanged -- even with an active (unrelated)
     session context, an explicit target overrides defaulting entirely."""
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "default"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
     await _seed_session(chat_repo, id="sess-g", connector_id="c1", channel_id="other-ch")
 
     token = current_chat_session_id.set("sess-g")
     try:
-        result = await _tool("default").execute(
+        result = await _tool("agent-a").execute(
             target={"connector_id": "c1", "channel_id": "ch-1"}, content="hi"
         )
     finally:
@@ -573,9 +588,7 @@ def _visual_chart(title: str) -> str:
 
 
 async def _stub_connector(conn_repo) -> None:
-    connector = Connector(id="c1", name="t", type="stub", config={"default_agent": "agent-a"})
-    await conn_repo.create(connector)
-    await _connected_manager(connector)
+    await _setup(conn_repo, channels=[("ch-1", "agent-a")])
 
 
 async def test_send_tool_with_charts_reports_images_and_records_them(conn_repo) -> None:

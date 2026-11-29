@@ -109,14 +109,16 @@ async def _seed(env) -> SimpleNamespace:
     await env.store.save(AgentConfig(name="  fine  "))
     await env.store.save(AgentConfig(name=LONG))
     await _insert_agent_children(env.conn, "ops/bot")
-    await env.connectors.create(
-        Connector(
-            id="c1",
-            name="c1",
-            type="stub",
-            config={"default_agent": "ops/bot", "channel_map": {"x": "ops/bot"}},
-        )
+    await env.connectors.create(Connector(id="c1", name="c1", type="stub"))
+    await env.conn.execute(
+        "INSERT INTO connector_peers (connector_id, peer_id, agent_name, paired_at) "
+        "VALUES ('c1', 'p1', 'ops/bot', 't')"
     )
+    await env.conn.execute(
+        "INSERT INTO connector_channels (connector_id, channel_id, agent_name, added_at) "
+        "VALUES ('c1', 'x', 'ops/bot', 't')"
+    )
+    await env.conn.commit()
     await env.providers.create(
         LLMProviderConfig(
             id="p1", name="Local/Ollama", type="ollama", base_url="http://localhost:11434"
@@ -166,8 +168,13 @@ async def test_repairs_every_kind_and_carries_references(env, caplog) -> None:
     ):
         async with env.conn.execute(f"SELECT agent_name FROM {table}") as cur:
             assert [r["agent_name"] for r in await cur.fetchall()] == ["ops bot 2"]
-    conn = await env.connectors.get("c1")
-    assert conn.config == {"default_agent": "ops bot 2", "channel_map": {"x": "ops bot 2"}}
+    # the entry rows followed the agent through ON UPDATE CASCADE (no config is rewritten)
+    for sql in (
+        "SELECT agent_name FROM connector_peers WHERE connector_id = 'c1'",
+        "SELECT agent_name FROM connector_channels WHERE connector_id = 'c1'",
+    ):
+        async with env.conn.execute(sql) as cur:
+            assert [r["agent_name"] for r in await cur.fetchall()] == ["ops bot 2"]
     # surface marker followed the agent; the surface row itself was left alone
     surf = await env.mcp.get("surf")
     assert surf.name == SURFACE_NAME
@@ -227,14 +234,16 @@ async def test_reserved_agent_names_are_renamed_once_and_carry_references(env) -
         await env.store.save(AgentConfig(name=name))
     await env.conn.execute("INSERT INTO chat_sessions (id, agent_name) VALUES ('sd', 'Default')")
     await env.conn.commit()
-    await env.connectors.create(
-        Connector(
-            id="c2",
-            name="c2",
-            type="stub",
-            config={"default_agent": "Default", "channel_map": {"x": "GleepGlorp"}},
-        )
+    await env.connectors.create(Connector(id="c2", name="c2", type="stub"))
+    await env.conn.execute(
+        "INSERT INTO connector_peers (connector_id, peer_id, agent_name, paired_at) "
+        "VALUES ('c2', 'p', 'Default', 't')"
     )
+    await env.conn.execute(
+        "INSERT INTO connector_channels (connector_id, channel_id, agent_name, added_at) "
+        "VALUES ('c2', 'x', 'GleepGlorp', 't')"
+    )
+    await env.conn.commit()
     # A non-agent called Default is not renamed.
     await env.kb.create(KnowledgeBase(id="kbd", name="Default"))
     await env.mcp.create(
@@ -255,11 +264,14 @@ async def test_reserved_agent_names_are_renamed_once_and_carry_references(env) -
     assert await _names(env, "agents") == set(new.values())
     async with env.conn.execute("SELECT agent_name FROM chat_sessions WHERE id = 'sd'") as cur:
         assert (await cur.fetchone())["agent_name"] == new["Default"]
-    c2 = await env.connectors.get("c2")
-    assert c2.config == {
-        "default_agent": new["Default"],
-        "channel_map": {"x": new["GleepGlorp"]},
-    }
+    async with env.conn.execute(
+        "SELECT agent_name FROM connector_peers WHERE connector_id='c2'"
+    ) as cur:
+        assert [r["agent_name"] for r in await cur.fetchall()] == [new["Default"]]
+    async with env.conn.execute(
+        "SELECT agent_name FROM connector_channels WHERE connector_id='c2'"
+    ) as cur:
+        assert [r["agent_name"] for r in await cur.fetchall()] == [new["GleepGlorp"]]
     assert await _names(env, "knowledge_bases") == {"Default"}
     assert await _names(env, "mcp_sources") == {"Default"}
     assert await _names(env, "llm_providers") == {"Default"}

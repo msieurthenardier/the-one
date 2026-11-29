@@ -3,8 +3,8 @@
 **Slug**: `discord-live-round-trip`
 **Status**: active
 **Created**: 2026-09-01
-**Last Run**: 2026-09-01-19-19-17 (pass — see runs/)
-**Updated**: 2026-10-02 (M25 F3 surface rename; not re-run)
+**Last Run**: never (post-merge, operator)
+**Updated**: 2026-11-28 (Sortie 23: routing re-authored onto per-entry rows; needs a real bot token, so it is not run in-flight; the 2026-09-01-19-19-17 pass was against the old binding model, see runs/)
 
 ## Intent
 Proves the Mission 23 channel contract against REAL Discord infrastructure — the hand-rolled Gateway v10 + REST client, not the stub: a driver bot's @mention in the test channel reaches the attached agent and the reply lands back in the same channel; the always-listen channel answers unprompted messages; an untracked channel stays silent; the agent can speak first into a channel via the send tool (baseline-visible per mission RQ8 — this spec carries NO tool-use nudge, which is itself the mechanical-fallback proof); and the connection resumes after a forced disconnect. The DM/pairing half of the mission criterion is NOT here (bots cannot DM bots) — it belongs to the flight's guided HAT leg.
@@ -34,14 +34,24 @@ Proves the Mission 23 channel contract against REAL Discord infrastructure — t
     redaction on an otherwise-delivered reply.)*
   - `THE_ONE_HAT_GUILD_ID` — the shared test guild id.
   - `THE_ONE_HAT_TEST_CHANNEL_ID` — the channel the driver @mentions the main bot in (steps 2, 6).
-  - `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID` — the channel the connector's `always_listen`
-    config names (step 4).
+  - `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID` — the channel switched on for `test-agent` with
+    Always listen checked (step 4).
   - `THE_ONE_HAT_UNTRACKED_CHANNEL_ID` — a channel the connector does NOT track (step 3).
 - **MAIN bot**: application + token with Message Content intent, joined to the operator's
-  test guild; a Discord connector row created for it (Library › Connectors) with `default_agent:
-  test-agent`, `config.always_listen` containing `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID`, and
-  the driver bot's Discord user id on `allowlist.peers` (the driver posts as itself, not as
-  the operator, so it needs admission the same way any peer does).
+  test guild; a Discord connector row created for it (Library › Connectors), then routing seeded
+  through the app API (Sortie 23: per-entry rows, owned by `test-agent`):
+  `PUT /api/agents/test-agent/connectors` with
+  `{"<connector id>": {"channels": {"<THE_ONE_HAT_TEST_CHANNEL_ID>": {"on": true,
+  "always_listen": false}, "<THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID>": {"on": true,
+  "always_listen": true}}}}` (the untracked channel gets no row). **The driver bot is a bot,
+  and a bot never sends a pairing code**, so it cannot be paired the normal way (the plugin
+  also drops a foreign bot that is not a paired peer before dispatch): on this scratch
+  database only, insert its peer row for the agent after the connector exists
+  (`sqlite3 $HOME/the-one-behavior-test-scratch/data/the-one.db "INSERT INTO connector_peers
+  (connector_id, peer_id, agent_name, paired_at) VALUES ('<connector id>', '<driver bot user
+  id>', 'test-agent', datetime('now'))"`) and restart the connector (`PUT` it unchanged) so the
+  plugin's paired-peer snapshot includes the driver. A bot carried over by the v58 upgrade is
+  the only other way a bot is a paired peer.
 - `test-agent` bound to a working, non-mock provider; `send_to_platform_channel` enabled
   (visible via the Tools tab's Connectors category); an ORDINARY system prompt — **no
   tool-discipline nudge** (deliberate: DD-5's carve-out must make the tool callable without
@@ -71,11 +81,13 @@ Proves the Mission 23 channel contract against REAL Discord infrastructure — t
 
 | # | Actions | Expected Results |
 |---|---------|------------------|
-| 1 | Verify the connector's doctor reports healthy (gateway connected, agent bound, tool enabled): `POST /api/connectors/{id}/test`. | Doctor `status: "ok"`, `message: "gateway connected"`; no binding warnings. |
+| 1 | Verify the connector's doctor reports healthy (gateway connected, an agent owns an entry, tool enabled): `POST /api/connectors/{id}/test`. | Doctor `status: "ok"`, `message: "gateway connected"`; no routing warnings. |
 | 2 | Driver bot posts `@MainBot what is 3+3?` (the real `<@bot_user_id>` mention syntax) in `THE_ONE_HAT_TEST_CHANNEL_ID` (not always-listen) via `POST /channels/{THE_ONE_HAT_TEST_CHANNEL_ID}/messages`. | Within 90s the main bot replies in the same channel (driver-bot REST read via `GET /channels/{id}/messages` shows a bot-authored message containing `6`); the app's `GET /api/chat/sessions` shows one session keyed to that channel with the peer message + reply. |
 | 3 | Driver bot posts a message WITHOUT a mention in `THE_ONE_HAT_UNTRACKED_CHANNEL_ID`. | 60s of silence — no bot reply in that channel; no new session for it in `GET /api/chat/sessions`. |
 | 4 | Driver bot posts (no mention) in `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID`. | Within 90s the bot replies there — always-listen answers unprompted. |
 | 5 | Via the app (browser), instruct the agent (operator chat message in the always-listen session): `send the word "beacon" to this channel using your send tool.` | Within 90s the driver bot's REST read shows a main-bot message `beacon` in `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID`; the Chat UI shows the `[platform-send-ok]` result as a top-level peer-visible bubble. NO tool-discipline text was ever injected — the send tool was baseline-visible. |
+| 5a | Guild-listing add: `GET /api/connectors/{id}/channel-options` with the credential header; pick a channel by name that the connector has no row for, add it with `POST /api/connectors/{id}/channels` `{"channel_id": "<its id>"}`. | `source: "platform"`; the options include `THE_ONE_HAT_TEST_CHANNEL_ID`'s channel with its real name and server name as `group`; the POST answers 201 with the same `name` and `group`. A revoked or rate-limited token would answer `source: "observed"` with status 200, never an error. |
+| 5b | Thread step: the driver bot creates a thread in `THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID` and posts in it (no mention); then `POST /api/connectors/{id}/channels` with the thread's id. | The POST is a 409 (the thread resolved to its parent, which already has a row); the thread's message is answered within 90s and the reply lands in the thread itself (driver-bot REST read of the thread). |
 | 6 | Force a gateway disconnect: `POST /api/_test/discord/sever` with body `{"connector_id": "<the connector's id>"}` and the credential header. Wait for reconnect/resume (doctor `gateway_connected: true` again, or a fresh `READY`/`RESUMED` in the host log). Then driver bot @mentions the bot again in `THE_ONE_HAT_TEST_CHANNEL_ID`. | The sever call returns `{"status": "ok"}`. The bot reconnects (resume or re-identify) without operator action and answers the new mention within 90s — the mission's resume criterion observed live. |
 
 ## Out of Scope

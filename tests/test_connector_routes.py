@@ -74,11 +74,27 @@ def _stub_payload(**overrides) -> dict:
     payload = {
         "name": "Stub Connector",
         "type": "stub",
-        "config": {"default_agent": "bot-1"},
+        "config": {},
         "secrets": {"token": "s3cr3t-token-value"},
     }
     payload.update(overrides)
     return payload
+
+
+async def _entries_repo():
+    from the_one.db.connection import get_connection
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    return ConnectorEntryRepository(await get_connection())
+
+
+async def _make_agent(name: str) -> None:
+    """A bare agent row (the owner of an entry row is a foreign key to it)."""
+    from the_one.db.connection import get_connection
+
+    conn = await get_connection()
+    await conn.execute("INSERT OR IGNORE INTO agents (name) VALUES (?)", (name,))
+    await conn.commit()
 
 
 # ── list / get / types ──────────────────────────────────────────────────
@@ -181,39 +197,106 @@ async def test_update_rejects_bad_config(client: AsyncClient, stub_gate) -> None
     assert resp.status_code == 422
 
 
-async def test_create_refuses_reserved_agent_bindings(client: AsyncClient, stub_gate) -> None:
-    """Mission 36 F1 L02: default / GleepGlorp (any case) cannot be bound."""
-    for reserved in ("default", "Default", "GleepGlorp", "gleepglorp"):
-        resp = await client.post(
-            "/api/connectors", json=_stub_payload(config={"default_agent": reserved})
-        )
-        assert resp.status_code == 422, resp.text
-        assert resp.json()["detail"][0]["loc"] == ["config", "default_agent"]
-        resp = await client.post(
-            "/api/connectors",
-            json=_stub_payload(config={"default_agent": "bot-1", "channel_map": {"c1": reserved}}),
-        )
-        assert resp.status_code == 422, resp.text
-        assert resp.json()["detail"][0]["loc"] == ["config", "channel_map", "c1"]
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"default_agent": "bot-1"},
+        {"channel_map": {"c1": "bot-1"}},
+        {"allowlist": {"peers": ["p"]}},
+        {"always_listen": ["c1"]},
+    ],
+)
+async def test_every_retired_routing_key_is_a_422_on_create_and_update(
+    client: AsyncClient, stub_gate, config
+) -> None:
+    """Sortie 23 DD2: the config is closed over ``enabled``; the old binding keys (and the
+    ``allowlist_peers_base`` merge key) are gone from the routes."""
+    resp = await client.post("/api/connectors", json=_stub_payload(config=config))
+    assert resp.status_code == 422, resp.text
     assert (await client.get("/api/connectors")).json() == []
 
-
-async def test_update_revalidates_every_binding(client: AsyncClient, stub_gate) -> None:
-    create = await client.post("/api/connectors", json=_stub_payload())
-    connector_id = create.json()["id"]
-    resp = await client.put(
-        f"/api/connectors/{connector_id}",
-        json=_stub_payload(config={"default_agent": "bot-1", "channel_map": {"c1": "Default"}}),
-    )
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    resp = await client.put(f"/api/connectors/{connector_id}", json=_stub_payload(config=config))
     assert resp.status_code == 422, resp.text
-    assert resp.json()["detail"][0]["loc"] == ["config", "channel_map", "c1"]
+    stored = (await client.get(f"/api/connectors/{connector_id}")).json()
+    assert stored["config"] == {}
+
+
+async def test_update_no_longer_merges_or_accepts_allowlist_peers_base(
+    client: AsyncClient, stub_gate
+) -> None:
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    await _make_agent("bot-1")
+    await (await _entries_repo()).pair_peer(connector_id, "peer-9", "bot-1")
     resp = await client.put(
         f"/api/connectors/{connector_id}",
-        json=_stub_payload(config={"default_agent": "GleepGlorp"}),
+        json={**_stub_payload(), "allowlist_peers_base": ["peer-1"]},
     )
-    assert resp.status_code == 422
-    stored = (await client.get(f"/api/connectors/{connector_id}")).json()
-    assert stored["config"]["default_agent"] == "bot-1"
+    assert resp.status_code == 200  # an unknown top-level key is ignored, never merged
+    got = (await client.get(f"/api/connectors/{connector_id}")).json()
+    assert got["config"] == {}
+    assert [p["peer_id"] for p in got["peers"]] == ["peer-9"]  # a connector save never touches rows
+
+
+async def test_get_returns_peers_and_channels_with_their_owners(
+    client: AsyncClient, stub_gate
+) -> None:
+    from the_one.db.connection import get_connection
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    await _make_agent("bot-1")
+    entries = await _entries_repo()
+    await entries.pair_peer(connector_id, "p1", "bot-1", name="Alice", username="alice99")
+    await entries.pair_peer(connector_id, "p2", None)
+    await entries.add_channel(connector_id, "ch-1", "bot-1", always_listen=False)
+    await entries.add_channel(connector_id, "ch-2", None)
+    await ConnectorDirectoryRepository(await get_connection()).upsert(
+        connector_id=connector_id,
+        kind="channel",
+        platform_id="ch-1",
+        thread_id=None,
+        display_name="general",
+        username=None,
+        group_name="Acme",
+    )
+    got = (await client.get(f"/api/connectors/{connector_id}")).json()
+    peers = {p["peer_id"]: p for p in got["peers"]}
+    assert set(peers["p1"]) == {"peer_id", "name", "username", "agent", "paired_at"}
+    assert (peers["p1"]["name"], peers["p1"]["username"], peers["p1"]["agent"]) == (
+        "Alice",
+        "alice99",
+        "bot-1",
+    )
+    assert (peers["p2"]["name"], peers["p2"]["agent"]) == (None, None)
+    channels = {c["channel_id"]: c for c in got["channels"]}
+    assert set(channels["ch-1"]) == {"channel_id", "name", "group", "agent", "always_listen"}
+    assert channels["ch-1"] == {
+        "channel_id": "ch-1",
+        "name": "general",
+        "group": "Acme",
+        "agent": "bot-1",
+        "always_listen": False,
+    }
+    assert channels["ch-2"]["name"] is None and channels["ch-2"]["agent"] is None
+    listed = (await client.get("/api/connectors")).json()
+    assert [c["id"] for c in listed] == [connector_id] and len(listed[0]["peers"]) == 2
+
+
+async def test_connector_delete_removes_its_entry_rows(client: AsyncClient, stub_gate) -> None:
+    from the_one.db.connection import get_connection
+
+    a = (await client.post("/api/connectors", json=_stub_payload(name="A"))).json()["id"]
+    b = (await client.post("/api/connectors", json=_stub_payload(name="B"))).json()["id"]
+    entries = await _entries_repo()
+    for cid in (a, b):
+        await entries.pair_peer(cid, "p1", None)
+        await entries.add_channel(cid, "ch-1", None)
+    assert (await client.delete(f"/api/connectors/{a}")).status_code == 200
+    conn = await get_connection()
+    for table in ("connector_peers", "connector_channels"):
+        async with conn.execute(f"SELECT connector_id FROM {table}") as cur:
+            assert [r[0] for r in await cur.fetchall()] == [b]
 
 
 async def test_update_restarts_listener(client: AsyncClient, connected_manager) -> None:
@@ -244,7 +327,7 @@ async def test_create_with_enabled_false_does_not_start_listener(
 ) -> None:
     resp = await client.post(
         "/api/connectors",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_stub_payload(config={"enabled": False}),
     )
     assert resp.status_code == 201
     connector_id = resp.json()["id"]
@@ -259,7 +342,7 @@ async def test_update_disabled_to_enabled_starts_listener(
     """New effective true covers disabled→enabled — today's stop+start."""
     create = await client.post(
         "/api/connectors",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_stub_payload(config={"enabled": False}),
     )
     connector_id = create.json()["id"]
     await asyncio.sleep(0.05)
@@ -267,7 +350,7 @@ async def test_update_disabled_to_enabled_starts_listener(
 
     resp = await client.put(
         f"/api/connectors/{connector_id}",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": True}),
+        json=_stub_payload(config={"enabled": True}),
     )
     assert resp.status_code == 200
     await asyncio.sleep(0.05)
@@ -288,7 +371,7 @@ async def test_update_enabled_to_disabled_stops_only_never_restarts(
 
     resp = await client.put(
         f"/api/connectors/{connector_id}",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_stub_payload(config={"enabled": False}),
     )
     assert resp.status_code == 200
     await asyncio.sleep(0.05)
@@ -307,7 +390,7 @@ async def test_update_disabled_to_disabled_unrelated_field_does_not_start(
     body would silently drop ``enabled: false`` and test nothing."""
     create = await client.post(
         "/api/connectors",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_stub_payload(config={"enabled": False}),
     )
     connector_id = create.json()["id"]
     await asyncio.sleep(0.05)
@@ -315,7 +398,7 @@ async def test_update_disabled_to_disabled_unrelated_field_does_not_start(
 
     resp = await client.put(
         f"/api/connectors/{connector_id}",
-        json=_stub_payload(config={"default_agent": "bot-2", "enabled": False}),
+        json=_stub_payload(name="Renamed", config={"enabled": False}),
     )
     assert resp.status_code == 200
     await asyncio.sleep(0.05)
@@ -332,7 +415,7 @@ async def test_doctor_marks_disabled_connector_distinctly(client: AsyncClient, s
     registry.register_for_test("stub", StubPlugin())
     create = await client.post(
         "/api/connectors",
-        json=_stub_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_stub_payload(config={"enabled": False}),
     )
     connector_id = create.json()["id"]
 
@@ -433,7 +516,7 @@ async def test_doctor_no_plugin_registered_is_clean_degraded_report(
         json={
             "name": "Discord Connector",
             "type": "discord",
-            "config": {"default_agent": "bot-1"},
+            "config": {},
             "secrets": {},
         },
     )
@@ -447,17 +530,23 @@ async def test_doctor_no_plugin_registered_is_clean_degraded_report(
     assert "no plugin registered" in body["message"]
 
 
-async def test_doctor_warns_dangling_default_agent(client: AsyncClient, stub_gate) -> None:
+async def test_doctor_warns_when_nothing_is_switched_on_for_an_agent(
+    client: AsyncClient, stub_gate
+) -> None:
+    """DD12: replaces the ``default_agent`` warnings."""
     registry.register_for_test("stub", StubPlugin())
-    create = await client.post(
-        "/api/connectors", json=_stub_payload(config={"default_agent": "ghost-agent"})
-    )
+    create = await client.post("/api/connectors", json=_stub_payload())
     connector_id = create.json()["id"]
-
     resp = await client.post(f"/api/connectors/{connector_id}/test")
     assert resp.status_code == 200
-    body = resp.json()
-    assert any("ghost-agent" in w for w in body["warnings"])
+    warnings = resp.json()["warnings"]
+    assert warnings == ["nothing on this connector is switched on for an agent"]
+    # a paired person nobody answers, and a channel nobody owns, are still "nothing"
+    entries = await _entries_repo()
+    await entries.pair_peer(connector_id, "p1", None)
+    await entries.add_channel(connector_id, "ch-1", None)
+    again = (await client.post(f"/api/connectors/{connector_id}/test")).json()["warnings"]
+    assert again == warnings
 
 
 async def test_doctor_warns_missing_send_tool_then_clean_once_enabled(
@@ -472,6 +561,7 @@ async def test_doctor_warns_missing_send_tool_then_clean_once_enabled(
     assert agent.status_code == 201
     create = await client.post("/api/connectors", json=_stub_payload())
     connector_id = create.json()["id"]
+    await (await _entries_repo()).add_channel(connector_id, "ch-1", "bot-1")
 
     resp = await client.post(f"/api/connectors/{connector_id}/test")
     body = resp.json()
@@ -484,17 +574,6 @@ async def test_doctor_warns_missing_send_tool_then_clean_once_enabled(
     )
     resp2 = await client.post(f"/api/connectors/{connector_id}/test")
     assert resp2.json()["warnings"] == []
-
-
-async def test_doctor_runs_on_no_default_agent_without_crashing(
-    client: AsyncClient, stub_gate
-) -> None:
-    registry.register_for_test("stub", StubPlugin())
-    create = await client.post("/api/connectors", json=_stub_payload(config={}))
-    connector_id = create.json()["id"]
-    resp = await client.post(f"/api/connectors/{connector_id}/test")
-    assert resp.status_code == 200
-    assert any("default_agent" in w for w in resp.json()["warnings"])
 
 
 # ── pairing code ──────────────────────────────────────────────────────
@@ -523,8 +602,8 @@ async def test_pairing_code_second_request_replaces_first(
     first = (await client.post(f"/api/connectors/{connector_id}/pairing-code")).json()["code"]
     second = (await client.post(f"/api/connectors/{connector_id}/pairing-code")).json()["code"]
     assert first != second
-    assert connected_manager.consume_pairing_code(connector_id, first) is False
-    assert connected_manager.consume_pairing_code(connector_id, second) is True
+    assert connected_manager.consume_pairing_code(connector_id, first) is None
+    assert connected_manager.consume_pairing_code(connector_id, second) is not None
 
 
 async def test_pairing_code_one_time_consumption_through_http_path(
@@ -532,7 +611,7 @@ async def test_pairing_code_one_time_consumption_through_http_path(
 ) -> None:
     """Full round-trip through the HTTP surface: generate a code via the
     pairing route, submit it via the dual-gated stub inbound seam, and
-    assert the peer landed in ``allowlist.peers`` — proving consumption
+    assert the peer landed in the connector's ``peers`` — proving consumption
     happened through the real pipeline, not a direct manager call."""
     create = await client.post("/api/connectors", json=_stub_payload())
     connector_id = create.json()["id"]
@@ -552,7 +631,7 @@ async def test_pairing_code_one_time_consumption_through_http_path(
     assert inbound.status_code == 200
 
     got = (await client.get(f"/api/connectors/{connector_id}")).json()
-    assert "peer-42" in got["config"]["allowlist"]["peers"]
+    assert [(p["peer_id"], p["agent"]) for p in got["peers"]] == [("peer-42", None)]
 
     # Second submission of the same (now-consumed) code is silently a
     # no-op — the peer list does not grow, no duplicate/error.
@@ -566,7 +645,58 @@ async def test_pairing_code_one_time_consumption_through_http_path(
         },
     )
     got_again = (await client.get(f"/api/connectors/{connector_id}")).json()
-    assert got_again["config"]["allowlist"]["peers"] == ["peer-42"]
+    assert [p["peer_id"] for p in got_again["peers"]] == ["peer-42"]
+
+
+async def test_pairing_code_with_an_agent_pairs_the_person_for_that_agent(
+    client: AsyncClient, connected_manager
+) -> None:
+    """DD6: the optional ``{"agent"}`` body is stored with the code and applied on pairing."""
+    await _make_agent("bot-1")
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    await asyncio.sleep(0.05)
+    resp = await client.post(
+        f"/api/connectors/{connector_id}/pairing-code", json={"agent": "bot-1"}
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["agent"] == "bot-1"
+    await client.post(
+        "/api/_test/stub/inbound",
+        json={
+            "connector_id": connector_id,
+            "peer_id": "peer-7",
+            "text": body["code"],
+            "is_dm": True,
+        },
+    )
+    got = (await client.get(f"/api/connectors/{connector_id}")).json()
+    assert [(p["peer_id"], p["agent"]) for p in got["peers"]] == [("peer-7", "bot-1")]
+
+
+async def test_pairing_code_body_validates_the_agent(
+    client: AsyncClient, connected_manager
+) -> None:
+    """Unknown agent: a 422; a reserved name: the name-rule 422. Nothing is generated."""
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    unknown = await client.post(
+        f"/api/connectors/{connector_id}/pairing-code", json={"agent": "no-such-agent"}
+    )
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"][0]["loc"] == ["agent"]
+    for reserved in ("default", "GleepGlorp"):
+        resp = await client.post(
+            f"/api/connectors/{connector_id}/pairing-code", json={"agent": reserved}
+        )
+        assert resp.status_code == 422
+        assert resp.json()["detail"][0]["type"] == "name_rule"
+    assert connected_manager.consume_pairing_code(connector_id, "anything") is None
+    # an empty body, and an explicit null agent, are both "no agent"
+    assert (await client.post(f"/api/connectors/{connector_id}/pairing-code")).json()[
+        "agent"
+    ] is None
+    nulled = await client.post(f"/api/connectors/{connector_id}/pairing-code", json={"agent": None})
+    assert nulled.status_code == 200 and nulled.json()["agent"] is None
 
 
 # ── test seams (DD-10) ───────────────────────────────────────────────
@@ -590,11 +720,10 @@ async def test_stub_inbound_seam_passes_through_peer_username_into_directory(
     from the_one.db.connection import get_connection
     from the_one.db.repositories import ConnectorDirectoryRepository
 
-    create = await client.post(
-        "/api/connectors",
-        json=_stub_payload(config={"default_agent": "bot-1", "allowlist": {"peers": ["peer-1"]}}),
-    )
+    create = await client.post("/api/connectors", json=_stub_payload())
     connector_id = create.json()["id"]
+    await _make_agent("bot-1")
+    await (await _entries_repo()).pair_peer(connector_id, "peer-1", "bot-1")
     await asyncio.sleep(0.05)
 
     resp = await client.post(

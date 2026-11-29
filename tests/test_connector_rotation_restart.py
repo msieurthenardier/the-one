@@ -79,7 +79,7 @@ async def test_listener_survives_rotation(client_and_key) -> None:
         json={
             "name": "Stub",
             "type": "stub",
-            "config": {"default_agent": "bot-1"},
+            "config": {"enabled": True},
             "secrets": {"token": "rotate-me-secret"},
         },
     )

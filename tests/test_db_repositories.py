@@ -1417,6 +1417,19 @@ class TestMCPSourceRepository:
 # ── Connector Account Repository ─────────────────────────────────────────
 
 
+async def _own(conn, connector_id: str, agent: str, *, peers=(), channels=()) -> None:
+    """Switch peers and channels on for ``agent`` (creating the agent row) via the entry repo."""
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    await conn.execute("INSERT OR IGNORE INTO agents (name) VALUES (?)", (agent,))
+    await conn.commit()
+    entries = ConnectorEntryRepository(conn)
+    for peer_id in peers:
+        await entries.pair_peer(connector_id, peer_id, agent)
+    for channel_id in channels:
+        await entries.add_channel(connector_id, channel_id, agent)
+
+
 class TestConnectorRepository:
     """CRUD coverage for ConnectorRepository.
 
@@ -1427,17 +1440,12 @@ class TestConnectorRepository:
     """
 
     async def test_create_and_get(self, connector_repo: ConnectorRepository) -> None:
-        # Mission 23 Flight 2 Leg 1 (DD-2): ``config`` now carries the
-        # reserved-key schema (``default_agent``/``channel_map``/
-        # ``allowlist``/``always_listen``) — the pre-reset ``"intent"``
-        # key this test used is rejected by the new validator.
-        account = Connector(
-            id="a1", name="Test Bot", type="stub", config={"default_agent": "bot-1"}
-        )
+        # Sortie 23 DD2: ``config`` is closed over ``enabled`` — routing lives on entry rows.
+        account = Connector(id="a1", name="Test Bot", type="stub", config={"enabled": False})
         await connector_repo.create(account)
         loaded = await connector_repo.get("a1")
         assert loaded.name == "Test Bot"
-        assert loaded.config == {"default_agent": "bot-1"}
+        assert loaded.config == {"enabled": False}
 
     async def test_list(self, connector_repo: ConnectorRepository) -> None:
         await connector_repo.create(Connector(id="b", name="Bravo Bot", type="stub"))
@@ -1465,12 +1473,12 @@ class TestConnectorRepository:
             id="a1",
             name="Discord Bot",
             type="stub",
-            config={"default_agent": "bot-1"},
+            config={"enabled": True},
             secrets={"BOT_TOKEN": "discord_secret_value_xyz"},
         )
         await connector_repo.create(account)
         fetched = await connector_repo.get("a1")
-        assert fetched.config == {"default_agent": "bot-1"}
+        assert fetched.config == {"enabled": True}
         assert fetched.secrets == {"BOT_TOKEN": "discord_secret_value_xyz"}
 
     async def test_secrets_encrypted_at_rest(self, connector_repo: ConnectorRepository) -> None:
@@ -1499,7 +1507,7 @@ class TestConnectorRepository:
 
     async def test_empty_secrets_default(self, connector_repo: ConnectorRepository) -> None:
         """An account created without secrets= round-trips with secrets={}."""
-        account = Connector(id="a1", name="Test", type="stub", config={"default_agent": "bot-1"})
+        account = Connector(id="a1", name="Test", type="stub", config={"enabled": True})
         await connector_repo.create(account)
         fetched = await connector_repo.get("a1")
         assert fetched.secrets == {}
@@ -1712,9 +1720,8 @@ class TestConnectorDirectoryRepository:
         connector_repo: ConnectorRepository,
         connector_directory_repo: ConnectorDirectoryRepository,
     ) -> None:
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1", "p2", "p3"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1750,9 +1757,8 @@ class TestConnectorDirectoryRepository:
         """Squawk 0039: a query of ``%`` is a LIKE metacharacter — it must
         be escaped so it matches only names that literally contain
         ``%``, not every row in scope."""
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1", "p2"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1780,9 +1786,8 @@ class TestConnectorDirectoryRepository:
         """Squawk 0039: a query of ``_`` is a LIKE single-char wildcard —
         it must be escaped so it matches only names that literally
         contain ``_``, not every row in scope."""
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1", "p2"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1812,9 +1817,8 @@ class TestConnectorDirectoryRepository:
         connector_repo: ConnectorRepository,
         connector_directory_repo: ConnectorDirectoryRepository,
     ) -> None:
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=[f"p{i}" for i in range(12)])
         for i in range(12):
             await connector_directory_repo.upsert(
                 connector_id="c1",
@@ -1830,14 +1834,13 @@ class TestConnectorDirectoryRepository:
         # in insertion order, so the newest ten are the last-inserted ten.
         assert {r.platform_id for r in results} == {f"p{i}" for i in range(2, 12)}
 
-    async def test_search_scoping_default_agent_positive(
+    async def test_search_scoping_owner_positive(
         self,
         connector_repo: ConnectorRepository,
         connector_directory_repo: ConnectorDirectoryRepository,
     ) -> None:
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1854,9 +1857,8 @@ class TestConnectorDirectoryRepository:
         connector_repo: ConnectorRepository,
         connector_directory_repo: ConnectorDirectoryRepository,
     ) -> None:
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1868,46 +1870,38 @@ class TestConnectorDirectoryRepository:
         results = await connector_directory_repo.search("some-other-agent", "match")
         assert results == []
 
-    async def test_search_connector_level_breadth_channel_map_agent_sees_other_channels_and_peers(
+    async def test_search_is_per_entry_not_per_connector(
         self,
         connector_repo: ConnectorRepository,
         connector_directory_repo: ConnectorDirectoryRepository,
     ) -> None:
-        """AC-3's breadth test: the designer ruling is CONNECTOR-level
-        scoping, not per-target. An agent bound only via ONE
-        ``channel_map`` entry (with a DIFFERENT ``default_agent``) still
-        surfaces directory rows from the connector's OTHER channels and
-        peers — an accidental per-target filter would fail this test by
-        excluding ``ch-other``/``peer-1``."""
-        await connector_repo.create(
-            Connector(
-                id="c1",
-                name="t",
-                type="stub",
-                config={
-                    "default_agent": "someone-else",
-                    "channel_map": {"ch-mapped": "bot-1"},
-                },
+        """Sortie 23 DD7 (replacing the 2026-09-02 connector-level ruling): an agent finds
+        only the entries it owns. Another agent's channel and an unowned peer on the same
+        connector are invisible; a thread is found through its owned parent channel."""
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", channels=["ch-mine"])
+        await _own(connector_repo.conn, "c1", "someone-else", channels=["ch-theirs"], peers=["pe"])
+        for kind, pid, name, parent in (
+            ("channel", "ch-mine", "Mine Match", None),
+            ("channel", "ch-theirs", "Theirs Match", None),
+            ("channel", "thread-1", "Thread Match", "ch-mine"),
+            ("channel", "thread-2", "Other Thread Match", "ch-theirs"),
+            ("peer", "pe", "Peer Match", None),
+            ("peer", "stranger", "Stranger Match", None),
+        ):
+            await connector_directory_repo.upsert(
+                connector_id="c1",
+                kind=kind,
+                platform_id=pid,
+                thread_id=None,
+                display_name=name,
+                username=None,
+                parent_id=parent,
             )
-        )
-        await connector_directory_repo.upsert(
-            connector_id="c1",
-            kind="channel",
-            platform_id="ch-other",
-            thread_id=None,
-            display_name="Other Channel Match",
-            username=None,
-        )
-        await connector_directory_repo.upsert(
-            connector_id="c1",
-            kind="peer",
-            platform_id="peer-1",
-            thread_id=None,
-            display_name="Other Peer Match",
-            username=None,
-        )
         results = await connector_directory_repo.search("bot-1", "match")
-        assert {r.platform_id for r in results} == {"ch-other", "peer-1"}
+        assert {r.platform_id for r in results} == {"ch-mine", "thread-1"}
+        theirs = await connector_directory_repo.search("someone-else", "match")
+        assert {r.platform_id for r in theirs} == {"ch-theirs", "thread-2", "pe"}
 
     async def test_search_connector_id_filter_intersects_with_authorization(
         self,
@@ -1916,12 +1910,10 @@ class TestConnectorDirectoryRepository:
     ) -> None:
         """An out-of-scope ``connector_id`` filter yields empty, never a
         bypass of the authorization scope."""
-        await connector_repo.create(
-            Connector(id="c1", name="t", type="stub", config={"default_agent": "bot-1"})
-        )
-        await connector_repo.create(
-            Connector(id="c2", name="t2", type="stub", config={"default_agent": "someone-else"})
-        )
+        await connector_repo.create(Connector(id="c1", name="t", type="stub"))
+        await connector_repo.create(Connector(id="c2", name="t2", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1"])
+        await _own(connector_repo.conn, "c2", "someone-else", peers=["p1"])
         await connector_directory_repo.upsert(
             connector_id="c2",
             kind="peer",
@@ -1943,9 +1935,8 @@ class TestConnectorDirectoryRepository:
         only path to the lookup tool's "connector name included"
         requirement, since this repository holds no encryptor and never
         calls ``ConnectorRepository.get`` per candidate."""
-        await connector_repo.create(
-            Connector(id="c1", name="Ops Bot", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="Ops Bot", type="stub"))
+        await _own(connector_repo.conn, "c1", "bot-1", peers=["p1"])
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -1966,9 +1957,7 @@ class TestConnectorDirectoryRepository:
         """Pin: only ``search``'s JOIN enriches ``connector_name`` — ``get``'s
         exact-match query stays a single-table read (DD-7's session-title
         consumer needs no connector name)."""
-        await connector_repo.create(
-            Connector(id="c1", name="Ops Bot", type="stub", config={"default_agent": "bot-1"})
-        )
+        await connector_repo.create(Connector(id="c1", name="Ops Bot", type="stub"))
         await connector_directory_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -2422,8 +2411,51 @@ class TestChatSessionRepository:
             connector_id="acc-1",
             channel_id="ch-1",
             thread_id=None,
+            agent_name="agent1",
         )
         assert result is None
+
+    async def test_find_most_recent_by_external_key_filters_on_the_agent(
+        self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
+    ) -> None:
+        """Sortie 23 DD5: the same external key under two agents is two chats; each agent
+        finds only its own, so an entry moved to another agent starts that agent's chat."""
+        await agent_store.save(AgentConfig(name="agent1"))
+        await agent_store.save(AgentConfig(name="agent2"))
+        for sid, agent, ts in (
+            ("s-a1", "agent1", "2026-05-01T00:00:00+00:00"),
+            ("s-a2", "agent2", "2026-05-02T00:00:00+00:00"),
+        ):
+            await chat_repo.create(
+                ChatSession(
+                    id=sid,
+                    agent_name=agent,
+                    platform="discord",
+                    connector_id="acc-1",
+                    channel_id="ch-1",
+                    created_at=ts,
+                    updated_at=ts,
+                )
+            )
+        for agent, expected in (("agent1", "s-a1"), ("agent2", "s-a2")):
+            found = await chat_repo.find_most_recent_by_external_key(
+                platform="discord",
+                connector_id="acc-1",
+                channel_id="ch-1",
+                thread_id=None,
+                agent_name=agent,
+            )
+            assert found is not None and found.id == expected
+        assert (
+            await chat_repo.find_most_recent_by_external_key(
+                platform="discord",
+                connector_id="acc-1",
+                channel_id="ch-1",
+                thread_id=None,
+                agent_name="agent3",
+            )
+            is None
+        )
 
     async def test_find_most_recent_by_external_key_returns_most_recent_by_updated_at(
         self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
@@ -2457,6 +2489,7 @@ class TestChatSessionRepository:
             connector_id="acc-1",
             channel_id="ch-1",
             thread_id=None,
+            agent_name="agent1",
         )
         assert result is not None
         assert result.id == "s-2"
@@ -2502,6 +2535,7 @@ class TestChatSessionRepository:
             connector_id="acc-1",
             channel_id="ch-1",
             thread_id=None,
+            agent_name="agent1",
         )
         assert result_none is not None
         assert result_none.id == "s-null-thread"
@@ -2512,6 +2546,7 @@ class TestChatSessionRepository:
             connector_id="acc-1",
             channel_id="ch-1",
             thread_id="A",
+            agent_name="agent1",
         )
         assert result_a is not None
         assert result_a.id == "s-thread-A"

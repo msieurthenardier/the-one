@@ -134,7 +134,6 @@ async def test_every_secret_slot_is_actually_seeded(world) -> None:
             "mcp_cache_capabilities",
             "mcp_sandbox_writable_path",
             "connector_config_decoy_peer",
-            "connector_config_decoy_listen",
             "agent_mcp_tool_cache_description",
             "tool_config_secret_decoy_in_config",
             "tool_config_url_password",
@@ -158,8 +157,7 @@ async def test_every_secret_slot_is_actually_seeded(world) -> None:
         ("SELECT config FROM tool_configs",
          ("tool_config_secret_decoy_in_config", "tool_config_url_password",
           "tool_config_url_query")),
-        ("SELECT config FROM connectors",
-         ("connector_config_decoy_peer", "connector_config_decoy_listen")),
+        ("SELECT peer_id FROM connector_peers", ("connector_config_decoy_peer",)),
         ("SELECT config FROM llm_providers", ("provider_config_decoy",)),
         ("SELECT base_url FROM llm_providers",
          ("provider_baseurl_password", "provider_baseurl_query")),
@@ -283,14 +281,14 @@ async def test_knowledge_base_detail(world) -> None:
     assert d["indexer"] == "idle" and d["agents"] == ["wide"]
 
 
-async def test_connector_detail_has_bindings_but_no_token_or_allowlist(world) -> None:
+async def test_connector_detail_has_channels_but_no_token_or_peer_ids(world) -> None:
     d, text = await _call(world, "connectors", "Team Discord")
     assert d == {
         "name": "Team Discord",
         "type": "discord",
         "enabled": True,
-        "default_agent": "wide",
-        "channel_bindings": [{"channel": "chan-555", "agent": "plain"}],
+        "channels": [{"channel": "chan-555", "agent": "plain"}],
+        "peer_count": 1,
     }
     assert SEEDS["connector_config_decoy_peer"] not in text
 

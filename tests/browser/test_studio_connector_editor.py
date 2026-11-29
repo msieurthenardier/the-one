@@ -64,7 +64,6 @@ def test_studio_create_connector_shows_masked_token_on_redisplay(
     page.locator('[data-field="name"]').fill("Browser Test Connector")
     page.locator('[data-field="type"]').select_option("discord")
     page.locator('[data-field="token"]').fill("real-plaintext-secret-value")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
 
     save_btn.click()
     expect(page.locator('[data-testid="delete-connector-btn"]')).to_be_visible(timeout=8000)
@@ -83,7 +82,6 @@ def test_connector_created_toast_survives_the_remount(
     page.locator('[data-field="name"]').fill("Toast Connector")
     page.locator('[data-field="type"]').select_option("discord")
     page.locator('[data-field="token"]').fill("real-plaintext-secret-value")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
     expect(page.locator('[data-testid="delete-connector-btn"]')).to_be_visible(timeout=8000)
     page.wait_for_timeout(200)
@@ -116,7 +114,6 @@ def test_studio_connector_doctor_reports_plugin_failure_without_token(
     """
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Doctor Test Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
 
     doctor_btn = page.locator('[data-testid="connector-doctor-btn"]')
@@ -159,7 +156,6 @@ def test_studio_connector_status_led_reflects_doctor_result_on_open(
     state and a non-empty accessible label."""
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("LED Test Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
     expect(page.locator('[data-testid="delete-connector-btn"]')).to_be_visible(timeout=8000)
 
@@ -189,7 +185,6 @@ def test_studio_connector_enabled_checkbox_default_checked_and_persists(
     config pattern) — reopening the saved connector shows it still checked."""
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Enabled Default Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
 
     checkbox = page.locator('[data-field="enabled"]')
     expect(checkbox).to_be_visible(timeout=8000)
@@ -213,7 +208,6 @@ def test_studio_connector_enabled_checkbox_unchecked_persists_disabled(
     render must key off ``!== false``, never a truthy check)."""
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Disabled Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.get_by_role("switch", name="Enabled").locator("xpath=ancestor::label").click()
 
     page.locator('[data-testid="save-connector-btn"]').click()
@@ -230,7 +224,6 @@ def test_studio_connector_enabled_checkbox_unchecked_persists_disabled(
 def test_studio_connector_pairing_code_generation(app_with_agent: SeededApp, page: Page) -> None:
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Pairing Test Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
 
     pairing_btn = page.locator('[data-testid="connector-pairing-btn"]')
@@ -269,7 +262,6 @@ def test_studio_connector_pairing_code_is_selectable_and_copyable(
     operator could not select/copy) and carry a labelled copy affordance."""
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Copyable Pairing Test Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
 
     pairing_btn = page.locator('[data-testid="connector-pairing-btn"]')
@@ -341,7 +333,6 @@ def test_delete_connector_confirm_lapse_is_visually_distinct(
     on screen from one that was never armed, past the real 3s `revertMs`."""
     _open_create_form(page, app_with_agent.base_url)
     page.locator('[data-field="name"]').fill("Lapse Test Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.locator('[data-testid="save-connector-btn"]').click()
 
     delete_btn = page.locator('[data-testid="delete-connector-btn"]')
@@ -440,7 +431,6 @@ def test_a_double_click_on_create_makes_one_connector(
     base = app_with_agent.base_url
     _open_create_form(page, base)
     page.locator('[data-field="name"]').fill("Double click")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.get_by_role("switch", name="Enabled").locator("xpath=ancestor::label").click()
 
     posts: list[str] = []
@@ -628,42 +618,18 @@ def test_h_edit_cancel_restores_the_stored_values_without_a_remount(
 ) -> None:
     from browser.seeders import seed_connector
 
-    seed_connector(app_clean, "Cancel me", channel_map={"c1": "agent-one", "c2": "agent-two"})
+    seed_connector(app_clean, "Cancel me")
     _open_connector(page, app_clean, "Cancel me")
     _mark_header(page)
     page.locator('[data-field="name"]').fill("Something else")
-    page.locator('[data-field="allowlist_peers"]').fill("p1\np2")
     page.locator('[data-field="type"]').select_option("telegram")
     expect(page.locator('[data-testid="connector-setup-steps-list-telegram"]')).to_be_visible()
-    # The old channel map: edit a row, remove one and add one.
-    rows = page.locator('[data-testid="connector-channel-map-row"]')
-    expect(rows).to_have_count(2)
-    rows.nth(0).locator('[data-testid="connector-channel-map-agent"]').fill("changed")
-    rows.nth(1).locator('[data-testid="connector-channel-map-remove-btn"]').click()
-    page.locator('[data-testid="connector-channel-map-add-btn"]').click()
-    expect(rows).to_have_count(2)
 
     page.locator('[data-testid="cancel-connector-btn"]').click()
     expect(page.locator("h1.editor-title")).to_be_focused()
     assert page.locator('[data-field="name"]').input_value() == "Cancel me"
-    assert page.locator('[data-field="allowlist_peers"]').input_value() == ""
     assert page.locator('[data-field="type"]').input_value() == "discord"
     expect(page.locator('[data-testid="connector-setup-steps-list-discord"]')).to_be_visible()
-    expect(rows).to_have_count(2)
-    assert (
-        rows.nth(0).locator('[data-testid="connector-channel-map-channel"]').input_value() == "c1"
-    )
-    assert (
-        rows.nth(0).locator('[data-testid="connector-channel-map-agent"]').input_value()
-        == "agent-one"
-    )
-    assert (
-        rows.nth(1).locator('[data-testid="connector-channel-map-channel"]').input_value() == "c2"
-    )
-    assert (
-        rows.nth(1).locator('[data-testid="connector-channel-map-agent"]').input_value()
-        == "agent-two"
-    )
     expect(page.locator('[data-testid="save-connector-btn"]')).to_be_disabled()
     expect(page.locator('[data-testid="cancel-connector-btn"]')).to_be_disabled()
     expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("")
@@ -705,123 +671,27 @@ def test_a_create_whose_remount_cannot_load_is_released_with_an_error(
     expect(page.locator('[data-testid="cancel-connector-btn"]')).to_be_enabled()
 
 
-# ── Channel map on the key/value table (M31 F3 L07b; DD8-1, DD8-8) ─────────────
-# Row inputs are reached through the row's own two inputs, so the same helpers
-# read the same cells whatever the table is made of.
-
-
-def _map_rows(page: Page):
-    return page.locator('[data-testid="connector-channel-map-row"]')
-
-
-def _map_fill(page: Page, idx: int, channel: str | None = None, agent: str | None = None) -> None:
-    row = _map_rows(page).nth(idx)
-    if channel is not None:
-        row.locator("input").nth(0).fill(channel)
-    if agent is not None:
-        row.locator("input").nth(1).fill(agent)
-
-
-def _map_values(page: Page) -> list[list[str]]:
-    rows = _map_rows(page)
-    return [
-        [
-            rows.nth(i).locator("input").nth(0).input_value(),
-            rows.nth(i).locator("input").nth(1).input_value(),
-        ]
-        for i in range(rows.count())
-    ]
-
-
-def _stored_map(base: str, cid: str) -> dict:
-    with _api(base) as c:
-        return c.get(f"/api/connectors/{cid}").json()["config"].get("channel_map") or {}
+# ── Sortie 23: routing is not on the connector page ────────────────────────────
+# Binding, Admission and the Channel -> agent map are gone (the Library lists and the agent's
+# Tools tab come in a later leg); a connector Save sends only name, type, config and secrets.
 
 
 @pytest.mark.browser
-def test_dd8_1_1_adding_a_row_keeps_typed_values_in_the_other_rows(
-    app_clean: str, page: Page
-) -> None:
+def test_the_editor_has_no_binding_admission_or_channel_map(app_clean: str, page: Page) -> None:
     from browser.seeders import seed_connector
 
-    seed_connector(app_clean, "Map add")
-    _open_connector(page, app_clean, "Map add")
-    add = page.locator('[data-testid="connector-channel-map-add-btn"]')
-    add.click()
-    add.click()
-    _map_fill(page, 0, "c-one", "agent-one")
-    _map_fill(page, 1, "c-two", "agent-two")
-    add.click()
-    assert _map_values(page) == [["c-one", "agent-one"], ["c-two", "agent-two"], ["", ""]]
-
-
-@pytest.mark.browser
-def test_dd8_1_2_removing_a_row_keeps_typed_values_in_the_others(
-    app_clean: str, page: Page
-) -> None:
-    from browser.seeders import seed_connector
-
-    seed_connector(app_clean, "Map remove", channel_map={"c1": "a1", "c2": "a2"})
-    _open_connector(page, app_clean, "Map remove")
-    _map_fill(page, 1, "c2-typed", "a2-typed")
-    _map_rows(page).nth(0).locator('[data-testid="connector-channel-map-remove-btn"]').click()
-    assert _map_values(page) == [["c2-typed", "a2-typed"]]
-
-
-@pytest.mark.browser
-def test_dd8_1_3_a_second_save_stores_the_edited_value_not_a_stale_one(
-    app_clean: str, page: Page
-) -> None:
-    from browser.seeders import seed_connector
-
-    cid = seed_connector(app_clean, "Map twice saves")
-    _open_connector(page, app_clean, "Map twice saves")
-    add = page.locator('[data-testid="connector-channel-map-add-btn"]')
-    save = page.locator('[data-testid="save-connector-btn"]')
-    add.click()
-    add.click()
-    _map_fill(page, 0, "chan-a", "agent-a")
-    _map_fill(page, 1, "chan-b", "agent-b")
-    save.click()
-    expect(save).to_be_disabled(timeout=8000)
-    assert _stored_map(app_clean, cid) == {"chan-a": "agent-a", "chan-b": "agent-b"}
-
-    _map_fill(page, 0, "chan-a2")
-    add.click()
-    expect(save).to_be_enabled()
-    save.click()
-    expect(save).to_be_disabled(timeout=8000)
-    stored = _stored_map(app_clean, cid)
-    assert "chan-a" not in stored
-    assert stored == {"chan-a2": "agent-a", "chan-b": "agent-b"}
-
-
-@pytest.mark.browser
-def test_dd8_1_4_cancel_restores_the_edited_channel_rows(app_clean: str, page: Page) -> None:
-    from browser.seeders import seed_connector
-
-    seed_connector(app_clean, "Map cancel", channel_map={"c1": "a1", "c2": "a2"})
-    _open_connector(page, app_clean, "Map cancel")
-    _map_fill(page, 0, "edited", "edited-agent")
-    page.locator('[data-testid="cancel-connector-btn"]').click()
-    assert _map_values(page) == [["c1", "a1"], ["c2", "a2"]]
-    expect(page.locator('[data-testid="save-connector-btn"]')).to_be_disabled()
-
-
-@pytest.mark.browser
-def test_dd8_8_channel_map_controls_have_distinct_accessible_names(
-    app_clean: str, page: Page
-) -> None:
-    from browser.seeders import seed_connector
-
-    seed_connector(app_clean, "Map names", channel_map={"c1": "a1", "c2": "a2"})
-    _open_connector(page, app_clean, "Map names")
-    for n in (1, 2):
-        expect(page.get_by_role("textbox", name=f"Channel id, row {n}")).to_have_count(1)
-        expect(page.get_by_role("textbox", name=f"Agent, row {n}")).to_have_count(1)
-    removes = page.get_by_role("button", name=re.compile(r"^Remove row"))
-    names = [removes.nth(i).get_attribute("aria-label") for i in range(removes.count())]
-    assert len(names) == 2 and len(set(names)) == 2, names
+    seed_connector(app_clean, "No routing", channels={"c1": None})
+    _open_connector(page, app_clean, "No routing")
+    for field in ("default_agent", "allowlist_peers", "allowlist_channels", "always_listen"):
+        expect(page.locator(f'[data-field="{field}"]')).to_have_count(0)
+    expect(page.locator('[data-testid="connector-channel-map-row"]')).to_have_count(0)
+    for title in ("Binding", "Admission", "Channel → agent map"):
+        expect(page.get_by_role("heading", name=title)).to_have_count(0)
+    expect(page.locator('[data-testid="connector-setup-steps"]')).to_contain_text("Tools tab")
+    expect(page.locator('[data-testid="connector-setup-steps"]')).not_to_contain_text(
+        "default agent"
+    )
+    expect(page.locator('[data-testid="connector-setup-steps"]')).not_to_contain_text("Admission")
 
 
 @pytest.mark.browser
@@ -1014,64 +884,43 @@ def test_an_edit_save_clears_the_doctor_result_and_drops_a_run_in_flight(
 
 
 @pytest.mark.browser
-def test_i_edit_save_sends_the_peers_base_and_keeps_a_peer_paired_meanwhile(
+def test_i_edit_save_sends_no_routing_and_leaves_the_entry_rows_alone(
     app_clean: str, page: Page
 ) -> None:
-    """Squawk 0288: an edit Save carries ``allowlist_peers_base`` (the peers last
-    loaded or saved); a create does not. A peer added server-side after the editor
-    opened (standing in for a pairing) survives the Save and shows afterwards."""
-    with _api(app_clean) as c:
-        r = c.post(
-            "/api/connectors",
-            json={
-                "name": "Peers base",
-                "type": "discord",
-                "config": {"enabled": False, "allowlist": {"peers": ["p1", "p2"]}},
-                "secrets": {},
-            },
-        )
-        assert r.status_code == 201, r.text
-        cid = r.json()["id"]
-    _open_connector(page, app_clean, "Peers base")
-    peers = page.locator('[data-field="allowlist_peers"]')
-    assert peers.input_value().split() == ["p1", "p2"]
+    """Sortie 23: the connector Save carries ``name``, ``type``, ``config`` and ``secrets``
+    only (no routing key, no ``allowlist_peers_base``), and a channel row added elsewhere
+    meanwhile survives it."""
+    from browser.seeders import seed_connector
 
-    # Pair "p3" while the editor is open.
+    cid = seed_connector(app_clean, "Rows survive", channels={"c1": None})
+    _open_connector(page, app_clean, "Rows survive")
     with _api(app_clean) as c:
-        cfg = c.get(f"/api/connectors/{cid}").json()["config"]
-        cfg["allowlist"]["peers"] = ["p1", "p2", "p3"]
         assert (
-            c.put(
-                f"/api/connectors/{cid}",
-                json={"name": "Peers base", "type": "discord", "config": cfg},
+            c.post(
+                f"/api/connectors/{cid}/channels", json={"channel_id": "c2-added-meanwhile"}
             ).status_code
-            == 200
+            == 201
         )
-
-    page.locator('[data-field="name"]').fill("Peers base 2")
+    page.locator('[data-field="name"]').fill("Rows survive 2")
     with page.expect_request(
         lambda r: r.method == "PUT" and f"/api/connectors/{cid}" in r.url
     ) as ri:
         page.locator('[data-testid="save-connector-btn"]').click()
-    first = ri.value.post_data_json
-    assert first["allowlist_peers_base"] == ["p1", "p2"]
-    expect(page.locator("h1.editor-title")).to_have_text("Peers base 2", timeout=8000)
-    assert peers.input_value().split() == ["p1", "p2", "p3"]
-
-    page.locator('[data-field="name"]').fill("Peers base 3")
-    with page.expect_request(
-        lambda r: r.method == "PUT" and f"/api/connectors/{cid}" in r.url
-    ) as ri:
-        page.locator('[data-testid="save-connector-btn"]').click()
-    assert ri.value.post_data_json["allowlist_peers_base"] == ["p1", "p2", "p3"]
+    body = ri.value.post_data_json
+    assert set(body) == {"name", "type", "config", "secrets"}
+    assert body["config"] == {"enabled": False} or body["config"] == {}
+    expect(page.locator("h1.editor-title")).to_have_text("Rows survive 2", timeout=8000)
+    with _api(app_clean) as c:
+        got = c.get(f"/api/connectors/{cid}").json()
+    assert sorted(ch["channel_id"] for ch in got["channels"]) == ["c1", "c2-added-meanwhile"]
 
 
 @pytest.mark.browser
-def test_j_create_sends_no_peers_base(app_clean: str, page: Page) -> None:
+def test_j_create_sends_no_routing_keys(app_clean: str, page: Page) -> None:
     _nav.goto_settled(page, app_clean, "library/connectors/~new")
     page.locator('[data-field="name"]').fill("Fresh")
     with page.expect_request(
         lambda r: r.method == "POST" and r.url.endswith("/api/connectors")
     ) as ri:
         page.locator('[data-testid="save-connector-btn"]').click()
-    assert "allowlist_peers_base" not in ri.value.post_data_json
+    assert set(ri.value.post_data_json) == {"name", "type", "config", "secrets"}

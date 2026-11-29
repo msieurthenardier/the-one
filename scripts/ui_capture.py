@@ -3075,14 +3075,19 @@ def seed_library(base: str, token: str, ids: dict[str, str], files_root: Path) -
         {
             "name": "Capture stub connector",
             "type": "stub",
-            "config": {
-                "enabled": False,
-                "default_agent": "Capture agent",
-                "channel_map": {"general": "Capture agent", "support": TABS_AGENT},
-            },
+            "config": {"enabled": False},
             "secrets": {},
         },
     )["id"]
+    # Sortie 23: routing is per-entry rows; two channels, each switched on for an agent.
+    for channel_id, agent in (("general", "Capture agent"), ("support", TABS_AGENT)):
+        _api(
+            base,
+            token,
+            "POST",
+            f"/api/connectors/{ids['conn']}/channels",
+            {"channel_id": channel_id, "agent": agent},
+        )
 
 
 MCP_AGENT = "research-assistant"

@@ -103,7 +103,13 @@ SCORING_DIGESTS = {
     "checks.py": "f441ba82b9a05dd900f255fdeeba76e131d94ff49764c4ae093912f3f34846e6",
     "outcomes.py": "237504b33206c31673cbfc30b20c7ee8c99ddcfe8962ba45e96475a9d1b90ffd",
     "judge.py": "2d341a249779c75a3e2e6ffd880953312b04841b82471909e3c3fae880543916",
-    "harness.py": "7b2b461c4367f0432cd512ba1e650c5b66aec04b57477951b7bf47278e596d54",
+    # Sortie 23 leg 1 (the leg's own scope, DD8/DD9): harness.py imports `agent_names_in_use`
+    # from its new home (`the_one.db.connector_entries`) and gains an optional `after_seed`
+    # hook (awaited between seeding an agent and building it) so a measure variant can give
+    # the seeded agent a connector entry row, whose owner is a foreign key to the agent.
+    # Additive: no check or score changes, and the scenarios under evals/scenarios/ never
+    # set the hook.
+    "harness.py": "77829eba58f66b6d63e2bb8d10e7298231d5738b402795c3128b6fec521cb30d",
 }
 # Sortie 11 leg 2: the scenarios, fixtures and judge fingerprint is pinned by the committed
 # `s11-platform.json` baseline (its `fingerprints.scenarios`), no longer a literal. Leg 3 must

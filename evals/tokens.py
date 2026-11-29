@@ -39,8 +39,8 @@ ENCODING = "o200k_base"
 SEPARATOR = "\n\n---\n\n"
 
 CONFIGS = ("bare", "all-on", "tool-free")
-# DD13: the bare and all-on configurations again, with a connector row whose
-# ``default_agent`` is the variant's own agent name. name -> (base config, attempt).
+# DD13: the bare and all-on configurations again, with a connector whose channel row is
+# owned by the variant's own agent name. name -> (base config, attempt).
 CONNECTOR_VARIANTS = {"bare-connector": ("bare", 90), "all-on-connector": ("all-on", 91)}
 # Measured and counted but outside the prompt fingerprint: the all-on agent with Routines on
 # (M33 F2 L4). Loaded only when its file exists, so a custom measure directory needs no copy.
@@ -417,26 +417,34 @@ def load_config_scenarios(measure_dir: Path | None = None) -> dict[str, Any]:
 
 
 @contextlib.asynccontextmanager
-async def connector_row(agent_name: str):
-    """Insert a connector whose ``default_agent`` is ``agent_name``; delete it on exit."""
+async def connector_row(agent_name: str, harness: Any = None):
+    """Insert a connector with one channel owned by ``agent_name``; delete it on exit.
+
+    The owned channel row needs the agent to exist (a foreign key), so with a ``harness`` it
+    is added through ``harness.after_seed``, right after the run seeds the agent; the
+    connector's delete takes the entry rows with it."""
     from the_one.config import settings
     from the_one.db.connection import get_connection
+    from the_one.db.connector_entries import ConnectorEntryRepository
     from the_one.db.models import Connector
     from the_one.db.repositories import ConnectorRepository
     from the_one.encryption import get_encryptor
 
     conn = await get_connection()
     repo = ConnectorRepository(conn, get_encryptor(settings.data_dir))
-    row = Connector(
-        id=f"measure-{agent_name}",
-        name=f"measure-{agent_name}",
-        type="stub",
-        config={"default_agent": agent_name},
-    )
+    row = Connector(id=f"measure-{agent_name}", name=f"measure-{agent_name}", type="stub")
     await repo.create(row)
+
+    async def own(spec: Any) -> None:
+        await ConnectorEntryRepository(conn).add_channel(row.id, "measure-room", spec.agent_name)
+
+    if harness is not None:
+        harness.after_seed = own
     try:
         yield row
     finally:
+        if harness is not None:
+            harness.after_seed = None
         await repo.delete(row.id)
 
 
@@ -465,7 +473,7 @@ async def build_raw_configs(harness: Any, scenarios: dict[str, Any]) -> dict[str
         harness.provider_hook = hook
         spec = RunSpec(sc, sc.variants()[0], MEASURE_MODEL, attempt=attempt_no)
         if config in CONNECTOR_VARIANTS:
-            async with connector_row(spec.agent_name):
+            async with connector_row(spec.agent_name, harness):
                 attempt = await harness.run_once(spec)
         else:
             attempt = await harness.run_once(spec)

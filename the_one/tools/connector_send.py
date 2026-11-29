@@ -3,11 +3,10 @@
 Mission 23 Flight 2 Leg 1 (DD-4). Registered like every other built-in in
 ``tools/builtins.py`` — no factory carve-out, no auto-attach; the agent
 loop (``agent/core.py``, ``agent/factory.py``) is untouched. Authorization
-is binding-derived and evaluated at ``execute()`` time against the live
-``Connector`` row: a channel target is only sendable by the agent that
-would RECEIVE inbound from it (``channel_map`` entry, else
-``default_agent``); a DM target is only sendable by ``default_agent``, and
-only to an allowlisted peer. ``channel_map`` never applies to DM targets.
+is per entry (Sortie 23 DD7), evaluated at ``execute()`` time by
+``delivery.authorized_agent_for``: a channel target (a thread through its
+parent channel) is only sendable by the agent that owns the channel row, a
+DM target only by the agent that owns the peer's row.
 
 ``SEND_TO_PLATFORM_CHANNEL_TOOL_NAME`` and ``PLATFORM_SEND_OK_PREFIX`` are
 the single source of truth for the two literals ``llm/base.py``'s
@@ -61,9 +60,8 @@ class SendToPlatformChannelTool(Tool):
         "(connector_id + peer_id) — never both; omit target entirely to "
         "send to the platform conversation this session is bound to "
         "(errors if there is none). You may "
-        "DM any allowlisted peer, including one you have not exchanged a "
-        "message with yet (unprompted first contact is in-contract, "
-        "bounded by the connector's allowlist)."
+        "DM or post to any person or channel switched on for you, "
+        "including unprompted first contact."
     )
     # DD-11: ``content`` is declared FIRST — ``required`` must be a prefix
     # of declared property order (``test_tool_base.py``'s
@@ -164,20 +162,19 @@ class SendToPlatformChannelTool(Tool):
         encryptor = get_encryptor(settings.data_dir)
         repo = ConnectorRepository(conn, encryptor)
         try:
-            connector = await repo.get(connector_id)
+            await repo.get(connector_id)
         except KeyError:
             return f"[error] [constraint] connector_id {connector_id!r} not found"
 
         if channel_id is not None:
-            authorized_agent = authorized_agent_for(connector, channel_id=channel_id)
+            authorized_agent = await authorized_agent_for(
+                conn, connector_id, channel_id=channel_id, thread_id=thread_id
+            )
             send_target: Any = ChannelTarget(
                 connector_id=connector_id, channel_id=channel_id, thread_id=thread_id
             )
         else:
-            authorized_agent = authorized_agent_for(connector, channel_id=None)
-            allowlist_peers = (connector.config.get("allowlist") or {}).get("peers") or []
-            if peer_id not in allowlist_peers:
-                return f"[error] [constraint] peer_id {peer_id!r} is not on the allowlist"
+            authorized_agent = await authorized_agent_for(conn, connector_id, peer_id=peer_id)
             send_target = PeerTarget(connector_id=connector_id, peer_id=peer_id)
 
         if not authorized_agent or self._agent_name != authorized_agent:

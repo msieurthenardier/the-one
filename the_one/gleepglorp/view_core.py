@@ -140,7 +140,7 @@ ALLOWED: dict[str, dict[str, frozenset[str]]] = {
     },
     "connectors": {
         "list": _LIST_KEYS,
-        "detail": frozenset({"name", "type", "enabled", "default_agent", "channel_bindings"}),
+        "detail": frozenset({"name", "type", "enabled", "channels", "peer_count"}),
         "nested": frozenset({"channel", "agent"}),
     },
     "routines": {
@@ -320,9 +320,8 @@ OPERATOR_PATHS: dict[str, frozenset[str]] = {
             "connectors.detail.name",
             "connectors.detail.type",
             "connectors.detail.enabled",
-            "connectors.detail.default_agent",
-            "connectors.detail.channel_bindings[].channel",
-            "connectors.detail.channel_bindings[].agent",
+            "connectors.detail.channels[].agent",
+            "connectors.detail.peer_count",
         }
     ),
     "routines": frozenset(
@@ -412,7 +411,9 @@ OUTSIDE_PATHS: dict[str, frozenset[str]] = {
     ),
     "providers": frozenset(),
     "knowledge_bases": frozenset(),
-    "connectors": frozenset(),
+    # A channel's name is a directory display name the platform writes (anyone who can
+    # rename a Discord channel or retitle a Telegram group controls it).
+    "connectors": frozenset({"connectors.detail.channels[].channel"}),
     "routines": frozenset({"routines.detail.routines[].name", "routines.detail.routines[].prompt"}),
     "secrets": frozenset(),
     "built_in_tools": frozenset(),

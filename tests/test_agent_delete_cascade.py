@@ -20,6 +20,7 @@ from tests._api_app import shared_app
 from tests._credential_helpers import auth_headers
 from tests._schema_template import connect_template_db
 from the_one.agent.config import AgentConfig
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession
 from the_one.db.repositories import ChatSessionRepository, SQLiteAgentStore
 from the_one.encryption import Encryptor
@@ -83,11 +84,13 @@ async def _seed_agent_rows(conn, agent: str, tag: str) -> None:
         "payload, status, created_at) VALUES (?, ?, ?, 'daily', 'create', '{}', 'pending', 't')",
         (f"{tag}-rp", agent, f"{tag}-rt"),
     )
-    cfg = json.dumps({"default_agent": agent, "channel_map": {"c1": agent}})
     await conn.execute(
-        "INSERT INTO connectors (id, type, config) VALUES (?, 'stub', ?)", (f"{tag}-conn", cfg)
+        "INSERT INTO connectors (id, type, config) VALUES (?, 'stub', '{}')", (f"{tag}-conn",)
     )
     await conn.commit()
+    entries = ConnectorEntryRepository(conn)
+    await entries.pair_peer(f"{tag}-conn", f"{tag}-peer", agent)
+    await entries.add_channel(f"{tag}-conn", f"{tag}-room", agent)
 
 
 _TABLES = (
@@ -109,6 +112,9 @@ async def _snapshot(conn) -> dict[str, list]:
             out[table] = [tuple(r) for r in await cur.fetchall()]
     async with conn.execute("SELECT id, config FROM connectors ORDER BY id") as cur:
         out["connectors"] = [tuple(r) for r in await cur.fetchall()]
+    for table in ("connector_peers", "connector_channels"):
+        async with conn.execute(f"SELECT * FROM {table} ORDER BY 1, 2") as cur:
+            out[table] = [tuple(r) for r in await cur.fetchall()]
     return out
 
 
@@ -170,31 +176,37 @@ async def test_store_delete_does_not_notify(conn, store) -> None:
 # --- DD3: connector clearing ----------------------------------------------------------------
 
 
-async def test_connector_bindings_are_cleared_byte_exact_for_the_rest(conn, store) -> None:
+async def test_owned_entries_lose_their_owner_and_the_rest_are_untouched(conn, store) -> None:
+    """The foreign keys do the work: no connector config is rewritten any more."""
     await store.save(AgentConfig(name="doomed"))
     await store.save(AgentConfig(name="other"))
-    mixed = json.dumps(
-        {"default_agent": "doomed", "channel_map": {"c1": "doomed", "c2": "other"}, "x": 1}
-    )
-    untouched = json.dumps({"default_agent": "other", "channel_map": {"c9": "other"}})
-    for cid, cfg in (("mixed", mixed), ("untouched", untouched)):
-        await conn.execute(
-            "INSERT INTO connectors (id, type, config, updated_at) VALUES (?, 'stub', ?, 'u0')",
-            (cid, cfg),
-        )
     await conn.execute(
-        "INSERT INTO connectors (id, type, config) VALUES ('bad', 'stub', 'not json')"
+        "INSERT INTO connectors (id, type, config, updated_at) VALUES ('c1', 'stub', '{}', 'u0')"
     )
     await conn.commit()
+    entries = ConnectorEntryRepository(conn)
+    await entries.pair_peer("c1", "p-doomed", "doomed")
+    await entries.pair_peer("c1", "p-other", "other")
+    await entries.add_channel("c1", "ch-doomed", "doomed", always_listen=False)
+    await entries.add_channel("c1", "ch-other", "other")
+    await entries.add_channel("c1", "ch-free", None)
 
     await store.delete("doomed")
 
-    async with conn.execute("SELECT id, config, updated_at FROM connectors ORDER BY id") as cur:
-        rows = {r["id"]: (r["config"], r["updated_at"]) for r in await cur.fetchall()}
-    assert json.loads(rows["mixed"][0]) == {"channel_map": {"c2": "other"}, "x": 1}
-    assert "default_agent" not in json.loads(rows["mixed"][0])  # key removed, never None
-    assert rows["untouched"] == (untouched, "u0")
-    assert rows["bad"][0] == "not json"
+    # The rows stay (the operator may hand them to another agent); only the owner clears.
+    assert [(p["peer_id"], p["agent"]) for p in await entries.list_peers("c1")] == [
+        ("p-doomed", None),
+        ("p-other", "other"),
+    ]
+    assert [
+        (c["channel_id"], c["agent"], c["always_listen"]) for c in await entries.list_channels("c1")
+    ] == [
+        ("ch-doomed", None, False),
+        ("ch-other", "other", True),
+        ("ch-free", None, True),
+    ]
+    async with conn.execute("SELECT config, updated_at FROM connectors WHERE id = 'c1'") as cur:
+        assert tuple(await cur.fetchone()) == ("{}", "u0")  # the connector row is not rewritten
 
 
 # --- AC3: atomicity -------------------------------------------------------------------------
@@ -203,9 +215,9 @@ async def test_connector_bindings_are_cleared_byte_exact_for_the_rest(conn, stor
 async def test_a_failure_mid_transaction_leaves_everything_unchanged(conn, store) -> None:
     await store.save(AgentConfig(name="doomed"))
     await _seed_agent_rows(conn, "doomed", "d")
-    # The connector update is the last statement before the agents delete: make it raise.
+    # The agents delete is the last statement of the transaction: make it raise.
     await conn.execute(
-        "CREATE TRIGGER boom BEFORE UPDATE ON connectors "
+        "CREATE TRIGGER boom BEFORE DELETE ON agents "
         "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
     )
     await conn.commit()

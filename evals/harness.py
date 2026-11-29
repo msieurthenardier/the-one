@@ -275,6 +275,10 @@ class Harness:
         self.model_info = model_info or {}
         self.provider_hook = provider_hook
         self.turn_timeout = turn_timeout
+        # Sortie 23: awaited right after a run's agent is seeded and before it is built, so a
+        # caller can give the (now existing) agent a connector entry row (an entry row's
+        # owner is a foreign key to the agent).
+        self.after_seed: Callable[[RunSpec], Any] | None = None
         self._stack = contextlib.ExitStack()
         # A builder run's seeded ``[app]`` rows ("agent" name / "mcp" id / "secret" id) and
         # secret-bearing values, reset at the top of every builder ``_seed``.
@@ -839,6 +843,8 @@ class Harness:
         with clock_patch(sc.instant_for(spec.variant), sc.host_zone):
             try:
                 seeded = await self._seed(spec)
+                if self.after_seed is not None:
+                    await self.after_seed(spec)
                 trace.seeded_secrets = list(self._run_secrets) if builder else []
                 conn = await get_connection()
                 factory = AgentFactory(store=SQLiteAgentStore(conn))
@@ -851,7 +857,7 @@ class Harness:
                         agent = await factory.create(agent_name)
                     trace.system_prompts.append(agent.system_prompt)
                     if attempt.registry_schemas is None:
-                        from the_one.db.repositories import agent_names_in_use
+                        from the_one.db.connector_entries import agent_names_in_use
 
                         attempt.registry_schemas = [dict(s) for s in agent.tools.all_schemas()]
                         attempt.connector_bound = agent_name in await agent_names_in_use(conn)

@@ -76,8 +76,10 @@ from browser._credential_registry import (
 )
 from browser._ui_engines import engine_browser, engine_page  # noqa: F401 - register fixtures
 from browser.seeders import (
+    ConnectorWorld,
     SeededApp,
     StubConnectorApp,
+    seed_connector_world,
     seed_mock_agent,
     seed_mock_provider,
     seed_stub_connector,
@@ -565,6 +567,22 @@ def app_with_stub_connector(tmp_path: Path) -> Iterator[StubConnectorApp]:
         agent_name = seed_mock_agent(base_url, provider_id)
         connector_id = seed_stub_connector(base_url, agent_name, extra_peers=["peer-2"])
         yield StubConnectorApp(base_url, agent_name, connector_id, provider_id=provider_id)
+    finally:
+        _unregister_credential(base_url)
+        _teardown_proc(proc)
+
+
+@pytest.fixture
+def app_with_connector_world(tmp_path: Path) -> Iterator[ConnectorWorld]:
+    """App subprocess with the stub test seam open and a routed-connector world (sortie 23):
+    three agents (writer, editor, scribe), an enabled stub connector with paired people and
+    channels owned by writer, by editor and by nobody, and a disabled discord connector.
+    See ``seeders.ConnectorWorld``."""
+    base_url, proc, _credential, data_dir = _spawn_app(
+        tmp_path, extra_env={"THE_ONE_STUB_TEST_ENDPOINT": "1"}
+    )
+    try:
+        yield seed_connector_world(base_url, data_dir)
     finally:
         _unregister_credential(base_url)
         _teardown_proc(proc)

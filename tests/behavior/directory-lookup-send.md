@@ -11,7 +11,7 @@ Proves the Flight 4 name-directory two-call chain with a REAL model and no live 
 
 ## Preconditions
 - Dev instance per Flight 2/3 conventions: `THE_ONE_PORT={PORT}` (a dedicated non-default port, 8486 or higher, assigned per run; never 8484 or 8485), `THE_ONE_DATA_DIR=$HOME/the-one-behavior-test-scratch/data` (create the credential first with `the-one rotate-api-credential` against it), `THE_ONE_DEV_MODE=true`, `THE_ONE_STUB_TEST_ENDPOINT=1` (never 8484). Start it from a scratch working directory, not the repo root (CLAUDE.md "SAFETY RULE"). Credential convention per CLAUDE.md.
-- A `stub`-typed connector with `default_agent: test-agent` and peer id `peer-7` already on `allowlist.peers` — the seeding envelope must be ADMITTED or no directory entry exists (three-axis apparatus audit: the act path's output must clear admission).
+- A `stub`-typed connector with peer id `peer-7` paired and owned by `test-agent` (Sortie 23: routing is per-entry rows, so the peer is paired for `test-agent`: `POST /api/connectors/{id}/pairing-code` with body `{"agent":"test-agent"}`, then a stub DM from `peer-7` carrying the code through `POST /api/_test/stub/inbound`) — the seeding envelope must be ADMITTED or no directory entry exists (three-axis apparatus audit: the act path's output must clear admission), and `find_platform_destination` finds only entries `test-agent` owns.
 - `test-agent` bound to a `supports_tools()` model at the mission's floor (gpt-oss:20b-class); ORDINARY system prompt — no tool-discipline nudge (the chain must work on carve-out visibility alone); `send_to_platform_channel` AND `find_platform_destination` both enabled for `test-agent`.
 - Browser apparatus for Chat UI observations; `curl` for the stub seams and app API.
 

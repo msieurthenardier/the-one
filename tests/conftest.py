@@ -601,7 +601,7 @@ def all_agents_connector_bound(monkeypatch):
     async def _all(_conn):
         return _EveryAgent()
 
-    monkeypatch.setattr("the_one.db.repositories.agent_names_in_use", _all)
+    monkeypatch.setattr("the_one.db.connector_entries.agent_names_in_use", _all)
 
 
 _BUILTIN_TOOL_NAMES: list[str] | None = None

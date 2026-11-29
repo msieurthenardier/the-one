@@ -47,8 +47,8 @@ observables:
   - persona: "You are a terse assistant.";
   - no rules;
   - notes off (Flight 2), if present.
-- A stub connector `bt-stub` exists, with `default_agent` set to `rules-probe`
-  and peer `peer-1` admitted. Set it up as `stub-connector-round-trip.md` steps
+- A stub connector `bt-stub` exists, with peer `peer-1` paired and owned by
+  `rules-probe` (the pairing code is made for that agent). Set it up as `stub-connector-round-trip.md` steps
   1-4 do, with these changes:
   - select `rules-probe` where that spec selects `test-agent`;
   - keep **this** spec's dedicated port, not the 8485 that spec names;

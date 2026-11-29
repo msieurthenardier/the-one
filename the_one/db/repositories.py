@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
@@ -449,7 +448,7 @@ class SQLiteAgentStore:
 
         Removes the agent's chat sessions (interactive and connector-keyed)
         with their GleepGlorp proposals and fills, clears the connector
-        bindings that name it, then deletes the ``agents`` row (whose
+        entry rows' owner (``ON DELETE SET NULL``), then deletes the ``agents`` row (whose
         ``ON DELETE CASCADE`` children go with it). Returns the deleted chat
         ids so the route can stop and evict the live sessions. Raises
         ``KeyError`` for a missing agent, before any write. Does not notify:
@@ -473,29 +472,8 @@ class SQLiteAgentStore:
                 (name,),
             )
             await self.conn.execute("DELETE FROM chat_sessions WHERE agent_name = ?", (name,))
-            async with self.conn.execute("SELECT id, config FROM connectors") as cur:
-                connector_rows = await cur.fetchall()
-            for row in connector_rows:
-                try:
-                    config = _parse_connector_binding_config(row["config"])
-                except (ValueError, TypeError, AttributeError):
-                    _conn_logger.warning(
-                        "Skipping malformed connector row %r", row["id"], exc_info=True
-                    )
-                    continue
-                channel_map = config.get("channel_map") or {}
-                changed = config.get("default_agent") == name
-                if changed:
-                    # Remove the key; never set None (the model rejects a non-string).
-                    del config["default_agent"]
-                if name in channel_map.values():
-                    config["channel_map"] = {k: v for k, v in channel_map.items() if v != name}
-                    changed = True
-                if changed:
-                    await self.conn.execute(
-                        "UPDATE connectors SET config = ?, updated_at = ? WHERE id = ?",
-                        (json.dumps(config), now_iso(), row["id"]),
-                    )
+            # Connector entry rows (connector_peers / connector_channels) clear their owner
+            # through the ON DELETE SET NULL foreign key (Sortie 23 DD10).
             await self.conn.execute("DELETE FROM agents WHERE name = ?", (name,))
         return chat_ids
 
@@ -517,11 +495,8 @@ class SQLiteAgentStore:
         FK constraint was dropped in schema v5 (``schema.py:188``), so
         we cascade manually within the same transaction.
 
-        The same transaction rewrites the connector bindings that name the
-        agent: every ``connectors.config.default_agent`` and every
-        ``channel_map`` value equal to ``old_name`` becomes ``new_name`` (a
-        rewritten connector gets a fresh ``updated_at``; a connector whose
-        config is malformed is skipped with a WARNING).
+        Connector entry rows (``connector_peers`` / ``connector_channels``)
+        follow the rename through their ``ON UPDATE CASCADE`` foreign key.
 
         Runtime caveat: the in-memory PTY tool-session registry
         (``the_one/tools/sessions.py``) keys live sessions on
@@ -578,30 +553,7 @@ class SQLiteAgentStore:
                     "UPDATE gleepglorp_fills SET agent_name = ?, target_key = ? WHERE id = ?",
                     (new_name, key, fill["id"]),
                 )
-            async with self.conn.execute("SELECT id, config FROM connectors") as cur:
-                connector_rows = await cur.fetchall()
-            for row in connector_rows:
-                try:
-                    config = _parse_connector_binding_config(row["config"])
-                except (ValueError, TypeError, AttributeError):
-                    _conn_logger.warning(
-                        "Skipping malformed connector row %r", row["id"], exc_info=True
-                    )
-                    continue
-                channel_map = config.get("channel_map") or {}
-                changed = config.get("default_agent") == old_name
-                if changed:
-                    config["default_agent"] = new_name
-                if old_name in channel_map.values():
-                    config["channel_map"] = {
-                        k: (new_name if v == old_name else v) for k, v in channel_map.items()
-                    }
-                    changed = True
-                if changed:
-                    await self.conn.execute(
-                        "UPDATE connectors SET config = ?, updated_at = ? WHERE id = ?",
-                        (json.dumps(config), now, row["id"]),
-                    )
+            # Connector entry rows follow the rename through ON UPDATE CASCADE (Sortie 23 DD10).
         notify_sessions_changed()
 
     def _row_to_config(self, row: aiosqlite.Row) -> AgentConfig:
@@ -1730,52 +1682,6 @@ class ConnectorRepository:
 
 # ── Connector directory repository ───────────────────────────────────────
 
-_conn_logger = logging.getLogger(__name__)
-
-
-def _parse_connector_binding_config(raw: str | None) -> dict:
-    """Parse a ``connectors.config`` value into a dict whose ``channel_map``
-    is an object. Raises ``ValueError``/``TypeError`` on a malformed row."""
-    config = json.loads(raw or "{}")
-    if not isinstance(config, dict):
-        raise TypeError("connector config is not an object")
-    channel_map = config.get("channel_map") or {}
-    if not isinstance(channel_map, dict):
-        raise TypeError("channel_map is not an object")
-    return config
-
-
-async def connector_bindings(conn: aiosqlite.Connection) -> dict[str, set[str]]:
-    """Map each connector id to the agent names its binding names.
-
-    A connector's binding is its ``config.default_agent`` plus every
-    ``config.channel_map`` value. A malformed row (unparseable JSON, a non-dict
-    config or ``channel_map``, unhashable values) is skipped with a log line
-    rather than raised, so one bad row cannot break a search or an agent build.
-    Reads the plaintext ``config`` column only (no secrets).
-    """
-    async with conn.execute("SELECT id, config FROM connectors") as cur:
-        rows = await cur.fetchall()
-    out: dict[str, set[str]] = {}
-    for row in rows:
-        try:
-            config = _parse_connector_binding_config(row["config"])
-            channel_map = config.get("channel_map") or {}
-            names = {n for n in [config.get("default_agent"), *channel_map.values()] if n}
-            out[row["id"]] = names
-        except (ValueError, TypeError, AttributeError):
-            _conn_logger.warning("Skipping malformed connector row %r", row["id"], exc_info=True)
-    return out
-
-
-async def agent_names_in_use(
-    conn: aiosqlite.Connection, bindings: dict[str, set[str]] | None = None
-) -> set[str]:
-    """Every agent name some connector's binding names."""
-    if bindings is None:
-        bindings = await connector_bindings(conn)
-    return set().union(*bindings.values()) if bindings else set()
-
 
 class ConnectorDirectoryRepository:
     """Async access to ``connector_directory`` (v39, DD-4) — passively
@@ -1810,15 +1716,19 @@ class ConnectorDirectoryRepository:
         thread_id: str | None,
         display_name: str,
         username: str | None,
+        group_name: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Upsert-on-change (DD-4's write-per-message guard): a write is
         skipped entirely — including ``last_seen`` — when an existing row
-        already carries the same ``display_name`` + ``username``. Callers
+        already carries the same ``display_name`` + ``username`` (+ the
+        ``parent_id`` and, when given, ``group_name``). Callers
         are responsible for never passing an empty-string ``display_name``
         (the edge-case fallback chain — name, else username, else the raw
-        platform id — lives at each call site, not here)."""
+        platform id — lives at each call site, not here). ``group_name`` (the
+        Discord server) is kept when a later write does not know it."""
         async with self.conn.execute(
-            "SELECT display_name, username FROM connector_directory "
+            "SELECT display_name, username, group_name, parent_id FROM connector_directory "
             "WHERE connector_id = ? AND kind = ? AND platform_id = ?",
             (connector_id, kind, platform_id),
         ) as cur:
@@ -1827,17 +1737,32 @@ class ConnectorDirectoryRepository:
             existing is not None
             and existing["display_name"] == display_name
             and existing["username"] == username
+            and existing["parent_id"] == parent_id
+            and (group_name is None or existing["group_name"] == group_name)
         ):
             return
         async with write_transaction(self.conn):
             await self.conn.execute(
                 "INSERT INTO connector_directory "
-                "(connector_id, kind, platform_id, thread_id, display_name, username, last_seen) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "(connector_id, kind, platform_id, thread_id, display_name, username, "
+                "last_seen, group_name, parent_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(connector_id, kind, platform_id) DO UPDATE SET "
                 "thread_id = excluded.thread_id, display_name = excluded.display_name, "
-                "username = excluded.username, last_seen = excluded.last_seen",
-                (connector_id, kind, platform_id, thread_id, display_name, username, now_iso()),
+                "username = excluded.username, last_seen = excluded.last_seen, "
+                "group_name = COALESCE(excluded.group_name, group_name), "
+                "parent_id = excluded.parent_id",
+                (
+                    connector_id,
+                    kind,
+                    platform_id,
+                    thread_id,
+                    display_name,
+                    username,
+                    now_iso(),
+                    group_name,
+                    parent_id,
+                ),
             )
 
     async def get(
@@ -1845,7 +1770,8 @@ class ConnectorDirectoryRepository:
     ) -> ConnectorDirectoryEntry | None:
         """DD-7's exact-match consumer (session-title resolution)."""
         async with self.conn.execute(
-            "SELECT connector_id, kind, platform_id, thread_id, display_name, username, last_seen "
+            "SELECT connector_id, kind, platform_id, thread_id, display_name, username, "
+            "last_seen, group_name, parent_id "
             "FROM connector_directory WHERE connector_id = ? AND kind = ? AND platform_id = ?",
             (connector_id, kind, platform_id),
         ) as cur:
@@ -1859,28 +1785,18 @@ class ConnectorDirectoryRepository:
     ) -> list[ConnectorDirectoryEntry]:
         """DD-5's candidate lookup, agent-scoped.
 
-        Search scoping is CONNECTOR-LEVEL by design (designer ruling,
-        2026-09-02): a connector is in scope when ``agent_name`` appears
-        ANYWHERE in its binding (``config.default_agent`` OR any
-        ``config.channel_map`` value) — a deliberate simplification, NOT
-        per-target precision. Rationale: send-time authorization remains
-        the real per-target gate (unchanged, enforced in
-        ``tools/connector_send.py``); this lookup exposes only names
-        within one connector, which is one operator trust domain; a
-        per-target search filter would duplicate the send matrix for
-        marginal privacy inside a domain the operator already configured.
-        Queries ``connectors.config`` directly (plaintext JSON column, no
-        ``secrets`` touched) rather than going through
-        :class:`ConnectorRepository` — this repository holds no
-        encryptor, by design (DD-4).
+        Search scoping is PER ENTRY (Sortie 23 DD7): only directory rows of
+        peers and channels ``agent_name`` owns (``connector_peers`` /
+        ``connector_channels``) are returned; a thread is found through its
+        parent channel (``COALESCE(parent_id, platform_id)``). Send-time
+        authorization (``delivery.authorized_agent_for``) is the same rule.
 
         Case-insensitive substring match over ``display_name`` OR
         ``username``; ≤10 rows, newest ``last_seen`` first. ``connector_id``
         is an OPTIONAL further narrowing — it is intersected with, never a
-        substitute for, the authorization scope above, so passing an
+        substitute for, the ownership scope above, so passing an
         out-of-scope id yields an empty result rather than a bypass. An
-        unbound agent (no connector names it) returns an empty result, not
-        an error.
+        agent owning nothing returns an empty result, not an error.
 
         Squawk 0039: the substring is escaped (``%``, ``_``, and the
         escape char ``\\`` itself) before being embedded in the ``LIKE``
@@ -1895,14 +1811,19 @@ class ConnectorDirectoryRepository:
         secret). This is the only enrichment path; :meth:`get` stays a
         single-table exact-match read.
         """
-        bindings = await connector_bindings(self.conn)
-        authorized_ids = [cid for cid, names in bindings.items() if agent_name in names]
+        scope_sql = (
+            "((cd.kind = 'peer' AND EXISTS (SELECT 1 FROM connector_peers p "
+            "WHERE p.connector_id = cd.connector_id AND p.peer_id = cd.platform_id "
+            "AND p.agent_name = ?)) "
+            "OR (cd.kind = 'channel' AND EXISTS (SELECT 1 FROM connector_channels ch "
+            "WHERE ch.connector_id = cd.connector_id "
+            "AND ch.channel_id = COALESCE(cd.parent_id, cd.platform_id) "
+            "AND ch.agent_name = ?)))"
+        )
+        scope_params: list[str] = [agent_name, agent_name]
         if connector_id is not None:
-            authorized_ids = [c for c in authorized_ids if c == connector_id]
-        if not authorized_ids:
-            return []
-
-        placeholders = ", ".join("?" for _ in authorized_ids)
+            scope_sql += " AND cd.connector_id = ?"
+            scope_params.append(connector_id)
         # Escape the LIKE metacharacters ('%', '_') and the escape char
         # itself ('\') in the user-supplied substring, so a literal query
         # of "%" or "_" matches only names containing that literal
@@ -1913,11 +1834,11 @@ class ConnectorDirectoryRepository:
             "SELECT cd.connector_id, cd.kind, cd.platform_id, cd.thread_id, "
             "cd.display_name, cd.username, cd.last_seen, c.name AS connector_name "
             "FROM connector_directory cd JOIN connectors c ON c.id = cd.connector_id "
-            f"WHERE cd.connector_id IN ({placeholders}) "
+            f"WHERE {scope_sql} "
             "AND (LOWER(cd.display_name) LIKE ? ESCAPE '\\' "
             "OR LOWER(cd.username) LIKE ? ESCAPE '\\') "
             "ORDER BY cd.last_seen DESC LIMIT 10",
-            (*authorized_ids, like, like),
+            (*scope_params, like, like),
         ) as cur:
             rows = await cur.fetchall()
         return [ConnectorDirectoryEntry(**dict(r)) for r in rows]
@@ -3448,8 +3369,11 @@ class ChatSessionRepository:
         connector_id: str,
         channel_id: str,
         thread_id: str | None,
+        agent_name: str,
     ) -> ChatSession | None:
-        """Return the most recent connector-keyed session for the external 4-tuple.
+        """Return the most recent connector-keyed session for the external 4-tuple,
+        owned by ``agent_name`` (Sortie 23 DD5: an entry that moves to another agent
+        starts that agent's own chat; the old chat stays under its agent).
 
         Uses ``COALESCE(thread_id, '')`` on both sides to mirror the
         partial-index expression at
@@ -3471,8 +3395,9 @@ class ChatSessionRepository:
             "SELECT * FROM chat_sessions"
             " WHERE platform = ? AND connector_id = ?"
             " AND channel_id = ? AND COALESCE(thread_id, '') = COALESCE(?, '')"
+            " AND agent_name = ?"
             " ORDER BY updated_at DESC LIMIT 1",
-            (platform, connector_id, channel_id, thread_id),
+            (platform, connector_id, channel_id, thread_id, agent_name),
         ) as cur:
             row = await cur.fetchone()
         if row is None:

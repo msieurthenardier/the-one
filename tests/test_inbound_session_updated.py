@@ -80,12 +80,9 @@ async def repos(isolated_db):
 
 
 async def _setup(conn_repo, *, agent: bool = True, allow: str = "peer-1"):
-    connector = Connector(
-        id="conn-1",
-        name="Test",
-        type="stub",
-        config={"default_agent": "bot", "allowlist": {"peers": [allow]}},
-    )
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    connector = Connector(id="conn-1", name="Test", type="stub")
     await conn_repo.create(connector)
     registry.register_for_test("stub", StubPlugin())
     provider_repo = LLMProviderRepository(conn_repo.conn, conn_repo.encryptor)
@@ -93,8 +90,13 @@ async def _setup(conn_repo, *, agent: bool = True, allow: str = "peer-1"):
         LLMProviderConfig(id="prov-1", name="p", type="ollama", base_url="http://x")
     )
     store = SQLiteAgentStore(conn_repo.conn)
-    if agent:
-        await store.save(AgentConfig(name="bot", provider_config_id="prov-1"))
+    # The entry row's owner is an FK to the agent, so the agent row always exists; with
+    # ``agent=False`` it has no provider, so the factory cannot build it (create fails).
+    await store.save(AgentConfig(name="bot", provider_config_id="prov-1"))
+    await ConnectorEntryRepository(conn_repo.conn).pair_peer("conn-1", allow, "bot")
+    if not agent:
+        await conn_repo.conn.execute("UPDATE agents SET provider_config_id = NULL WHERE name='bot'")
+        await conn_repo.conn.commit()
     return store
 
 

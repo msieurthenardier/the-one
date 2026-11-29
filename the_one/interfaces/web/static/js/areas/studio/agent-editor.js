@@ -117,8 +117,16 @@
         });
         var secretsTitle = secretsSection.el.querySelector('h2');
         if (secretsTitle) secretsTitle.id = ui.util.uid('secrets-title');
+        // Connectors (sortie 23, DD15): after MCP servers, before Built-in tools.
+        var connectorsHost = document.createElement('div');
+        connectorsHost.setAttribute('data-testid', 'agent-tools-connectors-host');
+        var connectorsSection = ui.section({
+          title: 'Connectors', titleTag: 'h2', testid: 'agent-tools-connectors-section',
+          children: [connectorsHost]
+        });
         panel.appendChild(secretsSection.el);
         panel.appendChild(mcpSection.el);
+        panel.appendChild(connectorsSection.el);
         panel.appendChild(builtinSection.el);
         var secretsHandle = studio.renderSecretsSection(secretsHost, agent, cb.allSecrets, {
           onChange: cb.onChange,
@@ -132,6 +140,13 @@
           onSelectedSourceChange: cb.onSelectedMcpSourceChange,
           pendingSourceId: cb.pendingMcpAgentSourceId
         });
+        var connectorsHandle = studio.renderConnectorsSection(
+          connectorsHost, agent, cb.allConnectors, {
+            onChange: cb.onChange,
+            connectorsLoaded: cb.connectorsLoaded,
+            stagedConnectors: cb.stagedConnectors
+          }
+        );
         var builtinHandle = studio.renderToolsTab(builtinHost, agent, {
           toolCategories: cb.toolCategories,
           allTools: cb.allTools,
@@ -144,9 +159,11 @@
           builtin: builtinHandle,
           mcps: mcpsHandle,
           secrets: secretsHandle,
+          connectors: connectorsHandle,
           setAgent: function (a, opts) { builtinHandle.setAgent(a, opts); },
           destroy: function () {
             if (secretsHandle && secretsHandle.destroy) secretsHandle.destroy();
+            if (connectorsHandle && connectorsHandle.destroy) connectorsHandle.destroy();
             if (mcpsHandle && mcpsHandle.destroy) mcpsHandle.destroy();
             if (builtinHandle && builtinHandle.destroy) builtinHandle.destroy();
           }
@@ -327,6 +344,7 @@
           h.mcps = built.mcps;
           h.tools = built.builtin;
           h.secrets = built.secrets;
+          h.connectors = built.connectors;
         }
         if (TAB_ITEMS[i].id === 'routines') h.routines = built;
         if (TAB_ITEMS[i].id === 'self-configuration') h.selfConfig = built;
@@ -375,6 +393,13 @@
       // appeared or gone), then the agent's choices.
       h.mcps.setSources(cb.allMcpSources, a.name);
       h.mcps.setAgent(a, { pendingSourceId: cb.pendingMcpAgentSourceId });
+      // The Connectors section reconciles only while clean, or always on Cancel (revert):
+      // an unsaved switch is never overwritten by a patch.
+      h.connectors.setAgent(a, {
+        revert: !!(opts && opts.revert),
+        connectors: cb.allConnectors,
+        connectorsLoaded: cb.connectorsLoaded
+      });
       h.tools.setAgent(a, {
         revert: !!(opts && opts.revert),
         disabledTools: cb.disabledTools,

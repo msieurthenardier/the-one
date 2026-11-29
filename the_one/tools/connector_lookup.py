@@ -5,13 +5,11 @@ Mission 23 Flight 4 Leg 3 (DD-5). Registered like every other built-in in
 ``tools/builtins.py`` — no factory carve-out beyond the DD-6 baseline-
 visibility seed (``agent/factory.py``'s pair-seed loop); no auto-attach.
 
-Read-only, and deliberately narrower than the send tool's authorization:
-``ConnectorDirectoryRepository.search`` scopes CONNECTOR-LEVEL (agent_name
-anywhere in the connector's binding — ``default_agent`` or any
-``channel_map`` value). There is no per-target read gate beyond that
-(send-time authorization, unchanged, remains the real per-target gate in
-``tools/connector_send.py``); an out-of-scope connector's rows are simply
-absent from the result — enumeration reveals nothing, no error path.
+Read-only, and scoped per entry (Sortie 23 DD7):
+``ConnectorDirectoryRepository.search`` returns only directory rows of the
+peers and channels the calling agent owns (a thread through its parent
+channel), the same rule as send and history authorization. Everything else
+is simply absent from the result — enumeration reveals nothing, no error path.
 
 ``FIND_PLATFORM_DESTINATION_TOOL_NAME`` is exported for
 ``agent/factory.py``'s DD-6 pair-seed loop, mirroring
@@ -34,8 +32,8 @@ class FindPlatformDestinationTool(Tool):
     name = FIND_PLATFORM_DESTINATION_TOOL_NAME
     summary = "Looks up a chat platform channel to send to."
     description = (
-        "Look up a platform peer or channel by name in the directory of "
-        "names the system has passively observed (matches display name "
+        "Look up a platform peer or channel by name among the people and "
+        "channels switched on for you (matches display name "
         "OR username, case-insensitive substring). Returns up to 10 "
         "candidates, newest-observed first. Each candidate's ids paste "
         "directly into send_to_platform_channel's target: a peer "

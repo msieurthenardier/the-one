@@ -406,6 +406,19 @@ App.studio.agentData = {
       });
     }
 
+    // Sortie 23: the connectors (with their peers and channels) for the Tools tab's
+    // Connectors section, refreshed on every agent-edit mount; `_connectorsLoaded` is false
+    // after a failed refresh, so the section says so and Save sends no connector change.
+    function refreshConnectorsCache() {
+      return App.store.get('connectors', { force: true }).then(function (list) {
+        self._allConnectors = list;
+        self._connectorsLoaded = true;
+      }).catch(function () {
+        self._allConnectors = self._allConnectors || [];
+        self._connectorsLoaded = false;
+      });
+    }
+
     // Lazy schema fetcher — closure-cached. Stores the PROMISE (not the
     // resolved value) so concurrent callers during an in-flight fetch
     // reuse the same in-flight promise (no double-fetch). The cache
@@ -576,6 +589,7 @@ App.studio.agentData = {
       refreshMcpSourcesCache: refreshMcpSourcesCache,
       refreshKnowledgeBasesCache: refreshKnowledgeBasesCache,
       refreshSecretsCache: refreshSecretsCache,
+      refreshConnectorsCache: refreshConnectorsCache,
       testMcpAsAgent: testMcpAsAgent,
       saveMcpCredentials: saveMcpCredentials,
       fetchToolSchema: fetchToolSchema,
