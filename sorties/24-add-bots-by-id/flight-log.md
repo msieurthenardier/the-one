@@ -28,6 +28,8 @@ Charter agreed 2026-11-29 (operator). Mockup version 1 approved with its three o
     - The fake needs a separate `author_username`.
     - Spec wording from the Validator.
 - Flight `landed` 2026-11-29. Criteria 1-3 are met on the fakes. Criterion 4 (v1.2.1) is met at the release PR after the debrief.
+- Debrief `flight-debrief.md` committed in PR #410 (merged by ATC as `ee7a7b58`). Release PR #411 merged as `f9911dcd`. Tag `v1.2.1` pushed on the operator's word before the quiet-host full gate ran; the host stayed at load 10-22 from other sessions. The gate remains owed (debrief Action Items). Release run 46316682971.
+- Squawks 0460, 0461 and 0462 logged open from the debrief (operator). Flight `completed` 2026-11-29 (operator).
 
 ## Planning Notes
 - Operator answers (2026-11-29): bots to support are both the operator's own agents' bots and outside bots; bots are added on the Library **Paired people** list; a reply cap on bot-to-bot replies is in scope.

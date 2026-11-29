@@ -1,6 +1,6 @@
 # Sortie: Add bots by id
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ The operator adds another bot (Discord or Telegram) to a connector by its id and
 v1.2.0 (sortie 23) removed the allowlist, and a bot cannot send a pairing code, so a new bot cannot be added at all (sortie 23 DD18 (e), accepted; debrief Recommendation 4). Both the operator's own agents talking to each other and outside bots depend on it, and so does the post-merge real-Discord check, whose driver bot is today inserted with SQL (`tests/behavior/discord-live-round-trip.md` Preconditions). Planned as the v1.2.1 patch (operator, 2026-11-29).
 
 ### Success Criteria
-- [ ] On a connector's Library page, **Paired people** has an "Add a bot by id" action; the added bot appears in the list (its id until the name is known) and can be switched on for an agent from that agent's **Tools → Connectors**, with no connector restart needed.
-- [ ] An added bot's messages reach the agent it is switched on for, on both Discord and Telegram: in a channel that agent has switched on, and in a direct message where the platform allows it. A bot that has not been added is still dropped.
-- [ ] In one chat, an agent stops answering bots after a set number of bot messages in a row with no person in between; the next message from a person, or 10 minutes after the last bot message it answered there, resets the count, and the server log records each stop. *(The 10-minute reset was added at design review, operator ruling 2026-11-29.)*
-- [ ] Released as v1.2.1.
+- [x] On a connector's Library page, **Paired people** has an "Add a bot by id" action; the added bot appears in the list (its id until the name is known) and can be switched on for an agent from that agent's **Tools → Connectors**, with no connector restart needed.
+- [x] An added bot's messages reach the agent it is switched on for, on both Discord and Telegram: in a channel that agent has switched on, and in a direct message where the platform allows it. A bot that has not been added is still dropped. *(Met on the fake platforms; the real Discord and Telegram check is an operator step after release, per the debrief.)*
+- [x] In one chat, an agent stops answering bots after a set number of bot messages in a row with no person in between; the next message from a person, or 10 minutes after the last bot message it answered there, resets the count, and the server log records each stop. *(The 10-minute reset was added at design review, operator ruling 2026-11-29.)*
+- [x] Released as v1.2.1. *(Release PR #411; tag `v1.2.1` on `f9911dcd`, release run 46316682971.)*
 
 ### Constraints
 - The pairing code stays for people. A bot gets in only when the operator adds it.
