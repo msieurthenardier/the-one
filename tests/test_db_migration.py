@@ -4514,6 +4514,8 @@ class TestSchemaV39:
             "display_name",
             "username",
             "last_seen",
+            "group_name",  # v58
+            "parent_id",  # v58
         }, cols
 
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
@@ -4561,7 +4563,7 @@ class TestSchemaV39:
             row = await cur.fetchone()
         assert row["name"] == "My Discord"
         assert row["type"] == "discord"
-        assert row["config"] == '{"default_agent": "bot-1"}'
+        assert row["config"] == "{}"  # v58 closed the config over ``enabled``
         assert row["created_at"] == "created-t"
 
         await conn.execute(
@@ -5034,7 +5036,7 @@ class TestSchemaV41:
 
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
             assert (await cur.fetchone())[0] == CURRENT_VERSION
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
 
         await conn.close()
 
@@ -5390,7 +5392,7 @@ class TestSchemaV42:
         await ensure_schema(conn)
 
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57 == CURRENT_VERSION
+            assert (await cur.fetchone())[0] == 58 == CURRENT_VERSION
         async with conn.execute("PRAGMA table_info(agent_rules)") as cur:
             cols = {r["name"]: r for r in await cur.fetchall()}
         assert list(cols) == [
@@ -5536,7 +5538,7 @@ class TestSchemaV43:
         conn = await _open(tmp_path / "fresh43.db")
         await ensure_schema(conn)
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57 == CURRENT_VERSION
+            assert (await cur.fetchone())[0] == 58 == CURRENT_VERSION
         async with conn.execute("PRAGMA table_info(agents)") as cur:
             acols = {r["name"]: r for r in await cur.fetchall()}
         for name, default in (("notes_enabled", "0"), ("notes_next_number", "1")):
@@ -5677,13 +5679,13 @@ class TestSchemaV44:
         return conn
 
     async def test_current_version_is_45(self) -> None:
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
 
     async def test_v43_to_v44_preserves_rows_secrets_and_agent_link(self, tmp_path) -> None:
         conn = await self._v43_db(tmp_path)
         await ensure_schema(conn)
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         async with conn.execute(
             "SELECT id, name, type, base_url, api_key, config, secrets FROM llm_providers"
         ) as cur:
@@ -5816,7 +5818,7 @@ class TestSchemaV45:
         fk = (await _fk_rows(conn, "agent_routine_runs"))["routine_id"]
         assert (fk["table"], fk["on_delete"]) == ("agent_routines", "CASCADE")
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
     async def test_v44_database_migrates(self, tmp_path) -> None:
@@ -5968,7 +5970,7 @@ class TestSchemaV46:
         await ensure_schema(conn)
         await ensure_schema(conn)
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         async with conn.execute(
             "SELECT routines_self_config_enabled, routines_require_approval FROM agents"
         ) as cur:
@@ -6015,7 +6017,7 @@ class TestSchemaV47:
         await ensure_schema(conn)
         await ensure_schema(conn)
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         async with conn.execute("PRAGMA table_info(agent_routine_runs)") as cur:
             assert [r["name"] for r in await cur.fetchall()] == _RUN_COLS
         async with conn.execute(
@@ -6374,7 +6376,7 @@ class TestSchemaV48:
         second = await _routine(conn, "d")
         assert first[:4] == second[:4]
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
     async def test_database_without_routine_tables_migrates(self, tmp_path) -> None:
@@ -6387,7 +6389,7 @@ class TestSchemaV48:
         await conn.commit()
         await ensure_schema(conn)
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
 
@@ -6579,7 +6581,7 @@ class TestSchemaV49:
             ("u2", None, 1, "still_running"),
         ]
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
     async def test_indexes_unique_checks_and_foreign_keys_survive(self, tmp_path) -> None:
@@ -6874,7 +6876,7 @@ class TestSchemaV54:
     async def test_fresh_database_has_the_table(self, tmp_path) -> None:
         conn = await _open(tmp_path / "fresh54.db")
         await ensure_schema(conn)
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
         async with conn.execute("PRAGMA table_info(gleepglorp_proposals)") as cur:
             cols = {r["name"]: r for r in await cur.fetchall()}
         assert set(cols) == {
@@ -7052,10 +7054,12 @@ class TestSchemaV53:
             assert [r[0] for r in await cur.fetchall()] == ["cred-r"]
 
         async with conn.execute("SELECT config FROM connectors WHERE id = 'conn1'") as cur:
-            assert json.loads((await cur.fetchone())[0]) == {
-                "channel_map": {"c2": "research"},
-                "enabled": True,
-            }
+            # v53 dropped the default agent's bindings; v58 then moved the rest to entry rows.
+            assert json.loads((await cur.fetchone())[0]) == {"enabled": True}
+        async with conn.execute(
+            "SELECT channel_id, agent_name FROM connector_channels WHERE connector_id = 'conn1'"
+        ) as cur:
+            assert [tuple(r) for r in await cur.fetchall()] == [("c2", None)]
         async with conn.execute("SELECT config FROM connectors WHERE id = 'conn-bad'") as cur:
             assert (await cur.fetchone())[0] == "not json"
 
@@ -7085,7 +7089,7 @@ class TestSchemaV53:
         assert any(r["name"] == "idx_gleepglorp_notes_number" for r in uniques)
         async with conn.execute("SELECT id, next_number FROM gleepglorp_notes_counter") as cur:
             assert [tuple(r) for r in await cur.fetchall()] == [(1, 1)]
-        assert await self._count(conn, "SELECT MAX(version) FROM schema_version") == 57
+        assert await self._count(conn, "SELECT MAX(version) FROM schema_version") == 58
         await conn.close()
 
     async def test_a_live_gleepglorp_agents_chats_survive(self, tmp_path) -> None:
@@ -7135,7 +7139,7 @@ class TestSchemaV52:
     async def test_fresh_replay_has_the_column(self, tmp_path) -> None:
         conn = await _open(tmp_path / "fresh52.db")
         await ensure_schema(conn)
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
         async with conn.execute("PRAGMA table_info(agents)") as cur:
             cols = {r["name"]: r for r in await cur.fetchall()}
         assert cols["rich_visuals"]["notnull"] == 1
@@ -7157,7 +7161,7 @@ class TestSchemaV52:
         async with conn.execute("SELECT COUNT(*) FROM schema_version WHERE version = 52") as cur:
             assert (await cur.fetchone())[0] == 1
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
 
@@ -7167,7 +7171,7 @@ class TestSchemaV55:
     async def test_fresh_database_has_the_table_and_indexes(self, tmp_path) -> None:
         conn = await _open(tmp_path / "fresh55.db")
         await ensure_schema(conn)
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
         async with conn.execute("PRAGMA table_info(gleepglorp_fills)") as cur:
             cols = {r["name"] for r in await cur.fetchall()}
         assert "claim_token" in cols and "outcome" in cols and "kind" in cols
@@ -7288,7 +7292,7 @@ class TestSchemaV56:
     async def test_fresh_database_shapes(self, tmp_path) -> None:
         conn = await _open(tmp_path / "fresh56.db")
         await ensure_schema(conn)
-        assert CURRENT_VERSION == 57
+        assert CURRENT_VERSION == 58
         sql = await self._one(
             conn, "SELECT sql FROM sqlite_master WHERE name = 'gleepglorp_proposals'"
         )
@@ -7378,7 +7382,7 @@ class TestSchemaV56:
         f_before = await self._all(conn, "SELECT * FROM gleepglorp_fills ORDER BY id")
         assert len(p_before) == 4 and len(f_before) == 5
         await ensure_schema(conn)
-        assert await self._one(conn, "SELECT MAX(version) FROM schema_version") == 57
+        assert await self._one(conn, "SELECT MAX(version) FROM schema_version") == 58
         assert await self._all(conn, "SELECT * FROM gleepglorp_proposals ORDER BY id") == p_before
         cols = (
             "id, session_id, tool_call_id, kind, action, agent_name, target_key, changes, base, "
@@ -7523,7 +7527,7 @@ class TestSchemaV57:
         assert await self._ids(conn, "gleepglorp_fills", "session_id") == ["s-live"]
         assert await self._ids(conn, "agents", "COALESCE(name, '')") == ["", "alive"]
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 57
+            assert (await cur.fetchone())[0] == 58
         await conn.close()
 
     async def test_replay_is_a_no_op(self, tmp_path) -> None:
@@ -7546,4 +7550,217 @@ class TestSchemaV57:
         await conn.commit()
         await ensure_schema(conn)
         assert await self._ids(conn) == []
+        await conn.close()
+
+
+class TestSchemaV58:
+    """Sortie 23 DD2/DD18: connector routing moves onto per-entry rows."""
+
+    async def _rewind(self, conn) -> None:
+        """Make a v57 database: no entry tables, no directory columns, no stamp."""
+        await conn.execute("DROP TABLE connector_peers")
+        await conn.execute("DROP TABLE connector_channels")
+        await conn.execute("ALTER TABLE connector_directory DROP COLUMN group_name")
+        await conn.execute("ALTER TABLE connector_directory DROP COLUMN parent_id")
+        await conn.execute("DELETE FROM schema_version WHERE version >= 58")
+        await conn.commit()
+
+    async def _agents(self, conn, *names: str) -> None:
+        for name in names:
+            await conn.execute("INSERT INTO agents (name) VALUES (?)", (name,))
+        await conn.commit()
+
+    async def _connector(self, conn, cid: str, config) -> None:
+        raw = config if isinstance(config, str) else json.dumps(config)
+        await conn.execute(
+            "INSERT INTO connectors (id, type, config, name) VALUES (?, 'stub', ?, ?)",
+            (cid, raw, cid),
+        )
+        await conn.commit()
+
+    async def _rows(self, conn, sql: str) -> list[tuple]:
+        async with conn.execute(sql) as cur:
+            return [tuple(r) for r in await cur.fetchall()]
+
+    async def _peers(self, conn, cid: str) -> list[tuple]:
+        return await self._rows(
+            conn,
+            "SELECT peer_id, agent_name FROM connector_peers "
+            f"WHERE connector_id = '{cid}' ORDER BY peer_id",
+        )
+
+    async def _channels(self, conn, cid: str) -> list[tuple]:
+        return await self._rows(
+            conn,
+            "SELECT channel_id, agent_name, always_listen FROM connector_channels "
+            f"WHERE connector_id = '{cid}' ORDER BY channel_id",
+        )
+
+    async def _config(self, conn, cid: str):
+        rows = await self._rows(conn, f"SELECT config FROM connectors WHERE id = '{cid}'")
+        return rows[0][0]
+
+    async def test_fresh_database_has_the_tables_keys_and_columns(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "fresh58.db")
+        await ensure_schema(conn)
+        assert CURRENT_VERSION == 58
+        async with conn.execute("PRAGMA table_info(connector_peers)") as cur:
+            peers = {r["name"]: r for r in await cur.fetchall()}
+        assert list(peers) == ["connector_id", "peer_id", "agent_name", "paired_at"]
+        assert peers["agent_name"]["notnull"] == 0
+        assert peers["paired_at"]["notnull"] == 1
+        assert (peers["connector_id"]["pk"], peers["peer_id"]["pk"]) == (1, 2)
+        async with conn.execute("PRAGMA table_info(connector_channels)") as cur:
+            channels = {r["name"]: r for r in await cur.fetchall()}
+        assert list(channels) == [
+            "connector_id",
+            "channel_id",
+            "agent_name",
+            "always_listen",
+            "added_at",
+        ]
+        assert channels["always_listen"]["dflt_value"] == "1"
+        assert channels["always_listen"]["notnull"] == 1
+        for table in ("connector_peers", "connector_channels"):
+            fks = await _fk_rows(conn, table)
+            assert (fks["connector_id"]["table"], fks["connector_id"]["on_delete"]) == (
+                "connectors",
+                "CASCADE",
+            )
+            agent_fk = fks["agent_name"]
+            assert (agent_fk["table"], agent_fk["on_delete"], agent_fk["on_update"]) == (
+                "agents",
+                "SET NULL",
+                "CASCADE",
+            )
+        async with conn.execute("PRAGMA table_info(connector_directory)") as cur:
+            assert {"group_name", "parent_id"} <= {r["name"] for r in await cur.fetchall()}
+        await conn.close()
+
+    async def test_every_conversion_bullet(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "convert.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await self._agents(conn, "alpha", "beta")
+        await self._connector(
+            conn,
+            "c1",
+            {
+                "enabled": False,
+                "default_agent": "alpha",
+                "allowlist": {"peers": ["p1", "p2"], "channels": ["ch-a", "ch-b", "ch-c"]},
+                "channel_map": {"ch-b": "beta", "ch-map-only": "beta", "ch-c": "gone"},
+                "always_listen": ["ch-a", "ch-map-only", "ch-nowhere"],
+            },
+        )
+        await ensure_schema(conn)
+        assert await self._peers(conn, "c1") == [("p1", "alpha"), ("p2", "alpha")]
+        assert await self._channels(conn, "c1") == [
+            ("ch-a", "alpha", 1),  # default agent, listed in always_listen
+            ("ch-b", "beta", 0),  # channel_map owner
+            ("ch-c", "alpha", 0),  # dangling map value falls back to the default agent
+            ("ch-map-only", None, 1),  # map-only: no owner (accepted breakage a), keeps listen
+        ]  # "ch-nowhere" (in neither list) is dropped
+        assert json.loads(await self._config(conn, "c1")) == {"enabled": False}
+        async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
+            assert (await cur.fetchone())[0] == 58
+        await conn.close()
+
+    async def test_a_dangling_and_a_reserved_default_agent_own_nothing(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "dangling.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await self._agents(conn, "default", "GleepGlorp", "alpha")
+        await self._connector(
+            conn, "dangling", {"default_agent": "gone", "allowlist": {"peers": ["p"]}}
+        )
+        await self._connector(
+            conn,
+            "reserved",
+            {
+                "default_agent": "default",
+                "channel_map": {"ch": "GleepGlorp"},
+                "allowlist": {"peers": ["p"], "channels": ["ch"]},
+            },
+        )
+        await ensure_schema(conn)
+        assert await self._peers(conn, "dangling") == [("p", None)]
+        assert await self._peers(conn, "reserved") == [("p", None)]
+        assert await self._channels(conn, "reserved") == [("ch", None, 0)]
+        await conn.close()
+
+    async def test_wrong_shaped_parts_are_skipped_and_the_row_still_loads(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "shapes.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await self._agents(conn, "alpha")
+        await self._connector(conn, "bad-allow", {"default_agent": "alpha", "allowlist": ["x"]})
+        await self._connector(
+            conn,
+            "bad-lists",
+            {
+                "default_agent": "alpha",
+                "allowlist": {"peers": "p1", "channels": [1, None, "ok"]},
+                "channel_map": ["nope"],
+                "always_listen": "ch",
+                "enabled": "yes",
+            },
+        )
+        await self._connector(conn, "not-dict", [1, 2])
+        await ensure_schema(conn)
+        assert await self._peers(conn, "bad-allow") == []
+        assert await self._peers(conn, "bad-lists") == []
+        assert await self._channels(conn, "bad-lists") == [("ok", "alpha", 0)]
+        assert json.loads(await self._config(conn, "bad-allow")) == {}
+        assert json.loads(await self._config(conn, "bad-lists")) == {}  # enabled was not a bool
+        assert await self._config(conn, "not-dict") == "[1, 2]"  # left alone
+        await conn.close()
+
+    async def test_unparseable_json_is_left_alone(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "junk.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await self._connector(conn, "junk", "{not json")
+        await self._connector(conn, "fine", {"enabled": True})
+        await ensure_schema(conn)
+        assert await self._config(conn, "junk") == "{not json"
+        assert json.loads(await self._config(conn, "fine")) == {"enabled": True}
+        async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
+            assert (await cur.fetchone())[0] == 58
+        await conn.close()
+
+    async def test_rewind_and_rerun_is_idempotent(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "again.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await self._agents(conn, "alpha")
+        await self._connector(
+            conn,
+            "c1",
+            {"default_agent": "alpha", "allowlist": {"peers": ["p1"], "channels": ["ch"]}},
+        )
+        await ensure_schema(conn)
+        first = (await self._peers(conn, "c1"), await self._channels(conn, "c1"))
+        # An owner changed afterwards must survive a replay of the stamp-less block.
+        await conn.execute("UPDATE connector_peers SET agent_name = NULL")
+        await conn.execute("DELETE FROM schema_version WHERE version >= 58")
+        await conn.commit()
+        await ensure_schema(conn)
+        await ensure_schema(conn)
+        assert await self._peers(conn, "c1") == [("p1", None)]  # INSERT OR IGNORE: not re-applied
+        assert await self._channels(conn, "c1") == first[1]
+        assert json.loads(await self._config(conn, "c1")) == {}
+        async with conn.execute("SELECT COUNT(*) FROM schema_version WHERE version = 58") as cur:
+            assert (await cur.fetchone())[0] == 1
+        await conn.close()
+
+    async def test_a_database_without_the_connector_tables_migrates(self, tmp_path) -> None:
+        conn = await _open(tmp_path / "bare58.db")
+        await ensure_schema(conn)
+        await self._rewind(conn)
+        await conn.execute("DROP TABLE connector_directory")
+        await conn.commit()
+        await ensure_schema(conn)
+        async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
+            assert (await cur.fetchone())[0] == 58
         await conn.close()

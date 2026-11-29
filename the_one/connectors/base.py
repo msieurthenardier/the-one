@@ -59,7 +59,7 @@ class ChannelTarget:
 
 @dataclass(frozen=True, slots=True)
 class PeerTarget:
-    """A peer-keyed DM send destination. ``channel_map`` never applies here (DD-4)."""
+    """A peer-keyed DM send destination, authorized through the peer's row (DD-4)."""
 
     connector_id: str
     peer_id: str
@@ -128,6 +128,20 @@ class HistoryMessage:
     ts: str
 
 
+@dataclass(frozen=True, slots=True)
+class ChannelOption:
+    """One channel returned by the OPTIONAL ``list_channels`` / ``describe_channel`` hooks
+    (Sortie 23 DD13). ``group`` is the server name (``None`` when the platform has none or it
+    is unknown); ``kind`` is ``"channel"``, ``"thread"`` or ``"dm"``; ``parent_id`` is a
+    thread's parent channel."""
+
+    channel_id: str
+    name: str | None
+    group: str | None = None
+    kind: Literal["channel", "thread", "dm"] = "channel"
+    parent_id: str | None = None
+
+
 class ConnectorClientError(Exception):
     """Raised by a plugin's send/doctor/history on a platform-side failure."""
 
@@ -185,6 +199,15 @@ class ConnectorClient(Protocol):
     #   ``send_visual_fallback(target, content) -> SendResult``
     #       the text resend after a ``VisualUploadError``, under the client's clamped
     #       per-call 429 policy; without it the helper uses ``send``.
+    #
+    # Two more OPTIONAL methods (Sortie 23 DD13), found the same way, returning ``ChannelOption``:
+    #   ``list_channels() -> list[ChannelOption]``
+    #       every text channel the bot can see, grouped by server (Discord only); upserts the
+    #       directory. Raises on a platform failure; the route falls back to observed rows.
+    #   ``describe_channel(channel_id) -> ChannelOption | None``
+    #       one pasted or unknown id looked up by name (Discord ``get_channel``, Telegram
+    #       ``getChat``); a thread reports ``kind="thread"`` with ``parent_id``, a direct
+    #       message ``kind="dm"``; upserts the directory.
 
 
 InboundCallback = Callable[[InboundEnvelope], Awaitable[None]]
@@ -206,6 +229,8 @@ class ConnectorPlugin(Protocol):
         account: Connector,
         encryptor: Encryptor,
         on_inbound: InboundCallback,
+        *,
+        paired_peers: frozenset[str] = frozenset(),
     ) -> ConnectorClient: ...
 
     async def disconnect(self, client: ConnectorClient) -> None:

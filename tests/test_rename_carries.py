@@ -18,6 +18,7 @@ from tests._api_app import shared_app
 from tests._credential_helpers import auth_headers
 from tests._schema_template import connect_template_db
 from the_one.agent.config import AgentConfig
+from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import Connector, KnowledgeBase, MCPSource
 from the_one.db.repositories import ConnectorRepository, MCPSourceRepository, SQLiteAgentStore
 from the_one.encryption import Encryptor
@@ -66,43 +67,43 @@ class TestAgentRenameConnectors:
             Connector(id=cid, name=cid, type="stub", config=config, secrets={"token": "s3cret"})
         )
 
-    async def test_route_rewrites_default_and_channel_map(self, env) -> None:
+    async def test_route_carries_the_owned_rows_through_the_foreign_key(self, env) -> None:
+        """A rename moves nothing by hand: ``ON UPDATE CASCADE`` follows the agent's name."""
         await _agent(env, "a")
-        await self._connector(
-            env,
-            "c1",
-            {"default_agent": "a", "channel_map": {"x": "a", "y": "other"}, "enabled": True},
-        )
-        await self._connector(env, "c2", {"default_agent": "other", "channel_map": {"x": "z"}})
-        await self._connector(env, "c3", {"channel_map": {"x": "a"}})
+        await _agent(env, "other")
+        await self._connector(env, "c1", {"enabled": True})
+        await self._connector(env, "c2", {})
+        entries = ConnectorEntryRepository(env.conn)
+        await entries.pair_peer("c1", "p1", "a")
+        await entries.add_channel("c1", "x", "a", always_listen=False)
+        await entries.add_channel("c1", "y", "other")
+        await entries.add_channel("c2", "z", "other")
+        await entries.add_channel("c2", "free", None)
         before = {c.id: c.updated_at for c in [await env.connectors.get("c2")]}
 
         resp = await env.client.post("/api/agents/a/rename", json={"new_name": "b"})
         assert resp.status_code == 200, resp.text
 
+        assert [(p["peer_id"], p["agent"]) for p in await entries.list_peers("c1")] == [("p1", "b")]
+        assert [
+            (c["channel_id"], c["agent"], c["always_listen"])
+            for c in await entries.list_channels("c1")
+        ] == [("x", "b", False), ("y", "other", True)]
+        assert [(c["channel_id"], c["agent"]) for c in await entries.list_channels("c2")] == [
+            ("z", "other"),
+            ("free", None),
+        ]
         c1 = await env.connectors.get("c1")
-        assert c1.config == {
-            "default_agent": "b",
-            "channel_map": {"x": "b", "y": "other"},
-            "enabled": True,
-        }
-        assert c1.secrets == {"token": "s3cret"}
-        c3 = await env.connectors.get("c3")
-        assert c3.config == {"channel_map": {"x": "b"}}
-        c2 = await env.connectors.get("c2")
-        assert c2.config == {"default_agent": "other", "channel_map": {"x": "z"}}
-        assert c2.updated_at == before["c2"]
+        assert c1.config == {"enabled": True} and c1.secrets == {"token": "s3cret"}
+        assert (await env.connectors.get("c2")).updated_at == before["c2"]
 
-    async def test_malformed_connector_is_skipped(self, env, caplog) -> None:
+    async def test_a_rename_through_the_store_carries_the_rows_too(self, env) -> None:
         await _agent(env, "a")
-        await self._connector(env, "good", {"default_agent": "a"})
-        await self._connector(env, "bad", {})
-        await env.conn.execute("UPDATE connectors SET config = ? WHERE id = ?", ("not json", "bad"))
-        await env.conn.commit()
-        with caplog.at_level(logging.WARNING):
-            await env.store.rename("a", "b")
-        assert (await env.connectors.get("good")).config == {"default_agent": "b"}
-        assert any("malformed connector row" in r.getMessage() for r in caplog.records)
+        await self._connector(env, "good", {})
+        entries = ConnectorEntryRepository(env.conn)
+        await entries.add_channel("good", "room", "a")
+        await env.store.rename("a", "b")
+        assert [c["agent"] for c in await entries.list_channels("good")] == ["b"]
         assert await env.store.exists("b")
 
 

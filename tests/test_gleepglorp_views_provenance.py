@@ -137,7 +137,7 @@ REVIEWED_ALLOWED: dict[str, dict[str, frozenset[str]]] = {
     },
     "connectors": {
         "list": _L,
-        "detail": frozenset({"name", "type", "enabled", "default_agent", "channel_bindings"}),
+        "detail": frozenset({"name", "type", "enabled", "channels", "peer_count"}),
     },
     "secrets": {
         "list": _L | {"id"},
@@ -326,7 +326,6 @@ async def test_which_reads_carry_the_mark(world) -> None:
         ("knowledge_bases", None, {}),
         ("knowledge_bases", "Docs KB", {}),
         ("connectors", None, {}),
-        ("connectors", "Team Discord", {}),
         ("secrets", None, {}),
         ("secrets", "github", {}),
         ("built_in_tools", None, {}),
@@ -339,6 +338,7 @@ async def test_which_reads_carry_the_mark(world) -> None:
         assert await marked(kind, name, **kw), (kind, name, kw)
 
     expected_unmarked = [
+        ("connectors", "Team Discord", {}),  # a channel's directory name is platform-written
         ("agents", "wide", {}),
         ("mcp_servers", "Docs server", {}),
         ("routines", "wide", {}),

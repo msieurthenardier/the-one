@@ -171,12 +171,18 @@ async def routine_app(tmp_path, monkeypatch):
                 json={
                     "name": "Stubby",
                     "type": "stub",
-                    "config": {"default_agent": "bot", "allowlist": {"peers": ["p1"]}},
                     "secrets": {"token": "t"},
                 },
             )
             assert r.status_code == 201, r.text
             h.connector_id = r.json()["id"]
+            # Sortie 23: routing lives on entry rows. Peers are only ever added by pairing;
+            # the harness pairs p1 for the bot directly (the entry repository, as pairing does).
+            from the_one.db.connector_entries import ConnectorEntryRepository
+
+            await ConnectorEntryRepository(await get_connection()).pair_peer(
+                h.connector_id, "p1", "bot"
+            )
             from the_one.connectors.manager import get_manager
 
             await wait_for(lambda: get_manager().client_for(h.connector_id) is not None)

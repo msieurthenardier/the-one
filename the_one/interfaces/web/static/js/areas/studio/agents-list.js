@@ -415,7 +415,8 @@
             return agent;
           }),
         // Sortie 10: after the fresh agent, so `results[3]` stays the agent.
-        agentData.refreshSecretsCache()
+        agentData.refreshSecretsCache(),
+        agentData.refreshConnectorsCache()
       ]).then(function (results) {
         try {
           selectLanded(results);
@@ -502,7 +503,7 @@
       }, function () { /* keep the prior list; the form still renders */ });
       Promise.all([
         agentData.refreshToolConfigsCache(), agentData.refreshMcpSourcesCache(), agentData.refreshKnowledgeBasesCache(),
-        agentData.refreshSecretsCache(), providersReady
+        agentData.refreshSecretsCache(), agentData.refreshConnectorsCache(), providersReady
       ]).then(function () {
         try {
           if (myCreate !== state.selectSeq || self._activeSection !== 'agents' || !self._createMode) return;

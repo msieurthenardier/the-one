@@ -51,9 +51,15 @@ def _seed_library(app: SeededApp) -> dict[str, str]:
         {
             "name": "Seed Connector",
             "type": "discord",
-            "config": {"default_agent": app.agent_name, "enabled": False},
+            "config": {"enabled": False},
             "secrets": {},
         },
+    )
+    # Sortie 23: a connector's agents are the owners of its entry rows.
+    _post(
+        base,
+        f"/api/connectors/{conn['id']}/channels",
+        {"channel_id": "seed-channel", "agent": app.agent_name},
     )
     return {"knowledge-bases": kb["id"], "mcp-sources": mcp["id"], "connectors": conn["id"]}
 
@@ -427,7 +433,6 @@ def test_connector_create_invalidates_connectors(app_with_agent: SeededApp, page
     page.evaluate(SPY)
     _lists.library_add(page, "connectors")
     page.locator('[data-field="name"]').fill("UI Connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.get_by_role("switch", name="Enabled").locator("xpath=ancestor::label").click()
     page.locator('[data-testid="save-connector-btn"]').click()
     expect(page.locator('[data-testid="delete-connector-btn"]')).to_be_visible(timeout=8000)
@@ -435,9 +440,9 @@ def test_connector_create_invalidates_connectors(app_with_agent: SeededApp, page
     # The save invalidated the collection (and the list reloaded through it):
     # a plain get reads the new connector.
     got = page.evaluate(
-        "async () => (await App.store.get('connectors')).map(c => [c.name, c.config.default_agent])"
+        "async () => (await App.store.get('connectors')).map(c => [c.name, c.peers, c.channels])"
     )
-    assert got == [["UI Connector", app_with_agent.agent_name]]
+    assert got == [["UI Connector", [], []]]  # a new connector has no routing rows
 
 
 # ── AC4 -- App.usage ─────────────────────────────────────────────────────
@@ -498,25 +503,25 @@ def test_usage_connector_agents_are_distinct(app_with_agent: SeededApp, page: Pa
         """() => {
           const u = App.usage;
           return {
-            both: u.connectorAgents({config: {default_agent: 'a',
-                                              channel_map: {'1': 'b', '2': 'a', '3': 'b'}}}),
-            defaultOnly: u.connectorAgents({config: {default_agent: 'a'}}),
-            mapOnly: u.connectorAgents({config: {channel_map: {'1': 'c'}}}),
-            skipped: u.connectorAgents({config: {default_agent: '',
-                                                 channel_map: {'1': '', '2': 7, '3': null}}}),
-            neither: u.connectorAgents({config: {}}),
-            noConfig: u.connectorAgents({}),
+            both: u.connectorAgents({peers: [{agent: 'a'}, {agent: 'b'}],
+                                     channels: [{agent: 'b'}, {agent: 'a'}, {agent: 'c'}]}),
+            peersOnly: u.connectorAgents({peers: [{agent: 'a'}, {agent: 'a'}]}),
+            channelsOnly: u.connectorAgents({channels: [{agent: 'c'}]}),
+            skipped: u.connectorAgents({peers: [{agent: null}, {agent: ''}, null],
+                                        channels: [{agent: 7}, {}, {agent: null}]}),
+            neither: u.connectorAgents({peers: [], channels: []}),
+            noRows: u.connectorAgents({}),
             nothing: u.connectorAgents(null),
           };
         }"""
     )
     assert got == {
-        "both": ["a", "b"],
-        "defaultOnly": ["a"],
-        "mapOnly": ["c"],
+        "both": ["a", "b", "c"],
+        "peersOnly": ["a"],
+        "channelsOnly": ["c"],
         "skipped": [],
         "neither": [],
-        "noConfig": [],
+        "noRows": [],
         "nothing": [],
     }
 

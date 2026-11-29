@@ -61,9 +61,9 @@ Every command is a shell command. Nothing here touches port 8484, 8485 or the op
    w("provider", {"name": "mockp", "type": "mock", "base_url": "",
                   "config": {"response": {"content": reply}}})
    w("disc", {"id": "disc1", "name": "Fake Discord", "type": "discord", "secrets": {"token": "fake-discord-token"},
-              "config": {"default_agent": "chartbot", "allowlist": {"peers": ["4242"]}}})
+              "config": {}})
    w("tg", {"id": "tg1", "name": "Fake Telegram", "type": "telegram", "secrets": {"token": "123456:fake-telegram-token"},
-            "config": {"default_agent": "chartbot", "allowlist": {"peers": ["5151"]}}})
+            "config": {}})
    # step 9: the provider's reply becomes one tool call
    send = {"content": "Tool send.\n\n```chart\n" + json.dumps(chart) + "\n```\n",
            "target": {"connector_id": "tg1", "peer_id": "5151"}}
@@ -75,6 +75,10 @@ Every command is a shell command. Nothing here touches port 8484, 8485 or the op
    api -X POST $B/api/agents -d @$S/agent.json          # 201
    api -X POST $B/api/connectors -d @$S/disc.json       # 201
    api -X POST $B/api/connectors -d @$S/tg.json         # 201
+   # Sortie 23: a person enters only by pairing, for the agent. Pair 4242 on Discord and
+   # 5151 on Telegram for `chartbot`: POST /api/connectors/{id}/pairing-code {"agent":"chartbot"},
+   # then the fake platform's inject (a DM from that user carrying the code); a pairing reply
+   # is not sent, so `GET /api/connectors/{id}` must show the peer with agent "chartbot".
    ```
 5. **Start-up check** (a seam failure is caught here, before step 1):
    - `grep -c "connectors use the fake platforms at http://127.0.0.1:$FPORT" $S/cwd/serve.log` prints `1`.

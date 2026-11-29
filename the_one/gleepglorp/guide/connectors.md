@@ -13,14 +13,19 @@ The **Setup steps** section shows what to do on the platform's side:
 
 ## Who the bot answers
 
-- **Binding**: choose a **Default agent**. It answers messages that aren't covered by the channel map below. "— none —" means no default.
-- **Admission**: the bot ignores a message unless its sender or its channel is on a list. List the **Allowlisted peers** (people) and **Allowlisted channels**, one per line. Other messages are dropped without a reply.
-- **Always-listen channels**: normally the bot replies only to a direct message or when it is mentioned. In an always-listen channel it replies to every message.
-- **Channel → agent map**: route a channel to a specific agent by its channel id. Direct messages always go to the default agent.
+Each person and each channel is switched on for one agent, which alone answers it. A message nobody has switched on is dropped without a reply. Agents choose their people and channels on their own Tools tab, under **Connectors**: see "agent-tools". On a saved connector's page in the Library you set up who can be chosen, in three sections: **Pairing**, **Paired people** and **Channels**. In a channel the bot replies only when mentioned, unless the channel is always-listen.
 
 ## Pairing
 
-To admit a person without looking up their id, save the connector and use **Pairing**. They message the bot directly, you choose **Generate pairing code**, and they reply with the code within 10 minutes. They are then added to the allowed peers.
+To add a person without looking up their id, save the connector and use **Pairing**. Under **Pair with**, choose the agent the person will be switched on for, or leave **No agent yet**. They message the bot directly, you choose **Generate pairing code**, and they reply with the code within 10 minutes. The line under the code names the agent. They are then paired with the connector and appear under **Paired people**.
+
+## Paired people and Channels
+
+**Paired people** lists everyone who has paired, with the agent each is switched on for (or "No agent, DMs dropped"). **Channels** lists the channels the same way ("No agent, messages dropped" when none answers it).
+
+To add a channel, search its name in the box under **Channels** and choose it, or choose **Paste an id** and enter the channel's id. A channel that is already listed shows "Already added". A channel without a known name shows its id and "name not known yet".
+
+The trash button on a row removes that person or channel for every agent. Press it twice to confirm. These changes apply at once, without **Save**.
 
 ## Check the connection
 
@@ -30,7 +35,7 @@ On a saved connector the header shows the connection's state. **Run doctor**, un
 
 Each channel, thread or direct message is its own conversation, and it continues for about a day of activity. A person can send exactly /new to start a fresh one. These chats appear in your Chats list with the platform's badge. You can open one and read it, and a new reply from the agent appears there.
 
-An agent bound to a connector also gets tools to send to a platform channel and to read a channel's history. It can send only to channels where it is the agent that answers, and to people on the allowed list when it is the default agent.
+An agent that answers anyone on a connector also gets tools to send to a platform channel and to read a channel's history. It can send to and read only the people and channels switched on for it.
 
 ## Related topics
 

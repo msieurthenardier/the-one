@@ -2,9 +2,9 @@
 
 Calls the OPTIONAL ``ConnectorClient.history`` hook (discovered via
 ``getattr``, not declared on the Protocol — plugins without it get a
-clean "not supported" result). Same binding-derived authorization as
-``connector_send.py`` — an agent may only read history for a target it
-could also send to.
+clean "not supported" result). Same per-entry authorization as
+``connector_send.py`` (``delivery.authorized_agent_for``) — an agent may only
+read history for a target it could also send to.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from the_one.connectors.base import ChannelTarget, ConnectorClientError, PeerTarget
+from the_one.connectors.delivery import authorized_agent_for
 from the_one.tools.base import Tool
 
 FETCH_CHANNEL_HISTORY_TOOL_NAME = "fetch_channel_history"
@@ -67,19 +68,15 @@ class FetchChannelHistoryTool(Tool):
         encryptor = get_encryptor(settings.data_dir)
         repo = ConnectorRepository(conn, encryptor)
         try:
-            connector = await repo.get(connector_id)
+            await repo.get(connector_id)
         except KeyError:
             return f"[error] [constraint] connector_id {connector_id!r} not found"
 
         if channel_id is not None:
-            channel_map = connector.config.get("channel_map") or {}
-            authorized_agent = channel_map.get(channel_id) or connector.config.get("default_agent")
+            authorized_agent = await authorized_agent_for(conn, connector_id, channel_id=channel_id)
             history_target: Any = ChannelTarget(connector_id=connector_id, channel_id=channel_id)
         else:
-            authorized_agent = connector.config.get("default_agent")
-            allowlist_peers = (connector.config.get("allowlist") or {}).get("peers") or []
-            if peer_id not in allowlist_peers:
-                return f"[error] [constraint] peer_id {peer_id!r} is not on the allowlist"
+            authorized_agent = await authorized_agent_for(conn, connector_id, peer_id=peer_id)
             history_target = PeerTarget(connector_id=connector_id, peer_id=peer_id)
 
         if not authorized_agent or self._agent_name != authorized_agent:

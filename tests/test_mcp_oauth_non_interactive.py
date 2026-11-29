@@ -310,13 +310,11 @@ async def test_connector_turn_ends_paused(isolated_db, monkeypatch, shape) -> No
     conn = await get_connection()
     encryptor = get_encryptor(settings.data_dir)
     await SQLiteAgentStore(conn).save(AgentConfig(name="bot"))
-    connector = Connector(
-        id="conn-1",
-        name="Test",
-        type="stub",
-        config={"default_agent": "bot", "allowlist": {"peers": ["peer-1"]}},
-    )
+    connector = Connector(id="conn-1", name="Test", type="stub")
     await ConnectorRepository(conn, encryptor).create(connector)
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    await ConnectorEntryRepository(conn).pair_peer("conn-1", "peer-1", "bot")
     registry.register_for_test("stub", StubPlugin())
     mgr = ConnectorManager()
 

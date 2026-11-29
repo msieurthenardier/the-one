@@ -6,8 +6,8 @@ implementation, envelope translation, and per-account gateway state
 DD-4 was amended mid-flight (2026-09-01, operator-approved, live-gate
 checkpoint 2): self/webhook messages still drop unconditionally, but a
 message from any OTHER bot author is dropped only when that bot's id is
-absent from ``config.allowlist.peers`` — an allowlisted bot peer is
-translated exactly like a human peer. See ``flight.md`` DD-4 for the full
+not a paired peer (Sortie 23: the manager passes the paired peers in at connect)
+— a paired bot peer is translated exactly like a human peer. See ``flight.md`` DD-4 for the full
 rationale.
 """
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from the_one.connectors.base import (
+    ChannelOption,
     ConnectorClientError,
     DoctorReport,
     HistoryMessage,
@@ -49,6 +50,8 @@ _CHANNEL_TYPE_ANNOUNCEMENT_THREAD = 10
 _CHANNEL_TYPE_PUBLIC_THREAD = 11
 _CHANNEL_TYPE_PRIVATE_THREAD = 12
 _DM_TYPES = frozenset({_CHANNEL_TYPE_DM, _CHANNEL_TYPE_GROUP_DM})
+# ``list_channels`` offers text (0) and announcement (5) channels only.
+_LISTED_TYPES = frozenset({0, 5})
 _THREAD_TYPES = frozenset(
     {_CHANNEL_TYPE_ANNOUNCEMENT_THREAD, _CHANNEL_TYPE_PUBLIC_THREAD, _CHANNEL_TYPE_PRIVATE_THREAD}
 )
@@ -70,13 +73,16 @@ class _AccountState:
     channel_type_cache: dict[str, int] = field(default_factory=dict)
     failure: str | None = None
     client: "DiscordClient | None" = None
-    # DD-4 amendment (2026-09-01): the connector's `config.allowlist.peers`
-    # at last connect, used to admit an allowlisted bot peer past the
-    # foreign-bot drop below. Populated fresh in `connect()` on every
-    # (re)connect, so a PUT-driven allowlist change takes effect on the
-    # listener restart the PUT already performs — no separate live-update
-    # path needed.
-    allowlist_peers: frozenset[str] = field(default_factory=frozenset)
+    # Sortie 23 DD3: a thread's parent channel id, cached beside ``channel_type_cache`` from
+    # the same ``get_channel`` response (absent for a non-thread or an unknown parent).
+    channel_parent_cache: dict[str, str] = field(default_factory=dict)
+    # Sortie 23 DD13: guild id -> server name, filled by ``list_channels`` and read by
+    # ``describe_channel``. May be stale or missing (the group is then ``None``).
+    guild_names: dict[str, str] = field(default_factory=dict)
+    # The connector's paired peers at last connect (read by the manager and passed in),
+    # used to admit a paired bot past the foreign-bot drop below. Stale between
+    # reconnects, which is harmless: ``dispatch_inbound`` is the real gate.
+    paired_peers: frozenset[str] = field(default_factory=frozenset)
 
 
 async def _resolve_channel_type(
@@ -94,7 +100,7 @@ async def _resolve_channel_type(
     cadence this leg does not add), not a bug.
 
     This function is only reached from ``_translate_message_create``
-    AFTER its self/webhook/unallowlisted-foreign-bot drop checks —  so a
+    AFTER its self/webhook/unpaired-foreign-bot drop checks —  so a
     channel whose only traffic so far was dropped bot/self messages has
     never hit this path, and its directory entry (like its
     ``channel_type_cache`` entry) is captured on the first QUALIFYING
@@ -106,22 +112,33 @@ async def _resolve_channel_type(
     channel = await rest.get_channel(channel_id)
     ctype = channel.get("type", 0)
     state.channel_type_cache[channel_id] = ctype
+    parent_id = channel.get("parent_id")
+    if ctype in _THREAD_TYPES:
+        if parent_id:
+            state.channel_parent_cache[channel_id] = str(parent_id)
+        else:
+            logger.debug(
+                "discord plugin: thread %s has no known parent; routed as itself", channel_id
+            )
     await _upsert_channel_directory(connector_id, channel_id, channel, ctype)
     return ctype
 
 
 async def _upsert_channel_directory(
-    connector_id: str, channel_id: str, channel: dict[str, Any], ctype: int
+    connector_id: str,
+    channel_id: str,
+    channel: dict[str, Any],
+    ctype: int,
+    group_name: str | None = None,
 ) -> None:
     """DD-4 (cycle-2 decision, made at flight level not deferred): channel
     entries are DELIBERATELY NOT admission-gated — plugin-side channel
-    observation records any channel the bot can see, allowlisted or not.
+    observation records any channel the bot can see, switched on or not.
     A stated asymmetry with the peer path: channel names are
     operator-domain metadata (the operator invited the bot into the
     guild; rooms are not people, so no third-party-silence concern), and
-    the bound agent is ALREADY authorized to send to any channel of its
-    connector (Flight 2's bound-agent rule), so naming visible channels
-    grants zero new reach.
+    a name in the directory grants no reach (lookup, send and history are
+    scoped to the entries an agent owns, Sortie 23 DD7).
 
     A DM/group-DM ``Get Channel`` response carries no ``"name"`` (DMs
     aren't named) — skipping the upsert when absent both keeps DMs out of
@@ -151,6 +168,7 @@ async def _upsert_channel_directory(
     from the_one.db.repositories import ConnectorDirectoryRepository
 
     thread_id = channel_id if ctype in _THREAD_TYPES else None
+    parent = channel.get("parent_id") if ctype in _THREAD_TYPES else None
     try:
         conn = await get_connection()
         await ConnectorDirectoryRepository(conn).upsert(
@@ -160,6 +178,8 @@ async def _upsert_channel_directory(
             thread_id=thread_id,
             display_name=name,
             username=None,
+            parent_id=str(parent) if parent else None,
+            group_name=group_name,
         )
     except Exception:
         logger.exception(
@@ -182,22 +202,23 @@ async def _translate_message_create(
     author_id = author.get("id")
     if author_id == state.bot_user_id or d.get("webhook_id"):
         return None  # self/webhook authored — loop-prevention drop, unconditional (DD-4).
-    if author.get("bot") and author_id not in state.allowlist_peers:
-        # Foreign bot not on `config.allowlist.peers` — dropped (DD-4
-        # amendment, 2026-09-01: was a blanket any-bot drop; an
-        # allowlisted bot peer now falls through and is translated below
-        # exactly like a human peer, subject to the pipeline's own
-        # `is_admitted` allowlist check as usual).
+    if author.get("bot") and author_id not in state.paired_peers:
+        # Foreign bot that is not a paired peer — dropped (DD-4 amendment, 2026-09-01: a
+        # paired bot peer falls through and is translated below exactly like a human peer,
+        # subject to the pipeline's own per-entry admission as usual).
         return None
     channel_id = d.get("channel_id", "")
     ctype = await _resolve_channel_type(state, rest, channel_id, connector_id)
     mentions = d.get("mentions") or []
     peer_name = author.get("global_name") or author.get("username") or "unknown"
+    # DD3: a thread routes as its parent channel; the thread id stays in ``thread_id``.
+    is_thread = ctype in _THREAD_TYPES
+    parent_channel = state.channel_parent_cache.get(channel_id) if is_thread else None
     return InboundEnvelope(
         platform="discord",
         connector_id=connector_id,
-        channel_id=channel_id,
-        thread_id=channel_id if ctype in _THREAD_TYPES else None,
+        channel_id=parent_channel or channel_id,
+        thread_id=channel_id if is_thread else None,
         peer_id=author.get("id", ""),
         peer_name=peer_name,
         text=d.get("content", ""),
@@ -215,12 +236,73 @@ class DiscordClient:
     """Live per-account connection — structurally satisfies ``ConnectorClient``."""
 
     def __init__(
-        self, gw: GatewayConnection, rest: RestClient, task: asyncio.Task, account_id: str
+        self,
+        gw: GatewayConnection,
+        rest: RestClient,
+        task: asyncio.Task,
+        account_id: str,
+        state: _AccountState | None = None,
     ) -> None:
         self._gw = gw
         self._rest = rest
         self._task = task
         self.account_id = account_id
+        self._state = state if state is not None else _AccountState()
+
+    async def list_channels(self) -> list[ChannelOption]:
+        """Every text (0) and announcement (5) channel in every server the bot is in, grouped by
+        server name (Sortie 23 DD13); each is upserted into the directory. Guilds are walked one
+        at a time under the REST client's rate limiter. A guild whose channels cannot be read
+        (403, say) is skipped and logged once; a failure of the guild list itself raises."""
+        guilds = await self._rest.list_guilds()
+        out: list[ChannelOption] = []
+        skipped = 0
+        for guild in guilds:
+            guild_id = str(guild.get("id", ""))
+            guild_name = guild.get("name")
+            if guild_id and guild_name:
+                self._state.guild_names[guild_id] = guild_name
+            try:
+                channels = await self._rest.get_guild_channels(guild_id)
+            except DiscordRestError as exc:
+                if exc.status not in (403, 404):
+                    raise  # 401 / 429 / 5xx: the whole listing is unreliable, fall back
+                skipped += 1
+                continue
+            for ch in channels:
+                ctype = ch.get("type")
+                if ctype not in _LISTED_TYPES or not ch.get("id") or not ch.get("name"):
+                    continue
+                cid = str(ch["id"])
+                out.append(ChannelOption(cid, ch["name"], guild_name, "channel", None))
+                await _upsert_channel_directory(self.account_id, cid, ch, ctype, guild_name)
+        if skipped:
+            logger.warning(
+                "discord connector %s: %d server(s) skipped, channels not readable",
+                self.account_id,
+                skipped,
+            )
+        return out
+
+    async def describe_channel(self, channel_id: str) -> ChannelOption | None:
+        """One channel by id (``get_channel``): a text or announcement channel, a thread with its
+        parent, or a direct message. Fills the type and parent caches (so a pasted thread routes
+        inbound) and the directory. The server name comes from the guild-name cache."""
+        channel = await self._rest.get_channel(channel_id)
+        ctype = channel.get("type", 0)
+        state = self._state
+        state.channel_type_cache[channel_id] = ctype
+        raw_parent = channel.get("parent_id")
+        parent_id = str(raw_parent) if raw_parent and ctype in _THREAD_TYPES else None
+        if parent_id:
+            state.channel_parent_cache[channel_id] = parent_id
+        name = channel.get("name") or None
+        if ctype in _DM_TYPES:
+            return ChannelOption(channel_id, None, None, "dm", None)
+        group = state.guild_names.get(str(channel.get("guild_id", "")))
+        await _upsert_channel_directory(self.account_id, channel_id, channel, ctype, group)
+        kind = "thread" if ctype in _THREAD_TYPES else "channel"
+        return ChannelOption(channel_id, name, group, kind, parent_id)
 
     def is_alive(self) -> bool:
         return self._gw.is_alive() and not self._task.done()
@@ -238,7 +320,8 @@ class DiscordClient:
         if isinstance(target, PeerTarget):
             channel = await self._rest.create_dm(target.peer_id)
             return channel["id"]
-        return target.channel_id
+        # DD3: a thread is its own Discord channel; post and read there.
+        return target.thread_id or target.channel_id
 
     async def send(self, target: SendTarget, content: str) -> SendResult:
         channel_id = await self._resolve_channel_id(target)
@@ -342,19 +425,20 @@ class DiscordPlugin:
         return RestClient(token, base_url=self._rest_base_url, **kwargs)
 
     async def connect(
-        self, account: Connector, encryptor: Encryptor, on_inbound: InboundCallback
+        self,
+        account: Connector,
+        encryptor: Encryptor,
+        on_inbound: InboundCallback,
+        *,
+        paired_peers: frozenset[str] = frozenset(),
     ) -> DiscordClient:
         """See ``GatewayConnection``'s docstring for the close-code-policy
         timing rule this implements (AC-4's accepted one-cycle latency for
         a mid-session permanent close)."""
         state = self._state_for(account.id)
         state.failure = None  # lifecycle rule: cleared unconditionally at the top.
-        # DD-4 amendment: refresh from the current config on every connect
-        # (see `_AccountState.allowlist_peers` docstring for the
-        # restart-picks-up-changes rationale).
-        state.allowlist_peers = frozenset(
-            (account.config.get("allowlist") or {}).get("peers") or []
-        )
+        # Refresh the paired-peer snapshot on every connect (see `_AccountState.paired_peers`).
+        state.paired_peers = paired_peers
         token = account.secrets["token"]
         rest = self._new_rest_client(token)
 
@@ -398,7 +482,7 @@ class DiscordPlugin:
             await rest.aclose()
             raise
 
-        client = DiscordClient(gw, rest, task, account.id)
+        client = DiscordClient(gw, rest, task, account.id, state)
         state.client = client
         return client
 

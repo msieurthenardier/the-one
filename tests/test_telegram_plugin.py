@@ -36,16 +36,12 @@ BOT_ID = 111
 BOT_USERNAME = "TestBot"
 
 
-def _account(
-    account_id: str = "acc-1", token: str = "tok", allowlist: list[str] | None = None
-) -> Connector:
-    config = {"allowlist": {"peers": allowlist}} if allowlist else {}
+def _account(account_id: str = "acc-1", token: str = "tok") -> Connector:
     return Connector(
         id=account_id,
         name="Test Telegram",
         type="telegram",
         secrets={"token": token},
-        config=config,
     )
 
 
@@ -363,13 +359,13 @@ async def test_translate_forum_topic_thread_id(isolated_db):
     assert envelope.thread_id == "42"
 
 
-async def test_translate_bot_authored_dropped_unless_allowlisted():
+async def test_translate_bot_authored_dropped_unless_paired():
     state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
     msg = _msg(**{"from": {"id": 9, "is_bot": True, "first_name": "OtherBot"}})
     dropped = await _translate_message(state, msg, "acc-1")
     assert dropped is None
 
-    state.allowlist_peers = frozenset({"9"})
+    state.paired_peers = frozenset({"9"})
     admitted = await _translate_message(state, msg, "acc-1")
     assert admitted is not None
     assert admitted.peer_id == "9"
@@ -552,6 +548,79 @@ async def test_send_converter_raises_falls_back_to_original_text_no_parse_mode(
 
 
 # ── AC-8: Protocol conformance ───────────────────────────────────────────
+
+
+# ── Sortie 23 DD13: describe_channel (getChat) ──────────────────────────
+
+
+def _chat_client(chats: dict[str, dict], calls: list[dict]) -> TelegramClient:
+    import json
+
+    import httpx
+
+    from the_one.connectors.telegram._api import TelegramApiClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/bottok/getChat"
+        payload = json.loads(request.content)
+        calls.append(payload)
+        chat = chats.get(str(payload["chat_id"]))
+        if chat is None:
+            return httpx.Response(
+                400, json={"ok": False, "error_code": 400, "description": "chat not found"}
+            )
+        return httpx.Response(200, json={"ok": True, "result": chat})
+
+    api = TelegramApiClient("tok", transport=httpx.MockTransport(handler))
+    return TelegramClient(asyncio.current_task(), api, "acc-1", _AccountState())
+
+
+async def test_describe_channel_names_a_group_and_upserts_the_directory(isolated_db):
+    """AC3: getChat for a supergroup id (passed through unchanged) names it by title, no group;
+    the directory gains a channel row."""
+    from the_one.db.connection import get_connection
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    calls: list[dict] = []
+    client = _chat_client(
+        {"-1001000000001": {"id": -1001000000001, "type": "supergroup", "title": "Dev Talk"}},
+        calls,
+    )
+    option = await client.describe_channel("-1001000000001")
+    assert calls == [{"chat_id": "-1001000000001"}]
+    assert (option.channel_id, option.name, option.group, option.kind, option.parent_id) == (
+        "-1001000000001",
+        "Dev Talk",
+        None,
+        "channel",
+        None,
+    )
+    row = await ConnectorDirectoryRepository(await get_connection()).get(
+        "acc-1", "channel", "-1001000000001"
+    )
+    assert row is not None and row.display_name == "Dev Talk"
+
+
+async def test_describe_channel_private_chat_is_a_dm_and_not_upserted(isolated_db):
+    from the_one.db.connection import get_connection
+    from the_one.db.repositories import ConnectorDirectoryRepository
+
+    client = _chat_client({"42": {"id": 42, "type": "private", "first_name": "Ann"}}, [])
+    option = await client.describe_channel("42")
+    assert option.kind == "dm" and option.name is None
+    assert (
+        await ConnectorDirectoryRepository(await get_connection()).get("acc-1", "channel", "42")
+        is None
+    )
+
+
+async def test_describe_channel_unknown_chat_raises_and_there_is_no_list_channels():
+    from the_one.connectors.telegram._api import TelegramApiError
+
+    client = _chat_client({}, [])
+    with pytest.raises(TelegramApiError):
+        await client.describe_channel("-100999")
+    assert getattr(client, "list_channels", None) is None
 
 
 def test_telegram_plugin_satisfies_connector_plugin_protocol():

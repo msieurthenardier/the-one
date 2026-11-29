@@ -646,13 +646,15 @@ def test_render_tables_lists_totals_and_fingerprint():
 async def test_connector_variants_are_built_mapped_then_unmapped(evals_isolation, monkeypatch):
     """DD13: each variant gets a distinct agent name; the row exists only while it is measured."""
     from the_one.db.connection import get_connection
+    from the_one.db.connector_entries import agent_names_in_use
     from the_one.db.repositories import ConnectorRepository
 
     seen: list[tuple[str, list[str], list[str]]] = []
+    owners: list[set[str]] = []
     real = tokens.connector_row
 
-    def spy(agent_name):
-        cm = real(agent_name)
+    def spy(agent_name, harness=None):
+        cm = real(agent_name, harness)
 
         class Wrap:
             async def __aenter__(self):
@@ -661,6 +663,8 @@ async def test_connector_variants_are_built_mapped_then_unmapped(evals_isolation
                 return row
 
             async def __aexit__(self, *exc):
+                # the run's agent owns an entry row while it is measured (added after seeding)
+                owners.append(await agent_names_in_use(await get_connection()))
                 await cm.__aexit__(*exc)
                 seen[-1][2].extend(await _ids())
 
@@ -671,7 +675,7 @@ async def test_connector_variants_are_built_mapped_then_unmapped(evals_isolation
         from the_one.encryption import get_encryptor
 
         repo = ConnectorRepository(await get_connection(), get_encryptor(settings.data_dir))
-        return [c.config["default_agent"] for c in await repo.list()]
+        return [c.id.removeprefix("measure-") for c in await repo.list()]
 
     monkeypatch.setattr(tokens, "connector_row", spy)
     doc = await build(evals_isolation)
@@ -681,6 +685,7 @@ async def test_connector_variants_are_built_mapped_then_unmapped(evals_isolation
     ]
     for name, during, after in seen:
         assert during == [name] and after == []  # inserted for the run, deleted after
+    assert owners == [{s[0]} for s in seen]  # owned by the variant's own agent
     assert len({s[0] for s in seen}) == 2
     # the plain bare and all-on are never mapped, and the scripts match (all-on searches)
     assert "bare-connector" in doc["configs"] and "all-on-connector" in doc["configs"]

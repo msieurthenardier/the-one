@@ -35,6 +35,28 @@ def _tool(agent_name: str) -> FindPlatformDestinationTool:
     return FindPlatformDestinationTool(agent_name=agent_name)
 
 
+async def _make(
+    conn_repo: ConnectorRepository,
+    cid: str = "c1",
+    name: str = "Ops",
+    *,
+    agent: str = "bot-1",
+    peers=(),
+    channels=(),
+) -> None:
+    """Create a connector whose ``peers`` / ``channels`` are switched on for ``agent``."""
+    from the_one.db.connector_entries import ConnectorEntryRepository
+
+    await conn_repo.create(Connector(id=cid, name=name, type="stub"))
+    await conn_repo.conn.execute("INSERT OR IGNORE INTO agents (name) VALUES (?)", (agent,))
+    await conn_repo.conn.commit()
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    for peer_id in peers:
+        await entries.pair_peer(cid, peer_id, agent)
+    for channel_id in channels:
+        await entries.add_channel(cid, channel_id, agent)
+
+
 class TestToolContract:
     """AC-1: query matching, bounding/ordering, zero-match messaging,
     literal-key candidate translation, connector-name inclusion."""
@@ -42,9 +64,7 @@ class TestToolContract:
     async def test_query_matches_display_name_or_username_case_insensitive(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1", "p2", "p3"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -76,9 +96,7 @@ class TestToolContract:
     async def test_username_only_match(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -94,9 +112,7 @@ class TestToolContract:
     async def test_bounded_to_ten_newest_first(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=[f"p{i}" for i in range(12)])
         for i in range(12):
             await dir_repo.upsert(
                 connector_id="c1",
@@ -114,9 +130,7 @@ class TestToolContract:
     async def test_zero_match_message_names_the_query(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo)
         result = await _tool("bot-1").execute(query="nobody-like-this")
         assert "nobody-like-this" in result
         # A zero-match message is NOT an error path — a clear informational
@@ -128,9 +142,7 @@ class TestToolContract:
     async def test_peer_candidate_carries_peer_id_never_channel_keys(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -150,9 +162,7 @@ class TestToolContract:
     async def test_channel_candidate_carries_channel_id_and_thread_id_never_peer_id(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, channels=["ch1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="channel",
@@ -172,9 +182,7 @@ class TestToolContract:
     async def test_connector_name_included(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops Bot", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, name="Ops Bot", peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -193,9 +201,7 @@ class TestToolContract:
         """Edge case: a query matching both a peer and a channel on the
         same connector returns both candidates with their distinct key
         shapes."""
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"], channels=["ch1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -221,12 +227,8 @@ class TestToolContract:
     async def test_duplicate_display_name_across_connectors_disambiguated_by_connector_name(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Connector One", type="stub", config={"default_agent": "bot-1"})
-        )
-        await conn_repo.create(
-            Connector(id="c2", name="Connector Two", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, "c1", "Connector One", peers=["p1"])
+        await _make(conn_repo, "c2", "Connector Two", peers=["p2"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -250,9 +252,7 @@ class TestToolContract:
     async def test_empty_query_is_a_clear_error_not_a_full_table_dump(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -273,9 +273,7 @@ class TestToolContract:
     async def test_serialization_is_one_compact_json_array(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",
@@ -292,40 +290,54 @@ class TestToolContract:
 
 
 class TestScoping:
-    """AC-2: DD-5's connector-level read-authorization scoping, exercised
-    THROUGH the tool (not just at the repository layer, which leg 1
-    already covers)."""
+    """AC-2: Sortie 23 DD7's per-entry read scoping, exercised THROUGH the tool: the
+    agent finds only the people and channels switched on for it."""
 
-    async def test_channel_map_only_caller_sees_connectors_other_rows(
+    async def test_an_owner_of_one_channel_sees_only_what_it_owns(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(
-                id="c1",
-                name="Ops",
-                type="stub",
-                config={"default_agent": "someone-else", "channel_map": {"ch-mapped": "bot-1"}},
+        await _make(conn_repo, channels=["ch-mine"])
+        await _make(conn_repo, "c2", "Other", agent="someone-else", peers=["p1"])
+        for cid, kind, pid, name in (
+            ("c1", "channel", "ch-mine", "Match mine"),
+            ("c1", "channel", "ch-other", "Match unowned"),
+            ("c1", "peer", "p-stranger", "Match stranger"),
+            ("c2", "peer", "p1", "Match theirs"),
+        ):
+            await dir_repo.upsert(
+                connector_id=cid,
+                kind=kind,
+                platform_id=pid,
+                thread_id=None,
+                display_name=name,
+                username=None,
             )
-        )
+        candidates = json.loads(await _tool("bot-1").execute(query="match"))
+        assert [(c["connector_id"], c.get("channel_id")) for c in candidates] == [("c1", "ch-mine")]
+        theirs = json.loads(await _tool("someone-else").execute(query="match"))
+        assert [c["peer_id"] for c in theirs] == ["p1"]
+
+    async def test_a_thread_of_an_owned_channel_is_found(
+        self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
+    ) -> None:
+        await _make(conn_repo, channels=["ch-mine"])
         await dir_repo.upsert(
             connector_id="c1",
-            kind="peer",
-            platform_id="p1",
-            thread_id=None,
-            display_name="Match",
+            kind="channel",
+            platform_id="th-1",
+            thread_id="th-1",
+            display_name="Match thread",
             username=None,
+            parent_id="ch-mine",
         )
-        result = await _tool("bot-1").execute(query="match")
-        candidates = json.loads(result)
-        assert len(candidates) == 1
-        assert candidates[0]["peer_id"] == "p1"
+        [candidate] = json.loads(await _tool("bot-1").execute(query="match"))
+        assert candidate["channel_id"] == "th-1" and candidate["thread_id"] == "th-1"
+        assert "match" in (await _tool("other-agent").execute(query="match")).lower()
 
     async def test_unbound_agent_gets_empty_result_not_error(
         self, conn_repo: ConnectorRepository, dir_repo: ConnectorDirectoryRepository
     ) -> None:
-        await conn_repo.create(
-            Connector(id="c1", name="Ops", type="stub", config={"default_agent": "bot-1"})
-        )
+        await _make(conn_repo, peers=["p1"])
         await dir_repo.upsert(
             connector_id="c1",
             kind="peer",

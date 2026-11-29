@@ -227,6 +227,8 @@ App.registerArea({
       editorEl: editorEl,
       // call-time: the current editor mount's shell (the controller is created after)
       shell: function () { return controller ? controller.shell() : null; },
+      // call-time: the current mount's Connectors section handle (its staged change is dirt)
+      connectors: function () { return controller ? controller.connectorsSection() : null; },
       // call-time: the current mount's Built-in tools tab handle (field handles for the Save walk)
       toolsTab: function () { return controller ? controller.toolsTab() : null; }
     });

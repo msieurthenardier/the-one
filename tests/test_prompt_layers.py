@@ -782,35 +782,52 @@ async def _connector(conn, cid: str, config: str) -> None:
     await conn.commit()
 
 
-async def test_connector_bindings_maps_ids_to_agent_names(conn) -> None:
-    from the_one.db.repositories import agent_names_in_use, connector_bindings
+async def _own(conn, cid: str, *, peers=(), channels=()) -> None:
+    """Switch entries on: ``peers`` / ``channels`` are ``(id, agent)`` pairs."""
+    from the_one.db.connector_entries import ConnectorEntryRepository
 
-    await _connector(
-        conn, "c1", '{"default_agent": "alpha", "channel_map": {"x": "beta", "y": "alpha"}}'
-    )
+    entries = ConnectorEntryRepository(conn)
+    for peer_id, agent in peers:
+        await entries.pair_peer(cid, peer_id, agent)
+    for channel_id, agent in channels:
+        await entries.add_channel(cid, channel_id, agent)
+
+
+async def test_agent_names_in_use_is_every_agent_owning_a_row(factory, conn) -> None:
+    from the_one.db.connector_entries import agent_names_in_use
+
+    store = SQLiteAgentStore(conn)
+    for n in ("alpha", "beta", "gamma"):
+        await store.save(AgentConfig(name=n, provider_config_id="prov-1"))
+    await _connector(conn, "c1", "{}")
     await _connector(conn, "c2", "{}")
-    await _connector(conn, "c3", '{"default_agent": null, "channel_map": null}')
-    assert await connector_bindings(conn) == {"c1": {"alpha", "beta"}, "c2": set(), "c3": set()}
+    assert await agent_names_in_use(conn) == set()
+    await _own(conn, "c1", peers=[("p1", "alpha"), ("p2", None)], channels=[("x", "beta")])
+    await _own(conn, "c2", channels=[("y", "alpha"), ("z", None)])
     assert await agent_names_in_use(conn) == {"alpha", "beta"}
 
 
-async def test_malformed_connector_rows_are_skipped_and_logged(conn, caplog) -> None:
-    from the_one.db.repositories import (
-        ConnectorDirectoryRepository,
-        agent_names_in_use,
-        connector_bindings,
-    )
+async def test_directory_search_finds_only_what_the_agent_owns(factory, conn) -> None:
+    from the_one.db.repositories import ConnectorDirectoryRepository
 
-    await _connector(conn, "good", '{"default_agent": "alpha"}')
-    await _connector(conn, "bad-json", "{not json")
-    await _connector(conn, "bad-config", "[1, 2]")
-    await _connector(conn, "bad-map", '{"channel_map": ["a"]}')
-    await _connector(conn, "bad-values", '{"channel_map": {"a": ["unhashable"]}}')
-    with caplog.at_level("WARNING"):
-        assert await connector_bindings(conn) == {"good": {"alpha"}}
-    assert caplog.text.count("Skipping malformed connector row") == 4
-    assert await agent_names_in_use(conn) == {"alpha"}
-    assert await ConnectorDirectoryRepository(conn).search("alpha", "") == []
+    store = SQLiteAgentStore(conn)
+    for n in ("alpha", "beta"):
+        await store.save(AgentConfig(name=n, provider_config_id="prov-1"))
+    await _connector(conn, "c1", "{}")
+    await _own(conn, "c1", channels=[("room", "alpha")])
+    directory = ConnectorDirectoryRepository(conn)
+    for platform_id, name in (("room", "Room"), ("other", "Other Room")):
+        await directory.upsert(
+            connector_id="c1",
+            kind="channel",
+            platform_id=platform_id,
+            thread_id=None,
+            display_name=name,
+            username=None,
+        )
+    assert [e.platform_id for e in await directory.search("alpha", "room")] == ["room"]
+    assert await directory.search("beta", "room") == []
+    assert await directory.search("alpha", "") != []
 
 
 async def _factory_agent_tool_names(factory, name: str) -> set[str]:
@@ -825,11 +842,8 @@ async def test_connector_pair_is_seeded_only_for_mapped_agents(factory, conn) ->
     store = SQLiteAgentStore(conn)
     for n in ("mapped-default", "mapped-channel", "unmapped"):
         await store.save(AgentConfig(name=n, provider_config_id="prov-1"))
-    await _connector(
-        conn,
-        "c1",
-        '{"default_agent": "mapped-default", "channel_map": {"room": "mapped-channel"}}',
-    )
+    await _connector(conn, "c1", "{}")
+    await _own(conn, "c1", peers=[("p1", "mapped-default")], channels=[("room", "mapped-channel")])
 
     for n in ("mapped-default", "mapped-channel"):
         names = await _factory_agent_tool_names(factory, n)
@@ -842,10 +856,14 @@ async def test_connector_pair_is_seeded_only_for_mapped_agents(factory, conn) ->
     assert SEND in agent.tools.tool_names and FIND in agent.tools.tool_names
 
 
-async def test_a_connector_naming_a_deleted_agent_affects_no_other_agent(factory, conn) -> None:
+async def test_a_row_whose_owner_was_deleted_affects_no_other_agent(factory, conn) -> None:
     from the_one.tools.connector_send import SEND_TO_PLATFORM_CHANNEL_TOOL_NAME as SEND
 
-    await _connector(conn, "c1", '{"default_agent": "gone"}')
+    store = SQLiteAgentStore(conn)
+    await store.save(AgentConfig(name="gone", provider_config_id="prov-1"))
+    await _connector(conn, "c1", "{}")
+    await _own(conn, "c1", channels=[("room", "gone")])
+    await store.delete("gone")
     assert SEND not in await _factory_agent_tool_names(factory, "alpha")
 
 
@@ -857,7 +875,7 @@ async def test_factory_fails_open_when_bindings_cannot_be_read(factory, monkeypa
     async def boom(*_a, **_k):
         raise sqlite3.OperationalError("db gone")
 
-    monkeypatch.setattr("the_one.db.repositories.agent_names_in_use", boom)
+    monkeypatch.setattr("the_one.db.connector_entries.agent_names_in_use", boom)
     assert SEND in await _factory_agent_tool_names(factory, "alpha")
 
 
@@ -865,7 +883,7 @@ async def test_factory_propagates_non_database_bindings_error(factory, monkeypat
     async def bug(*_a, **_k):
         raise RuntimeError("a bug, not a database failure")
 
-    monkeypatch.setattr("the_one.db.repositories.agent_names_in_use", bug)
+    monkeypatch.setattr("the_one.db.connector_entries.agent_names_in_use", bug)
     with pytest.raises(RuntimeError, match="a bug"):
         await _factory_agent_tool_names(factory, "alpha")
 
@@ -874,6 +892,6 @@ async def test_factory_propagates_type_error_from_bindings_read(factory, monkeyp
     async def bug(*_a, **_k):
         raise TypeError("a bug, not a database failure")
 
-    monkeypatch.setattr("the_one.db.repositories.agent_names_in_use", bug)
+    monkeypatch.setattr("the_one.db.connector_entries.agent_names_in_use", bug)
     with pytest.raises(TypeError, match="a bug"):
         await _factory_agent_tool_names(factory, "alpha")

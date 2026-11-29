@@ -207,5 +207,9 @@ class RestClient:
     async def trigger_typing(self, channel_id: str) -> None:
         await self._request("POST", f"/channels/{channel_id}/typing")
 
+    async def list_guilds(self) -> list[dict[str, Any]]:
+        """The servers the bot is in (a bot token needs no OAuth scope for this)."""
+        return await self._request("GET", "/users/@me/guilds")
+
     async def get_guild_channels(self, guild_id: str) -> list[dict[str, Any]]:
         return await self._request("GET", f"/guilds/{guild_id}/channels")

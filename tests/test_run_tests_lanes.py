@@ -32,6 +32,7 @@ LANES = (
     "agent-tabs",
     "agent-routines",
     "library",
+    "connectors",
     "knowledge",
     "mcp",
     "mcp-connection",
@@ -284,6 +285,28 @@ def test_mcp_lanes_are_the_split_editor_files(lanes: dict[str, set[str]]) -> Non
     assert editor <= _lane_files("studio")
 
 
+def test_connectors_lane_is_the_connector_flow_files_and_no_other_lane_claims_them(
+    lanes: dict[str, set[str]],
+) -> None:
+    """Sortie 23 L3 (DD20): `connectors` is every `test_flow_connectors_*.py`; the narrow-window
+    connector file belongs to `layout`, and `library` / `agent-tabs` keep their budgets."""
+    flows = {
+        f"tests/browser/{p.name}"
+        for p in (REPO / "tests" / "browser").glob("test_flow_connectors_*.py")
+    }
+    assert flows
+    assert lanes["connectors"] == flows
+    for other in lanes:
+        if other != "connectors":
+            assert not (lanes[other] & flows), other
+    narrow = {
+        f"tests/browser/{p.name}"
+        for p in (REPO / "tests" / "browser").glob("test_flow_narrow_connectors*.py")
+    }
+    assert narrow and narrow <= lanes["layout"]
+    assert not (narrow & lanes["connectors"])
+
+
 def test_list_without_lane_exits_2() -> None:
     proc = _list("--list")
     assert proc.returncode == 2
@@ -295,7 +318,7 @@ def test_list_with_unknown_lane_exits_2_naming_every_lane() -> None:
     proc = _list("--lane", "no-such-lane", "--list")
     assert proc.returncode == 2
     lanes = (
-        "chats|chats-transcript|chats-widgets|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|knowledge|mcp|mcp-connection|routing|"
+        "chats|chats-transcript|chats-widgets|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|"
         "settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
     )
     assert lanes in proc.stderr

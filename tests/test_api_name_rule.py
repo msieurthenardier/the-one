@@ -28,6 +28,7 @@ PREFIXES = (
     "/api/mcp-sources",
     "/api/secrets",
     "/api/gleepglorp",
+    "/api/connectors",
 )
 
 CHECKED = {
@@ -70,6 +71,25 @@ EXEMPT = {
         "/api/gleepglorp/fills/{fill_id}/outcome",
     ): "reports a coded outcome for a fill by id; no name, no configuration",
     ("PUT", "/api/agents/{name}"): "the name is forced from the path of an existing row",
+    (
+        "PUT",
+        "/api/agents/{name}/connectors",
+    ): "switches connector entries on or off for the agent in the path; sets no name (Sortie 23)",
+    ("POST", "/api/connectors"): "a connector's name is outside the naming rule (agent, "
+    "provider, knowledge-base and MCP-server names only)",
+    ("PUT", "/api/connectors/{connector_id}"): "same as create: a connector name is not a "
+    "rule-governed name",
+    ("POST", "/api/connectors/{connector_id}/test"): "doctor probe; writes nothing",
+    (
+        "POST",
+        "/api/connectors/{connector_id}/pairing-code",
+    ): "stores an optional existing agent name with the code; an unknown agent is a 422 and a "
+    "reserved name the name-rule 422, but no name is set (Sortie 23 DD6)",
+    (
+        "POST",
+        "/api/connectors/{connector_id}/channels",
+    ): "adds a channel id, optionally owned by an existing agent (validated the same way); "
+    "sets no name (Sortie 23 DD12)",
     (
         "PUT",
         "/api/agents/{name}/mcp-overrides/{source_id}/credentials",

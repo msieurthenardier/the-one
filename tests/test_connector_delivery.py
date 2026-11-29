@@ -192,16 +192,65 @@ def test_keying_shapes():
     assert keying_to_target(_row(connector_id=None)) is None
 
 
-def _conn(**cfg) -> Connector:
-    return Connector(id="conn-1", name="T", type="stub", config=cfg)
+async def test_authorized_agent_for(tmp_path):
+    """DD7: the owner of the entry's row, read at call time; a thread through its parent."""
+    from tests._schema_template import connect_template_db
+    from the_one.agent.config import AgentConfig
+    from the_one.db.connector_entries import ConnectorEntryRepository
+    from the_one.db.repositories import (
+        ConnectorDirectoryRepository,
+        ConnectorRepository,
+        SQLiteAgentStore,
+    )
+    from the_one.encryption import Encryptor
 
-
-def test_authorized_agent_for():
-    f = _d().authorized_agent_for
-    c = _conn(channel_map={"ch-1": "mapped"}, default_agent="dflt")
-    assert f(c, channel_id="ch-1") == "mapped"
-    assert f(c, channel_id="other") == "dflt"
-    assert f(c, channel_id="") == "dflt"
-    assert f(c, channel_id=None) == "dflt"
-    assert f(_conn(), channel_id="x") is None
-    assert f(_conn(channel_map={"ch-1": "m"}), channel_id=None) is None
+    conn = await connect_template_db(tmp_path / "auth.db")
+    try:
+        enc = Encryptor(
+            __import__("cryptography.fernet").fernet.Fernet.generate_key(), key_path=tmp_path / "k"
+        )
+        await ConnectorRepository(conn, enc).create(Connector(id="conn-1", name="T", type="stub"))
+        await ConnectorRepository(conn, enc).create(Connector(id="conn-2", name="U", type="stub"))
+        store = SQLiteAgentStore(conn)
+        await store.save(AgentConfig(name="alpha"))
+        await store.save(AgentConfig(name="beta"))
+        entries = ConnectorEntryRepository(conn)
+        await entries.add_channel("conn-1", "ch-1", "alpha")
+        await entries.add_channel("conn-1", "ch-free", None)
+        await entries.pair_peer("conn-1", "p-1", "beta")
+        await entries.pair_peer("conn-1", "p-free", None)
+        await ConnectorDirectoryRepository(conn).upsert(
+            connector_id="conn-1",
+            kind="channel",
+            platform_id="th-1",
+            thread_id="th-1",
+            display_name="thread",
+            username=None,
+            parent_id="ch-1",
+        )
+        f = _d().authorized_agent_for
+        assert await f(conn, "conn-1", channel_id="ch-1") == "alpha"
+        assert await f(conn, "conn-1", channel_id="th-1") == "alpha"  # thread -> parent's owner
+        assert await f(conn, "conn-1", channel_id="ch-free") is None  # unowned
+        assert await f(conn, "conn-1", channel_id="nope") is None  # unknown
+        assert await f(conn, "conn-1", channel_id="") is None
+        assert await f(conn, "conn-2", channel_id="ch-1") is None  # another connector's id
+        assert await f(conn, "conn-1", peer_id="p-1") == "beta"
+        assert await f(conn, "conn-1", peer_id="p-free") is None
+        assert await f(conn, "conn-1", peer_id="nope") is None
+        assert await f(conn, "conn-1") is None  # neither target
+        # a peer id is never looked up as a channel, nor the reverse
+        assert await f(conn, "conn-1", channel_id="p-1") is None
+        assert await f(conn, "conn-1", peer_id="ch-1") is None
+        # an explicit thread must be a known thread of that same channel
+        assert await f(conn, "conn-1", channel_id="ch-1", thread_id="th-1") == "alpha"
+        assert await f(conn, "conn-1", channel_id="ch-1", thread_id="ch-free") is None
+        assert await f(conn, "conn-1", channel_id="ch-1", thread_id="unknown") is None
+        assert await f(conn, "conn-1", channel_id="ch-free", thread_id="th-1") is None
+        # a Telegram topic id stays inside the chat: the chat's owner is enough
+        await ConnectorRepository(conn, enc).create(Connector(id="tg-1", name="G", type="telegram"))
+        await entries.add_channel("tg-1", "chat-1", "alpha")
+        assert await f(conn, "tg-1", channel_id="chat-1", thread_id="7") == "alpha"
+        assert await f(conn, "tg-1", channel_id="chat-x", thread_id="7") is None
+    finally:
+        await conn.close()

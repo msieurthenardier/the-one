@@ -75,7 +75,7 @@ def _discord_payload(**overrides) -> dict:
     payload = {
         "name": "Discord Connector",
         "type": "discord",
-        "config": {"default_agent": "bot-1"},
+        "config": {"enabled": True},
         "secrets": {"token": "tok"},
     }
     payload.update(overrides)
@@ -119,7 +119,7 @@ async def test_sever_409_when_client_for_returns_none(client: AsyncClient, disco
     set_manager(ConnectorManager(poll_interval=0.01, backoff_base=0.01, backoff_max=0.02))
     create = await client.post(
         "/api/connectors",
-        json=_discord_payload(config={"default_agent": "bot-1", "enabled": False}),
+        json=_discord_payload(config={"enabled": False}),
     )
     assert create.status_code == 201
     connector_id = create.json()["id"]
@@ -144,7 +144,7 @@ async def test_sever_501_when_client_has_no_hook(
         json={
             "name": "Stub Connector",
             "type": "stub",
-            "config": {"default_agent": "bot-1"},
+            "config": {"enabled": True},
             "secrets": {"token": "s3cr3t"},
         },
     )

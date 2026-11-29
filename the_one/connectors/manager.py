@@ -40,6 +40,14 @@ PAIRING_TTL_SECONDS = 600  # DD-3: 10 minutes. Public — the pairing-code
 class _PairingEntry:
     code: str
     expires_at: float
+    agent_name: str | None = None
+
+
+@dataclass(frozen=True)
+class PairingMatch:
+    """A consumed pairing code: the agent it was generated for (``None``: no agent)."""
+
+    agent_name: str | None
 
 
 @dataclass
@@ -73,25 +81,28 @@ class ConnectorManager:
     # concurrent submissions of the same code resolve atomically under
     # asyncio's cooperative scheduling: first caller wins, the rest see
     # the code already gone. ─────────────────────────────────────────
-    def generate_pairing_code(self, connector_id: str) -> str:
+    def generate_pairing_code(self, connector_id: str, agent_name: str | None = None) -> str:
+        """A new live code for the connector (replacing any earlier one). ``agent_name`` is
+        stored with the code; whoever pairs with it is switched on for that agent (DD6)."""
         code = _secrets.token_hex(4)
         self._pairing[connector_id] = _PairingEntry(
-            code=code, expires_at=time.monotonic() + PAIRING_TTL_SECONDS
+            code=code, expires_at=time.monotonic() + PAIRING_TTL_SECONDS, agent_name=agent_name
         )
         return code
 
-    def consume_pairing_code(self, connector_id: str, candidate: str) -> bool:
-        """Return True and consume the code iff it matches and hasn't expired."""
+    def consume_pairing_code(self, connector_id: str, candidate: str) -> PairingMatch | None:
+        """Consume the code iff it matches and hasn't expired: a :class:`PairingMatch`
+        (its ``agent_name`` may be ``None``), or ``None`` for no match."""
         entry = self._pairing.get(connector_id)
         if entry is None:
-            return False
+            return None
         if time.monotonic() > entry.expires_at:
             del self._pairing[connector_id]
-            return False
+            return None
         if entry.code != candidate:
-            return False
+            return None
         del self._pairing[connector_id]
-        return True
+        return PairingMatch(entry.agent_name)
 
     # ── listener lifecycle ──────────────────────────────────────────
     def client_for(self, connector_id: str) -> ConnectorClient | None:
@@ -236,8 +247,19 @@ class ConnectorManager:
             except Exception:
                 logger.exception("connector %s: inbound dispatch failed", account.id)
 
+        paired: frozenset[str] = frozenset()
         try:
-            return await plugin.connect(account, encryptor, _on_inbound)
+            from the_one.db.connection import get_connection
+
+            conn = await get_connection()
+            async with conn.execute(
+                "SELECT peer_id FROM connector_peers WHERE connector_id = ?", (account.id,)
+            ) as cur:
+                paired = frozenset(row[0] for row in await cur.fetchall())
+        except Exception:
+            logger.warning("connector %s: could not read paired peers", account.id, exc_info=True)
+        try:
+            return await plugin.connect(account, encryptor, _on_inbound, paired_peers=paired)
         except asyncio.CancelledError:
             raise
         except PermanentConnectorFailure:

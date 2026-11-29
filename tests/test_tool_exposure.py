@@ -241,7 +241,7 @@ def build(monkeypatch):
         async def _names(_conn):
             return _Everyone() if bound else set()
 
-        monkeypatch.setattr("the_one.db.repositories.agent_names_in_use", _names)
+        monkeypatch.setattr("the_one.db.connector_entries.agent_names_in_use", _names)
         store = InMemoryStore()
         config.setdefault("enabled_tools", list(SMALL_TOOLSET))  # None means every built-in
         await store.save(AgentConfig(name=name, provider_config_id="p", llm_model="m", **config))

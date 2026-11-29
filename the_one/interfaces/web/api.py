@@ -127,7 +127,6 @@ from the_one.naming import (
     NameRuleError,
     check_agent_name,
     check_name,
-    is_reserved_agent_name,
     name_rule_detail,
 )
 from the_one.platform.paths import canonicalize, is_within
@@ -254,27 +253,6 @@ def _reserved_binding_message(value: object) -> str:
     except NameRuleError as e:
         return e.message
     return "This is a reserved agent name. Choose another agent."
-
-
-def _reject_reserved_binding(config: object) -> None:
-    """422 when a connector config binds a reserved agent name (Mission 36 F1 L02)."""
-    if not isinstance(config, dict):
-        return
-    detail: list[dict] = []
-    default_agent = config.get("default_agent")
-    if is_reserved_agent_name(default_agent):
-        msg = _reserved_binding_message(default_agent)
-        detail.append({"type": "name_rule", "loc": ["config", "default_agent"], "msg": msg})
-    channel_map = config.get("channel_map")
-    if isinstance(channel_map, dict):
-        for key, value in channel_map.items():
-            if is_reserved_agent_name(value):
-                msg = _reserved_binding_message(value)
-                detail.append(
-                    {"type": "name_rule", "loc": ["config", "channel_map", str(key)], "msg": msg}
-                )
-    if detail:
-        raise HTTPException(status_code=422, detail=detail)
 
 
 async def _agent_store() -> SQLiteAgentStore:

@@ -18,7 +18,7 @@
 // mode).
 //
 // The value model: readValues() reads every control (the token as typed or as
-// shown, the channel map from the table's model) and dirty is
+// shown) and dirty is
 // JSON.stringify(readValues()) !== snapshot, recomputed from each control's own
 // input/change callback. Typing a change and reverting it is clean.
 //
@@ -30,10 +30,10 @@
 // untouched Save sends the masked string and the server (`_looks_masked`) keeps
 // the stored token. See `the_one/agents.md` "Connector frame on the library".
 //
-// M31 F3 L07b: Pairing (section, button, status, copyField), the Channel -> agent
-// map (App.ui.keyValueTable) and the Danger zone (App.ui.dangerZone) are library
-// controls too; this file builds no hand-made section, button, clipboard or
-// confirm markup. The map's rows live in the table's own model (kv.values()).
+// M31 F3 L07b: Pairing (section, button, status, copyField) and the Danger zone
+// (App.ui.dangerZone) are library controls too; this file builds no hand-made
+// section, button, clipboard or confirm markup. Sortie 23: routing (who answers which
+// person or channel) is no longer edited here; the connector Save never sends it.
 //
 // Mission 23 Flight 3 Leg 2 (DD-6): `config.enabled` is a persisted key
 // (default true, absent key = enabled, no migration). Every connector starts
@@ -96,10 +96,8 @@
         'connector looks "connected but silent".',
       'OAuth2 → URL Generator → scopes `bot`, permissions Send Messages + Read ' +
         'Message History. Open the generated URL and pick the target server.',
-      'Set a default agent below, then save and use the Pairing section to ' +
-        'admit the first peer.',
-      'Add the channel id(s) to Admission below (and to Always-listen for ' +
-        'reply-with-no-mention).'
+      'Save, then use the Pairing section to pair the first person. Each ' +
+        'agent chooses the people and channels it answers on its own Tools tab.'
     ],
     telegram: [
       'DM @BotFather → /newbot → follow the prompts. BotFather returns the ' +
@@ -108,29 +106,11 @@
         'any group it should always-listen in. Skip this and the bot only sees ' +
         'commands, @mentions, and replies to its own messages in a group — not ' +
         'retroactive once a message is missed.',
-      'Set a default agent below, then save and use the Pairing section to ' +
-        'admit the first peer.',
-      "Add the bot to a group like any member, then add the group's chat id " +
-        'to Admission below.'
+      'Save, then use the Pairing section to pair the first person. Each ' +
+        'agent chooses the people and channels it answers on its own Tools tab.',
+      'Add the bot to a group like any member.'
     ]
   };
-
-  function _linesToArray(text) {
-    return String(text || '')
-      .split('\n')
-      .map(function (s) { return s.trim(); })
-      .filter(function (s) { return s.length > 0; });
-  }
-
-  function _arrayToLines(arr) {
-    return (arr || []).join('\n');
-  }
-
-  // The stored channel_map object -> the table's rows, in key order.
-  function _mapRows(map) {
-    map = map || {};
-    return Object.keys(map).map(function (k) { return { channel: k, agent: map[k] }; });
-  }
 
   // A select shows the option for `value`, else its first option (a stale agent
   // or type that is no longer offered falls back; nothing throws).
@@ -163,7 +143,12 @@
     var stored = cfg;
     var h = { shell: null };
     var destroyed = false;
-    var tok = slot.mount(function () { destroyed = true; }, h);
+    // The Paired people and Channels lists (edit mode; connector-entries.js).
+    var entries = null;
+    var tok = slot.mount(function () {
+      destroyed = true;
+      if (entries) entries.destroy();
+    }, h);
     var snapshot = '';
 
     function current() { return !destroyed && slot.isCurrent(tok); }
@@ -255,43 +240,6 @@
     }
     updateSetupSteps();
 
-    // ── Binding ──────────────────────────────────────────────────────
-    var agentOptions = [{ value: '', label: '— none —' }].concat(
-      agents.map(function (a) { return { value: a.name, label: a.name }; })
-    );
-    var agentSelect = App.ui.select({
-      id: 'conn-default-agent', options: agentOptions, dataset: { field: 'default_agent' },
-      onChange: recomputeDirty
-    });
-    // A stale default_agent (an agent since deleted) falls back to "— none —".
-    _setSelect(agentSelect, config.default_agent || '');
-    var binding = App.ui.section({
-      title: 'Binding',
-      children: [App.ui.field({ label: 'Default agent', control: agentSelect }).el]
-    });
-
-    // ── Admission ────────────────────────────────────────────────────
-    var allowlist = config.allowlist || {};
-    function admissionArea(id, field, value, rows) {
-      return App.ui.textarea({
-        id: id, value: value, rows: rows, dataset: { field: field }, onInput: recomputeDirty
-      });
-    }
-    var peersArea = admissionArea('conn-allowlist-peers', 'allowlist_peers',
-      _arrayToLines(allowlist.peers), 3);
-    var channelsArea = admissionArea('conn-allowlist-channels', 'allowlist_channels',
-      _arrayToLines(allowlist.channels), 3);
-    var listenArea = admissionArea('conn-always-listen', 'always_listen',
-      _arrayToLines(config.always_listen), 2);
-    var admission = App.ui.section({
-      title: 'Admission',
-      children: [
-        App.ui.field({ label: 'Allowlisted peers (one per line)', control: peersArea }).el,
-        App.ui.field({ label: 'Allowlisted channels (one per line)', control: channelsArea }).el,
-        App.ui.field({ label: 'Always-listen channels (one per line)', control: listenArea }).el
-      ]
-    });
-
     // ── Header ────────────────────────────────────────────────────────
     // M25 F3 L4b (DD2): the breadcrumb "Library / Connectors" ("Library" a link
     // to `#library`, no handler: studio's router interception closes the item,
@@ -333,79 +281,41 @@
     }
 
     // ── The value model ───────────────────────────────────────────────
-    var kv = null;
-
+    // Routing (the paired people, the channels and the agent each is switched on for) is
+    // not part of this form: Sortie 23 moved it to per-entry rows, so a connector Save
+    // never touches them.
     function readValues() {
       return {
         name: nameInput.value,
         type: typeSelect.value,
         token: secret.input.value,
-        enabled: enabledToggle.control.checked,
-        default_agent: agentSelect.value,
-        allowlist_peers: peersArea.value,
-        allowlist_channels: channelsArea.value,
-        always_listen: listenArea.value,
-        channel_map_rows: kv ? kv.values() : []
+        enabled: enabledToggle.control.checked
       };
     }
 
-    // The request payload from a value-model object, with today's normalisation:
-    // lines become trimmed arrays with empties dropped, the sparse `config`
-    // (`enabled: false` only when it is off), a channel row kept only when its
-    // channel is non-empty, and `secrets: {token}`.
+    // The request payload from a value-model object: the sparse `config`
+    // (`enabled: false` only when it is off) and `secrets: {token}`.
     function buildPayload(v) {
-      var peers = _linesToArray(v.allowlist_peers);
-      var channels = _linesToArray(v.allowlist_channels);
-      var alwaysListen = _linesToArray(v.always_listen);
-      var channelMapOut = {};
-      // A row with an empty channel is dirty (the raw rows) but dropped here; a
-      // duplicate channel id: the last row wins. After a Save the table is re-seeded
-      // from the response, so the empty row goes and a duplicate shows once.
-      v.channel_map_rows.forEach(function (r) {
-        var ch = r.channel.trim();
-        if (ch) channelMapOut[ch] = r.agent.trim();
-      });
       var newConfig = {};
-      if (v.default_agent) newConfig.default_agent = v.default_agent;
-      if (Object.keys(channelMapOut).length > 0) newConfig.channel_map = channelMapOut;
-      if (peers.length > 0 || channels.length > 0) {
-        newConfig.allowlist = {};
-        if (peers.length > 0) newConfig.allowlist.peers = peers;
-        if (channels.length > 0) newConfig.allowlist.channels = channels;
-      }
-      if (alwaysListen.length > 0) newConfig.always_listen = alwaysListen;
       if (!v.enabled) newConfig.enabled = false;
-      var out = {
+      return {
         name: v.name.trim(),
         type: v.type,
         config: newConfig,
         secrets: { token: v.token }
       };
-      // Edit only: the peers this editor last loaded/saved, so the server keeps a peer
-      // paired since (squawk 0288) while a peer the operator removed stays removed.
-      if (!isCreate) {
-        var sal = stored.config && stored.config.allowlist;
-        out.allowlist_peers_base = (sal && sal.peers) || [];
-      }
-      return out;
     }
 
-    // Patch every control from a saved record, then re-seed the channel-map table. Used by
-    // Cancel and by an edit-mode Save (the form then matches the saved row). The
-    // token is written back as the record's MASKED value with the reveal off.
+    // Patch every control from a saved record. Used by Cancel and by an edit-mode
+    // Save (the form then matches the saved row). The token is written back as the
+    // record's MASKED value with the reveal off.
     function applyRecord(rec) {
       var c = rec.config || {};
-      var al = c.allowlist || {};
       nameInput.value = rec.name || '';
       _setSelect(typeSelect, rec.type);
       updateSetupSteps();
       secret.setValue((rec.secrets && rec.secrets.token) || '');
       enabledToggle.setChecked(c.enabled !== false);
-      _setSelect(agentSelect, c.default_agent || '');
-      peersArea.value = _arrayToLines(al.peers);
-      channelsArea.value = _arrayToLines(al.channels);
-      listenArea.value = _arrayToLines(c.always_listen);
-      kv.setValues(_mapRows(c.channel_map));
     }
 
     // ── Sections, in order, built sequentially ───────────────────────
@@ -413,12 +323,10 @@
     frag.appendChild(shell.el);
     frag.appendChild(identity.el);
     frag.appendChild(setupSteps.el);
-    frag.appendChild(binding.el);
-    frag.appendChild(admission.el);
 
     // ── Pairing (edit mode only) ───────────────────────────────────────
-    // Squawk 0044: pairing is the required enrollment action that admits the
-    // first peer, not diagnosis. It sits next to the admission fields it feeds.
+    // Squawk 0044: pairing is the required enrollment action that enrolls the
+    // first person, not diagnosis (it pairs with no agent here; Sortie 23 leg 3 adds Pair with).
     // The result region is a plain container: a status line for "Generating…" and
     // a failure, then (on success) a read-only copy field and the expiry line.
     if (!isCreate) {
@@ -432,12 +340,29 @@
       pairingStatus.el.hidden = true;
       pairingResultEl.appendChild(pairingStatus.el);
       var pairingSeq = 0;
+      // Pair with (sortie 23, DD14): the agent a person is switched on for when they pair
+      // with the next code. A pure choice for the request below, so it carries no
+      // data-field and never dirties the page. Reserved agent names cannot be chosen.
+      var pairOptions = [{ value: '', label: 'No agent yet' }];
+      (agents || []).forEach(function (a) {
+        if (a && a.name && a.name !== 'default' && a.name !== 'GleepGlorp') {
+          pairOptions.push({ value: a.name, label: a.name });
+        }
+      });
+      var pairSelect = App.ui.select({
+        id: 'conn-pair-agent', options: pairOptions, value: '', testid: 'connector-pair-agent'
+      });
+      var pairField = App.ui.field({ label: 'Pair with', control: pairSelect });
       frag.appendChild(App.ui.section({
         title: 'Pairing',
         description: 'The peer DMs the bot, you generate a code, and the peer replies with it within 10 minutes.',
         layout: 'stack',
-        children: [pairingBtn, pairingResultEl]
+        children: [pairField.el, pairingBtn, pairingResultEl]
       }).el);
+      // The two lists sit right after Pairing, before Diagnostics.
+      entries = App.studio.connectorEntries.create({ connector: cfg });
+      frag.appendChild(entries.peersSection.el);
+      frag.appendChild(entries.channelsSection.el);
 
       // The stack gap needs the result wrapper hidden while every child is hidden, or
       // an empty wrapper would still take a gap under the button.
@@ -468,7 +393,10 @@
         pairingStatus.el.hidden = false;
         pairingStatus.set('pending', 'Generating…');
         syncPairingVisibility();
-        fetch('/api/connectors/' + encodeURIComponent(cfg.id) + '/pairing-code', { method: 'POST' })
+        // JSON {"agent": name}, or no body for "No agent yet" (a content type either way).
+        var pairInit = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+        if (pairSelect.value) pairInit.body = JSON.stringify({ agent: pairSelect.value });
+        fetch('/api/connectors/' + encodeURIComponent(cfg.id) + '/pairing-code', pairInit)
           .then(function (r) {
             if (!r.ok) throw new Error('pairing-code request failed: HTTP ' + r.status);
             return r.json();
@@ -476,13 +404,21 @@
           .then(function (result) {
             if (!current() || mine !== pairingSeq) return;
             pairingStatus.el.hidden = true;
+            // The code line names the agent whoever pairs will be switched on for.
+            var forAgent = util.el('span', {
+              className: 'connector-pairing-agent-line', 'data-testid': 'connector-pairing-agent',
+              text: result.agent
+                ? 'Whoever pairs with it is switched on for ' + result.agent + '.'
+                : 'No agent yet: whoever pairs with it is not switched on for any agent.'
+            });
             pairingResultEl.replaceChildren(
               pairingStatus.el,
               App.ui.copyField({
                 value: result.code, label: 'Pairing code', testid: 'connector-pairing-code',
                 copyTestid: 'connector-pairing-copy-btn', buttonLabel: 'Copy pairing code'
               }).el,
-              pairingExpiryEl(result.expires_at)
+              pairingExpiryEl(result.expires_at),
+              forAgent
             );
             syncPairingVisibility();
           })
@@ -495,23 +431,6 @@
           });
       });
     }
-
-    // ── Channel → agent map ─────────────────────────────────────────────
-    kv = App.ui.keyValueTable({
-      columns: [
-        { key: 'channel', label: 'Channel id', placeholder: 'channel id',
-          inputTestid: 'connector-channel-map-channel' },
-        { key: 'agent', label: 'Agent', placeholder: 'agent name',
-          inputTestid: 'connector-channel-map-agent' }
-      ],
-      rows: _mapRows(config.channel_map),
-      rowTestid: 'connector-channel-map-row',
-      removeTestid: 'connector-channel-map-remove-btn',
-      addTestid: 'connector-channel-map-add-btn',
-      label: 'Channel to agent map',
-      onChange: recomputeDirty
-    });
-    frag.appendChild(App.ui.section({ title: 'Channel → agent map', children: [kv.el] }).el);
 
     // ── Diagnostics (edit mode only) ──────────────────────────────────
     // Both are set in edit mode only (below) and called by an edit Save.
@@ -640,9 +559,8 @@
 
     // ── Cancel ─────────────────────────────────────────────────────────
     // Edit mode reverts in place, synchronously (no remount to wait for): every
-    // control, the token to its stored mask with the reveal off, and the old
-    // channel-map rows, restored from the last SAVED record. Create mode closes
-    // the editor (the glue's discard).
+    // control, the token to its stored mask with the reveal off, restored from the
+    // last SAVED record. Create mode closes the editor (the glue's discard).
     function onCancelClick() {
       if (isCreate) {
         if (callbacks.onCancel) callbacks.onCancel();
@@ -699,6 +617,7 @@
         // from the controls, so the typed plaintext is never held or compared again.
         cfg = config = stored = updated;
         applyRecord(stored);
+        if (entries) entries.setConnector(updated);
         snapshot = JSON.stringify(readValues());
         // Squawk 0126: the title follows the saved row (a rename).
         shell.setTitle(updated.name || '');

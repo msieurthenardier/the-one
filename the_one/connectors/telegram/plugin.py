@@ -52,7 +52,9 @@ class _AccountState:
     last_poll_at: float | None = None
     failure: str | None = None
     client: "TelegramClient | None" = None
-    allowlist_peers: frozenset[str] = field(default_factory=frozenset)
+    # Paired peers at last connect (read by the manager); lets a paired bot through the
+    # foreign-bot drop. Stale between reconnects, harmless: ``dispatch_inbound`` is the gate.
+    paired_peers: frozenset[str] = field(default_factory=frozenset)
 
 
 def _mentions_bot(msg: dict[str, Any], state: _AccountState) -> bool:
@@ -111,8 +113,8 @@ async def _translate_message(
         return None  # text-less (joins/stickers/media) -- no media handling
     frm = msg.get("from") or {}
     frm_id = str(frm.get("id", "")) if frm.get("id") is not None else ""
-    if frm.get("is_bot") and frm_id not in state.allowlist_peers:
-        return None  # bot-authored, not allowlisted -> drop (Flight 3 DD-4 parity)
+    if frm.get("is_bot") and frm_id not in state.paired_peers:
+        return None  # bot-authored, not a paired peer -> drop (Flight 3 DD-4 parity)
 
     chat = msg.get("chat") or {}
     chat_id = str(chat.get("id", ""))
@@ -158,6 +160,18 @@ class TelegramClient:
 
     async def send(self, target: base.SendTarget, content: str) -> base.SendResult:
         return await self._send_text(target, content, max_retry_after=_MAX_RETRY_AFTER_SECONDS)
+
+    async def describe_channel(self, chat_id: str) -> base.ChannelOption | None:
+        """``getChat`` for one id (Sortie 23 DD13): ``kind="dm"`` for a private chat, else a
+        channel named by the chat title (no server group). A non-private chat is upserted into
+        the directory. There is no ``list_channels``: the Bot API cannot list a bot's chats."""
+        chat = await self._api.get_chat(chat_id)
+        if (chat or {}).get("type") == "private":
+            return base.ChannelOption(chat_id, None, None, "dm", None)
+        title = (chat or {}).get("title") or None
+        if title:
+            await _upsert_channel_directory(self.account_id, chat_id, None, title)
+        return base.ChannelOption(chat_id, title, None, "channel", None)
 
     async def send_visual_fallback(self, target: base.SendTarget, content: str) -> base.SendResult:
         """The text resend after a failed image: the ``send`` path, 429 wait clamped to 10 s."""
@@ -335,15 +349,19 @@ class TelegramPlugin:
         return TelegramApiClient(token, base_url=self._base_url, **kwargs)
 
     async def connect(
-        self, account: Connector, encryptor: Encryptor, on_inbound: base.InboundCallback
+        self,
+        account: Connector,
+        encryptor: Encryptor,
+        on_inbound: base.InboundCallback,
+        *,
+        paired_peers: frozenset[str] = frozenset(),
     ) -> TelegramClient:
         # getMe + first getUpdates in a background task, awaited via
         # ready_future: 401/404/409 raises PermanentConnectorFailure.
         state = self._state_for(account.id)
         state.failure = None  # lifecycle rule: cleared unconditionally at the top.
         state.offset = None
-        allowlist = account.config.get("allowlist") or {}
-        state.allowlist_peers = frozenset(allowlist.get("peers") or [])
+        state.paired_peers = paired_peers
         api = self._new_api_client(account.secrets["token"])
         connector_id = account.id
         ready_future: asyncio.Future[None] = asyncio.get_running_loop().create_future()

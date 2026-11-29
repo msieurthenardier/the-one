@@ -55,8 +55,8 @@ Observability follows `agent-rules-round-trip`:
   `extra_allowed_hosts: ["127.0.0.1"]`. Matching is host-only.
 - **A tool-capable model:** a model without tool support runs chat-only and
   cannot do steps 3, 6 and 7.
-- **A stub connector `bt-stub`** with `default_agent=notes-probe` and `peer-1`
-  admitted, set up per `stub-connector-round-trip.md` steps 1-4 with this spec's
+- **A stub connector `bt-stub`** with `peer-1` paired and owned by `notes-probe`
+  (the pairing code is made for that agent), set up per `stub-connector-round-trip.md` steps 1-4 with this spec's
   port and agent.
 - **Database:** `{data_dir}/the-one.db`.
 - **Starting a new chat:** use the Chats list's **New chat** button and the

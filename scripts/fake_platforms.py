@@ -14,6 +14,27 @@ Routes (everything is under one port)::
     /_control/...                        health, discord/inject, telegram/inject, received,
                                          fail-next, reset
 
+Channel fixture (static: module constants, the same in every app and after every reset).
+Discord REST adds ``GET /users/@me/guilds``, ``GET /guilds/{id}/channels`` and, for the ids
+below, ``GET /channels/{id}`` (any other id keeps the old answer: a type 0 channel named
+``channel-<id>``, or a DM for a DM id)::
+
+    guild 800000000000000001  "Fake Guild Alpha"
+      810000000000000001  #general        text (0)
+      810000000000000002  #announcements  announcement (5)
+      810000000000000003  #voice-lounge   voice (2): listed by the guild, filtered by the app
+      820000000000000001  thread "release-planning" (11), parent_id 810000000000000001
+                          (not in the guild's list; ``GET /channels/{id}`` only)
+    guild 800000000000000002  "Fake Guild Beta"
+      810000000000000011  #random         text (0)
+      810000000000000012  #dev-chat       text (0)
+
+Telegram ``getChat``: ``-1001000000001`` "Fake Supergroup" (supergroup), ``-4000000002``
+"Fake Group" (group); a positive id is a private chat; any other id is a 400 "chat not found".
+``-100...`` ids pass through unchanged. ``POST /_control/discord/inject`` takes an optional
+``mentions`` (a list of user ids, default none) and ``channel_id``; a thread message carries
+the thread's own id as ``channel_id``.
+
 ``GET /_control/received`` returns ``{"records": [...]}``: one record per send (a Discord
 ``POST`` or a Telegram ``sendMessage`` / ``sendPhoto``; polls and reads are not recorded) with
 ``seq``, ``platform``, ``method``, ``path`` (the Telegram token is replaced by ``<token>``),
@@ -55,6 +76,51 @@ TELEGRAM_BOT_ID = 111
 MAX_POLL_SECONDS = 60.0
 FIRST_CHANNEL_ID = 700000000000000000
 FIRST_UPDATE_ID = 1000
+
+# The fixed fixture (module constants, never per-app state; documented in the module docstring).
+GUILD_ALPHA = "800000000000000001"
+GUILD_BETA = "800000000000000002"
+CHANNEL_GENERAL = "810000000000000001"
+CHANNEL_ANNOUNCEMENTS = "810000000000000002"
+CHANNEL_VOICE = "810000000000000003"
+CHANNEL_RANDOM = "810000000000000011"
+CHANNEL_DEV_CHAT = "810000000000000012"
+THREAD_PLANNING = "820000000000000001"
+DISCORD_GUILDS = [
+    {"id": GUILD_ALPHA, "name": "Fake Guild Alpha"},
+    {"id": GUILD_BETA, "name": "Fake Guild Beta"},
+]
+# channel id -> (guild id, type, name, parent id). Type 0 text, 5 announcement, 2 voice, 11 thread.
+DISCORD_CHANNELS: dict[str, tuple[str, int, str, str | None]] = {
+    CHANNEL_GENERAL: (GUILD_ALPHA, 0, "general", None),
+    CHANNEL_ANNOUNCEMENTS: (GUILD_ALPHA, 5, "announcements", None),
+    CHANNEL_VOICE: (GUILD_ALPHA, 2, "voice-lounge", None),
+    CHANNEL_RANDOM: (GUILD_BETA, 0, "random", None),
+    CHANNEL_DEV_CHAT: (GUILD_BETA, 0, "dev-chat", None),
+    THREAD_PLANNING: (GUILD_ALPHA, 11, "release-planning", CHANNEL_GENERAL),
+}
+TELEGRAM_SUPERGROUP = "-1001000000001"
+TELEGRAM_GROUP = "-4000000002"
+TELEGRAM_CHATS: dict[str, dict[str, Any]] = {
+    TELEGRAM_SUPERGROUP: {
+        "id": int(TELEGRAM_SUPERGROUP),
+        "type": "supergroup",
+        "title": "Fake Supergroup",
+    },
+    TELEGRAM_GROUP: {"id": int(TELEGRAM_GROUP), "type": "group", "title": "Fake Group"},
+}
+
+
+def discord_channel_body(channel_id: str) -> dict[str, Any] | None:
+    """The Discord channel object for a fixture channel or thread, or None."""
+    entry = DISCORD_CHANNELS.get(channel_id)
+    if entry is None:
+        return None
+    guild_id, ctype, name, parent_id = entry
+    body: dict[str, Any] = {"id": channel_id, "type": ctype, "name": name, "guild_id": guild_id}
+    if parent_id is not None:
+        body["parent_id"] = parent_id
+    return body
 
 
 def is_loopback(host: str) -> bool:
@@ -233,7 +299,27 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
     async def d_channel(channel_id: str) -> dict[str, Any]:
         if channel_id in state.dm_ids:
             return {"id": channel_id, "type": 1}
+        fixture = discord_channel_body(channel_id)
+        if fixture is not None:
+            return fixture
         return {"id": channel_id, "type": 0, "name": f"channel-{channel_id}"}
+
+    @app.get(f"{discord}/users/@me/guilds")
+    async def d_guilds() -> list[dict[str, Any]]:
+        return [dict(g) for g in DISCORD_GUILDS]
+
+    @app.get(f"{discord}/guilds/{{guild_id}}/channels")
+    async def d_guild_channels(guild_id: str) -> Response:
+        if guild_id not in {g["id"] for g in DISCORD_GUILDS}:
+            return JSONResponse({"message": "Unknown Guild", "code": 10004}, status_code=404)
+        # Threads are not in a guild's channel list (Discord lists them elsewhere).
+        return JSONResponse(
+            [
+                discord_channel_body(cid)
+                for cid, (gid, ctype, _n, _p) in DISCORD_CHANNELS.items()
+                if gid == guild_id and ctype != 11
+            ]
+        )
 
     @app.post(f"{discord}/users/@me/channels")
     async def d_create_dm(request: Request) -> dict[str, Any]:
@@ -302,6 +388,26 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
                     "result": {"id": TELEGRAM_BOT_ID, "is_bot": True, "username": "FakeBot"},
                 }
             )
+        if method == "getChat":
+            payload = await request.json() if await request.body() else {}
+            chat_id = str(payload.get("chat_id", ""))
+            if chat_id in TELEGRAM_CHATS:
+                return JSONResponse({"ok": True, "result": dict(TELEGRAM_CHATS[chat_id])})
+            if chat_id.isdigit():
+                return JSONResponse(
+                    {
+                        "ok": True,
+                        "result": {
+                            "id": int(chat_id),
+                            "type": "private",
+                            "first_name": f"User{chat_id}",
+                        },
+                    }
+                )
+            return JSONResponse(
+                {"ok": False, "error_code": 400, "description": "Bad Request: chat not found"},
+                status_code=400,
+            )
         if method == "getUpdates":
             payload = await request.json() if await request.body() else {}
             return await _get_updates(payload)
@@ -358,6 +464,7 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
         state.next_message += 1
         state.gateway_seq += 1
         author_name = body.get("author_name") or f"user-{author_id}"
+        mentions = body.get("mentions") or []
         frame = {
             "op": 0,
             "t": "MESSAGE_CREATE",
@@ -367,7 +474,7 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
                 "channel_id": channel_id,
                 "author": {"id": author_id, "username": author_name, "global_name": author_name},
                 "content": body["content"],
-                "mentions": [],
+                "mentions": [{"id": str(m), "username": f"user-{m}"} for m in mentions],
             },
         }
         await state.sockets[-1].send_json(frame)

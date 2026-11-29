@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 from browser._credential_registry import auth_headers_for
@@ -236,26 +237,35 @@ def seed_mcp_source(
 def seed_connector(
     base_url: str,
     name: str,
-    default_agent: str | None = None,
-    channel_map: dict[str, str] | None = None,
+    channels: dict[str, str | None] | None = None,
 ) -> str:
     """POST a DISABLED discord connector via /api/connectors and return its id.
 
     Disabled (``config.enabled: false``) so it never tries to reach Discord.
+    ``channels`` maps a channel id to the agent it is switched on for (``None``: no agent);
+    each is added through ``POST /api/connectors/{id}/channels`` (Sortie 23: routing is
+    per-entry rows, never connector config).
     """
-    config: dict = {"enabled": False}
-    if default_agent is not None:
-        config["default_agent"] = default_agent
-    if channel_map is not None:
-        config["channel_map"] = channel_map
     r = httpx.post(
         f"{base_url}/api/connectors",
-        json={"name": name, "type": "discord", "config": config, "secrets": {}},
+        json={"name": name, "type": "discord", "config": {"enabled": False}, "secrets": {}},
         headers=auth_headers_for(base_url),
         timeout=5.0,
     )
     assert r.status_code in (200, 201), f"seed_connector failed: {r.status_code} {r.text}"
-    return r.json()["id"]
+    connector_id = r.json()["id"]
+    for channel_id, agent in (channels or {}).items():
+        body: dict = {"channel_id": channel_id}
+        if agent is not None:
+            body["agent"] = agent
+        added = httpx.post(
+            f"{base_url}/api/connectors/{connector_id}/channels",
+            json=body,
+            headers=auth_headers_for(base_url),
+            timeout=5.0,
+        )
+        assert added.status_code == 201, f"seed_connector channel failed: {added.status_code}"
+    return connector_id
 
 
 def seed_secret(
@@ -296,7 +306,7 @@ class StubConnectorApp:
     connector_id: str
     peer_id: str = "peer-1"
     peer_name: str = "Alice"
-    # A second allowlisted peer (a second connector chat).
+    # A second paired peer (a second connector chat).
     peer2_id: str = "peer-2"
     peer2_name: str = "Bob"
     provider_id: str = ""
@@ -304,35 +314,42 @@ class StubConnectorApp:
 
 def seed_stub_connector(
     base_url: str,
-    default_agent: str,
+    agent: str,
     peer_id: str = "peer-1",
     name: str = "Stub Connector",
     extra_peers: list[str] | None = None,
 ) -> str:
-    """POST an ENABLED ``stub`` connector and return its id.
+    """POST an ENABLED ``stub`` connector, pair its peers for ``agent``, return its id.
 
     The app must run with ``THE_ONE_DEV_MODE=true`` and
     ``THE_ONE_STUB_TEST_ENDPOINT=1`` (the ``app_with_stub_connector`` fixture).
-    ``default_agent`` answers its DMs; ``peer_id`` is allow-listed so its DMs
-    are admitted without pairing, as is every id in ``extra_peers``.
+    ``agent`` answers the DMs of ``peer_id`` and of every id in ``extra_peers``: each
+    is paired (Sortie 23: a peer only ever enters by pairing) with a code made for that agent,
+    sent as a DM through the stub seam.
     """
     r = httpx.post(
         f"{base_url}/api/connectors",
         json={
             "name": name,
             "type": "stub",
-            "config": {
-                "enabled": True,
-                "default_agent": default_agent,
-                "allowlist": {"peers": [peer_id, *(extra_peers or [])], "channels": []},
-            },
+            "config": {"enabled": True},
             "secrets": {"token": "stub-token"},
         },
         headers=auth_headers_for(base_url),
         timeout=5.0,
     )
     assert r.status_code in (200, 201), f"seed_stub_connector failed: {r.status_code} {r.text}"
-    return r.json()["id"]
+    connector_id = r.json()["id"]
+    for pid in [peer_id, *(extra_peers or [])]:
+        code = httpx.post(
+            f"{base_url}/api/connectors/{connector_id}/pairing-code",
+            json={"agent": agent},
+            headers=auth_headers_for(base_url),
+            timeout=5.0,
+        )
+        assert code.status_code == 200, f"seed_stub_connector pairing failed: {code.status_code}"
+        stub_inbound(base_url, connector_id, code.json()["code"], peer_id=pid, peer_name=pid)
+    return connector_id
 
 
 def stub_inbound(
@@ -343,6 +360,7 @@ def stub_inbound(
     peer_name: str = "Alice",
     timeout: float = 15.0,
     channel_id: str | None = None,
+    peer_username: str | None = None,
 ) -> None:
     """Push one DM through ``POST /api/_test/stub/inbound`` and wait for the turn.
 
@@ -364,6 +382,7 @@ def stub_inbound(
                 "text": text,
                 "is_dm": True,
                 **({"channel_id": channel_id} if channel_id else {}),
+                **({"peer_username": peer_username} if peer_username else {}),
             },
             headers=auth_headers_for(base_url),
             timeout=30.0,
@@ -373,6 +392,156 @@ def stub_inbound(
             continue
         assert r.status_code == 200, f"stub_inbound failed: {r.status_code} {r.text}"
         return
+
+
+@dataclass
+class ConnectorWorld:
+    """An app with three agents and two connectors routed for the connectors lane.
+
+    ``Home Chat`` is an enabled ``stub`` connector: three paired people (Priya S. on
+    ``writer``, Marcus on ``editor``, Tomas on nobody) and three channels (``receipts`` on
+    ``writer`` with Always listen on, ``ops`` on ``editor``, ``lounge`` on nobody) plus a
+    channel the directory has seen and nobody added (``announcements``, the add box's
+    option). ``Old Discord`` is a DISABLED discord connector with one unowned channel.
+    """
+
+    base_url: str
+    data_dir: Path
+    provider_id: str
+    writer: str = "writer"
+    editor: str = "editor"
+    scribe: str = "scribe"
+    connector_id: str = ""
+    connector_name: str = "Home Chat"
+    discord_id: str = ""
+    discord_name: str = "Old Discord"
+
+
+def seed_directory(
+    data_dir: Path,
+    connector_id: str,
+    kind: str,
+    platform_id: str,
+    name: str,
+    group: str | None = None,
+    username: str | None = None,
+) -> None:
+    """Write one ``connector_directory`` row straight into the app's database.
+
+    The directory is where a name comes from (a platform lookup or a first inbound message);
+    a stub or disabled connector never looks one up, so a browser test that needs a NAME seeds
+    it here. SQLite handles the second writer (the app holds the file open in WAL mode).
+    """
+    import sqlite3
+
+    conn = sqlite3.connect(str(data_dir / "the-one.db"), timeout=10.0)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO connector_directory "
+            "(connector_id, kind, platform_id, display_name, username, last_seen, group_name) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                connector_id,
+                kind,
+                platform_id,
+                name,
+                username,
+                datetime.now(timezone.utc).isoformat(),
+                group,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def pair_peer(
+    base_url: str,
+    connector_id: str,
+    peer_id: str,
+    name: str,
+    agent: str | None,
+    username: str | None = None,
+) -> None:
+    """Pair one person on a ``stub`` connector, for ``agent`` (or nobody), as a user would:
+    a pairing code (with or without ``{"agent"}``) and a DM carrying it."""
+    r = httpx.post(
+        f"{base_url}/api/connectors/{connector_id}/pairing-code",
+        json={"agent": agent} if agent else None,
+        headers=auth_headers_for(base_url),
+        timeout=5.0,
+    )
+    assert r.status_code == 200, f"pair_peer code failed: {r.status_code} {r.text}"
+    stub_inbound(
+        base_url,
+        connector_id,
+        r.json()["code"],
+        peer_id=peer_id,
+        peer_name=name,
+        peer_username=username,
+    )
+
+
+def seed_connector_world(base_url: str, data_dir: Path) -> ConnectorWorld:
+    """Build a :class:`ConnectorWorld` (the app needs the stub test seam, see
+    ``app_with_connector_world``)."""
+    provider_id = seed_mock_provider(base_url)
+    world = ConnectorWorld(base_url=base_url, data_dir=data_dir, provider_id=provider_id)
+    for agent in (world.writer, world.editor, world.scribe):
+        seed_mock_agent(base_url, provider_id, name=agent)
+    cid = seed_stub_connector_empty(base_url, world.connector_name)
+    world.connector_id = cid
+    pair_peer(base_url, cid, "peer-priya", "Priya S.", world.writer, username="priya")
+    pair_peer(base_url, cid, "peer-marcus", "Marcus", world.editor)
+    pair_peer(base_url, cid, "peer-tomas", "Tomas", None)
+    for channel_id, name, agent in (
+        ("ch-receipts", "receipts", world.writer),
+        ("ch-ops", "ops", world.editor),
+        ("ch-lounge", "lounge", None),
+    ):
+        body: dict = {"channel_id": channel_id}
+        if agent:
+            body["agent"] = agent
+        r = httpx.post(
+            f"{base_url}/api/connectors/{cid}/channels",
+            json=body,
+            headers=auth_headers_for(base_url),
+            timeout=5.0,
+        )
+        assert r.status_code == 201, f"seed channel failed: {r.status_code} {r.text}"
+        seed_directory(data_dir, cid, "channel", channel_id, name, group="Home")
+    seed_directory(data_dir, cid, "channel", "ch-announce", "announcements", group="Home")
+    world.discord_id = seed_connector(base_url, world.discord_name, {"8100000000000001": None})
+    seed_directory(
+        data_dir, world.discord_id, "channel", "8100000000000001", "receipts", group="Fake Guild"
+    )
+    return world
+
+
+def seed_stub_connector_empty(base_url: str, name: str) -> str:
+    """POST an ENABLED ``stub`` connector with no peers and no channels; return its id."""
+    r = httpx.post(
+        f"{base_url}/api/connectors",
+        json={
+            "name": name,
+            "type": "stub",
+            "config": {"enabled": True},
+            "secrets": {"token": "stub-token"},
+        },
+        headers=auth_headers_for(base_url),
+        timeout=5.0,
+    )
+    assert r.status_code in (200, 201), f"seed_stub_connector_empty failed: {r.status_code}"
+    return r.json()["id"]
+
+
+def connector_rows(base_url: str, connector_id: str) -> dict:
+    """GET one connector's record (``peers`` and ``channels`` with their owners)."""
+    r = httpx.get(
+        f"{base_url}/api/connectors/{connector_id}", headers=auth_headers_for(base_url), timeout=5.0
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def seed_agent_with_attachments(

@@ -4,30 +4,24 @@ against the fake, and the fake's records, failures, save dir and privacy rules a
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
-import importlib.util
 import json
 import re
 from pathlib import Path
 
-import httpx
 import pytest
 
+from tests._fake_platforms_world import (
+    TOKEN,
+    discord_client,
+    fake_platforms,
+    telegram_client,
+)
+from tests._fake_platforms_world import start_fake as _start
 from the_one.connectors import registry
 from the_one.connectors.base import OutboundImage, PeerTarget, VisualUploadError
-from the_one.connectors.discord.plugin import DiscordPlugin
-from the_one.connectors.telegram.plugin import TelegramPlugin
-from the_one.db.models import Connector
-from the_one.encryption import get_encryptor
 from the_one.visuals import chart_image
 from the_one.visuals.chart_spec import parse_chart
-
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "fake_platforms.py"
-TOKEN = "123456:SECRET-TOKEN-ABC"
-_spec = importlib.util.spec_from_file_location("fake_platforms", SCRIPT)
-fake_platforms = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(fake_platforms)
 
 
 @pytest.fixture(autouse=True)
@@ -35,41 +29,6 @@ def _reset_registry():
     registry.clear_for_test()
     yield
     registry.clear_for_test()
-
-
-class Running:
-    def __init__(self, base: str, app, http: httpx.AsyncClient) -> None:
-        self.base = base
-        self.state = app.state.fake
-        self.http = http
-
-    async def received(self) -> list[dict]:
-        return (await self.http.get("/_control/received")).json()["records"]
-
-    async def post(self, path: str, body: dict) -> httpx.Response:
-        return await self.http.post(path, json=body)
-
-    async def fail_next(self, count=1, status=413, kind="upload") -> None:
-        r = await self.post("/_control/fail-next", {"count": count, "status": status, "kind": kind})
-        assert r.status_code == 200
-
-
-async def _start(save_dir=None, heartbeat_ms=30000):
-    import uvicorn
-
-    app = fake_platforms.create_app(save_dir, heartbeat_ms)
-    server = uvicorn.Server(
-        uvicorn.Config(
-            app, host="127.0.0.1", port=0, log_level="warning", timeout_graceful_shutdown=1
-        )
-    )
-    task = asyncio.create_task(server.serve())
-    while not server.started:
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    base = f"http://127.0.0.1:{port}"
-    http = httpx.AsyncClient(base_url=base, timeout=10)
-    return Running(base, app, http), server, task
 
 
 @pytest.fixture
@@ -108,51 +67,6 @@ def _images(n: int = 2) -> list[OutboundImage]:
             )
         )
     return out
-
-
-def _discord_account() -> Connector:
-    return Connector(id="d-1", name="D", type="discord", secrets={"token": "dtok"})
-
-
-def _telegram_account() -> Connector:
-    return Connector(id="t-1", name="T", type="telegram", secrets={"token": TOKEN})
-
-
-@contextlib.asynccontextmanager
-async def discord_client(fake: Running, tmp_path: Path):
-    inbound: list = []
-
-    async def on_inbound(env):
-        inbound.append(env)
-
-    plugin = DiscordPlugin(
-        rest_base_url=f"{fake.base}/discord/api/v10",
-        gateway_url=f"ws://{fake.base.removeprefix('http://')}/discord/gateway",
-    )
-    client = await asyncio.wait_for(
-        plugin.connect(_discord_account(), get_encryptor(tmp_path), on_inbound), 10
-    )
-    try:
-        yield client, inbound
-    finally:
-        await plugin.disconnect(client)
-
-
-@contextlib.asynccontextmanager
-async def telegram_client(fake: Running, tmp_path: Path):
-    inbound: list = []
-
-    async def on_inbound(env):
-        inbound.append(env)
-
-    plugin = TelegramPlugin(base_url=f"{fake.base}/telegram")
-    client = await asyncio.wait_for(
-        plugin.connect(_telegram_account(), get_encryptor(tmp_path), on_inbound), 10
-    )
-    try:
-        yield client, inbound
-    finally:
-        await plugin.disconnect(client)
 
 
 async def _until(predicate, timeout=5.0):
@@ -391,6 +305,109 @@ async def test_reset_keeps_live_sockets_and_polls(fake, tmp_path):
         r = await fake.post("/_control/discord/inject", {"author_id": "5", "content": "still"})
         assert r.status_code == 200
         await _until(lambda: inbound)
+
+
+# ── Sortie 23 leg 2 AC7: the channel fixture, getChat and inject mentions ─
+
+
+async def test_discord_guilds_and_guild_channels_fixture(fake):
+    d = "/discord/api/v10"
+    guilds = (await fake.http.get(f"{d}/users/@me/guilds")).json()
+    assert [g["name"] for g in guilds] == ["Fake Guild Alpha", "Fake Guild Beta"]
+    alpha = (await fake.http.get(f"{d}/guilds/{guilds[0]['id']}/channels")).json()
+    assert sorted((c["name"], c["type"]) for c in alpha) == [
+        ("announcements", 5),
+        ("general", 0),
+        ("voice-lounge", 2),  # present so the app's filtering is proved
+    ]
+    beta = (await fake.http.get(f"{d}/guilds/{guilds[1]['id']}/channels")).json()
+    assert sorted(c["name"] for c in beta) == ["dev-chat", "random"]
+    assert (await fake.http.get(f"{d}/guilds/1/channels")).status_code == 404
+
+
+async def test_discord_channel_fixture_thread_unknown_and_dm(fake):
+    d = "/discord/api/v10"
+    thread = (await fake.http.get(f"{d}/channels/{fake_platforms.THREAD_PLANNING}")).json()
+    assert thread["type"] == 11 and thread["parent_id"] == fake_platforms.CHANNEL_GENERAL
+    assert thread["name"] == "release-planning"
+    general = (await fake.http.get(f"{d}/channels/{fake_platforms.CHANNEL_GENERAL}")).json()
+    assert general["guild_id"] == fake_platforms.GUILD_ALPHA and "parent_id" not in general
+    # unknown ids keep today's answer, and the dm_ids branch stays
+    assert (await fake.http.get(f"{d}/channels/555")).json() == {
+        "id": "555",
+        "type": 0,
+        "name": "channel-555",
+    }
+    dm = (await fake.http.post(f"{d}/users/@me/channels", json={"recipient_id": "7"})).json()
+    assert (await fake.http.get(f"{d}/channels/{dm['id']}")).json() == {"id": dm["id"], "type": 1}
+
+
+async def test_fixture_is_static_across_reset_and_apps(fake):
+    before = (list(fake_platforms.DISCORD_GUILDS), dict(fake_platforms.DISCORD_CHANNELS))
+    assert (await fake.http.post("/_control/reset")).status_code == 200
+    fake_platforms.create_app(None, 30000)  # building another app leaves the constants alone
+    assert (list(fake_platforms.DISCORD_GUILDS), dict(fake_platforms.DISCORD_CHANNELS)) == before
+    guilds = (await fake.http.get("/discord/api/v10/users/@me/guilds")).json()
+    assert len(guilds) == 2
+
+
+async def test_telegram_get_chat_fixture(fake):
+    async def get_chat(chat_id):
+        return await fake.http.post(f"/telegram/bot{TOKEN}/getChat", json={"chat_id": chat_id})
+
+    sg = (await get_chat("-1001000000001")).json()["result"]
+    assert (sg["type"], sg["title"], sg["id"]) == ("supergroup", "Fake Supergroup", -1001000000001)
+    assert (await get_chat(-4000000002)).json()["result"]["title"] == "Fake Group"
+    private = (await get_chat("42")).json()["result"]
+    assert (private["type"], private["id"]) == ("private", 42) and "title" not in private
+    missing = await get_chat("-100777")
+    assert missing.status_code == 400 and missing.json()["ok"] is False
+    assert [r for r in await fake.received() if "getChat" in r["method"]] == []  # a read
+
+
+@pytest.mark.usefixtures("isolated_db")
+async def test_real_discord_client_lists_the_fixture_and_describes_the_thread(fake, tmp_path):
+    async with discord_client(fake, tmp_path) as (client, _inbound):
+        options = await client.list_channels()
+        by_name = {o.name: o for o in options}
+        assert sorted(by_name) == ["announcements", "dev-chat", "general", "random"]
+        assert by_name["general"].group == "Fake Guild Alpha"
+        assert by_name["random"].group == "Fake Guild Beta"
+        thread = await client.describe_channel(fake_platforms.THREAD_PLANNING)
+        assert (thread.kind, thread.parent_id) == ("thread", fake_platforms.CHANNEL_GENERAL)
+
+
+@pytest.mark.usefixtures("isolated_db")
+async def test_inject_mentions_and_a_thread_message(fake, tmp_path):
+    async with discord_client(fake, tmp_path) as (client, inbound):
+        await client.describe_channel(fake_platforms.THREAD_PLANNING)
+        plain = await fake.post(
+            "/_control/discord/inject",
+            {"author_id": "42", "channel_id": fake_platforms.CHANNEL_GENERAL, "content": "a"},
+        )
+        mention = await fake.post(
+            "/_control/discord/inject",
+            {
+                "author_id": "42",
+                "channel_id": fake_platforms.CHANNEL_GENERAL,
+                "content": "b",
+                "mentions": [fake_platforms.BOT_ID],
+            },
+        )
+        in_thread = await fake.post(
+            "/_control/discord/inject",
+            {"author_id": "42", "channel_id": fake_platforms.THREAD_PLANNING, "content": "c"},
+        )
+        assert plain.status_code == mention.status_code == in_thread.status_code == 200
+        await _until(lambda: len(inbound) == 3)
+    a, b, c = inbound
+    assert (a.mentions_bot, b.mentions_bot, c.mentions_bot) == (False, True, False)
+    assert (a.channel_id, a.thread_id) == (fake_platforms.CHANNEL_GENERAL, None)
+    # the thread's own id is the injected channel; the app routes it as its parent
+    assert (c.channel_id, c.thread_id) == (
+        fake_platforms.CHANNEL_GENERAL,
+        fake_platforms.THREAD_PLANNING,
+    )
 
 
 # ── AC8: the app never imports the fake ─────────────────────────────────

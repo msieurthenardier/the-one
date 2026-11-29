@@ -15,7 +15,7 @@ from the_one.db._provider_types import PROVIDER_TYPES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = 57
+CURRENT_VERSION = 58
 
 # Render the provider-type CHECK constraint as a comma-separated SQL
 # literal list, sourced from PROVIDER_TYPES. Both SCHEMA_V1 (fresh-DB
@@ -3660,3 +3660,101 @@ PRAGMA foreign_keys=ON;
                 logger.warning("v57: wal_checkpoint(TRUNCATE) was busy; left for the next one")
         except Exception:
             logger.warning("v57: wal_checkpoint(TRUNCATE) failed; tolerated", exc_info=True)
+
+    if version < 58:
+        # Sortie 23 DD2/DD18 — connector routing moves onto per-entry rows. Frozen literals;
+        # idempotent (IF NOT EXISTS, guarded ALTERs, INSERT OR IGNORE, config rewrite is a
+        # fixed point); each table-existence guarded (a hand-built partial database).
+        async with conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'") as cursor:
+            tables_58 = {row[0] for row in await cursor.fetchall()}
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS connector_peers ("
+            "    connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,"
+            "    peer_id TEXT NOT NULL,"
+            "    agent_name TEXT NULL REFERENCES agents(name)"
+            "        ON DELETE SET NULL ON UPDATE CASCADE,"
+            "    paired_at TEXT NOT NULL,"
+            "    PRIMARY KEY (connector_id, peer_id))"
+        )
+        await conn.execute(
+            "CREATE TABLE IF NOT EXISTS connector_channels ("
+            "    connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,"
+            "    channel_id TEXT NOT NULL,"
+            "    agent_name TEXT NULL REFERENCES agents(name)"
+            "        ON DELETE SET NULL ON UPDATE CASCADE,"
+            "    always_listen INTEGER NOT NULL DEFAULT 1,"
+            "    added_at TEXT NOT NULL,"
+            "    PRIMARY KEY (connector_id, channel_id))"
+        )
+        if "connector_directory" in tables_58:
+            async with conn.execute("PRAGMA table_info(connector_directory)") as cursor:
+                dir_cols_58 = {row[1] for row in await cursor.fetchall()}
+            for col_58 in ("group_name", "parent_id"):
+                if col_58 not in dir_cols_58:
+                    await conn.execute(
+                        f"ALTER TABLE connector_directory ADD COLUMN {col_58} TEXT NULL"
+                    )
+        valid_58: set[str] = set()
+        if "agents" in tables_58:
+            async with conn.execute("SELECT name FROM agents") as cursor:
+                valid_58 = {r[0] for r in await cursor.fetchall()} - {"default", "GleepGlorp"}
+        connector_rows_58: list = []
+        if "connectors" in tables_58:
+            async with conn.execute("SELECT id, config FROM connectors") as cursor:
+                connector_rows_58 = list(await cursor.fetchall())
+        now_58 = datetime.now(timezone.utc).isoformat()
+
+        def _owner_58(value: object) -> str | None:
+            return value if isinstance(value, str) and value in valid_58 else None
+
+        def _ids_58(value: object) -> list[str]:
+            if not isinstance(value, list):
+                return []
+            return [v for v in value if isinstance(v, str) and v]
+
+        for connector_id, raw in connector_rows_58:
+            try:
+                cfg = json.loads(raw or "{}")
+            except (TypeError, ValueError):
+                logger.warning("v58: connector %s has unreadable JSON; left alone", connector_id)
+                continue
+            if not isinstance(cfg, dict):
+                continue
+            default_owner = _owner_58(cfg.get("default_agent"))
+            allow = cfg.get("allowlist")
+            allow = allow if isinstance(allow, dict) else {}
+            cmap = cfg.get("channel_map")
+            cmap = cmap if isinstance(cmap, dict) else {}
+            listen = set(_ids_58(cfg.get("always_listen")))
+            for peer_id in _ids_58(allow.get("peers")):
+                await conn.execute(
+                    "INSERT OR IGNORE INTO connector_peers "
+                    "(connector_id, peer_id, agent_name, paired_at) VALUES (?, ?, ?, ?)",
+                    (connector_id, peer_id, default_owner, now_58),
+                )
+            listed_58 = _ids_58(allow.get("channels"))
+            for channel_id in listed_58:
+                owner = _owner_58(cmap.get(channel_id)) or default_owner
+                await conn.execute(
+                    "INSERT OR IGNORE INTO connector_channels "
+                    "(connector_id, channel_id, agent_name, always_listen, added_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (connector_id, channel_id, owner, 1 if channel_id in listen else 0, now_58),
+                )
+            for channel_id in cmap:
+                if isinstance(channel_id, str) and channel_id and channel_id not in listed_58:
+                    await conn.execute(
+                        "INSERT OR IGNORE INTO connector_channels "
+                        "(connector_id, channel_id, agent_name, always_listen, added_at) "
+                        "VALUES (?, ?, NULL, ?, ?)",
+                        (connector_id, channel_id, 1 if channel_id in listen else 0, now_58),
+                    )
+            new_cfg = {"enabled": cfg["enabled"]} if isinstance(cfg.get("enabled"), bool) else {}
+            if new_cfg != cfg:
+                await conn.execute(
+                    "UPDATE connectors SET config = ? WHERE id = ?",
+                    (json.dumps(new_cfg), connector_id),
+                )
+        await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (58,))
+        await conn.commit()
+        version = 58

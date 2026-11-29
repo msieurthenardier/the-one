@@ -56,8 +56,8 @@ window from the host's actual zone, read from the instance as in step 7.
   - all built-in tools at their defaults (`enabled_tools` null, `disabled_tools` empty);
   - no rules;
   - notes off.
-- A stub connector `bt-stub` exists with `default_agent` set to `time-probe` and
-  peer `peer-1` admitted, set up as in `stub-connector-round-trip.md` steps 1-4
+- A stub connector `bt-stub` exists with peer `peer-1` paired and owned by
+  `time-probe` (the pairing code is made for that agent), set up as in `stub-connector-round-trip.md` steps 1-4
   (with this spec's dedicated port and agent).
 - A browser apparatus can reach the dev instance.
 - The database path is `{data_dir}/the-one.db`.

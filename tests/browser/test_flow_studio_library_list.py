@@ -6,7 +6,7 @@ Connectors; testid ``library-list``) with an Add menu, beside the detail pane
 that hosts the three editors. Covers:
 
 * AC1 -- groups, A-Z order, icons, meta from ``App.usage`` (agent counts, MCP
-  tool counts, connector ``default_agent`` + ``channel_map`` de-duplicated),
+  tool counts, connector owners from its peer and channel rows de-duplicated),
   group empty lines, no section nav; agent counts never read "0" while loading;
 * AC2 -- the Add menu: each item opens its ``~new``; never clipped by the aside
   at 1440x900 or 1024x768 (``align: 'end'``, every item's inset corners);
@@ -135,7 +135,7 @@ class _Hold:
 def _seed_full(app: SeededApp) -> dict[str, str]:
     """2 knowledge bases, 2 MCP servers and 1 connector, with attachments:
     "Alpha KB" on two agents, "alpha-mcp" (3 cached tools) on one, and a
-    connector whose default_agent repeats in its channel_map."""
+    connector whose channels are owned by two agents (one agent owns two of them)."""
     base = app.base_url
     kb_z = seed_knowledge_base(base, "Zeta KB")
     kb_a = seed_knowledge_base(base, "Alpha KB")
@@ -148,8 +148,7 @@ def _seed_full(app: SeededApp) -> dict[str, str]:
     conn = seed_connector(
         base,
         "Team chat",
-        default_agent="kb-user-1",
-        channel_map={"100": "kb-user-1", "200": "kb-user-2"},
+        channels={"100": "kb-user-1", "200": "kb-user-2", "300": "kb-user-1", "400": None},
     )
     return {"kb_a": kb_a, "kb_z": kb_z, "mcp_a": mcp_a, "mcp_z": mcp_z, "conn": conn}
 
@@ -183,7 +182,7 @@ def test_groups_order_sorting_icons_and_meta(app_with_agent: SeededApp, page: Pa
         ["Zeta KB", "0 agents"],
         ["alpha-mcp", "3 tools · 1 agent"],
         ["zeta-mcp", "Not connected · 0 agents"],
-        ["Team chat", "2 agents"],  # default_agent and the channel_map duplicate count once
+        ["Team chat", "2 agents"],  # distinct owners count once (an unowned channel counts none)
     ]
     # Rows are links to their item routes, with the kept card testids.
     for name, dest, testid in (
@@ -701,7 +700,6 @@ def test_connector_save_create_syncs_the_url_with_no_navigation(
     _ready(page, app_with_agent.base_url, "library/connectors")
     _lists.library_add(page, "connectors")
     page.locator('[data-field="name"]').fill("Saved connector")
-    page.locator('[data-field="default_agent"]').select_option(app_with_agent.agent_name)
     page.get_by_role("switch", name="Enabled").locator("xpath=ancestor::label").click()
     page.evaluate(
         """() => { const s = App.areas.find((a) => a.id === 'studio'); window.__hydrates = 0;
@@ -1505,24 +1503,13 @@ def test_connector_save_create_keeps_its_fields_and_pairing_state(
     code generated right after the create survives (nothing re-renders the
     editor again)."""
     base = app_with_agent.base_url
-    agent = app_with_agent.agent_name
     seed_connector(base, "Other connector")
     _ready(page, base, "library/connectors")
     _lists.library_add(page, "connectors")
     expect(page.locator(TITLE)).to_have_text(NEW_TITLE["connectors"], timeout=8000)
-    fields = {
-        "name": "Fresh connector",
-        "allowlist_peers": "peer-1",
-        "allowlist_channels": "chan-1",
-        "always_listen": "chan-1",
-    }
+    fields = {"name": "Fresh connector"}
     for field, value in fields.items():
         page.locator(f'[data-field="{field}"]').fill(value)
-    page.locator('[data-field="default_agent"]').select_option(agent)
-    page.locator('[data-testid="connector-channel-map-add-btn"]').click()
-    map_row = page.locator('[data-testid="connector-channel-map-row"]')
-    map_row.locator('[data-testid="connector-channel-map-channel"]').fill("chan-2")
-    map_row.locator('[data-testid="connector-channel-map-agent"]').fill(agent)
     page.get_by_role("switch", name="Enabled").locator("xpath=ancestor::label").click()
     page.wait_for_function("() => App.nav.isDirty()")
     _count_hydrates(page)
@@ -1535,9 +1522,6 @@ def test_connector_save_create_keeps_its_fields_and_pairing_state(
     _lists.expect_selected(page, "library/connectors", "Fresh connector")
     for field, value in fields.items():
         expect(page.locator(f'[data-field="{field}"]')).to_have_value(value)
-    expect(page.locator('[data-field="default_agent"]')).to_have_value(agent)
-    expect(map_row.locator('[data-testid="connector-channel-map-channel"]')).to_have_value("chan-2")
-    expect(map_row.locator('[data-testid="connector-channel-map-agent"]')).to_have_value(agent)
     expect(page.locator('[data-field="enabled"]')).not_to_be_checked()
     assert page.evaluate("window.__hydrates") == 0
     assert page.evaluate("history.length") == before
