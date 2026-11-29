@@ -3,12 +3,11 @@ implementation, envelope translation, and per-account gateway state
 (DD-1..DD-4). Type-keyed singleton, the ``StubPlugin._live`` shape:
 ``_state`` is an account-id-keyed dict, not per-instance.
 
-DD-4 was amended mid-flight (2026-09-01, operator-approved, live-gate
-checkpoint 2): self/webhook messages still drop unconditionally, but a
-message from any OTHER bot author is dropped only when that bot's id is
-not a paired peer (Sortie 23: the manager passes the paired peers in at connect)
-— a paired bot peer is translated exactly like a human peer. See ``flight.md`` DD-4 for the full
-rationale.
+DD-4 amendments: self/webhook messages drop unconditionally here. Since Sortie 24 (DD1) a
+message from any OTHER bot author is translated with ``is_bot=True`` instead of dropped;
+``dispatch_inbound`` admits it only when the operator added that bot's id as a peer row
+(``connector_peers.is_bot``) and routes it by the bot rules (DD2/DD3). The database is read
+per message, so an add or remove takes effect at once and no peer snapshot is kept here.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from the_one.connectors.base import (
     InboundCallback,
     InboundEnvelope,
     OutboundImage,
+    PeerOption,
     PeerTarget,
     PermanentConnectorFailure,
     SendResult,
@@ -79,10 +79,6 @@ class _AccountState:
     # Sortie 23 DD13: guild id -> server name, filled by ``list_channels`` and read by
     # ``describe_channel``. May be stale or missing (the group is then ``None``).
     guild_names: dict[str, str] = field(default_factory=dict)
-    # The connector's paired peers at last connect (read by the manager and passed in),
-    # used to admit a paired bot past the foreign-bot drop below. Stale between
-    # reconnects, which is harmless: ``dispatch_inbound`` is the real gate.
-    paired_peers: frozenset[str] = field(default_factory=frozenset)
 
 
 async def _resolve_channel_type(
@@ -100,11 +96,14 @@ async def _resolve_channel_type(
     cadence this leg does not add), not a bug.
 
     This function is only reached from ``_translate_message_create``
-    AFTER its self/webhook/unpaired-foreign-bot drop checks —  so a
-    channel whose only traffic so far was dropped bot/self messages has
-    never hit this path, and its directory entry (like its
-    ``channel_type_cache`` entry) is captured on the first QUALIFYING
-    message, not the channel's first message ever.
+    AFTER its self/webhook drop checks — so a channel whose only traffic
+    so far was self or webhook messages has never hit this path, and its
+    directory entry (like its ``channel_type_cache`` entry) is captured on
+    the first QUALIFYING message, not the channel's first message ever.
+    Since Sortie 24 a foreign bot's message qualifies (bot admission moved
+    into ``dispatch_inbound``), so a channel seen only through bot traffic
+    costs one ``GET /channels/{id}`` on a cache miss; channel entries are
+    deliberately not admission-gated (DD-4), so that is not a hole.
     """
     cached = state.channel_type_cache.get(channel_id)
     if cached is not None:
@@ -189,6 +188,16 @@ async def _upsert_channel_directory(
         )
 
 
+def _mentions_bot(d: dict[str, Any], mentions: list[Any], state: _AccountState) -> bool:
+    """An @-mention of our bot, or (Sortie 24 DD4) a reply to one of its messages: a bot
+    replying through the API does not ping the author, so ``mentions`` alone misses it."""
+    if any(m.get("id") == state.bot_user_id for m in mentions):
+        return True
+    referenced = d.get("referenced_message") or {}
+    ref_author = referenced.get("author") or {}
+    return bool(ref_author.get("id")) and ref_author.get("id") == state.bot_user_id
+
+
 async def _translate_message_create(
     state: _AccountState, rest: RestClient, d: dict[str, Any], connector_id: str
 ) -> Any | None:
@@ -202,11 +211,8 @@ async def _translate_message_create(
     author_id = author.get("id")
     if author_id == state.bot_user_id or d.get("webhook_id"):
         return None  # self/webhook authored — loop-prevention drop, unconditional (DD-4).
-    if author.get("bot") and author_id not in state.paired_peers:
-        # Foreign bot that is not a paired peer — dropped (DD-4 amendment, 2026-09-01: a
-        # paired bot peer falls through and is translated below exactly like a human peer,
-        # subject to the pipeline's own per-entry admission as usual).
-        return None
+    # Sortie 24 DD1: a foreign bot is translated (``is_bot=True``), not dropped here;
+    # ``dispatch_inbound`` admits it only when the operator added its id.
     channel_id = d.get("channel_id", "")
     ctype = await _resolve_channel_type(state, rest, channel_id, connector_id)
     mentions = d.get("mentions") or []
@@ -223,7 +229,8 @@ async def _translate_message_create(
         peer_name=peer_name,
         text=d.get("content", ""),
         is_dm=ctype in _DM_TYPES,
-        mentions_bot=any(m.get("id") == state.bot_user_id for m in mentions),
+        mentions_bot=_mentions_bot(d, mentions, state),
+        is_bot=bool(author.get("bot")),
         # DD-1f/DD-4 (Mission 23 Flight 4): the directory disambiguation
         # field — Discord's own handle, distinct from the display-name
         # ``peer_name`` above (which prefers ``global_name``).
@@ -303,6 +310,26 @@ class DiscordClient:
         await _upsert_channel_directory(self.account_id, channel_id, channel, ctype, group)
         kind = "thread" if ctype in _THREAD_TYPES else "channel"
         return ChannelOption(channel_id, name, group, kind, parent_id)
+
+    @property
+    def own_user_id(self) -> str | None:
+        """The connector's own bot id (the gateway's READY), ``None`` before it is known."""
+        return self._state.bot_user_id
+
+    async def describe_user(self, user_id: str) -> PeerOption | None:
+        """One user by id (``GET /users/{id}``); ``None`` on a 404, any other failure raises."""
+        try:
+            user = await self._rest.get_user(user_id)
+        except DiscordRestError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        username = user.get("username") or None
+        return PeerOption(
+            name=user.get("global_name") or username,
+            username=username,
+            is_bot=bool(user.get("bot")),
+        )
 
     def is_alive(self) -> bool:
         return self._gw.is_alive() and not self._task.done()
@@ -429,16 +456,12 @@ class DiscordPlugin:
         account: Connector,
         encryptor: Encryptor,
         on_inbound: InboundCallback,
-        *,
-        paired_peers: frozenset[str] = frozenset(),
     ) -> DiscordClient:
         """See ``GatewayConnection``'s docstring for the close-code-policy
         timing rule this implements (AC-4's accepted one-cycle latency for
         a mid-session permanent close)."""
         state = self._state_for(account.id)
         state.failure = None  # lifecycle rule: cleared unconditionally at the top.
-        # Refresh the paired-peer snapshot on every connect (see `_AccountState.paired_peers`).
-        state.paired_peers = paired_peers
         token = account.secrets["token"]
         rest = self._new_rest_client(token)
 

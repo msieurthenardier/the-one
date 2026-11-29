@@ -110,7 +110,8 @@ async def connectors_view(ctx: Ctx, name: str | None = None) -> Any:
     async def detail(key: str, item_name: str) -> dict[str, Any]:
         ctype, cfg = parse(key)
         # Sortie 23 DD19: the channel rows with their owning agent (a name the platform
-        # writes, so the channel text is outside content) and a count of paired people.
+        # writes, so the channel text is outside content) and a count of paired people
+        # (bots added by id are not people, sortie 24).
         async with conn.execute(
             "SELECT c.channel_id, d.display_name, c.agent_name FROM connector_channels c "
             "LEFT JOIN connector_directory d ON d.connector_id = c.connector_id "
@@ -120,7 +121,7 @@ async def connectors_view(ctx: Ctx, name: str | None = None) -> Any:
         ) as cur:
             channel_rows = await cur.fetchall()
         async with conn.execute(
-            "SELECT COUNT(*) FROM connector_peers WHERE connector_id = ?", (key,)
+            "SELECT COUNT(*) FROM connector_peers WHERE connector_id = ? AND is_bot = 0", (key,)
         ) as cur:
             peer_count = (await cur.fetchone())[0]
         return {

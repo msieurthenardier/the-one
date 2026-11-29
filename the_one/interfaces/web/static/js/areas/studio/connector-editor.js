@@ -97,7 +97,9 @@
       'OAuth2 → URL Generator → scopes `bot`, permissions Send Messages + Read ' +
         'Message History. Open the generated URL and pick the target server.',
       'Save, then use the Pairing section to pair the first person. Each ' +
-        'agent chooses the people and channels it answers on its own Tools tab.'
+        'agent chooses the people and channels it answers on its own Tools tab.',
+      'Two of your own agents in one channel: turn on Always listen there on ' +
+        'each agent\'s Tools tab. Discord bots cannot message each other directly.'
     ],
     telegram: [
       'DM @BotFather → /newbot → follow the prompts. BotFather returns the ' +
@@ -108,7 +110,13 @@
         'retroactive once a message is missed.',
       'Save, then use the Pairing section to pair the first person. Each ' +
         'agent chooses the people and channels it answers on its own Tools tab.',
-      'Add the bot to a group like any member.'
+      'Add the bot to a group like any member.',
+      'To hear other bots, turn on Bot-to-Bot Communication Mode for your bot in ' +
+        '@BotFather. In a group, without a reply to the bot or a /command@bot, the bot ' +
+        'hears another bot only if it is an admin there and has privacy mode off. ' +
+        'Bot-to-bot direct messages need the mode on both bots. For two of your own ' +
+        'agents in one group, make both bots admins with privacy off and turn on ' +
+        'Always listen.'
     ]
   };
 
@@ -360,7 +368,7 @@
         children: [pairField.el, pairingBtn, pairingResultEl]
       }).el);
       // The two lists sit right after Pairing, before Diagnostics.
-      entries = App.studio.connectorEntries.create({ connector: cfg });
+      entries = App.studio.connectorEntries.create({ connector: cfg, agents: agents });
       frag.appendChild(entries.peersSection.el);
       frag.appendChild(entries.channelsSection.el);
 

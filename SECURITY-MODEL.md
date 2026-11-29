@@ -661,8 +661,31 @@ owner; it only fills an empty one. That pairing — with the sender's name
 recorded in the connector directory — is the *only* side effect an
 unadmitted sender can trigger. A second submission of an already-consumed (or
 expired, or wrong) code is a silent no-op, same as any other dropped message.
-A bot (Discord and Telegram plugins drop foreign bots before dispatch) cannot
-be newly paired; a bot peer survives only from the v58 upgrade.
+**Bots (Sortie 24 DD1-DD3, DD5)**: the plugins drop only the connector's own
+messages (and Discord webhooks); a foreign bot's message reaches
+`dispatch_inbound` with `is_bot` set, and only the database decides. A bot gets in
+by **operator action only**: a peer row with `connector_peers.is_bot = 1` (schema
+v59). **No bot can pair**: a bot's pairing code is never looked at, so a bot with
+no row is `dropped: unknown bot` and a bot on an unowned row is `dropped: no
+owner`, in both cases with the live code left unconsumed. A bot's message from a
+row stored as a person (a v58 carry-over) marks the row a bot and follows the bot
+rules. A bot is answered in a channel only when the channel's owner is also the
+bot row's owner (stricter than people, who need only the channel owner); `/new`
+from a bot is ordinary text. **A bot row is for bots, where the row is the
+admission key (DMs and pairing)**: a person who DMs from an id with a bot row is
+`dropped: not a bot` (the code is not consumed, `pair_peer`'s claim carries `AND
+is_bot = 0`, nothing is written to the directory), so adding a person's id as a
+bot never admits them without pairing. In a channel the bot row plays no part for
+a person. **Outbound**: on Discord a DM send to a bot row is refused (Discord bots
+cannot DM bots, and a mistaken bot row must not let an agent DM an unpaired
+person) and the destination lookup leaves such rows out. **Accepted residual on
+Telegram**: a mistaken bot row there lets the owning agent DM that person, but
+only if the person has started the bot, and the person cannot reply through the
+row. **Reply cap (DD5)**: `BotReplyCap` stops an agent answering bots after 5 in a
+row in one chat (`dropped: bot reply cap (5)`), reset by an admitted person in the
+chat or 10 quiet minutes since the last answered bot message; in memory, so a
+restart re-allows 5, and each app instance counts its own. This bounds bot-to-bot
+loops and spend, not access.
 
 **Reply policy (DD-6)** is a separate, non-security gate layered on top of
 admission: an admitted sender still only gets a reply when the message is a
@@ -692,7 +715,9 @@ on for an agent, or an owning agent lacks the send tool enabled) rather than
 failing silently at send time.
 
 **Entry writes (DD11)**: the Library routes (`DELETE .../peers/{id}`,
-`DELETE .../channels/{id}`, `POST .../channels`) and the agent page's
+`DELETE .../channels/{id}`, `POST .../channels`, `POST .../peers` which adds a bot by id: it
+refuses the connector's own bot, an id already listed and, on Discord, a person; the token
+prefix is read in-process and never logged) and the agent page's
 `PUT /api/agents/{name}/connectors` are operator-only like every route. Each runs
 its checks and writes inside one write transaction (the agent route also under the
 agent's write lock), so check-then-write is atomic against agent delete or rename and

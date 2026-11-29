@@ -24,6 +24,7 @@ from the_one.connectors.base import (
     InboundEnvelope,
     PermanentConnectorFailure,
 )
+from the_one.connectors.bot_replies import BotReplyCap
 from the_one.db.models import Connector
 from the_one.db.repositories import ConnectorRepository
 from the_one.encryption import Encryptor
@@ -73,6 +74,8 @@ class ConnectorManager:
     ) -> None:
         self._listeners: dict[str, _ListenerEntry] = {}
         self._pairing: dict[str, _PairingEntry] = {}
+        # Sortie 24 DD5: the per-chat bot reply cap, read by ``dispatch_inbound``.
+        self.bot_replies = BotReplyCap()
         self._poll_interval = poll_interval
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
@@ -247,19 +250,8 @@ class ConnectorManager:
             except Exception:
                 logger.exception("connector %s: inbound dispatch failed", account.id)
 
-        paired: frozenset[str] = frozenset()
         try:
-            from the_one.db.connection import get_connection
-
-            conn = await get_connection()
-            async with conn.execute(
-                "SELECT peer_id FROM connector_peers WHERE connector_id = ?", (account.id,)
-            ) as cur:
-                paired = frozenset(row[0] for row in await cur.fetchall())
-        except Exception:
-            logger.warning("connector %s: could not read paired peers", account.id, exc_info=True)
-        try:
-            return await plugin.connect(account, encryptor, _on_inbound, paired_peers=paired)
+            return await plugin.connect(account, encryptor, _on_inbound)
         except asyncio.CancelledError:
             raise
         except PermanentConnectorFailure:

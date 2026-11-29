@@ -3079,6 +3079,7 @@ async def stub_test_inbound(request: Request) -> dict[str, Any]:
         is_dm=bool(body.get("is_dm", False)),
         mentions_bot=bool(body.get("mentions_bot", False)),
         peer_username=body.get("peer_username"),
+        is_bot=bool(body.get("is_bot", False)),
     )
     try:
         await StubPlugin.push_inbound(body["connector_id"], envelope)

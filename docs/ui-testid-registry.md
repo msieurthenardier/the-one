@@ -338,9 +338,16 @@ caught — but it cannot see where the attribute is emitted.
 | `connector-channels-error` | studio | A failed Library channel delete (role=alert, hidden until shown) |
 | `connector-entry-row` | studio | A Library paired person or channel row (`data-entry-kind`, `data-entry-id`) |
 | `connector-entry-owner` | studio | The owner chip on a Library row |
-| `connector-entry-warning` | studio | The warning chip "No agent, DMs dropped" / "No agent, messages dropped" |
+| `connector-entry-warning` | studio | The warning chip "No agent, DMs dropped" / "No agent, messages dropped" / (a bot) "No agent, ignored" |
+| `connector-entry-bot-chip` | studio | The **Bot** chip on a Library paired-people row for a bot (sortie 24) |
+| `connector-add-bot-section` | studio | The **Add a bot** box under Paired people (`App.ui.section`, `h3`; hint, id input, agent select, button, status) |
+| `connector-add-bot-input` | studio | The **Bot id** input (no `data-field`; Enter submits) |
+| `connector-add-bot-agent` | studio | The **Switch on for** select ("No agent yet" and each non-reserved agent); no `data-field` |
+| `connector-add-bot-btn` | studio | The **Add bot** button |
+| `connector-add-bot-status` | studio | The box's polite status line ("Added ... on for ...", or the API's refusal verbatim) |
+| `agent-connector-bot-chip` | studio | The **Bot** chip on an agent Tools → Connectors peer row for a bot (sortie 24) |
 | `connector-entry-remove-btn` | studio | The row's icon-only trash, named "Unpair {person}" / "Delete {channel}", two-step `App.ui.confirm` |
-| `connector-entries-empty` | studio | A Library list's empty line ("No paired people yet. Generate a pairing code above." / "No channels yet.") |
+| `connector-entries-empty` | studio | A Library list's empty line ("No paired people yet. Generate a pairing code above, or add a bot below." / "No channels yet.") |
 | `delete-knowledge-base-btn` | studio | Knowledge detail view Danger Zone (M24 F06 L01) |
 | `kb-delete-error` | studio | Knowledge detail view Danger Zone notice, role=alert, shows why a Delete failed (M31 F3 L05b) |
 | `delete-mcp-source-btn` | studio | The MCP editor's Danger zone Delete (`App.ui.dangerZone`, label "Delete MCP server", armed "Confirm delete?", `data-name`); a failed Delete shows in the header's editor error (`role=alert`), reverts the button and returns focus to it (M31 F5 L10, row 29) |

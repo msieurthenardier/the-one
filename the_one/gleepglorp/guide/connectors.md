@@ -8,22 +8,24 @@ Open the [Library](#library), choose **Add**, then **Connector**, or go straight
 
 The **Setup steps** section shows what to do on the platform's side:
 
-- **Discord**: create an application and bot in Discord's developer portal, copy the token when it is shown, turn on the Message Content intent (without it the connector looks connected but silent), and invite the bot to your server with permission to send messages and read message history.
+- **Discord**: create an application and bot in Discord's developer portal, copy the token when it is shown, turn on the Message Content intent (or it looks connected but silent), and invite the bot to your server with permission to send messages and read message history.
 - **Telegram**: create the bot with BotFather and copy its token. Before adding the bot to a group, turn off its privacy mode with the /setprivacy command. Otherwise it sees only commands, mentions and replies there.
 
 ## Who the bot answers
 
-Each person and each channel is switched on for one agent, which alone answers it. A message nobody has switched on is dropped without a reply. Agents choose their people and channels on their own Tools tab, under **Connectors**: see "agent-tools". On a saved connector's page in the Library you set up who can be chosen, in three sections: **Pairing**, **Paired people** and **Channels**. In a channel the bot replies only when mentioned, unless the channel is always-listen.
+Each person and each channel is switched on for one agent, which alone answers it. A message nobody has switched on is dropped without a reply. Agents choose theirs under **Connectors** on the Tools tab: see "agent-tools". A saved connector's Library page sets up who can be chosen, in three sections: **Pairing**, **Paired people** and **Channels**. In a channel the bot replies only when mentioned, unless the channel is always-listen.
 
 ## Pairing
 
-To add a person without looking up their id, save the connector and use **Pairing**. Under **Pair with**, choose the agent the person will be switched on for, or leave **No agent yet**. They message the bot directly, you choose **Generate pairing code**, and they reply with the code within 10 minutes. The line under the code names the agent. They are then paired with the connector and appear under **Paired people**.
+To add a person without looking up their id, save the connector and use **Pairing**. Under **Pair with**, choose the agent the person will be switched on for, or leave **No agent yet**. They message the bot directly, you choose **Generate pairing code**, and they reply with the code within 10 minutes. They then appear under **Paired people**.
 
 ## Paired people and Channels
 
 **Paired people** lists everyone who has paired, with the agent each is switched on for (or "No agent, DMs dropped"). **Channels** lists the channels the same way ("No agent, messages dropped" when none answers it).
 
-To add a channel, search its name in the box under **Channels** and choose it, or choose **Paste an id** and enter the channel's id. A channel that is already listed shows "Already added". A channel without a known name shows its id and "name not known yet".
+A bot cannot pair. **Add a bot**, under **Paired people**, takes its numeric id (Discord: Developer Mode, right-click the bot, Copy User ID) and the agent to switch it on for. Its row shows a **Bot** chip, or "No agent, ignored". Only that agent answers it, in its own channels.
+
+To add a channel, search its name in the box under **Channels** and choose it, or choose **Paste an id** and enter the channel's id. A channel without a known name shows its id and "name not known yet".
 
 The trash button on a row removes that person or channel for every agent. Press it twice to confirm. These changes apply at once, without **Save**.
 
@@ -35,7 +37,7 @@ On a saved connector the header shows the connection's state. **Run doctor**, un
 
 Each channel, thread or direct message is its own conversation, and it continues for about a day of activity. A person can send exactly /new to start a fresh one. These chats appear in your Chats list with the platform's badge. You can open one and read it, and a new reply from the agent appears there.
 
-An agent that answers anyone on a connector also gets tools to send to a platform channel and to read a channel's history. It can send to and read only the people and channels switched on for it.
+An agent on a connector also gets tools to send to and read a channel, only for the people and channels switched on for it.
 
 ## Related topics
 

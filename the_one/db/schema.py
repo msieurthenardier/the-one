@@ -15,7 +15,7 @@ from the_one.db._provider_types import PROVIDER_TYPES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = 58
+CURRENT_VERSION = 59
 
 # Render the provider-type CHECK constraint as a comma-separated SQL
 # literal list, sourced from PROVIDER_TYPES. Both SCHEMA_V1 (fresh-DB
@@ -3758,3 +3758,21 @@ PRAGMA foreign_keys=ON;
         await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (58,))
         await conn.commit()
         version = 58
+
+    if version < 59:
+        # Sortie 24 DD2 — connector_peers.is_bot. Guarded (table exists, column missing) and
+        # idempotent; existing rows are people (0).
+        async with conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'connector_peers'"
+        ) as cursor:
+            has_peers_59 = await cursor.fetchone() is not None
+        if has_peers_59:
+            async with conn.execute("PRAGMA table_info(connector_peers)") as cursor:
+                peer_cols_59 = {row[1] for row in await cursor.fetchall()}
+            if "is_bot" not in peer_cols_59:
+                await conn.execute(
+                    "ALTER TABLE connector_peers ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0"
+                )
+        await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (59,))
+        await conn.commit()
+        version = 59

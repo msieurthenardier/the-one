@@ -41,6 +41,7 @@ from the_one.connectors.base import (
     PeerTarget,
     SendTarget,
 )
+from the_one.connectors.bot_replies import BOT_REPLY_CAP
 from the_one.connectors.delivery import (  # noqa: F401  (STEP_LIMIT_LINE re-exported)
     STEP_LIMIT_LINE,
     deliver_final_reply,
@@ -313,6 +314,11 @@ def _log_outcome(connector_id: str, envelope: InboundEnvelope, outcome: str) -> 
     )
 
 
+def _bot_marked(outcome: str, is_bot: bool) -> str:
+    """Sortie 24 DD3: log outcomes for a bot's message end in `` (bot)``."""
+    return f"{outcome} (bot)" if is_bot else outcome
+
+
 async def dispatch_inbound(
     connector_id: str,
     envelope: InboundEnvelope,
@@ -354,11 +360,26 @@ async def dispatch_inbound(
     # (a thread arrives as its parent). Nothing owned means dropped.
     entries = ConnectorEntryRepository(conn)
     peer_row = await entries.peer(connector_id, envelope.peer_id)
+    is_bot = envelope.is_bot
+    # Sortie 24 DD2/DD3: the bot-row rule, before any branch. A bot message from a person row
+    # heals it (a v58 carry-over); a person's DM from a bot row is dropped (no pairing, the
+    # row is not touched); a bot with no row is never admitted and never pairs.
+    row_is_bot = peer_row is not None and peer_row.is_bot
+    if is_bot and peer_row is not None and not row_is_bot:
+        await entries.mark_bot(connector_id, envelope.peer_id)
+        row_is_bot = True
+    if not is_bot and row_is_bot and envelope.is_dm:
+        _log_outcome(connector_id, envelope, "dropped: not a bot")
+        return
+    if is_bot and peer_row is None:
+        _log_outcome(connector_id, envelope, "dropped: unknown bot")
+        return
     # DD-4 (Mission 23 Flight 4), narrowed by Sortie 23: record the peer into the directory
     # only when it has a row (owned or not), never for a stranger, so the only thing an
-    # unadmitted sender can cause is a pairing. Fallback chain: peer_name, else the
-    # platform-supplied username, else the raw peer id — never an empty-string name.
-    if peer_row is not None:
+    # unadmitted sender can cause is a pairing. Sortie 24 DD2: only when the envelope and the
+    # row agree (a person on a mistaken bot row records nothing). Fallback chain: peer_name,
+    # else the platform-supplied username, else the raw peer id — never an empty-string name.
+    if peer_row is not None and row_is_bot == is_bot:
         await dir_repo.upsert(
             connector_id=connector_id,
             kind="peer",
@@ -371,6 +392,10 @@ async def dispatch_inbound(
     always_listen = False
     if envelope.is_dm:
         agent_name = peer_row.agent_name if peer_row is not None else None
+        if not agent_name and is_bot:
+            # DD2: a bot never pairs, so the live code is not consumed.
+            _log_outcome(connector_id, envelope, "dropped: no owner")
+            return
         if not agent_name:
             # A stranger or an unowned peer: silence, EXCEPT a correct live pairing code.
             match = manager.consume_pairing_code(connector_id, envelope.text.strip())
@@ -394,18 +419,31 @@ async def dispatch_inbound(
         if not agent_name:
             _log_outcome(connector_id, envelope, "dropped: no owner")
             return
+        if is_bot and peer_row.agent_name != agent_name:
+            # DD3: a bot is answered in a channel only by the agent it is switched on for,
+            # and that agent must own the channel too.
+            _log_outcome(connector_id, envelope, "dropped: bot not on for this channel's agent")
+            return
         always_listen = channel_row.always_listen
 
-    if envelope.text.strip() == "/new":
+    cap_key = (connector_id, envelope.channel_id, envelope.thread_id)
+    if not is_bot:
+        manager.bot_replies.note_person(cap_key)  # DD5: a person resets the chat's count
+
+    if not is_bot and envelope.text.strip() == "/new":
         await _handle_new(connector, envelope, chat_repo, agent_name)
         _log_outcome(connector_id, envelope, "/new")
         return
 
     if not should_reply(envelope, always_listen):
-        _log_outcome(connector_id, envelope, "not mentioned (no reply)")
+        _log_outcome(connector_id, envelope, _bot_marked("not mentioned (no reply)", is_bot))
         return
 
-    _log_outcome(connector_id, envelope, f"routed to {agent_name}")
+    if is_bot and not manager.bot_replies.try_count(cap_key):
+        _log_outcome(connector_id, envelope, f"dropped: bot reply cap ({BOT_REPLY_CAP})")
+        return
+
+    _log_outcome(connector_id, envelope, _bot_marked(f"routed to {agent_name}", is_bot))
 
     factory = get_factory()
     if factory is None:

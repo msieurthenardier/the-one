@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 class PeerEntry:
     peer_id: str
     agent_name: str | None
+    is_bot: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,12 +94,23 @@ class ConnectorEntryRepository:
 
     async def peer(self, connector_id: str, peer_id: str) -> PeerEntry | None:
         async with self.conn.execute(
-            "SELECT peer_id, agent_name FROM connector_peers "
+            "SELECT peer_id, agent_name, is_bot FROM connector_peers "
             "WHERE connector_id = ? AND peer_id = ?",
             (connector_id, peer_id),
         ) as cur:
             row = await cur.fetchone()
-        return PeerEntry(row[0], row[1]) if row else None
+        return PeerEntry(row[0], row[1], bool(row[2])) if row else None
+
+    async def mark_bot(self, connector_id: str, peer_id: str) -> bool:
+        """Sortie 24 DD2: a row that turns out to be a bot (a v58 carry-over) is marked.
+        Idempotent (``AND is_bot = 0``); True when a row changed."""
+        async with write_transaction(self.conn):
+            cur = await self.conn.execute(
+                "UPDATE connector_peers SET is_bot = 1 "
+                "WHERE connector_id = ? AND peer_id = ? AND is_bot = 0",
+                (connector_id, peer_id),
+            )
+        return bool(cur.rowcount)
 
     async def peer_owner(self, connector_id: str, peer_id: str) -> str | None:
         entry = await self.peer(connector_id, peer_id)
@@ -173,8 +185,8 @@ class ConnectorEntryRepository:
 
     async def list_peers(self, connector_id: str) -> list[dict]:
         async with self.conn.execute(
-            "SELECT p.peer_id, d.display_name, d.username, p.agent_name, p.paired_at "
-            "FROM connector_peers p LEFT JOIN connector_directory d "
+            "SELECT p.peer_id, d.display_name, d.username, p.agent_name, p.paired_at, "
+            "p.is_bot FROM connector_peers p LEFT JOIN connector_directory d "
             "ON d.connector_id = p.connector_id AND d.kind = 'peer' AND d.platform_id = p.peer_id "
             "WHERE p.connector_id = ? ORDER BY p.paired_at, p.peer_id",
             (connector_id,),
@@ -187,6 +199,7 @@ class ConnectorEntryRepository:
                 "username": r[2],
                 "agent": r[3],
                 "paired_at": r[4],
+                "is_bot": bool(r[5]),
             }
             for r in rows
         ]
@@ -239,17 +252,47 @@ class ConnectorEntryRepository:
                 )
                 outcome = PairOutcome.PAIRED
             elif existing.agent_name is None and owner is not None:
-                await self.conn.execute(
+                # Sortie 24 DD2: a bot row is never claimed by a pairing code.
+                cur = await self.conn.execute(
                     "UPDATE connector_peers SET agent_name = ? "
-                    "WHERE connector_id = ? AND peer_id = ? AND agent_name IS NULL",
+                    "WHERE connector_id = ? AND peer_id = ? AND agent_name IS NULL "
+                    "AND is_bot = 0",
                     (owner, connector_id, peer_id),
                 )
-                outcome = PairOutcome.CLAIMED
+                outcome = PairOutcome.CLAIMED if cur.rowcount else PairOutcome.UNCHANGED
             else:
                 outcome = PairOutcome.UNCHANGED
-            if name:
+            # A pairing that touched no row (a bot row) writes no directory row either.
+            if name and not (existing is not None and existing.is_bot):
                 await self._upsert_directory(connector_id, "peer", peer_id, name, username)
         return outcome
+
+    async def add_bot(
+        self,
+        connector_id: str,
+        peer_id: str,
+        agent_name: str | None,
+        *,
+        name: str | None = None,
+        username: str | None = None,
+    ) -> bool:
+        """Sortie 24 DD6: add a bot by id, one transaction. False (nothing written) when a row
+        exists, person or bot. The owner is applied only while the agent still exists (else
+        ``NULL``); the directory row is upserted when a name is known, as ``pair_peer`` does."""
+        async with write_transaction(self.conn):
+            if await self.peer(connector_id, peer_id) is not None:
+                return False
+            owner = (
+                agent_name if agent_name and await _agent_exists(self.conn, agent_name) else None
+            )
+            await self.conn.execute(
+                "INSERT INTO connector_peers "
+                "(connector_id, peer_id, agent_name, paired_at, is_bot) VALUES (?, ?, ?, ?, 1)",
+                (connector_id, peer_id, owner, now_iso()),
+            )
+            if name:
+                await self._upsert_directory(connector_id, "peer", peer_id, name, username)
+        return True
 
     async def _upsert_directory(
         self,

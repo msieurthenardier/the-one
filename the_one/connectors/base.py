@@ -33,6 +33,11 @@ class InboundEnvelope:
     stub test seam passes it through as an optional body field, Telegram
     (leg 2) fills it from ``from.username``; a direct construction site
     that doesn't have one leaves the default ``None``.
+
+    ``is_bot`` (Sortie 24 DD1) is an OPTIONAL, defaulted, additive field — the platform
+    says the sender is a bot (Discord ``author.bot``, Telegram ``from.is_bot``, the stub
+    seam's optional body field). The plugins translate a foreign bot's message instead of
+    dropping it; ``dispatch_inbound`` decides admission from the peer row's ``is_bot``.
     """
 
     platform: str
@@ -45,6 +50,7 @@ class InboundEnvelope:
     is_dm: bool
     mentions_bot: bool
     peer_username: str | None = None
+    is_bot: bool = False
     raw: dict[str, Any] = field(default_factory=dict, hash=False, compare=False)
 
 
@@ -142,6 +148,16 @@ class ChannelOption:
     parent_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class PeerOption:
+    """One user returned by the OPTIONAL ``describe_user`` hook (Sortie 24 DD6). ``is_bot`` is
+    ``None`` when the platform does not say."""
+
+    name: str | None
+    username: str | None
+    is_bot: bool | None
+
+
 class ConnectorClientError(Exception):
     """Raised by a plugin's send/doctor/history on a platform-side failure."""
 
@@ -208,6 +224,10 @@ class ConnectorClient(Protocol):
     #       one pasted or unknown id looked up by name (Discord ``get_channel``, Telegram
     #       ``getChat``); a thread reports ``kind="thread"`` with ``parent_id``, a direct
     #       message ``kind="dm"``; upserts the directory.
+    #
+    # Sortie 24 DD6, user lookups: ``describe_user(user_id) -> PeerOption | None`` (``None`` means
+    # the platform says no such user; raise on any other failure; Discord only, writes nothing)
+    # and the optional attribute ``own_user_id: str | None`` (the connector's own bot id).
 
 
 InboundCallback = Callable[[InboundEnvelope], Awaitable[None]]
@@ -229,8 +249,6 @@ class ConnectorPlugin(Protocol):
         account: Connector,
         encryptor: Encryptor,
         on_inbound: InboundCallback,
-        *,
-        paired_peers: frozenset[str] = frozenset(),
     ) -> ConnectorClient: ...
 
     async def disconnect(self, client: ConnectorClient) -> None:

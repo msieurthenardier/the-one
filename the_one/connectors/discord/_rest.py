@@ -194,6 +194,10 @@ class RestClient:
     async def create_dm(self, user_id: str) -> dict[str, Any]:
         return await self._request("POST", "/users/@me/channels", json={"recipient_id": user_id})
 
+    async def get_user(self, user_id: str) -> dict[str, Any]:
+        """One user by id. No 429 retry: the caller's lookup budget is a few seconds."""
+        return await self._request("GET", f"/users/{user_id}", max_retries=0)
+
     async def get_channel(self, channel_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/channels/{channel_id}")
 

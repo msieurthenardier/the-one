@@ -226,12 +226,27 @@
     // ── A row ───────────────────────────────────────────────────────────
     function discord(t) { return t.rec.type === 'discord'; }
 
-    function rowTexts(t, kind, row) {
+    // What a bot row says it does here (`eff` is the row's effective state): answered in this
+    // agent's channels when on for it, "no agent yet" while on for none; a row on another
+    // agent keeps just its owner chip.
+    function botDescription(t, row, eff) {
+      if (eff && eff.on) {
+        return 'answered in ' + agentName + "'s channels" +
+          (t.rec.type === 'telegram' ? ' and direct messages' : '');
+      }
+      return row.agent ? null : 'no agent yet';
+    }
+
+    function rowTexts(t, kind, row, eff) {
       if (kind === 'peer') {
         var uname = row.username ? '@' + row.username : null;
         var shown = row.name || uname || String(row.peer_id);
-        return { name: shown, sub: row.name ? (uname || String(row.peer_id)) : null, note: null,
-                 mono: !row.name && !uname };
+        var sub = row.name ? (uname || String(row.peer_id)) : null;
+        if (row.is_bot) {
+          var desc = botDescription(t, row, eff);
+          if (desc) sub = sub ? sub + ' · ' + desc : desc;
+        }
+        return { name: shown, sub: sub, note: null, mono: !row.name && !uname };
       }
       var n = row.name ? String(row.name) : null;
       if (n && discord(t) && n.charAt(0) !== '#') n = '#' + n;
@@ -281,8 +296,13 @@
         changed(cid);
       });
       var main = util.el('div', { className: 'agent-connector-row-main' }, [
-        r.toggle.el, text, r.ownerSlot, r.takeBtn
+        r.toggle.el, text
       ]);
+      if (kind === 'peer' && row.is_bot) {
+        main.appendChild(ui.chip({ label: 'Bot', testid: 'agent-connector-bot-chip' }));
+      }
+      main.appendChild(r.ownerSlot);
+      main.appendChild(r.takeBtn);
       if (kind === 'channel') {
         r.always = ui.checkbox({
           label: 'Always listen', testid: 'agent-connector-always-listen',
@@ -321,8 +341,8 @@
       r.update = function (nextRow) { r.row = nextRow; };
       r.sync = function () {
         var cur = r.row;
-        var tx = rowTexts(t, kind, cur);
         var eff = effective(cid, kind, cur);
+        var tx = rowTexts(t, kind, cur, eff);
         var other = otherOwned(cur);
         r.nameEl.textContent = tx.name;
         r.nameEl.classList.toggle('agent-connector-mono', tx.mono);

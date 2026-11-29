@@ -767,6 +767,8 @@
   .area-studio .connector-add > button { align-self: flex-start; }
   .area-studio .connector-add-paste { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: flex-end; }
   .area-studio .connector-add-paste[hidden] { display: none; }
+  .area-studio .connector-add-bot { margin-top: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+  .area-studio .connector-add-bot > button { align-self: flex-start; }
 
   /* === Studio Knowledge section (Mission 24 Flight 6 Leg 1) ===========
      The create form + detail view reuse the existing `.editor-header` /

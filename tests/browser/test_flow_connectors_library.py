@@ -94,7 +94,9 @@ def test_a_connector_with_no_rows_shows_the_empty_lines(app_with_agent, page: Pa
     cid = seed_connector(base, "Empty Discord")
     _nav.goto_settled(page, base, f"library/connectors/{cid}")
     empties = page.locator('[data-testid="connector-entries-empty"]')
-    expect(empties.first).to_have_text("No paired people yet. Generate a pairing code above.")
+    expect(empties.first).to_have_text(
+        "No paired people yet. Generate a pairing code above, or add a bot below."
+    )
     expect(empties.last).to_have_text("No channels yet.")
 
 
@@ -324,3 +326,103 @@ def test_a_list_action_leaves_the_library_list_current(
         timeout=5.0,
     )
     assert {p["agent"] for p in r.json()["peers"]} == {"writer", None}
+
+
+# ── Add a bot (sortie 24 leg 3) ─────────────────────────────────────────
+
+BOT_INPUT = '[data-testid="connector-add-bot-input"]'
+BOT_AGENT = '[data-testid="connector-add-bot-agent"]'
+BOT_BTN = '[data-testid="connector-add-bot-btn"]'
+BOT_STATUS = '[data-testid="connector-add-bot-status"]'
+
+
+def test_add_a_bot_shows_the_success_line_a_bot_row_and_clears_the_input(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    world = app_with_connector_world
+    _open(page, world)
+    section = page.locator('[data-testid="connector-add-bot-section"]')
+    expect(section).to_be_visible()
+    expect(section.get_by_role("heading", name="Add a bot")).to_be_visible()
+    select = page.locator(BOT_AGENT)
+    assert select.locator("option").all_text_contents() == [
+        "No agent yet",
+        "editor",
+        "scribe",
+        "writer",
+    ]
+    # The box is a pure request: no data-field, and typing never dirties the page.
+    assert select.get_attribute("data-field") is None
+    assert page.locator(BOT_INPUT).get_attribute("data-field") is None
+    page.locator(BOT_INPUT).fill("7311458820")
+    expect(page.locator('[data-testid="save-connector-btn"]')).to_be_disabled()
+    select.select_option("scribe")
+    page.locator(BOT_BTN).click()
+    expect(page.locator(BOT_STATUS)).to_have_text("Added 7311458820, on for scribe.")
+    expect(page.locator(BOT_INPUT)).to_have_value("")
+    expect(page.locator(BOT_INPUT)).to_be_focused()
+    row = _row(page, "7311458820")
+    expect(row.locator('[data-testid="connector-entry-bot-chip"]')).to_have_text("Bot")
+    expect(row.locator('[data-testid="connector-entry-owner"]')).to_have_text("scribe")
+    expect(row.locator(REMOVE)).to_have_accessible_name("Remove 7311458820")
+    expect(page.locator('[data-testid="save-connector-btn"]')).to_be_disabled()
+    bot = next(
+        p
+        for p in connector_rows(world.base_url, world.connector_id)["peers"]
+        if p["peer_id"] == "7311458820"
+    )
+    assert bot["is_bot"] is True
+    assert bot["agent"] == "scribe"
+    # A person row has no Bot chip and keeps "Unpair".
+    priya = _row(page, "Priya S.")
+    expect(priya.locator('[data-testid="connector-entry-bot-chip"]')).to_have_count(0)
+
+
+def test_a_bot_with_no_agent_warns_and_its_trash_says_remove(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    world = app_with_connector_world
+    _open(page, world)
+    page.locator(BOT_INPUT).fill("7311458821")
+    page.locator(BOT_INPUT).press("Enter")
+    expect(page.locator(BOT_STATUS)).to_have_text("Added 7311458821.")
+    row = _row(page, "7311458821")
+    expect(row.locator('[data-testid="connector-entry-warning"]')).to_have_text("No agent, ignored")
+    trash = row.locator(REMOVE)
+    trash.click()
+    expect(trash).to_have_class(ARMED)
+    trash.click()
+    expect(_row(page, "7311458821")).to_have_count(0)
+    # People keep their wording.
+    expect(_row(page, "Tomas").locator('[data-testid="connector-entry-warning"]')).to_have_text(
+        "No agent, DMs dropped"
+    )
+
+
+def test_a_409_and_a_422_show_the_api_message_and_keep_the_input(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    world = app_with_connector_world
+    _open(page, world)
+    page.locator(BOT_INPUT).fill("7311458822")
+    page.locator(BOT_BTN).click()
+    expect(page.locator(BOT_STATUS)).to_have_text("Added 7311458822.")
+    # The same id again is the server's 409, verbatim.
+    page.locator(BOT_INPUT).fill("7311458822")
+    page.locator(BOT_BTN).click()
+    expect(page.locator(BOT_STATUS)).to_have_text("7311458822 is already on this list.")
+    expect(page.locator(BOT_INPUT)).to_have_value("7311458822")
+    expect(page.locator(BOT_INPUT)).to_be_focused()
+    # A non-numeric id is the server's 422: its message, not "peer_id: ...".
+    page.locator(BOT_INPUT).fill("not-a-number")
+    page.locator(BOT_BTN).click()
+    expect(page.locator(BOT_STATUS)).to_have_text("Enter the bot's numeric id.")
+    expect(page.locator(BOT_INPUT)).to_have_value("not-a-number")
+    # An empty id says so locally, with no request.
+    seen: list[str] = []
+    page.route("**/peers", lambda route: (seen.append(route.request.method), route.continue_()))
+    page.locator(BOT_INPUT).fill("  ")
+    page.locator(BOT_BTN).click()
+    expect(page.locator(BOT_STATUS)).to_have_text("Enter the bot's numeric id.")
+    assert seen == []
+    expect(page.locator('[data-testid="save-connector-btn"]')).to_be_disabled()

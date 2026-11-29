@@ -12,8 +12,7 @@ Changes on these tabs, Connectors included, are saved with the agent's **Save** 
 
 Built-in tools come with the app and are grouped by kind: **Filesystem**, **Execution** (shell and Python), **Web**, **Connectors** (send to and read from chat platforms) and **Time**.
 
-Each kind has a master switch and each tool has its own. The count shows how many are on. The agent loads tools as it needs them.
-
+Each kind has a master switch and each tool has its own. The count shows how many are on.
 The current time tool is always available to the agent, even if you limit its other tools. Turn it off here if you don't want this agent to have it.
 
 A tool that is switched off for everyone in [Built-in tools](#settings/tools) in Settings can't be used by any agent.
@@ -38,7 +37,7 @@ MCP servers are extra tool servers you add in the Library. Each appears as a til
 
 ## Connectors
 
-Each Library connector is a tile with this agent's paired people (**Peers**) and **Channels**, each with a switch.
+Each Library connector is a tile with this agent's paired people (**Peers**, bots marked **Bot**) and **Channels**, each with a switch.
 
 - The tile's own switch turns on everything nobody has yet, or turns off this agent's. It never takes from another agent.
 - **Always listen** replies to every message in a channel, not only mentions. It is checked when you switch a channel on.
