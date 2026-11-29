@@ -414,6 +414,77 @@ def test_take_over_channel_checks_always_listen_and_moves_on_save(
     ).to_have_text(["receipts", "ops", "lounge"])
 
 
+def test_another_agents_channel_row_shows_that_agents_stored_always_listen(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    """Squawk 0449: the disabled checkbox on an other-owned row is the owner's stored value;
+    an unowned row and a staged take over show the default (checked)."""
+    world = app_with_connector_world
+    r = _put_connectors(
+        world,
+        world.editor,
+        {world.connector_id: {"channels": {"ch-ops": {"on": True, "always_listen": False}}}},
+    )
+    assert r.status_code == 200, r.text
+    _open(page, world)
+    home = _home(page, world)
+    ops = _row(home, "ops")
+    always = ops.locator('[data-testid="agent-connector-always-listen"]')
+    expect(always).to_be_disabled()
+    expect(always).not_to_be_checked()
+    # A take over resets it to checked (DD2); Undo shows the stored value again.
+    take = ops.locator('[data-testid="agent-connector-take-over"]')
+    take.click()
+    expect(always).to_be_checked()
+    take.click()
+    expect(always).not_to_be_checked()
+
+
+def test_a_staged_take_over_leaves_the_switch_enabled_and_switching_it_off_undoes_it(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    """Squawk 0451: a staged take over reads on and is clickable; off is Undo."""
+    world = app_with_connector_world
+    _open(page, world)
+    seen = _capture(page, world)
+    home = _home(page, world)
+    for name in ("Marcus", "ops"):
+        row = _row(home, name)
+        button = row.locator('[data-testid="agent-connector-take-over"]')
+        expect(_switch(row)).to_be_disabled()
+        button.click()
+        expect(button).to_have_text("Undo")
+        expect(_switch(row)).to_be_enabled()
+        expect(_switch(row)).to_be_checked()
+        expect(page.locator(SAVE)).to_be_enabled()
+        # By keyboard: the switch goes disabled, so focus must move to the Take over button.
+        _switch(row).focus()
+        page.keyboard.press("Space")
+        expect(button).to_have_text("Take over")
+        expect(button).to_be_focused()
+        expect(_switch(row)).to_be_disabled()
+        expect(_switch(row)).not_to_be_checked()
+        expect(row.locator('[data-testid="agent-connector-take-note"]')).to_have_text("")
+        expect(page.locator(SAVE)).to_be_disabled()
+    assert seen["connectors"] == []
+
+
+@pytest.mark.parametrize("how", ["save", "cancel"])
+def test_the_add_box_status_line_clears_after_save_or_cancel(
+    app_with_connector_world: ConnectorWorld, page: Page, how: str
+) -> None:
+    """Squawk 0450: "... save to apply" describes staged work, so it goes with the stage."""
+    world = app_with_connector_world
+    _open(page, world)
+    home = _home(page, world)
+    status = home.locator('[data-testid="connector-add-status"]')
+    home.locator('[data-testid="connector-add-option"]').filter(has_text="announcements").click()
+    expect(status).to_have_text("Switched on announcements for this agent; save to apply")
+    page.locator(SAVE if how == "save" else CANCEL).click()
+    expect(page.locator(SAVE)).to_be_disabled()
+    expect(status).to_have_text("")
+
+
 # ── AC4: conflicts ──────────────────────────────────────────────────────
 
 
@@ -558,6 +629,58 @@ def test_add_box_marks_a_channel_already_here_and_stages_a_take_over_for_another
         "Take over of ops staged; save to apply"
     )
     expect(page.locator(SAVE)).to_be_enabled()
+
+
+def test_take_over_from_the_add_box_announces_once_and_the_button_path_still_does(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    """Squawk 0456: a pick that stages a Take over is announced by the add box's status line
+    alone; the row's take note shows its text but is not live for that change. Staging with the
+    row's own button still announces through the take note."""
+    world = app_with_connector_world
+    _open(page, world)
+    home = _home(page, world)
+    row = _row(home, "ops")
+    note = row.locator('[data-testid="agent-connector-take-note"]')
+    home.locator('[data-testid="connector-add-option"]').filter(has_text="ops").click()
+    expect(home.locator('[data-testid="connector-add-status"]')).to_have_text(
+        "Take over of ops staged; save to apply"
+    )
+    expect(note).to_contain_text("Moves from editor when you save.")
+    expect(note).to_have_attribute("aria-live", "off")
+    # Undo, then stage again with the row's own button: that one is the only announcement.
+    row.locator('[data-testid="agent-connector-take-over"]').click()
+    expect(note).to_have_text("")
+    row.locator('[data-testid="agent-connector-take-over"]').click()
+    expect(note).to_contain_text("Moves from editor when you save.")
+    expect(note).to_have_attribute("aria-live", "polite")
+
+
+def test_a_repeated_add_box_status_is_cleared_then_set_again(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    """Squawk 0457: the same words twice in a row would leave the live region unchanged, so
+    the box clears it and sets the words again; the mutation sequence shows the gap."""
+    world = app_with_connector_world
+    _open(page, world)
+    home = _home(page, world)
+    status = home.locator('[data-testid="connector-add-status"]')
+    page.evaluate(
+        """() => {
+          const el = document.querySelector('[data-testid="connector-add-status"]');
+          const label = el.querySelector('.ui-status-text');
+          window.__seen = [];
+          new MutationObserver(() => window.__seen.push(label.textContent))
+            .observe(label, { childList: true, characterData: true, subtree: true });
+        }"""
+    )
+    option = home.locator('[data-testid="connector-add-option"]').filter(has_text="receipts")
+    option.click()
+    expect(status).to_have_text("Already added")
+    option.click()
+    page.wait_for_function("window.__seen.length >= 3")
+    expect(status).to_have_text("Already added")
+    assert page.evaluate("window.__seen") == ["Already added", "", "Already added"]
 
 
 def test_paste_an_id_adds_a_row_that_shows_its_id_and_name_not_known(

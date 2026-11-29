@@ -1624,6 +1624,37 @@ class TestConnectorDirectoryRepository:
     ) -> None:
         assert await connector_directory_repo.get("c1", "peer", "no-such-id") is None
 
+    async def test_id_fallback_name_never_overwrites_learned_name(
+        self, connector_directory_repo: ConnectorDirectoryRepository
+    ) -> None:
+        """Squawk 0452: a later write whose name is just the raw id keeps the learned name;
+        a new row with only the id stores it; a real new name still replaces."""
+        repo = connector_directory_repo
+
+        async def put(name: str, pid: str = "p1") -> None:
+            await repo.upsert(
+                connector_id="c1",
+                kind="peer",
+                platform_id=pid,
+                thread_id=None,
+                display_name=name,
+                username=None,
+            )
+
+        await put("Priya")
+        await put("p1")
+        entry = await repo.get("c1", "peer", "p1")
+        assert entry is not None and entry.display_name == "Priya"
+        await put("Priya R")
+        entry = await repo.get("c1", "peer", "p1")
+        assert entry is not None and entry.display_name == "Priya R"
+        await put("p2", "p2")
+        entry = await repo.get("c1", "peer", "p2")
+        assert entry is not None and entry.display_name == "p2"
+        await put("Real", "p2")
+        entry = await repo.get("c1", "peer", "p2")
+        assert entry is not None and entry.display_name == "Real"
+
     async def test_upsert_on_change_skips_identical_write(
         self, connector_directory_repo: ConnectorDirectoryRepository
     ) -> None:

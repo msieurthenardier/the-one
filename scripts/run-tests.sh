@@ -75,7 +75,7 @@ declare -A BUDGET=(
   [agent-tabs]=750   # M36 F4 L8, 2026-11-23, wall 598 s, quiet --parallel 3 (was 600, measured 466 s)
   [agent-routines]=360   # M36 F4 L8, 2026-11-23, wall 279 s, quiet --parallel 3 (was 300, measured 236 s)
   [library]=570   # M36 F4 L8, 2026-11-23, wall 440 s, quiet --parallel 3 (was 480, measured 379 s)
-  [connectors]=300   # sortie 23 L3 provisional (the Library paired people and channels, the agent Connectors section); re-measured at the sortie's closing gate
+  [connectors]=210   # squawk 0454, sortie 23 debrief quiet reading 2026-11-29, wall 150 s, quiet --parallel 3 (was 300 provisional)
   [knowledge]=420
   [mcp]=450   # M36 F4 L8, 2026-11-23, wall 350 s, quiet --parallel 3 (was 330)
   [mcp-connection]=390
@@ -88,7 +88,7 @@ declare -A BUDGET=(
   [contracts-widget]=300   # M35 F2 L3 provisional (widget frame and card contract files); re-measured at the closing gate
   [contracts-widget-lifecycle]=150   # M36 F4 L8, 2026-11-23, wall 105 s, quiet --parallel 3 (was 300 provisional)
   [contracts-controls]=540   # M35 F1 closing gate quiet-host: measured 425 s
-  [layout]=240   # sortie 21 L1 provisional (narrow-window layout tests, two engines); re-measured at the sortie's closing gate
+  [layout]=780   # squawk 0454, sortie 23 debrief quiet reading 2026-11-29, wall 611 s, quiet --parallel 3 (was 240 provisional; two engines)
   [shared]=420
 )
 

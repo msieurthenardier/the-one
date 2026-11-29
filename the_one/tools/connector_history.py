@@ -14,6 +14,7 @@ from typing import Any
 from the_one.connectors.base import ChannelTarget, ConnectorClientError, PeerTarget
 from the_one.connectors.delivery import authorized_agent_for
 from the_one.tools.base import Tool
+from the_one.tools.connector_send import coerce_target_id
 
 FETCH_CHANNEL_HISTORY_TOOL_NAME = "fetch_channel_history"
 
@@ -51,8 +52,12 @@ class FetchChannelHistoryTool(Tool):
         connector_id = target.get("connector_id")
         if not isinstance(connector_id, str) or not connector_id:
             return "[error] target.connector_id must be a non-empty string"
-        channel_id = target.get("channel_id") or None
-        peer_id = target.get("peer_id") or None
+        channel_id, err = coerce_target_id(target.get("channel_id"), "channel_id")
+        if err:
+            return err
+        peer_id, err = coerce_target_id(target.get("peer_id"), "peer_id")
+        if err:
+            return err
         if bool(channel_id) == bool(peer_id):
             return "[error] target must set exactly one of channel_id or peer_id"
         if not isinstance(limit, int) or limit <= 0:

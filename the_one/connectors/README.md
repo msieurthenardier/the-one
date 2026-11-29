@@ -648,7 +648,9 @@ requirement for always-listen groups.
 
 ## Size budget
 
-Mission 23 capped the connector subsystem at **3,000 Python lines**: the
+Mission 23 capped the connector subsystem at 3,000 Python lines. The cap is
+now **4,500 Python lines**, raised by an operator-authority ruling on
+2026-11-29 (squawk 0455). It counts the
 `the_one/connectors/` package plus the three connector tools
 (`connector_send.py`, `connector_lookup.py`, `connector_history.py` in
 `the_one/tools/`). The count is a plain `wc -l`, so blank lines, comments and
@@ -658,7 +660,12 @@ docstrings all count. Reproduce it from the repo root:
 find the_one/connectors -name '*.py' | xargs cat the_one/tools/connector_*.py | wc -l
 ```
 
-Figure at the time of writing: **2,970 / 3,000** (package 2,553 + tools 417),
-the same as at the Mission 23 close. A new platform does not fit in the
-remaining 30 lines and requires an explicit trim-or-raise decision before it is
-planned.
+History: the figure was 2,970 at the Mission 23 close, but the 3,000 cap was
+exceeded silently afterwards, because no test enforces it: 3,736 at `1aeec56d`
+(before sortie 23) and 4,073 after sortie 23.
+
+Figure at the time of writing: **4,100 / 4,500** (package 3,656 + tools 444),
+measured with the command above after the squawk 0449-0458 fixes. The cap
+leaves room for small fixes but not for a new platform. A new platform still
+requires an explicit trim-or-raise decision before it is planned. The cap stays
+a planning check; no test enforces it.

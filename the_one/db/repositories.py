@@ -1733,6 +1733,9 @@ class ConnectorDirectoryRepository:
             (connector_id, kind, platform_id),
         ) as cur:
             existing = await cur.fetchone()
+        # A fallback name equal to the raw id (squawk 0452) must not replace a learned name.
+        if existing is not None and display_name == platform_id and existing["display_name"]:
+            display_name = existing["display_name"]
         if (
             existing is not None
             and existing["display_name"] == display_name

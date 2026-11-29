@@ -40,6 +40,24 @@
     var status = ui.status({ led: false, testid: 'connector-add-status' });
     status.el.classList.add('connector-add-status');
 
+    // Set the status line. The same words twice in a row would not change the live region, so
+    // assistive technology may stay silent: clear it first and set the words again after a
+    // 150 ms gap (squawk 0457; VoiceOver can coalesce changes closer than about 100 ms). Local to this box; App.ui.status is unchanged.
+    var sayTimer = null;
+    function say(state, text) {
+      if (sayTimer) { clearTimeout(sayTimer); sayTimer = null; }
+      var label = status.el.querySelector('.ui-status-text');
+      if (text && label && label.textContent === String(text)) {
+        status.set(state, '');
+        sayTimer = setTimeout(function () {
+          sayTimer = null;
+          if (!destroyed) status.set(state, text);
+        }, 150);
+        return;
+      }
+      status.set(state, text);
+    }
+
     function optionLabel(o) {
       if (o.name) return o.name;
       return String(o.channel_id);
@@ -87,11 +105,11 @@
         var o = item.option;
         var info = opts.describe(o) || {};
         if (!info.pickable) {
-          status.set('idle', 'Already added');
+          say('idle', 'Already added');
           return;
         }
         var said = opts.onPick(o);
-        status.set('idle', typeof said === 'string' ? said : '');
+        say('idle', typeof said === 'string' ? said : '');
       }
     });
 
@@ -122,21 +140,21 @@
     function submitPaste() {
       var id = pasteInput.value.trim();
       if (!id) {
-        status.set('danger', 'Enter a channel id.');
+        say('danger', 'Enter a channel id.');
         return;
       }
-      status.set('idle', '');
+      say('idle', '');
       var result;
       try { result = opts.onPaste(id); } catch (e) { result = Promise.reject(e); }
       Promise.resolve(result).then(function (said) {
         if (destroyed) return;
         pasteInput.value = '';
         setPasteOpen(false);
-        status.set('idle', typeof said === 'string' ? said : '');
+        say('idle', typeof said === 'string' ? said : '');
         pasteBtn.focus();
       }, function (err) {
         if (destroyed) return;
-        status.set('danger', (err && err.message) || String(err));
+        say('danger', (err && err.message) || String(err));
       });
     }
     pasteGo.addEventListener('click', submitPaste);
@@ -176,9 +194,10 @@
       el: root,
       load: load,
       refresh: function () { list.refresh(); },
-      setStatus: function (state, text) { status.set(state, text); },
+      setStatus: say,
       destroy: function () {
         destroyed = true;
+        if (sayTimer) { clearTimeout(sayTimer); sayTimer = null; }
         list.destroy();
       }
     };
