@@ -14,6 +14,9 @@ Routes (everything is under one port)::
     /_control/...                        health, discord/inject, telegram/inject, received,
                                          fail-next, reset
 
+Discord ``GET /users/{id}`` (after ``/users/@me``) knows ``FAKE_OTHER_BOT_ID`` (a bot) and
+``FAKE_PERSON_ID`` (a person); any other id is a Discord-shaped 404 (``code`` 10013).
+
 Channel fixture (static: module constants, the same in every app and after every reset).
 Discord REST adds ``GET /users/@me/guilds``, ``GET /guilds/{id}/channels`` and, for the ids
 below, ``GET /channels/{id}`` (any other id keeps the old answer: a type 0 channel named
@@ -33,7 +36,12 @@ Telegram ``getChat``: ``-1001000000001`` "Fake Supergroup" (supergroup), ``-4000
 "Fake Group" (group); a positive id is a private chat; any other id is a 400 "chat not found".
 ``-100...`` ids pass through unchanged. ``POST /_control/discord/inject`` takes an optional
 ``mentions`` (a list of user ids, default none) and ``channel_id``; a thread message carries
-the thread's own id as ``channel_id``.
+the thread's own id as ``channel_id``. Sortie 24: it also takes ``author_bot`` (sets
+``author.bot``) and ``referenced_message_author_id`` (a reply: ``referenced_message.author.id``).
+``POST /_control/telegram/inject`` takes ``is_bot``, ``from_username``, ``reply_to`` (a sender
+id, emitted as ``reply_to_message``) and synthesizes a ``bot_command`` entity for a text that
+starts ``/cmd@name`` (UTF-16 offset and length). The fake ``getMe`` is id 123456 (the prefix of
+every fake token), username ``FakeBot``.
 
 ``GET /_control/received`` returns ``{"records": [...]}``: one record per send (a Discord
 ``POST`` or a Telegram ``sendMessage`` / ``sendPhoto``; polls and reads are not recorded) with
@@ -72,7 +80,11 @@ LOOPBACK_NAMES = {"localhost"}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 BOT_ID = "900000000000000001"
 BOT_NAME = "FakeBot"
-TELEGRAM_BOT_ID = 111
+# The prefix of every fake token (``123456:...``): the own-bot id agrees online and offline.
+TELEGRAM_BOT_ID = 123456
+# Who Discord ``GET /users/{id}`` knows besides the connector's own ``BOT_ID`` (Sortie 24 DD6).
+FAKE_OTHER_BOT_ID = "900000000000000002"
+FAKE_PERSON_ID = "900000000000000003"
 MAX_POLL_SECONDS = 60.0
 FIRST_CHANNEL_ID = 700000000000000000
 FIRST_UPDATE_ID = 1000
@@ -295,6 +307,17 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
     async def d_me() -> dict[str, Any]:
         return {"id": BOT_ID, "username": BOT_NAME, "bot": True}
 
+    # Declared after ``/users/@me`` so ``@me`` still matches first.
+    @app.get(f"{discord}/users/{{user_id}}")
+    async def d_user(user_id: str) -> Response:
+        if user_id == FAKE_OTHER_BOT_ID:
+            return JSONResponse(
+                {"id": user_id, "username": "otherbot", "global_name": "Other Bot", "bot": True}
+            )
+        if user_id == FAKE_PERSON_ID:
+            return JSONResponse({"id": user_id, "username": "somebody", "global_name": "Some Body"})
+        return JSONResponse({"message": "Unknown User", "code": 10013}, status_code=404)
+
     @app.get(f"{discord}/channels/{{channel_id}}")
     async def d_channel(channel_id: str) -> dict[str, Any]:
         if channel_id in state.dm_ids:
@@ -465,18 +488,26 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
         state.gateway_seq += 1
         author_name = body.get("author_name") or f"user-{author_id}"
         mentions = body.get("mentions") or []
-        frame = {
-            "op": 0,
-            "t": "MESSAGE_CREATE",
-            "s": state.gateway_seq,
-            "d": {
-                "id": str(state.next_message),
-                "channel_id": channel_id,
-                "author": {"id": author_id, "username": author_name, "global_name": author_name},
-                "content": body["content"],
-                "mentions": [{"id": str(m), "username": f"user-{m}"} for m in mentions],
-            },
+        author = {"id": author_id, "username": author_name, "global_name": author_name}
+        if body.get("author_bot"):
+            author["bot"] = True
+        message: dict[str, Any] = {
+            "id": str(state.next_message),
+            "channel_id": channel_id,
+            "author": author,
+            "content": body["content"],
+            "mentions": [{"id": str(m), "username": f"user-{m}"} for m in mentions],
         }
+        if body.get("referenced_message_author_id"):
+            # A reply: Discord sends the replied-to message, whose author is who was replied to.
+            ref_id = str(body["referenced_message_author_id"])
+            message["referenced_message"] = {
+                "id": str(state.next_message - 1),
+                "channel_id": channel_id,
+                "author": {"id": ref_id, "username": f"user-{ref_id}"},
+                "content": "",
+            }
+        frame = {"op": 0, "t": "MESSAGE_CREATE", "s": state.gateway_seq, "d": message}
         await state.sockets[-1].send_json(frame)
         return JSONResponse({"ok": True, "channel_id": channel_id})
 
@@ -486,22 +517,42 @@ def create_app(save_dir: Path | None = None, heartbeat_ms: int = 30000) -> FastA
         from_id = int(body["from_id"])
         state.tg_next_update += 1
         state.tg_next_message += 1
-        update = {
-            "update_id": state.tg_next_update,
-            "message": {
-                "message_id": state.tg_next_message,
-                "from": {
-                    "id": from_id,
-                    "is_bot": False,
-                    "first_name": body.get("first_name") or f"User{from_id}",
-                },
-                "chat": {
-                    "id": int(body.get("chat_id") or from_id),
-                    "type": body.get("chat_type") or "private",
-                },
-                "text": body["text"],
-            },
+        sender: dict[str, Any] = {
+            "id": from_id,
+            "is_bot": bool(body.get("is_bot")),
+            "first_name": body.get("first_name") or f"User{from_id}",
         }
+        if body.get("from_username"):
+            sender["username"] = body["from_username"]
+        text = body["text"]
+        message: dict[str, Any] = {
+            "message_id": state.tg_next_message,
+            "from": sender,
+            "chat": {
+                "id": int(body.get("chat_id") or from_id),
+                "type": body.get("chat_type") or "private",
+            },
+            "text": text,
+        }
+        if body.get("reply_to"):
+            # ``reply_to`` is the sender id of the message being replied to.
+            reply_id = int(body["reply_to"])
+            message["reply_to_message"] = {
+                "message_id": max(state.tg_next_message - 1, 1),
+                "from": {
+                    "id": reply_id,
+                    "is_bot": reply_id == TELEGRAM_BOT_ID,
+                    "username": BOT_NAME if reply_id == TELEGRAM_BOT_ID else f"user{reply_id}",
+                },
+                "chat": message["chat"],
+                "text": "",
+            }
+        command = re.match(r"/\w+@\w+", text)
+        if command:
+            # A bot_command entity; offset and length are UTF-16 code units.
+            length = len(command.group(0).encode("utf-16-le")) // 2
+            message["entities"] = [{"type": "bot_command", "offset": 0, "length": length}]
+        update = {"update_id": state.tg_next_update, "message": message}
         state.tg_updates.append(update)
         state.release_polls()
         return JSONResponse({"ok": True, "update_id": update["update_id"]})

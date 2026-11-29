@@ -1817,7 +1817,9 @@ class ConnectorDirectoryRepository:
         scope_sql = (
             "((cd.kind = 'peer' AND EXISTS (SELECT 1 FROM connector_peers p "
             "WHERE p.connector_id = cd.connector_id AND p.peer_id = cd.platform_id "
-            "AND p.agent_name = ?)) "
+            "AND p.agent_name = ? "
+            # Sortie 24 DD8: a Discord bot row is not a DM destination.
+            "AND NOT (c.type = 'discord' AND p.is_bot = 1))) "
             "OR (cd.kind = 'channel' AND EXISTS (SELECT 1 FROM connector_channels ch "
             "WHERE ch.connector_id = cd.connector_id "
             "AND ch.channel_id = COALESCE(cd.parent_id, cd.platform_id) "

@@ -9,7 +9,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from the_one.connectors import base
@@ -52,14 +52,30 @@ class _AccountState:
     last_poll_at: float | None = None
     failure: str | None = None
     client: "TelegramClient | None" = None
-    # Paired peers at last connect (read by the manager); lets a paired bot through the
-    # foreign-bot drop. Stale between reconnects, harmless: ``dispatch_inbound`` is the gate.
-    paired_peers: frozenset[str] = field(default_factory=frozenset)
+
+
+def _is_reply_to_bot(msg: dict[str, Any], state: _AccountState) -> bool:
+    """Sortie 24 DD4: a reply to one of our bot's messages. A forum topic's creation message
+    is every topic message's ``reply_to_message``; it is not a real reply."""
+    reply = msg.get("reply_to_message")
+    if not isinstance(reply, dict) or state.bot_id is None:
+        return False
+    if reply.get("forum_topic_created") is not None:
+        return False
+    thread = msg.get("message_thread_id")
+    if thread is not None and reply.get("message_id") == thread:
+        return False
+    reply_from = reply.get("from") or {}
+    return reply_from.get("id") is not None and str(reply_from["id"]) == state.bot_id
 
 
 def _mentions_bot(msg: dict[str, Any], state: _AccountState) -> bool:
     # DD-2: "mention" entity -> @botusername (ci); "text_mention" -> bot
     # user.id. Offsets are UTF-16 CODE UNITS, sliced via UTF-16LE re-encode.
+    # Sortie 24 DD4: also a reply to the bot (checked first: a plain reply has no entities)
+    # and a ``/command@botusername`` entity.
+    if _is_reply_to_bot(msg, state):
+        return True
     entities = msg.get("entities") or []
     if not entities:
         return False
@@ -67,7 +83,13 @@ def _mentions_bot(msg: dict[str, Any], state: _AccountState) -> bool:
     text16 = (msg.get("text") or "").encode("utf-16-le")
     for ent in entities:
         etype = ent.get("type")
-        if etype == "text_mention":
+        if etype == "bot_command" and bot_username:
+            start = ent.get("offset", 0) * 2
+            end = start + ent.get("length", 0) * 2
+            command = text16[start:end].decode("utf-16-le", errors="ignore").lower()
+            if command.endswith(f"@{bot_username}"):
+                return True
+        elif etype == "text_mention":
             uid = (ent.get("user") or {}).get("id", "")
             if state.bot_id is not None and str(uid) == state.bot_id:
                 return True
@@ -113,8 +135,9 @@ async def _translate_message(
         return None  # text-less (joins/stickers/media) -- no media handling
     frm = msg.get("from") or {}
     frm_id = str(frm.get("id", "")) if frm.get("id") is not None else ""
-    if frm.get("is_bot") and frm_id not in state.paired_peers:
-        return None  # bot-authored, not a paired peer -> drop (Flight 3 DD-4 parity)
+    if state.bot_id and frm_id == state.bot_id:
+        return None  # our own message: loop-prevention drop (Sortie 24 DD1)
+    # A foreign bot is translated (``is_bot``), not dropped; ``dispatch_inbound`` admits it.
 
     chat = msg.get("chat") or {}
     chat_id = str(chat.get("id", ""))
@@ -137,6 +160,7 @@ async def _translate_message(
         is_dm=is_dm,
         mentions_bot=_mentions_bot(msg, state),
         peer_username=frm.get("username"),
+        is_bot=bool(frm.get("is_bot")),
     )
 
 
@@ -353,15 +377,12 @@ class TelegramPlugin:
         account: Connector,
         encryptor: Encryptor,
         on_inbound: base.InboundCallback,
-        *,
-        paired_peers: frozenset[str] = frozenset(),
     ) -> TelegramClient:
         # getMe + first getUpdates in a background task, awaited via
         # ready_future: 401/404/409 raises PermanentConnectorFailure.
         state = self._state_for(account.id)
         state.failure = None  # lifecycle rule: cleared unconditionally at the top.
         state.offset = None
-        state.paired_peers = paired_peers
         api = self._new_api_client(account.secrets["token"])
         connector_id = account.id
         ready_future: asyncio.Future[None] = asyncio.get_running_loop().create_future()

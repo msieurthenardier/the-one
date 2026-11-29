@@ -65,12 +65,25 @@ fails; the thread's name is never written under the parent's id), a direct messa
 failed or timed-out lookup, or no live client, stores the id as given with the name unknown. The
 agent save's lookups run at most four at a time under one deadline.
 
+**Add a bot (sortie 24 DD6).** `POST /api/connectors/{id}/peers` with `{"peer_id", "agent"}`
+adds a bot by numeric id (1-20 ASCII digits, trimmed, leading zeros dropped), optionally on for
+an agent, through `ConnectorEntryRepository.add_bot` (`is_bot = 1`). In order: 404 unknown
+connector; 422 on `peer_id` / `agent`; 409 when any row has the id (read before any lookup, and
+`add_bot`'s in-transaction check agrees); 422 for the connector's own bot (Telegram: the token's
+prefix before `:`, online or not, read in-process and never logged; Discord: the live client's
+`own_user_id`, skipped when there is none); then `channel_lookup.describe_user`
+(`UserLookup`: `found`, `not_found`, `unknown`) under `CHANNEL_LOOKUP_TIMEOUT_SECONDS`. Only
+Discord implements the optional `describe_user` (`GET /users/{id}`, no 429 retry): a person is a
+422, a 404 is a 422 "No Discord user has that id", anything else (and Telegram always) stores the
+id as given. The lookup writes nothing; only `add_bot` does. 201 returns the `list_peers` row.
+
 ## Envelope flags (`InboundEnvelope`, `base.py`)
 
 A normalized inbound message: `platform`, `connector_id`, `channel_id`,
-`thread_id`, `peer_id`, `peer_name`, `text`, `is_dm`, `mentions_bot`. `is_dm`
-and `mentions_bot` are set by the *platform client's own translation layer* —
-the inbound pipeline never infers them from `channel_id` shape.
+`thread_id`, `peer_id`, `peer_name`, `text`, `is_dm`, `mentions_bot`, plus the
+defaulted `peer_username` and `is_bot`. `is_dm`, `mentions_bot` and `is_bot` are
+set by the *platform client's own translation layer* — the inbound pipeline
+never infers them from `channel_id` shape.
 
 `SendTarget = ChannelTarget | PeerTarget` — a channel-keyed or peer-keyed
 (DM) send destination. A `PeerTarget` is authorized through the peer's row,
@@ -162,8 +175,32 @@ write transaction: the peer row is owned by the code's agent if that agent
 still exists (a renamed or deleted one → no owner, never a foreign-key error);
 a peer already present keeps its owner unless it has none (re-pairing never
 takes over). A second submission (wrong, expired, or already-consumed) is a
-silent no-op, exactly like any other dropped message. Foreign bots are dropped
-by the plugins before dispatch, so a bot cannot be newly paired.
+silent no-op, exactly like any other dropped message.
+
+**Bots (Sortie 24, schema v59).** The plugins no longer filter a foreign bot's
+message (they still drop the connector's own messages and Discord webhooks);
+they translate it with `InboundEnvelope.is_bot`, and `dispatch_inbound` decides,
+reading `connector_peers.is_bot` per message (no snapshot, so an add or remove
+takes effect at once). A bot gets in only when the operator added its id as a
+peer row; a bot never pairs, and the pairing code is not consumed for a bot.
+The rules, in `dispatch_inbound`'s order:
+
+- a bot message from a person row heals it (`mark_bot`, idempotent) and follows
+  the bot rules (a v58 carry-over);
+- a person's DM from a bot row is `dropped: not a bot` (no pairing, row
+  untouched); in a channel the bot row plays no part for a person;
+- a bot with no row is `dropped: unknown bot`; a bot DM goes to the row's owner
+  (`dropped: no owner` otherwise); in a channel the channel's owner must also be
+  the bot row's owner (`dropped: bot not on for this channel's agent`);
+- the peer directory is written only when the envelope and the row agree;
+- `/new` from a bot is ordinary text; outcomes for bots end in ` (bot)`;
+- `BotReplyCap` (`bot_replies.py`, held by `ConnectorManager`): after
+  `should_reply`, an agent answers at most 5 bot messages in a row per chat
+  (`dropped: bot reply cap (5)` after that); an admitted person in the chat, or
+  10 quiet minutes since the last answered bot message, resets the count.
+  In memory; a restart re-allows 5.
+- On Discord `authorized_agent_for` refuses a DM to a bot row, and the directory
+  lookup leaves Discord bot rows out of DM destinations.
 
 ## Reply visibility
 
@@ -406,9 +443,12 @@ real platform, not gated like the stub.
   cache or a channel fetch, cached thereafter), `mentions_bot` from the
   mentions array containing the bot's own user id, `peer_name` from the
   author's global/display name, `thread_id` set for thread channel types.
-  Messages authored by the bot itself, any other bot, or a webhook are
-  dropped before the pipeline (loop prevention) — webhook-authored content
-  is treated as bot-authored, a deliberate scope trade-off.
+  Messages authored by the bot itself or a webhook are dropped before the
+  pipeline (loop prevention). Another bot's message is translated with
+  `is_bot` from `author.bot` and admitted or dropped by `dispatch_inbound`
+  (Sortie 24 DD1). `mentions_bot` is also true for a reply to our bot's
+  message (`referenced_message.author.id`), since a bot's API reply does not
+  ping its author.
 - **Controlled-disconnect test seam**: see "Test seams" below — this is a
   test-only hook, never reachable in production traffic.
 
@@ -572,12 +612,15 @@ at lifespan startup, same block pattern as Discord.
   pre-READY-only close-code policy trade-off.
 - **Translation**: `chat.type == "private"` → `is_dm`; `mentions_bot` from
   a `mention` entity slicing to `@botusername` (case-insensitive, UTF-16
-  code-unit offsets) or a `text_mention` entity matching the bot's id;
+  code-unit offsets), a `text_mention` entity matching the bot's id, a
+  `bot_command` entity ending `@botusername`, or a reply to the bot's own
+  message (a forum topic's creation-message "reply" does not count);
   `peer_name` from `first_name [+ last_name]`; `peer_username` from
   `from.username`; channel/group targets keyed by `str(chat.id)`; a
   `message_thread_id` becomes the envelope's `thread_id` (forum topics);
-  bot-authored messages drop unless the bot is a paired peer (Flight 3's DD-4
-  parity; the manager passes the connector's paired peers to `connect`); text-less messages (joins, stickers, captionless media) drop.
+  `is_bot` from `from.is_bot` (a foreign bot is translated, and
+  `dispatch_inbound` admits it; the bot's own messages, `from.id == bot_id`,
+  drop); text-less messages (joins, stickers, captionless media) drop.
 - **Directory**: every group/supergroup message carries `chat.title` —
   upserted into the channel directory unconditionally (not
   admission-gated, per the flight's DD-4 cycle-2 ruling — see
@@ -669,8 +712,10 @@ History: the figure was 2,970 at the Mission 23 close, but the 3,000 cap was
 exceeded silently afterwards, because no test enforces it: 3,736 at `1aeec56d`
 (before sortie 23) and 4,073 after sortie 23.
 
-Figure at the time of writing: **4,100 / 4,500** (package 3,656 + tools 444),
-measured with the command above after the squawk 0449-0458 fixes. The cap
+Figure at the time of writing: **4,301 / 4,500** (package 3,857 + tools 444),
+measured with the command above after sortie 24 leg 2 (the add-bot route's
+lookups; it was 4,230 after leg 1 and 4,100 after the squawk 0449-0458 fixes).
+Leg 3 of sortie 24 adds no Python under the package and re-measures. The cap
 leaves room for small fixes but not for a new platform. A new platform still
 requires an explicit trim-or-raise decision before it is planned. The cap stays
 a planning check; no test enforces it.

@@ -262,7 +262,14 @@ async def test_get_returns_peers_and_channels_with_their_owners(
     )
     got = (await client.get(f"/api/connectors/{connector_id}")).json()
     peers = {p["peer_id"]: p for p in got["peers"]}
-    assert set(peers["p1"]) == {"peer_id", "name", "username", "agent", "paired_at"}
+    assert set(peers["p1"]) == {
+        "peer_id",
+        "name",
+        "username",
+        "agent",
+        "paired_at",
+        "is_bot",
+    }
     assert (peers["p1"]["name"], peers["p1"]["username"], peers["p1"]["agent"]) == (
         "Alice",
         "alice99",
@@ -708,6 +715,23 @@ async def test_stub_inbound_seam_409_when_not_connected(client: AsyncClient, stu
         json={"connector_id": "never-connected", "peer_id": "p", "text": "hi"},
     )
     assert resp.status_code == 409
+
+
+async def test_stub_inbound_seam_passes_is_bot_through_and_a_bot_never_pairs(
+    client: AsyncClient, connected_manager
+) -> None:
+    """Sortie 24: the optional ``is_bot`` body field reaches ``dispatch_inbound``, where a bot
+    with no row is dropped even with the live code, and a bot row reads back ``is_bot``."""
+    connector_id = (await client.post("/api/connectors", json=_stub_payload())).json()["id"]
+    await asyncio.sleep(0.05)
+    code = (await client.post(f"/api/connectors/{connector_id}/pairing-code")).json()["code"]
+    body = {"connector_id": connector_id, "peer_id": "bot-1", "text": code, "is_dm": True}
+    assert (await client.post("/api/_test/stub/inbound", json=body | {"is_bot": True})).status_code
+    assert (await client.get(f"/api/connectors/{connector_id}")).json()["peers"] == []
+    # The same code still pairs a person: the bot did not consume it.
+    await client.post("/api/_test/stub/inbound", json=body | {"peer_id": "person-1"})
+    peers = (await client.get(f"/api/connectors/{connector_id}")).json()["peers"]
+    assert [(p["peer_id"], p["is_bot"]) for p in peers] == [("person-1", False)]
 
 
 async def test_stub_inbound_seam_passes_through_peer_username_into_directory(

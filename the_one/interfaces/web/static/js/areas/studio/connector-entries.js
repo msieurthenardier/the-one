@@ -58,11 +58,12 @@
       var unknownNote = null;
       var removeName;
       var confirmLabel;
+      var isBot = kind === 'peer' && !!row.is_bot;
       if (kind === 'peer') {
         shown = peerName(row);
         secondaryText = row.name ? (row.username ? '@' + row.username : String(id)) : null;
-        removeName = 'Unpair ' + shown;
-        confirmLabel = 'Confirm unpair?';
+        removeName = (isBot ? 'Remove ' : 'Unpair ') + shown;
+        confirmLabel = isBot ? 'Confirm remove?' : 'Confirm unpair?';
       } else {
         var cname = channelName(row);
         shown = cname || String(id);
@@ -94,13 +95,14 @@
           remove(kind, id, trash, revert);
         }, { confirmLabel: confirmLabel, announceName: removeName });
       });
+      var warning = kind === 'channel' ? 'No agent, messages dropped'
+        : (isBot ? 'No agent, ignored' : 'No agent, DMs dropped');
+      var parts = [text];
+      if (isBot) parts.push(ui.chip({ label: 'Bot', testid: 'connector-entry-bot-chip' }));
+      parts.push(ownerChip(row, warning), trash);
       var li = util.el('div', {
         className: 'connector-entry-row', role: 'listitem', 'data-testid': 'connector-entry-row'
-      }, [
-        text,
-        ownerChip(row, kind === 'peer' ? 'No agent, DMs dropped' : 'No agent, messages dropped'),
-        trash
-      ]);
+      }, parts);
       li.setAttribute('data-entry-kind', kind);
       li.setAttribute('data-entry-id', String(id));
       return li;
@@ -160,6 +162,124 @@
     });
     channelsSection.el.appendChild(box.el);
 
+    // ── Add a bot (sortie 24 leg 3) ─────────────────────────────────────
+    // A pure request box: its input and select carry no data-field, so nothing here marks the
+    // editor dirty. POST /peers, then reload(); the API's own message shows on a refusal.
+    var botHints = {
+      discord: 'For a bot that should talk to an agent. People pair with a code instead. ' +
+        'In Discord, turn on Developer Mode, right-click the bot and choose Copy User ID.',
+      telegram: 'For a bot that should talk to an agent. People pair with a code instead. ' +
+        'For your own bot, its id is the number before the colon in its token. For someone ' +
+        "else's bot, ask its owner."
+    };
+    var botOptions = [{ value: '', label: 'No agent yet' }];
+    (opts.agents || []).forEach(function (a) {
+      if (a && a.name && a.name !== 'default' && a.name !== 'GleepGlorp') {
+        botOptions.push({ value: a.name, label: a.name });
+      }
+    });
+    var botInput = ui.textInput({
+      autocomplete: 'off', inputMode: 'numeric', testid: 'connector-add-bot-input'
+    });
+    var botInputField = ui.field({ label: 'Bot id', control: botInput });
+    var botSelect = ui.select({
+      id: 'conn-add-bot-agent', options: botOptions, value: '', testid: 'connector-add-bot-agent'
+    });
+    var botSelectField = ui.field({ label: 'Switch on for', control: botSelect });
+    var botBtn = ui.button({
+      variant: 'secondary', size: 'sm', label: 'Add bot', testid: 'connector-add-bot-btn'
+    });
+    var botStatus = ui.status({ led: false, testid: 'connector-add-bot-status' });
+    var botStatusTimer = null;
+    var botBusy = false;
+
+    // The same words twice in a row would not change the live region: clear, then set again
+    // after a 150 ms gap (squawk 0457).
+    function botSay(state, text) {
+      if (botStatusTimer) { clearTimeout(botStatusTimer); botStatusTimer = null; }
+      var label = botStatus.el.querySelector('.ui-status-text');
+      if (text && label && label.textContent === String(text)) {
+        botStatus.set(state, '');
+        botStatusTimer = setTimeout(function () {
+          botStatusTimer = null;
+          if (!destroyed) botStatus.set(state, text);
+        }, 150);
+        return;
+      }
+      botStatus.set(state, text);
+    }
+
+    // The operator-facing text of a refusal: a 422 detail array's `msg`s (not "loc: msg"),
+    // a string detail verbatim.
+    function botErrorText(err) {
+      var d = err && err.detail;
+      if (Array.isArray(d)) {
+        var msgs = d.map(function (x) { return x && x.msg; }).filter(Boolean);
+        if (msgs.length) return msgs.join(' ');
+      }
+      if (typeof d === 'string' && d) return d;
+      return (err && err.message) || String(err);
+    }
+
+    function botAdded(row, agent) {
+      var id = String(row.peer_id);
+      var uname = row.username ? '@' + row.username : '';
+      var who = row.name ? (uname ? row.name + ' (' + uname + ')' : String(row.name))
+        : (uname || id);
+      return 'Added ' + who + (agent ? ', on for ' + agent : '') + '.';
+    }
+
+    function submitBot() {
+      if (botBusy) return;
+      var id = botInput.value.trim();
+      if (!id) {
+        botSay('danger', "Enter the bot's numeric id.");
+        botInput.focus();
+        return;
+      }
+      var agent = botSelect.value || null;
+      botBusy = true;
+      botBtn.disabled = true;
+      botSay('idle', '');
+      window.App.api.fetchJson(
+        '/api/connectors/' + encodeURIComponent(connector.id) + '/peers',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ peer_id: id, agent: agent })
+        }
+      ).then(function (row) {
+        return reload().then(function () { return row; });
+      }).then(function (row) {
+        botBusy = false;
+        botBtn.disabled = false;
+        if (destroyed) return;
+        botInput.value = '';
+        botSay('idle', botAdded(row || { peer_id: id }, agent));
+        botInput.focus();
+      }, function (err) {
+        botBusy = false;
+        botBtn.disabled = false;
+        if (destroyed) return;
+        botSay('danger', botErrorText(err));
+        botInput.focus();
+      });
+    }
+    botBtn.addEventListener('click', submitBot);
+    botInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitBot();
+      }
+    });
+    var botBox = ui.section({
+      title: 'Add a bot', titleTag: 'h3', testid: 'connector-add-bot-section', layout: 'stack',
+      description: botHints[connector.type] || botHints.discord,
+      children: [botInputField.el, botSelectField.el, botBtn, botStatus.el]
+    });
+    botBox.el.classList.add('connector-add-bot');
+    peersSection.el.appendChild(botBox.el);
+
     function renderEmpty(host, title) {
       host.replaceChildren();
       if (!title) return;
@@ -173,7 +293,7 @@
       var chs = channels();
       peersHost.replaceChildren();
       channelsHost.replaceChildren();
-      renderEmpty(peersEmpty, prs.length ? '' : 'No paired people yet. Generate a pairing code above.');
+      renderEmpty(peersEmpty, prs.length ? '' : 'No paired people yet. Generate a pairing code above, or add a bot below.');
       peersHost.hidden = !prs.length;
       prs.forEach(function (r) { peersHost.appendChild(buildRow('peer', r)); });
       renderEmpty(channelsEmpty, chs.length ? '' : 'No channels yet.');
@@ -272,6 +392,7 @@
       },
       destroy: function () {
         destroyed = true;
+        if (botStatusTimer) clearTimeout(botStatusTimer);
         box.destroy();
       }
     };

@@ -44,14 +44,13 @@ Proves the Mission 23 channel contract against REAL Discord infrastructure — t
   `{"<connector id>": {"channels": {"<THE_ONE_HAT_TEST_CHANNEL_ID>": {"on": true,
   "always_listen": false}, "<THE_ONE_HAT_ALWAYS_LISTEN_CHANNEL_ID>": {"on": true,
   "always_listen": true}}}}` (the untracked channel gets no row). **The driver bot is a bot,
-  and a bot never sends a pairing code**, so it cannot be paired the normal way (the plugin
-  also drops a foreign bot that is not a paired peer before dispatch): on this scratch
-  database only, insert its peer row for the agent after the connector exists
-  (`sqlite3 $HOME/the-one-behavior-test-scratch/data/the-one.db "INSERT INTO connector_peers
-  (connector_id, peer_id, agent_name, paired_at) VALUES ('<connector id>', '<driver bot user
-  id>', 'test-agent', datetime('now'))"`) and restart the connector (`PUT` it unchanged) so the
-  plugin's paired-peer snapshot includes the driver. A bot carried over by the v58 upgrade is
-  the only other way a bot is a paired peer.
+  and a bot never sends a pairing code**, so it is added by id instead (a foreign bot that
+  is not on the connector's list is dropped before routing): after the connector exists,
+  add it with **Add a bot** (Library, the connector, Paired people: enter the driver bot's
+  user id and choose `test-agent` under **Switch on for**), or with
+  `POST /api/connectors/<connector id>/peers` and `{"peer_id": "<driver bot user id>",
+  "agent": "test-agent"}`. No restart is needed. It is answered only in channels
+  `test-agent` also owns.
 - `test-agent` bound to a working, non-mock provider; `send_to_platform_channel` enabled
   (visible via the Tools tab's Connectors category); an ORDINARY system prompt — **no
   tool-discipline nudge** (deliberate: DD-5's carve-out must make the tool callable without

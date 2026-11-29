@@ -867,3 +867,63 @@ def test_a_failed_connectors_load_says_so_and_a_save_sends_no_connector_change(
     expect(page.locator('[data-testid="agent-connectors-load-error"]')).to_be_visible(timeout=10000)
     expect(page.locator(TILE)).to_have_count(0)
     expect(page.locator('[data-testid="agent-connectors-empty-state"]')).to_have_count(0)
+
+
+# ── Bot rows (sortie 24 leg 3) ──────────────────────────────────────────
+
+BOT_CHIP = '[data-testid="agent-connector-bot-chip"]'
+
+
+def _add_bot(world: ConnectorWorld, peer_id: str, agent: str | None) -> None:
+    r = httpx.post(
+        f"{world.base_url}/api/connectors/{world.connector_id}/peers",
+        json={"peer_id": peer_id, "agent": agent},
+        headers=auth_headers_for(world.base_url),
+        timeout=5.0,
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_a_bot_row_carries_the_bot_chip_and_says_what_it_does_here(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    world = app_with_connector_world
+    _add_bot(world, "7311458830", None)
+    _add_bot(world, "7311458831", world.writer)
+    _add_bot(world, "7311458832", world.editor)
+    _open(page, world)
+    home = _home(page, world)
+    mine = _row(home, "7311458831")
+    expect(mine.locator(BOT_CHIP)).to_have_text("Bot")
+    expect(mine.locator(".agent-connector-sub")).to_have_text("answered in writer's channels")
+    expect(_switch(mine)).to_be_checked()
+    free = _row(home, "7311458830")
+    expect(free.locator(BOT_CHIP)).to_have_text("Bot")
+    expect(free.locator(".agent-connector-sub")).to_have_text("no agent yet")
+    # Another agent's bot keeps its owner chip and Take over, with no description.
+    other = _row(home, "7311458832")
+    expect(other.locator(BOT_CHIP)).to_have_text("Bot")
+    expect(other.locator('[data-testid="agent-connector-owner"]')).to_have_text("editor")
+    expect(other.locator('[data-testid="agent-connector-take-over"]')).to_be_visible()
+    expect(other.locator(".agent-connector-sub")).to_be_hidden()
+    # People have no Bot chip.
+    expect(_row(home, "Tomas").locator(BOT_CHIP)).to_have_count(0)
+
+
+def test_switching_a_bot_on_stages_the_description_and_saves(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    world = app_with_connector_world
+    _add_bot(world, "7311458840", None)
+    _open(page, world)
+    seen = _capture(page, world)
+    home = _home(page, world)
+    row = _row(home, "7311458840")
+    _flip(row)
+    expect(row.locator(".agent-connector-sub")).to_have_text("answered in writer's channels")
+    expect(page.locator(SAVE)).to_be_enabled()
+    page.locator(SAVE).click()
+    expect(page.locator(".app-flash")).to_have_text("Agent saved")
+    assert seen["connectors"] == [{world.connector_id: {"peers": {"7311458840": True}}}]
+    assert _agent_of(world, "peer", "7311458840")["agent"] == world.writer
+    expect(_switch(_row(home, "7311458840"))).to_be_checked()

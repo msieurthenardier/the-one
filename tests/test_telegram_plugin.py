@@ -359,16 +359,96 @@ async def test_translate_forum_topic_thread_id(isolated_db):
     assert envelope.thread_id == "42"
 
 
-async def test_translate_bot_authored_dropped_unless_paired():
+async def test_translate_foreign_bot_is_translated_with_is_bot_set():
+    """Sortie 24 DD1: a foreign bot is no longer dropped by the plugin; ``dispatch_inbound``
+    admits it. A person's message carries ``is_bot=False``."""
     state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
     msg = _msg(**{"from": {"id": 9, "is_bot": True, "first_name": "OtherBot"}})
-    dropped = await _translate_message(state, msg, "acc-1")
-    assert dropped is None
+    envelope = await _translate_message(state, msg, "acc-1")
+    assert envelope is not None
+    assert envelope.peer_id == "9"
+    assert envelope.is_bot is True
+    person = await _translate_message(state, _msg(), "acc-1")
+    assert person.is_bot is False
 
-    state.paired_peers = frozenset({"9"})
-    admitted = await _translate_message(state, msg, "acc-1")
-    assert admitted is not None
-    assert admitted.peer_id == "9"
+
+async def test_translate_own_message_is_dropped():
+    """Sortie 24 DD1: the explicit self drop (the old bot filter covered it by accident)."""
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    msg = _msg(**{"from": {"id": BOT_ID, "is_bot": True, "first_name": "TestBot"}})
+    assert await _translate_message(state, msg, "acc-1") is None
+
+
+async def test_translate_reply_to_the_bot_is_a_mention():
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    msg = _msg(reply_to_message={"message_id": 5, "from": {"id": BOT_ID, "is_bot": True}})
+    envelope = await _translate_message(state, msg, "acc-1")
+    assert envelope.mentions_bot is True  # a plain reply has no entities
+
+
+async def test_translate_reply_to_someone_else_is_not_a_mention():
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    msg = _msg(reply_to_message={"message_id": 5, "from": {"id": 77, "is_bot": False}})
+    envelope = await _translate_message(state, msg, "acc-1")
+    assert envelope.mentions_bot is False
+
+
+async def test_translate_forum_topic_creation_reply_is_not_a_mention(isolated_db):
+    """In a forum every topic message replies to the topic's creation message."""
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    chat = {"id": -100, "type": "supergroup", "title": "Forum"}
+    created_by_us = {
+        "message_id": 42,
+        "from": {"id": BOT_ID, "is_bot": True},
+        "forum_topic_created": {"name": "t"},
+    }
+    flagged = await _translate_message(
+        state, _msg(chat=chat, message_thread_id=42, reply_to_message=created_by_us), "acc-1"
+    )
+    assert flagged.mentions_bot is False
+    # The same without the flag: the replied-to id equals the thread id.
+    same_id = {"message_id": 42, "from": {"id": BOT_ID, "is_bot": True}}
+    unflagged = await _translate_message(
+        state, _msg(chat=chat, message_thread_id=42, reply_to_message=same_id), "acc-1"
+    )
+    assert unflagged.mentions_bot is False
+    # A real reply to our message inside the topic still counts.
+    real = {"message_id": 50, "from": {"id": BOT_ID, "is_bot": True}}
+    counted = await _translate_message(
+        state, _msg(chat=chat, message_thread_id=42, reply_to_message=real), "acc-1"
+    )
+    assert counted.mentions_bot is True
+
+
+async def test_translate_command_addressed_to_the_bot_is_a_mention():
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    msg = _msg(
+        text="/status@testbot now",
+        entities=[{"type": "bot_command", "offset": 0, "length": 15}],
+    )
+    envelope = await _translate_message(state, msg, "acc-1")
+    assert envelope.mentions_bot is True  # case-insensitive
+
+
+async def test_translate_command_for_another_bot_is_not_a_mention():
+    state = _AccountState(bot_id=str(BOT_ID), bot_username=BOT_USERNAME)
+    msg = _msg(
+        text="/status@otherbot",
+        entities=[{"type": "bot_command", "offset": 0, "length": 16}],
+    )
+    envelope = await _translate_message(state, msg, "acc-1")
+    assert envelope.mentions_bot is False
+    bare = _msg(text="/status", entities=[{"type": "bot_command", "offset": 0, "length": 7}])
+    assert (await _translate_message(state, bare, "acc-1")).mentions_bot is False
+
+
+async def test_translate_unknown_identity_matches_nothing_new():
+    """Before getMe answers, neither a reply nor a ``/cmd@x`` is a mention."""
+    state = _AccountState()
+    reply = _msg(reply_to_message={"message_id": 5, "from": {"id": BOT_ID}})
+    assert (await _translate_message(state, reply, "acc-1")).mentions_bot is False
+    cmd = _msg(text="/s@testbot", entities=[{"type": "bot_command", "offset": 0, "length": 10}])
+    assert (await _translate_message(state, cmd, "acc-1")).mentions_bot is False
 
 
 async def test_translate_text_less_message_dropped():

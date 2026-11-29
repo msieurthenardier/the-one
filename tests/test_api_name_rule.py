@@ -91,6 +91,11 @@ EXEMPT = {
     ): "adds a channel id, optionally owned by an existing agent (validated the same way); "
     "sets no name (Sortie 23 DD12)",
     (
+        "POST",
+        "/api/connectors/{connector_id}/peers",
+    ): "adds a bot by numeric id, optionally owned by an existing agent (validated the same "
+    "way); sets no name (Sortie 24 DD6)",
+    (
         "PUT",
         "/api/agents/{name}/mcp-overrides/{source_id}/credentials",
     ): "sets one source's per-agent credentials for the agent in the path; no name",

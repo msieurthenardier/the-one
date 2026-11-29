@@ -309,6 +309,8 @@ async def seed(tmp_path) -> SimpleNamespace:
 
     entries = ConnectorEntryRepository(conn)
     await entries.pair_peer("c-discord", s["connector_config_decoy_peer"], "wide")
+    # A bot added by id is not a person: the view's `peer_count` stays 1 (sortie 24).
+    await entries.add_bot("c-discord", "9100000000000001", "wide")
     await entries.add_channel("c-discord", "chan-555", "plain")
     await AgentRuleRepository(conn).create("wide", "Always answer briefly.")
     await AgentRoutineRepository(conn).create(

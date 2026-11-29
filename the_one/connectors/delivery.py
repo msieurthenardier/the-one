@@ -72,7 +72,19 @@ async def authorized_agent_for(
             return None
         return owner
     if peer_id is not None:
-        return await entries.peer_owner(connector_id, peer_id)
+        row = await entries.peer(connector_id, peer_id)
+        if row is None:
+            return None
+        if row.is_bot:
+            # Sortie 24 DD8: Discord bots cannot DM bots, and a mistaken bot row must not let
+            # an agent DM an unpaired person. Telegram is unchanged (accepted residual).
+            async with conn.execute(
+                "SELECT type FROM connectors WHERE id = ?", (connector_id,)
+            ) as cur:
+                crow = await cur.fetchone()
+            if crow is not None and crow[0] == "discord":
+                return None
+        return row.agent_name
     return None
 
 

@@ -391,12 +391,78 @@ async def generate_connector_pairing_code(
     return {"code": code, "expires_at": expires_at, "agent": agent_name}
 
 
-async def _require_connector(connector_id: str) -> None:
+async def _require_connector(connector_id: str) -> Connector:
     repo = await _api._connector_repo()
     try:
-        await repo.get(connector_id)
+        return await repo.get(connector_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Connector not found: {connector_id}")
+
+
+def _peer_422(msg: str) -> HTTPException:
+    return HTTPException(
+        status_code=422, detail=[{"type": "value_error", "loc": ["peer_id"], "msg": msg}]
+    )
+
+
+def _is_own_telegram_bot(connector: Connector, peer_id: str) -> bool:
+    """True when ``peer_id`` is the token's prefix before ``:``. The prefix stays a local;
+    nothing here logs or returns the token, and a malformed token skips the check."""
+    token = connector.secrets.get("token") if isinstance(connector.secrets, dict) else None
+    if not isinstance(token, str) or ":" not in token:
+        return False
+    return token.split(":", 1)[0] == peer_id
+
+
+async def _peer_label(entries: ConnectorEntryRepository, connector_id: str, peer_id: str) -> str:
+    row = next((p for p in await entries.list_peers(connector_id) if p["peer_id"] == peer_id), None)
+    if row is None:
+        return peer_id
+    return row["name"] or (f"@{row['username']}" if row["username"] else peer_id)
+
+
+@router.post("/connectors/{connector_id}/peers", status_code=201)
+async def add_connector_bot(connector_id: str, request: Request) -> dict[str, Any]:
+    """Add a bot by its numeric id (Library add, Sortie 24 DD6), optionally switched on for an
+    agent. An id already on the list is a 409; the connector's own bot and, on Discord, a person
+    or a missing user are a 422."""
+    connector = await _require_connector(connector_id)
+    data = await _api._read_json(request)
+    raw = data.get("peer_id")
+    peer_id = raw.strip() if isinstance(raw, str) else ""
+    if not (peer_id.isascii() and peer_id.isdigit() and len(peer_id) <= 20):
+        raise _peer_422("Enter the bot's numeric id.")
+    peer_id = str(int(peer_id))
+    agent_name = await _checked_owner(data.get("agent"), ["agent"])
+    entries = await _entries()
+    if await entries.peer(connector_id, peer_id) is not None:
+        label = await _peer_label(entries, connector_id, peer_id)
+        raise HTTPException(status_code=409, detail=f"{label} is already on this list.")
+    own = channel_lookup.own_user_id(connector_id) if connector.type == "discord" else None
+    if own == peer_id or (
+        connector.type == "telegram" and _is_own_telegram_bot(connector, peer_id)
+    ):
+        raise _peer_422("That's this connector's own bot.")
+    lookup = await channel_lookup.describe_user(connector_id, peer_id)
+    option = lookup.option
+    if lookup.status == "not_found":
+        raise _peer_422("No Discord user has that id. Check it and try again.")
+    if lookup.status == "found" and option is not None and option.is_bot is False:
+        raise _peer_422("That id belongs to a person, not a bot. People pair with a code.")
+    name = option.name if option is not None else None
+    username = option.username if option is not None else None
+    if not await entries.add_bot(connector_id, peer_id, agent_name, name=name, username=username):
+        label = await _peer_label(entries, connector_id, peer_id)
+        raise HTTPException(status_code=409, detail=f"{label} is already on this list.")
+    row = next((p for p in await entries.list_peers(connector_id) if p["peer_id"] == peer_id), None)
+    return row or {
+        "peer_id": peer_id,
+        "name": name,
+        "username": username,
+        "agent": agent_name,
+        "paired_at": None,
+        "is_bot": True,
+    }
 
 
 @router.delete("/connectors/{connector_id}/peers/{peer_id}")

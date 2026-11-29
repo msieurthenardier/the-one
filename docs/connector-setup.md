@@ -37,7 +37,17 @@ were left for you to set up again: a channel that was only in the old channel ma
 converts with no agent; a paired person in a channel nobody listed is no longer
 answered there; the old default agent can no longer send to a channel id it does not
 own; existing Discord thread chats continue as new chats; and a bot that was on the
-old peer allowlist stays as a paired peer, but a new bot cannot be paired.
+old peer allowlist stays as a peer row (schema v59 marks it a bot the first time it
+speaks), and since v1.2.1 only the agent it is switched on for answers it, in a channel
+that agent also owns. A bot cannot pair with a code; it is added by id (Library →
+the connector → Paired people → **Add a bot**).
+
+**Bots (v1.2.1)**: another bot's messages are heard only when you have added its id. In a
+channel it is answered only by the agent it is switched on for, which must also own the
+channel; in a direct message, by the agent its row is on for. In one chat an agent stops
+answering bots after 5 bot messages in a row; the next message from a person there, or 10
+minutes after the last bot message it answered, starts the count again. The server log
+records each stop (`dropped: bot reply cap (5)`).
 
 **Verified against**: 2026-09-03 (Mission 23 Flights 3-4).
 
@@ -56,7 +66,7 @@ old peer allowlist stays as a paired peer, but a new bot cannot be paired.
    - **By id**: paste a channel id (Discord: Developer Mode, right-click the channel, Copy Channel ID). The app looks the id up so the row has a name; if the lookup fails the id is kept and the name stays unknown. A pasted thread id is saved as its parent channel; a pasted direct-message id is refused.
    - **If listing fails** (a revoked token, a rate limit, a timeout) the list falls back to the channels the bot has already seen, and the add box still takes a pasted id.
 
-**Known limitation**: a bot cannot see another bot's messages on Discord for two DIFFERENT bot accounts talking directly (each is invisible to the other's own gateway subscription unless paired) — see `the_one/connectors/README.md`'s DD-4 amendment for the paired-peer exception. A new bot cannot be paired (a bot never sends a pairing code), so this survives only for a bot carried over by the v58 upgrade.
+**Other bots**: Discord shows a bot's messages to another bot in a channel both can read, so a bot you add by id (see "Bots (v1.2.1)" above) is heard like a person, with the stricter rules there. Discord bots cannot send direct messages to other bots, and the app refuses a direct-message send to a bot row on Discord. Two of your own agents in one channel need the channel's **Always listen** on (channels added in Library start with it on); the app never threads or pings its replies, so they do not hear each other through a reply or mention.
 
 ---
 
@@ -64,6 +74,7 @@ old peer allowlist stays as a paired peer, but a new bot cannot be paired.
 
 1. **Create the bot** — DM `@BotFather` on Telegram, send `/newbot`, follow the prompts (display name, then a `_bot`-suffixed username). BotFather returns the bot token — treat it exactly like the Discord token (paste into `secrets.token`, never share it elsewhere).
 2. **Set group privacy mode — REQUIRED for always-listen groups.** By default a Telegram bot in **privacy mode** only receives messages that are commands, `@mention`s, or replies to its own messages in a group — everything else is invisible to it, even with **Always listen** checked. To make a group fully readable: message `@BotFather`, send `/setprivacy`, pick the bot, choose **Disable**. This must be done BEFORE adding the bot to any group it should always-listen in; Telegram does not retroactively deliver messages the bot missed while privacy was on.
+   **To hear other bots** (v1.2.1), turn on **Bot-to-Bot Communication Mode** for your bot in `@BotFather`. In a group, without a reply to your bot or a `/command@yourbot`, your bot hears another bot only if it is an admin there **and** has privacy mode off. Bot-to-bot direct messages need the mode on both bots. A reply to your bot's message and a `/command@yourbot` count as a mention (for people too). **Two of your own agents in one place** need that place's **Always listen** on, and both bots must be admins there with privacy mode off. Add each bot in Library → the connector → Paired people → **Add a bot**: for your own bot, its id is the number before the colon in its token; for someone else's bot, ask its owner. Telegram shows no name until the bot's first message.
 3. **Register the connector** — Library → Connectors → New → type `telegram`, paste the bot token into `secrets.token`.
 4. **Pair a DM person** — DM the bot from the operator's own Telegram account, then in Library click **Generate pairing code** on the connector's page. Same as Discord above: this is a **required** step to enroll the first person, not a diagnostics-only action; it produces a one-time code good for 10 minutes, which must be sent back as an ordinary DM message from the operator's own Telegram account, in the same DM, within the TTL.
 5. **Add the bot to a group** — invite it like any member; then switch the group on for an agent on that agent's Tools tab → Connectors (the connector's directory — populated passively as the bot observes traffic — surfaces the chat id/title pairing once the bot has seen at least one qualifying message).
@@ -80,6 +91,6 @@ old peer allowlist stays as a paired peer, but a new bot cannot be paired.
 4. Privacy mode: with `/setprivacy` left on, an always-listen group delivers only commands, mentions and replies; disable it (step 2 above) and re-check before blaming the connector.
 
 **Known limitations**:
-- **No automated live gate**: Telegram bots cannot see other bots' messages, so there is no driver-bot round-trip test analogous to Discord's — a guided human-operated HAT is the only live verification instrument for this platform.
+- **No automated live gate**: Telegram bots hear other bots only with Bot-to-Bot Communication Mode on (see step 2), and a bot-to-bot direct message by numeric id is unverified against the real platform, so there is no driver-bot round-trip test analogous to Discord's — a guided human-operated HAT is the only live verification instrument for this platform. If a bot's id is entered as a person's by mistake, that person cannot message the agent directly or pair through that row; trash the row, then pair them. On Telegram the app can still send a direct message to such a row, and only if the person has started your bot.
 - **Group → supergroup migration**: Telegram silently changes a group's chat id when it's promoted to a supergroup. The connector does not track this migration; re-pair the channel (new id) after a promotion.
 - **No message history**: the Bot API has no endpoint to fetch past messages, so `fetch_channel_history` is unavailable for Telegram connectors — the tool reports this plainly rather than erroring opaquely.

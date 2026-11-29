@@ -26,7 +26,7 @@ Unit tests cannot cover this. It depends on a real model choosing the link forma
   - Re-verify at run start that both bot tokens authenticate (`GET /users/@me` returns 200 for each, status only).
   - Re-verify that the **driver** bot has the Message Content intent. Without it, REST reads return `content: ""` (see `discord-live-round-trip`).
 - **Connector.** A Discord connector row for the MAIN bot, created through the app API:
-  - the driver bot's user ID as a paired peer owned by `link-agent` (Sortie 23: routing is per-entry rows). A bot cannot be newly paired, so a connector that must answer the driver bot is carried over from before the v58 upgrade, or this precondition is met by the driver's DM being sent from a human test account instead; record which in the run log.
+  - the driver bot's user ID added with **Add a bot** (Library, the connector, Paired people) or `POST /api/connectors/{id}/peers` with `{"peer_id": "<driver bot user id>", "agent": "link-agent"}` (Sortie 24: a bot cannot pair, it is added by id). The bot is answered only in channels `link-agent` also owns; record in the run log how it was added.
 - **Network.** Outbound access to `discord.com`, `gateway.discord.gg` and `api.anthropic.com`.
 
 ## Observables Required

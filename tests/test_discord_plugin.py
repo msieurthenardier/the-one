@@ -48,7 +48,7 @@ def _reset_registry():
 # ── AC-7: envelope translation ──────────────────────────────────────────
 
 
-async def test_translate_message_create_fields_and_self_webhook_unpaired_bot_drop(
+async def test_translate_message_create_fields_self_webhook_drop_and_foreign_bot_kept(
     tmp_path: Path,
 ):
     """DD-4 amended 2026-09-01: self/webhook drop unconditionally; a
@@ -138,8 +138,11 @@ async def test_translate_message_create_fields_and_self_webhook_unpaired_bot_dro
     client = await plugin.connect(account, encryptor, on_inbound)
     try:
         await asyncio.sleep(0.3)
-        assert len(inbound) == 3  # unpaired-bot/self/webhook messages dropped
-        dm, mention, thread_msg = inbound
+        # Self and webhook messages drop; the foreign bot is translated (sortie 24 DD1).
+        assert len(inbound) == 4
+        dm, mention, thread_msg, bot_msg = inbound
+        assert bot_msg.is_bot is True and bot_msg.peer_id == "other-bot"
+        assert not any(e.is_bot for e in (dm, mention, thread_msg))
 
         assert dm.is_dm is True
         assert dm.thread_id is None
@@ -182,16 +185,15 @@ async def test_message_create_before_ready_processed_is_dropped_not_dispatched(t
         await rest.aclose()
 
 
-# ── DD-4 amendment (2026-09-01): self/webhook vs. paired-bot admission ──
+# ── DD-4 amendment (sortie 24 DD1): self/webhook drop, foreign bots translated ──
 
 
 async def test_self_authored_message_is_dropped_unconditionally():
-    """(a) The bot's own author id drops even when (implausibly)
-    paired — self-drop is unconditional, checked before the
-    paired-peer pass-through."""
+    """(a) The bot's own author id drops, even flagged ``bot`` — self-drop is unconditional,
+    checked before any bot translation."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({BOT_ID}))
+    state = _AccountState(bot_user_id=BOT_ID)
     rest = RestClient("tok", base_url="https://discord.test/api/v10")
     try:
         envelope = await _translate_message_create(
@@ -211,11 +213,11 @@ async def test_self_authored_message_is_dropped_unconditionally():
 
 
 async def test_webhook_authored_message_is_dropped_unconditionally():
-    """(b) A webhook-authored message drops even when its author id is
-    paired — webhook-drop is unconditional, same as self."""
+    """(b) A webhook-authored message drops, even flagged ``bot`` — webhook-drop is
+    unconditional, same as self."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"webhook-user"}))
+    state = _AccountState(bot_user_id=BOT_ID)
     rest = RestClient("tok", base_url="https://discord.test/api/v10")
     try:
         envelope = await _translate_message_create(
@@ -235,37 +237,42 @@ async def test_webhook_authored_message_is_dropped_unconditionally():
         await rest.aclose()
 
 
-async def test_foreign_bot_that_is_not_paired_is_dropped():
-    """(c) A foreign bot author absent from ``paired_peers`` drops."""
+async def test_foreign_bot_is_translated_with_is_bot_set():
+    """(c) A foreign bot author is no longer dropped by the plugin (sortie 24 DD1): it is
+    translated with ``is_bot=True`` and ``dispatch_inbound`` decides admission."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"some-other-bot"}))
-    rest = RestClient("tok", base_url="https://discord.test/api/v10")
+    state = _AccountState(bot_user_id=BOT_ID)
+    rest = RestClient(
+        "tok",
+        base_url="https://discord.test/api/v10",
+        transport=httpx.MockTransport(_channel_type_handler),
+    )
     try:
         envelope = await _translate_message_create(
             state,
             rest,
             {
-                "channel_id": "c1",
+                "channel_id": "guild-text-1",
                 "content": "bot noise",
                 "author": {"id": "other-bot", "username": "OtherBot", "bot": True},
                 "mentions": [],
             },
             "acc-1",
         )
-        assert envelope is None
+        assert envelope is not None
+        assert envelope.is_bot is True
+        assert envelope.peer_id == "other-bot"
     finally:
         await rest.aclose()
 
 
-async def test_foreign_bot_that_is_paired_is_translated_like_a_peer():
-    """(d) A foreign bot author present in ``paired_peers`` is
-    translated into an ``InboundEnvelope`` exactly like a human peer —
-    the pipeline's own per-entry admission then applies from
-    there, as usual."""
+async def test_foreign_bot_translation_carries_name_and_mention():
+    """(d) A foreign bot author is translated into an ``InboundEnvelope`` exactly like a
+    human peer, with ``is_bot=True``; a missing ``bot`` field on a person means ``False``."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID, paired_peers=frozenset({"driver-bot"}))
+    state = _AccountState(bot_user_id=BOT_ID)
     rest = RestClient(
         "tok",
         base_url="https://discord.test/api/v10",
@@ -287,16 +294,16 @@ async def test_foreign_bot_that_is_paired_is_translated_like_a_peer():
         assert envelope.peer_id == "driver-bot"
         assert envelope.peer_name == "DriverBot"
         assert envelope.mentions_bot is True
+        assert envelope.is_bot is True
     finally:
         await rest.aclose()
 
 
 async def test_human_authored_message_is_unaffected_by_the_amendment():
-    """(e) A non-bot author's message is translated exactly as before —
-    the amendment only touches bot/webhook authors."""
+    """(e) A non-bot author's message is translated exactly as before, ``is_bot`` False."""
     from the_one.connectors.discord.plugin import _translate_message_create
 
-    state = _AccountState(bot_user_id=BOT_ID)  # paired_peers empty
+    state = _AccountState(bot_user_id=BOT_ID)
     rest = RestClient(
         "tok",
         base_url="https://discord.test/api/v10",
@@ -319,6 +326,51 @@ async def test_human_authored_message_is_unaffected_by_the_amendment():
         assert envelope.peer_name == "Dana"
     finally:
         await rest.aclose()
+
+
+async def _translate_with(d: dict):
+    from the_one.connectors.discord.plugin import _translate_message_create
+
+    state = _AccountState(bot_user_id=BOT_ID)
+    rest = RestClient(
+        "tok",
+        base_url="https://discord.test/api/v10",
+        transport=httpx.MockTransport(_channel_type_handler),
+    )
+    try:
+        return await _translate_message_create(
+            state, rest, {"channel_id": "guild-text-1", "content": "hi", **d}, "acc-1"
+        )
+    finally:
+        await rest.aclose()
+
+
+async def test_a_reply_to_our_bots_message_is_a_mention():
+    """Sortie 24 DD4: ``referenced_message.author.id`` equal to our id counts, because a bot
+    replying through the API does not ping the author."""
+    envelope = await _translate_with(
+        {
+            "author": {"id": "p1", "username": "Dana"},
+            "mentions": [],
+            "referenced_message": {"author": {"id": BOT_ID}},
+        }
+    )
+    assert envelope is not None and envelope.mentions_bot is True
+
+
+async def test_a_reply_to_someone_else_or_a_deleted_message_is_not_a_mention():
+    other = await _translate_with(
+        {
+            "author": {"id": "p1", "username": "Dana"},
+            "mentions": [],
+            "referenced_message": {"author": {"id": "someone-else"}},
+        }
+    )
+    deleted = await _translate_with(
+        {"author": {"id": "p1", "username": "Dana"}, "mentions": [], "referenced_message": None}
+    )
+    assert other is not None and other.mentions_bot is False
+    assert deleted is not None and deleted.mentions_bot is False
 
 
 async def test_translate_message_create_sets_peer_username_from_author():
@@ -796,9 +848,10 @@ async def test_channel_name_captured_once_per_process_lifetime_not_on_every_mess
     assert entry.display_name == "name-at-call-1"
 
 
-async def test_connect_threads_paired_peers_into_account_state(tmp_path: Path):
-    """Wiring: ``connect()`` populates ``_AccountState.paired_peers`` from the
-    ``paired_peers`` the manager passes in, on every (re)connect."""
+async def test_connect_keeps_no_paired_peer_snapshot(tmp_path: Path):
+    """Sortie 24 DD1: ``connect()`` takes no ``paired_peers`` (the database is read per
+    message by ``dispatch_inbound``) and the account state holds none."""
+    import inspect
 
     async def gw_handler(session):
         await session.send_hello(heartbeat_interval_ms=10_000)
@@ -816,11 +869,10 @@ async def test_connect_threads_paired_peers_into_account_state(tmp_path: Path):
         type="discord",
         secrets={"token": "tok"},
     )
-    client = await plugin.connect(
-        account, encryptor, lambda _e: asyncio.sleep(0), paired_peers=frozenset({"driver-bot"})
-    )
+    client = await plugin.connect(account, encryptor, lambda _e: asyncio.sleep(0))
     try:
-        assert plugin._state_for(account.id).paired_peers == frozenset({"driver-bot"})
+        assert "paired_peers" not in inspect.signature(plugin.connect).parameters
+        assert not hasattr(plugin._state_for(account.id), "paired_peers")
     finally:
         await plugin.disconnect(client)
         await gw.stop()

@@ -33,8 +33,8 @@ ALLOWANCE: dict[str, int] = {
     "interfaces/web/app.py": 4171,
     # Every repository in one module. Raised 4121 -> 4170 (Sortie 20, PR #392: delete cascade).
     "db/repositories.py": 4170,
-    # The schema and its migration chain, append-only. Raised 3662 -> 3760 (Sortie 23, v58).
-    "db/schema.py": 3760,
+    # The schema and its migration chain, append-only. Raised 3760 -> 3778 (Sortie 24, v59 is_bot).
+    "db/schema.py": 3778,
     # The diagnostics report builders.
     "diagnostics.py": 1364,
     # The MCP client.

@@ -1,8 +1,11 @@
-"""Best-effort channel lookups for the routes that offer or create channels (Sortie 23 DD13).
+"""Best-effort channel and user lookups for the routes that offer or create entries (Sortie 23
+DD13; user lookups Sortie 24 DD6).
 
-A connector's live client MAY have the optional ``list_channels`` / ``describe_channel`` hooks
-(``base.py``). These helpers call them under one timeout, ``CHANNEL_LOOKUP_TIMEOUT_SECONDS``
-(a module attribute read at call time, so tests patch it), and never raise: any failure, a
+A connector's live client MAY have the optional ``list_channels`` / ``describe_channel`` /
+``describe_user`` hooks (``base.py``). ``describe_user`` answers a ``UserLookup`` (``found``,
+``not_found`` or ``unknown``); ``own_user_id`` reads the live client's own bot id. These helpers
+call them under one timeout, ``CHANNEL_LOOKUP_TIMEOUT_SECONDS`` (a module attribute read at
+call time, so tests patch it), and never raise: any failure, a
 missing client or a missing hook is logged once (connector id only: a platform error can carry
 a response body) and answers ``None``. Callers run them BEFORE taking the process write lock or
 an agent lock (DD11): the in-transaction checks stay authoritative, a lookup only learns a name
@@ -14,8 +17,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass
+from typing import Literal
 
-from the_one.connectors.base import ChannelOption
+from the_one.connectors.base import ChannelOption, PeerOption
 from the_one.connectors.manager import get_manager
 
 logger = logging.getLogger(__name__)
@@ -31,6 +36,34 @@ def _hook(connector_id: str, name: str):
     manager = get_manager()
     client = manager.client_for(connector_id) if manager is not None else None
     return getattr(client, name, None) if client is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class UserLookup:
+    status: Literal["found", "not_found", "unknown"]
+    option: PeerOption | None = None
+
+
+def own_user_id(connector_id: str) -> str | None:
+    """The live client's own bot id, or ``None`` (no live client or no attribute)."""
+    manager = get_manager()
+    client = manager.client_for(connector_id) if manager is not None else None
+    value = getattr(client, "own_user_id", None) if client is not None else None
+    return value if isinstance(value, str) and value else None
+
+
+async def describe_user(connector_id: str, user_id: str) -> UserLookup:
+    """One user by id. A ``PeerOption`` is ``found``, ``None`` is ``not_found``; no client, no
+    hook, a timeout or any exception is ``unknown`` (logged with the connector id only)."""
+    hook = _hook(connector_id, "describe_user")
+    if hook is None:
+        return UserLookup("unknown")
+    try:
+        option = await asyncio.wait_for(hook(user_id), CHANNEL_LOOKUP_TIMEOUT_SECONDS)
+    except Exception:  # noqa: BLE001
+        logger.warning("connector %s: describing a user failed; treated as unknown", connector_id)
+        return UserLookup("unknown")
+    return UserLookup("not_found") if option is None else UserLookup("found", option)
 
 
 async def list_channels(connector_id: str) -> list[ChannelOption] | None:
