@@ -1,6 +1,6 @@
 # Sortie: Connectors per agent
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
