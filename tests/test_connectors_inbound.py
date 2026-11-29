@@ -1520,3 +1520,138 @@ async def test_a_channel_moved_to_another_agent_starts_that_agents_own_chat(
     new = decode_messages((await chat_repo.get(sessions["bot2"].id)).messages)
     assert [m.content for m in old if m.role == Role.USER] == ["one"]
     assert [m.content for m in new if m.role == Role.USER] == ["two"]
+
+
+# ── Squawk 0459: one INFO line per inbound envelope ──────────────────────
+
+_INBOUND_LOGGER = "the_one.connectors.inbound"
+
+
+def _outcome_lines(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == _INBOUND_LOGGER and r.levelname == "INFO" and "connector inbound:" in r.message
+    ]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        (
+            "routed",
+            "connector inbound: connector=conn-1 kind=channel channel=ch-1 peer=peer-1 "
+            "outcome=routed to bot",
+        ),
+        (
+            "not-mentioned",
+            "connector inbound: connector=conn-1 kind=channel channel=ch-1 peer=peer-1 "
+            "outcome=not mentioned (no reply)",
+        ),
+        (
+            "new",
+            "connector inbound: connector=conn-1 kind=channel channel=ch-1 peer=peer-1 "
+            "outcome=/new",
+        ),
+        (
+            "channel-unowned",
+            "connector inbound: connector=conn-1 kind=channel channel=nowhere peer=peer-1 "
+            "outcome=dropped: no owner",
+        ),
+        (
+            "dm-stranger",
+            "connector inbound: connector=conn-1 kind=dm channel=dm-1 peer=peer-9 "
+            "outcome=dropped: no owner",
+        ),
+        (
+            "dm-routed",
+            "connector inbound: connector=conn-1 kind=dm channel=dm-1 peer=peer-1 "
+            "outcome=routed to bot",
+        ),
+    ],
+)
+async def test_each_inbound_outcome_logs_one_info_line(
+    conn_repo, caplog, scenario, expected
+) -> None:
+    factory = await _two_agents(conn_repo)
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.add_channel("conn-1", "ch-1", "bot", always_listen=False)
+    await entries.pair_peer("conn-1", "peer-1", "bot")
+    envelopes = {
+        "routed": _envelope(mentions_bot=True),
+        "not-mentioned": _envelope(),
+        "new": _envelope(text="/new"),
+        "channel-unowned": _envelope(channel_id="nowhere", mentions_bot=True),
+        "dm-stranger": _envelope(is_dm=True, peer_id="peer-9", channel_id="dm-1"),
+        "dm-routed": _envelope(is_dm=True, channel_id="dm-1"),
+    }
+
+    with caplog.at_level("INFO", logger=_INBOUND_LOGGER):
+        await _send(factory, envelopes[scenario])
+
+    assert _outcome_lines(caplog) == [expected]
+
+
+async def test_a_correct_pairing_code_logs_paired_to_the_agent(conn_repo, caplog) -> None:
+    await _two_agents(conn_repo)
+    mgr = ConnectorManager()
+    code = mgr.generate_pairing_code("conn-1", "bot")
+
+    with caplog.at_level("INFO", logger=_INBOUND_LOGGER):
+        await dispatch_inbound(
+            "conn-1", _envelope(is_dm=True, channel_id="dm-1", text=code), manager=mgr
+        )
+
+    assert _outcome_lines(caplog) == [
+        "connector inbound: connector=conn-1 kind=dm channel=dm-1 peer=peer-1 outcome=paired to bot"
+    ]
+
+
+async def test_inbound_log_lines_never_carry_message_content(conn_repo, caplog) -> None:
+    """No record of any level from ``the_one.connectors`` holds the text, the sender's name
+    or username, or a pairing code (right or wrong)."""
+    factory = await _two_agents(conn_repo)
+    entries = ConnectorEntryRepository(conn_repo.conn)
+    await entries.add_channel("conn-1", "ch-1", "bot", always_listen=False)
+    await entries.pair_peer("conn-1", "peer-1", "bot")
+    registry.register_for_test("stub", StubPlugin())
+    mgr = ConnectorManager()
+    good_code = mgr.generate_pairing_code("conn-1", "bot")
+    sentinels = [
+        "TEXTSENTINEL-4471",
+        "NAMESENTINEL-5582",
+        "USERSENTINEL-6693",
+        "WRONGCODE-7704",
+        good_code,
+    ]
+
+    def env(**kw):
+        return _envelope(peer_name="NAMESENTINEL-5582", peer_username="USERSENTINEL-6693", **kw)
+
+    with caplog.at_level("DEBUG", logger="the_one.connectors"):
+        # a wrong code, then the right one (a stranger's DM), then routed, not-mentioned,
+        # /new, an unowned channel and a text that matches a pairing-code shape
+        await dispatch_inbound(
+            "conn-1",
+            env(is_dm=True, peer_id="peer-8", channel_id="dm-8", text="WRONGCODE-7704"),
+            manager=mgr,
+        )
+        await dispatch_inbound(
+            "conn-1",
+            env(is_dm=True, peer_id="peer-8", channel_id="dm-8", text=good_code),
+            manager=mgr,
+        )
+        for kw in (
+            dict(mentions_bot=True, text="TEXTSENTINEL-4471"),
+            dict(text="TEXTSENTINEL-4471"),
+            dict(text="/new"),
+            dict(channel_id="nowhere", text="TEXTSENTINEL-4471"),
+        ):
+            await _send(factory, env(**kw))
+
+    assert _outcome_lines(caplog)  # the lines were produced, so the absence below is meaningful
+    for record in caplog.records:
+        if record.name.startswith("the_one.connectors"):
+            rendered = record.getMessage() + " " + str(record.args) + " " + str(record.exc_text)
+            for sentinel in sentinels:
+                assert sentinel not in rendered
