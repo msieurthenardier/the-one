@@ -1,6 +1,6 @@
 # Sortie: Connectors per agent
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ The operator sets up a chat-platform bot once in Library, then chooses on each a
 The operator found the Library connector page the wrong home for routing (2026-11-28 planning conversation). The Mission 23 binding (one `default_agent` plus a `channel_map`, with a connector-level allowlist) cannot cleanly express several agents sharing one bot, and it makes the operator manage raw platform ids.
 
 ### Success Criteria
-- [ ] A connector's Library page has no Binding, Admission or Channel → agent map; it shows Pairing (with an optional **Pair with** agent), a **Paired people** list and a **Channels** list, each row with its agent's pill and a trash button that removes it from every agent.
-- [ ] An agent's Tools tab has a **Connectors** section: one tile per connector, every peer and channel a switch, channels with **Always listen** (checked by default); entries on another agent sit at the bottom with **Take over**, which moves them on Save.
-- [ ] A DM or channel message reaches only the agent that has that peer or channel switched on, and is dropped when no agent does; only that agent can send to, read the history of and look up those peers and channels.
-- [ ] Adding a Discord channel never needs an id, a Telegram group the bot has seen is added by name, and on upgrade each existing connector's allowlisted peers and channels convert with their old agent; setups the new model does not express are left for the operator to set up again (operator ruling 2026-11-28, DD18).
+- [x] A connector's Library page has no Binding, Admission or Channel → agent map; it shows Pairing (with an optional **Pair with** agent), a **Paired people** list and a **Channels** list, each row with its agent's pill and a trash button that removes it from every agent.
+- [x] An agent's Tools tab has a **Connectors** section: one tile per connector, every peer and channel a switch, channels with **Always listen** (checked by default); entries on another agent sit at the bottom with **Take over**, which moves them on Save.
+- [x] A DM or channel message reaches only the agent that has that peer or channel switched on, and is dropped when no agent does; only that agent can send to, read the history of and look up those peers and channels. *(Met on the stub and fake platforms; the real-platform check is post-merge and operator-only, see [flight-debrief.md](flight-debrief.md).)*
+- [x] Adding a Discord channel never needs an id, a Telegram group the bot has seen is added by name, and on upgrade each existing connector's allowlisted peers and channels convert with their old agent; setups the new model does not express are left for the operator to set up again (operator ruling 2026-11-28, DD18).
 
 ### Constraints
 - One-time conversion, no compatibility layer: nothing reads the old config keys afterward.
