@@ -2,7 +2,7 @@
 
 **Date**: 2026-11-29
 **Flight**: [Add bots by id](flight.md) (sortie 24; no parent mission; the v1.2.1 patch)
-**Status**: landed
+**Status**: completed
 **Duration**: 2026-11-29, one day (charter, mockups v1-v3, two Architect cycles, legs 1-3, flight review, behavior run, commit, PR #410, debrief)
 **Legs Completed**: 3 of 3 (`bot-admission`, `add-bot-route`, `add-a-bot-ui`). No HAT leg; the fake-platforms behavior run stands in for it, as in sortie 23.
 **Plugin version**: mission-control 1.2.4
@@ -104,8 +104,8 @@ Fresh runs during the debrief, on branch head `9fb3ed00` (Developer debrief inte
 
 | # | Oddity | Assessment | Disposition |
 |---|---|---|---|
-| 1 | In Library, a nameless peer's id renders in the normal face; the agent tile and the mockup use mono | Defect: `connector-entries.js` adds `connector-entry-mono` only for channels (`kind === 'channel' && !channelName(row)`). The agent tile does it right (`mono: !row.name && !uname`) | Squawk candidate (Phase 6) |
-| 2 | "@otherbot" showed as "@Other Bot" | Fake artifact: `scripts/fake_platforms.py` builds the Discord author with `username` and `global_name` both set to `author_name` | Squawk candidate (Phase 6): add an optional `author_username`, defaulting to `author_name` |
+| 1 | In Library, a nameless peer's id renders in the normal face; the agent tile and the mockup use mono | Defect: `connector-entries.js` adds `connector-entry-mono` only for channels (`kind === 'channel' && !channelName(row)`). The agent tile does it right (`mono: !row.name && !uname`) | **Squawk 0460** |
+| 2 | "@otherbot" showed as "@Other Bot" | Fake artifact: `scripts/fake_platforms.py` builds the Discord author with `username` and `global_name` both set to `author_name` | **Squawk 0461**: add an optional `author_username`, defaulting to `author_name` |
 | 3 | Refusals in the Add a bot box are announced politely, not assertively; the added row isn't announced separately (Accessibility Reviewer) | Accepted, optional. The status line announces the add | None |
 | 4 | The armed trash state is shown by a class only; "Confirm remove?" is not in the icon button's accessible name (leg 3) | Pre-existing pattern for the icon-only trash | None; noted for the control inventory |
 
@@ -152,12 +152,12 @@ All observed under mission-control **1.2.4**.
 5. **Budget headroom before the next connector or schema flight.** `schema.py` is at its ceiling, the connectors README has 199 lines left, and both guide pages are at 600 words. The next flight here starts by splitting or trimming.
 
 ## Action Items
-- [ ] **v1.2.1 release PR** (DD11, criterion 4). Covers `docs/releases/v1.2.1.md`, `__version__` 1.2.1 and the changelog. The notes must call out: schema 58 → 59; the Telegram BotFather Bot-to-Bot step; the wider mentions (Telegram replies, `/command@bot`, Discord replies); v58-carried bots now answered only by their own agent; the reply cap; the Discord DM refusal to bots. The tag push happens after it merges.
+- [x] **v1.2.1 release PR** (DD11, criterion 4). *(Operator, 2026-11-29: PR #411 merged as `f9911dcd`, tag `v1.2.1` pushed, release run 46316682971. The operator had the tag pushed before the quiet-host full gate ran; that gate is still owed, under the re-measure item below.)* Covers `docs/releases/v1.2.1.md`, `__version__` 1.2.1 and the changelog. The notes must call out: schema 58 → 59; the Telegram BotFather Bot-to-Bot step; the wider mentions (Telegram replies, `/command@bot`, Discord replies); v58-carried bots now answered only by their own agent; the reply cap; the Discord DM refusal to bots. The tag push happens after it merges.
 - [ ] **Operator, post-merge, real-platform checks** (needs tokens, so operator only). These close criterion 2's fakes-only note:
   - **Discord**: `GET /users/{id}` on a real bot and a real person, real `author.bot`, `referenced_message` mentions, the Message Content intent, the bot DM refusal, the cap, and the heal of the v58 driver-bot row (`tests/behavior/discord-live-round-trip.md`).
   - **Telegram**: the delivery triggers with Bot-to-Bot mode, the reply and `/command@bot` entity shapes, the forum guard, `getMe` id equal to the token prefix, two own agents hearing each other, and **a bot-to-bot DM by numeric chat_id**. That last one is the largest unproven point: the docs say "via username".
 - [ ] **Quiet-host browser re-measure** (Recommendation 2).
-- [ ] **Squawk candidates** (Phase 6): the Library mono id for nameless peers (oddity 1); the fake's `author_username` (oddity 2). Also the Validator's spec-wording batch for `connectors-per-agent-fake-platforms.md`:
+- [x] **Squawk candidates** (Phase 6), logged open 2026-11-29 (operator): the Library mono id for nameless peers (oddity 1, **squawk 0460**); the fake's `author_username` (oddity 2, **squawk 0461**). Also the Validator's spec-wording batch for `connectors-per-agent-fake-platforms.md` (**squawk 0462**):
   - a screenshot burst after Save at steps 5, 14, 17, 19, 27 and 28;
   - step 27's "answered in" timing;
   - steps 27 and 28 to read `@<handle>`;
