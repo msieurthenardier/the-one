@@ -36,6 +36,9 @@
     var server = allConnectors || [];
     var loaded = callbacks.connectorsLoaded !== false;
     var stage = {};   // connector id -> staged choices (see stageOf)
+    // True while the add box stages a take over: the add box's status line announces it, so the
+    // row's take note updates silently for that one change (squawk 0456).
+    var quietTake = false;
     var tiles = {};   // connector id -> tile record
     var destroyed = false;
 
@@ -76,7 +79,10 @@
       var takeC = s && s.take.channels[id] ? s.take.channels[id] : null;
       var st = s && s.channels[id];
       if (st) return { on: st.on, always: st.always, take: takeC };
-      return { on: baseOn, always: baseOn ? row.always_listen !== false : true, take: null };
+      // An unowned row shows the default (checked); an owned row, mine or another agent's,
+      // shows the stored value (squawk 0449).
+      var owned = baseOn || otherOwned(row);
+      return { on: baseOn, always: owned ? row.always_listen !== false : true, take: null };
     }
 
     // The channel rows shown: the server's, then the ones added in the box and not yet saved.
@@ -167,6 +173,11 @@
     }
 
     // ── Staging ─────────────────────────────────────────────────────────
+    // The add box's "save to apply" line describes staged work; it goes when the stage does.
+    function clearBoxStatus() {
+      Object.keys(tiles).forEach(function (cid) { tiles[cid].box.setStatus('idle', ''); });
+    }
+
     function clearErrors() {
       Object.keys(tiles).forEach(function (cid) {
         var t = tiles[cid];
@@ -236,9 +247,16 @@
       r.toggle = ui.toggle({
         label: label, labelHidden: true, testid: 'agent-connector-switch',
         onChange: function (checked) {
-          if (kind === 'peer') setPeerOn(cid, r.row, checked);
+          // A staged take over is on and enabled; switching it off is Undo (squawk 0451).
+          // The switch is disabled again after the undo, so a focused switch hands focus to
+          // the row's Take over button rather than losing it (WCAG 2.4.3).
+          var undone = false;
+          var hadFocus = r.toggle.el.contains(document.activeElement);
+          if (effective(cid, kind, r.row).take) { undoTake(cid, kind, r.row); undone = true; }
+          else if (kind === 'peer') setPeerOn(cid, r.row, checked);
           else setChannel(cid, r.row, checked, true);
           changed(cid);
+          if (undone && hadFocus && !r.takeBtn.hidden) r.takeBtn.focus();
         }
       });
       r.nameEl = util.el('span', { className: 'agent-connector-name' });
@@ -316,7 +334,7 @@
         // The switch's hidden label text is its accessible name: the row and the connector.
         r.toggle.el.querySelector('label').lastElementChild.textContent = name;
         r.toggle.setChecked(eff.on);
-        r.toggle.setDisabled(other);
+        r.toggle.setDisabled(other && !eff.take);
         r.el.classList.toggle('agent-connector-row--other', other);
         r.ownerSlot.replaceChildren();
         r.ownerSlot.hidden = !other;
@@ -328,6 +346,7 @@
             ? 'Undo take over of ' + name
             : 'Take over ' + name + ' from ' + cur.agent);
         }
+        r.takeNote.setAttribute('aria-live', quietTake ? 'off' : 'polite');
         r.takeNote.textContent = eff.take
           ? 'Moves from ' + eff.take + ' when you save. ' + eff.take + ' stops answering here.'
           : '';
@@ -433,13 +452,17 @@
         var s = stageOf(t.id);
         s.added[option.channel_id] = { name: option.name || null, group: option.group || null };
         s.channels[option.channel_id] = { on: true, always: true };
-      } else if (otherOwned(row)) {
-        stageTake(t.id, 'channel', row);
-        message = 'Take over of ' + shown + ' staged; save to apply';
-      } else {
-        setChannel(t.id, row, true, true);
       }
-      changed(t.id);
+      try {
+        if (row && otherOwned(row)) {
+          quietTake = true;
+          stageTake(t.id, 'channel', row);
+          message = 'Take over of ' + shown + ' staged; save to apply';
+        } else if (row) {
+          setChannel(t.id, row, true, true);
+        }
+        changed(t.id);
+      } finally { quietTake = false; }
       t.box.refresh();
       return message;
     }
@@ -618,6 +641,7 @@
           if (opts.connectorsLoaded !== undefined) loaded = opts.connectorsLoaded !== false;
           stage = {};
           clearErrors();
+          clearBoxStatus();
           render();
         }
       },
@@ -629,11 +653,13 @@
         loaded = true;
         stage = {};
         clearErrors();
+        clearBoxStatus();
         render();
       },
       revert: function () {
         stage = {};
         clearErrors();
+        clearBoxStatus();
         render();
       },
       // A refused Save names the row by its `loc` ([connector, 'peers'|'channels', id]).

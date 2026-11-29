@@ -45,6 +45,22 @@ SEND_TO_PLATFORM_CHANNEL_TOOL_NAME = "send_to_platform_channel"
 PLATFORM_SEND_OK_PREFIX = "[platform-send-ok]"
 
 
+def coerce_target_id(value: Any, field: str) -> tuple[str | None, str | None]:
+    """Normalise a model-supplied id to ``(id, error)`` before any lookup (squawk 0453).
+
+    A string passes; an int becomes its decimal string (models emit snowflakes as numbers);
+    an absent or empty value is ``None``. A bool, float, list or dict is refused with a plain
+    message (``bool`` is an ``int`` subclass, so it is tested first).
+    """
+    if value is None or (isinstance(value, str) and not value):
+        return None, None
+    if isinstance(value, str):
+        return value, None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value), None
+    return None, f"[error] target.{field} must be a string"
+
+
 class SendToPlatformChannelTool(Tool):
     """Send a message to the external platform conversation this agent is bound to."""
 
@@ -144,9 +160,15 @@ class SendToPlatformChannelTool(Tool):
         connector_id = target.get("connector_id")
         if not isinstance(connector_id, str) or not connector_id:
             return "[error] target.connector_id must be a non-empty string"
-        channel_id = target.get("channel_id") or None
-        peer_id = target.get("peer_id") or None
-        thread_id = target.get("thread_id") or None
+        channel_id, err = coerce_target_id(target.get("channel_id"), "channel_id")
+        if err:
+            return err
+        peer_id, err = coerce_target_id(target.get("peer_id"), "peer_id")
+        if err:
+            return err
+        thread_id, err = coerce_target_id(target.get("thread_id"), "thread_id")
+        if err:
+            return err
         if bool(channel_id) == bool(peer_id):
             return "[error] target must set exactly one of channel_id or peer_id"
         if not isinstance(content, str):

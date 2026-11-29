@@ -161,8 +161,8 @@ All observed under mission-control **1.2.4**.
 
 ## Action Items
 - [ ] **Operator, post-merge**: run `tests/behavior/discord-live-round-trip.md` and the Telegram checklist in `docs/connector-setup.md` against real bots (needs tokens, so operator only). This closes criterion 3's real-platform note.
-- [ ] **Operator**: delete the stale untracked `sorties/22-connectors-per-agent/` (`! rm -rf sorties/22-connectors-per-agent`).
-- [ ] **Operator/ATC**: rule on the connectors size cap (raise or retire). Recommendation 3, squawk 0455.
-- [ ] **Next squawk turnaround**: 0449 (other-agent Always listen display), 0450 (stale add-box status), 0451 (staged Take over switch), 0452 (peer name overwritten by id), 0453 (non-string ids), 0454 (lane re-budget), 0455 (connectors size figure), 0456 (two live regions on Take over), 0457 (repeated status re-announce), 0458 (Library feedback alert pre-filled).
+- [x] **Operator**: delete the stale untracked `sorties/22-connectors-per-agent/`. *(Done 2026-11-29 by the Flight Director at ATC's request, after confirming it was the untracked pre-renumber copy. It was never in git.)*
+- [x] **Operator/ATC**: rule on the connectors size cap (raise or retire). Recommendation 3, squawk 0455. *(ATC, 2026-11-29: raise it, with headroom. The Flight Director set 4,500 lines, which leaves no room for a new platform without another decision. Written into the README by squawk 0455.)*
+- [x] **Next squawk turnaround** *(2026-11-29, `squawk/turnaround-2026-11-29`. 0458 closed with no defect found and a guard test. 0454 re-budgeted `layout` and `connectors` only, because `shared`, `contracts-controls` and `providers` have no second quiet reading yet)*: 0449 (other-agent Always listen display), 0450 (stale add-box status), 0451 (staged Take over switch), 0452 (peer name overwritten by id), 0453 (non-string ids), 0454 (lane re-budget), 0455 (connectors size figure), 0456 (two live regions on Take over), 0457 (repeated status re-announce), 0458 (Library feedback alert pre-filled).
 - [ ] **Next planning conversation**: a sortie for adding bots by id (Recommendation 4) and the inbound-logging decision (Recommendation 5).
 - [ ] **Before the next agent-editor feature**: the controller split (Recommendation 2).

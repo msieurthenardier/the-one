@@ -162,6 +162,48 @@ def test_deleting_the_last_row_focuses_the_lists_heading(
     expect(page.locator('[data-testid="connector-channels-section"] h2')).to_be_focused()
 
 
+def test_the_list_alerts_are_empty_and_hidden_until_a_failure_and_clear_on_success(
+    app_with_connector_world: ConnectorWorld, page: Page
+) -> None:
+    """Squawk 0458: the Paired people alert holds nothing and is hidden at load, shows the
+    failure text (unhidden before it is filled), and is emptied and hidden by the next success."""
+    world = app_with_connector_world
+    _open(page, world)
+    peers = page.locator('[data-testid="connector-peers-error"]')
+    channels = page.locator('[data-testid="connector-channels-error"]')
+    for alert in (peers, channels):
+        expect(alert).to_have_attribute("role", "alert")
+        expect(alert).to_have_attribute("hidden", "")
+        expect(alert).to_have_text("")
+    # Record, per mutation, whether the node was hidden when its text changed.
+    page.evaluate(
+        """() => {
+          const el = document.querySelector('[data-testid="connector-peers-error"]');
+          const label = el.querySelector('.ui-status-text');
+          window.__alert = [];
+          new MutationObserver(() => window.__alert.push([el.hidden, label.textContent]))
+            .observe(label, { childList: true, characterData: true, subtree: true });
+        }"""
+    )
+
+    def fail(route) -> None:  # noqa: ANN001
+        route.fulfill(status=500, content_type="application/json", body='{"detail": "nope"}')
+
+    page.route("**/peers/peer-tomas", fail)
+    trash = _row(page, "Tomas").locator(REMOVE)
+    _delete_confirmed(trash)
+    expect(peers).to_be_visible()
+    expect(peers).to_contain_text("nope")
+    expect(channels).to_have_attribute("hidden", "")
+    assert page.evaluate("window.__alert")[-1][0] is False
+    # The next success clears it.
+    page.unroute("**/peers/peer-tomas")
+    _delete_confirmed(_row(page, "Tomas").locator(REMOVE))
+    expect(_row(page, "Tomas")).to_have_count(0)
+    expect(peers).to_have_attribute("hidden", "")
+    expect(peers).to_have_text("")
+
+
 # ── Pair with ───────────────────────────────────────────────────────────
 
 

@@ -91,6 +91,29 @@ async def test_history_returns_last_n(conn_repo) -> None:
     assert result.count("Alice") == 1  # limit=1 honored
 
 
+async def test_history_int_ids_are_coerced_like_their_strings(conn_repo) -> None:
+    """Squawk 0453."""
+    await _setup(conn_repo, channels=[("12345", "agent-a")], peers=[("777", "agent-a")])
+    StubPlugin.history_response = list(_HISTORY)
+    tool = FetchChannelHistoryTool(agent_name="agent-a")
+    assert "Alice" in await tool.execute(target={"connector_id": "c1", "channel_id": 12345})
+    assert "Alice" in await tool.execute(target={"connector_id": "c1", "peer_id": 777})
+    other = await FetchChannelHistoryTool(agent_name="agent-b").execute(
+        target={"connector_id": "c1", "channel_id": 12345}
+    )
+    assert "not authorized" in other
+
+
+@pytest.mark.parametrize("bad", [True, False, 1.5, ["a"], {"a": 1}])
+@pytest.mark.parametrize("field", ["channel_id", "peer_id"])
+async def test_history_non_string_ids_are_refused_cleanly(conn_repo, field, bad) -> None:
+    await _setup(conn_repo, channels=[("12345", "agent-a")], peers=[("777", "agent-a")])
+    target: dict = {"connector_id": "c1", "channel_id": "12345"}
+    target[field] = bad
+    result = await FetchChannelHistoryTool(agent_name="agent-a").execute(target=target)
+    assert result.startswith("[error]") and field in result
+
+
 async def test_history_not_supported_for_client_without_hook(conn_repo, monkeypatch) -> None:
     """A plugin/client without the OPTIONAL ``history`` hook (DD-8) gets a
     clean "not supported" result rather than an ``AttributeError``."""

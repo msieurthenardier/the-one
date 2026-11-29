@@ -306,6 +306,37 @@ async def test_result_carries_platform_send_ok_prefix(conn_repo) -> None:
     assert result.startswith(PLATFORM_SEND_OK_PREFIX)
 
 
+async def test_int_ids_are_coerced_and_authorized_like_their_strings(conn_repo) -> None:
+    """Squawk 0453: a numeric channel or peer id is its decimal string."""
+    await _setup(conn_repo, channels=[("12345", "agent-a")], peers=[("777", "agent-a")])
+
+    chan = await _tool("agent-a").execute(
+        target={"connector_id": "c1", "channel_id": 12345}, content="hi"
+    )
+    assert chan.startswith(PLATFORM_SEND_OK_PREFIX)
+    dm = await _tool("agent-a").execute(target={"connector_id": "c1", "peer_id": 777}, content="hi")
+    assert dm.startswith(PLATFORM_SEND_OK_PREFIX)
+    other = await _tool("agent-b").execute(
+        target={"connector_id": "c1", "channel_id": 12345}, content="hi"
+    )
+    assert "not authorized" in other
+    assert [r[0] for r in StubPlugin.outbound_records] == [
+        ChannelTarget("c1", "12345", None),
+        PeerTarget("c1", "777"),
+    ]
+
+
+@pytest.mark.parametrize("bad", [True, False, 1.5, ["a"], {"a": 1}])
+@pytest.mark.parametrize("field", ["channel_id", "peer_id", "thread_id"])
+async def test_non_string_ids_are_refused_cleanly(conn_repo, field, bad) -> None:
+    await _setup(conn_repo, channels=[("12345", "agent-a")], peers=[("777", "agent-a")])
+    target: dict = {"connector_id": "c1", "channel_id": "12345"}
+    target[field] = bad
+    result = await _tool("agent-a").execute(target=target, content="hi")
+    assert result.startswith("[error]") and field in result
+    assert StubPlugin.outbound_records == []
+
+
 async def test_target_requires_exactly_one_of_channel_or_peer() -> None:
     tool = _tool("default")
     both = await tool.execute(
