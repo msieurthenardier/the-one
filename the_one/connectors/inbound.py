@@ -299,6 +299,20 @@ async def _auto_deliver_reply(
     )
 
 
+def _log_outcome(connector_id: str, envelope: InboundEnvelope, outcome: str) -> None:
+    """Squawk 0459: one INFO line per inbound envelope, so "why didn't my agent answer?"
+    has a record. Metadata only: never the text, the sender's name or username, or a
+    pairing code (``outcome`` is built from fixed words and an agent name)."""
+    logger.info(
+        "connector inbound: connector=%s kind=%s channel=%s peer=%s outcome=%s",
+        connector_id,
+        "dm" if envelope.is_dm else "channel",
+        envelope.channel_id,
+        envelope.peer_id,
+        outcome,
+    )
+
+
 async def dispatch_inbound(
     connector_id: str,
     envelope: InboundEnvelope,
@@ -368,25 +382,30 @@ async def dispatch_inbound(
                     name=envelope.peer_name or envelope.peer_username or envelope.peer_id,
                     username=envelope.peer_username,
                 )
+                _log_outcome(
+                    connector_id, envelope, f"paired to {match.agent_name or '(no agent)'}"
+                )
+            else:
+                _log_outcome(connector_id, envelope, "dropped: no owner")
             return
     else:
         channel_row = await entries.channel(connector_id, envelope.channel_id)
         agent_name = channel_row.agent_name if channel_row is not None else None
         if not agent_name:
-            logger.debug(
-                "dispatch_inbound: connector %s channel %s is not switched on for an agent",
-                connector_id,
-                envelope.channel_id,
-            )
+            _log_outcome(connector_id, envelope, "dropped: no owner")
             return
         always_listen = channel_row.always_listen
 
     if envelope.text.strip() == "/new":
         await _handle_new(connector, envelope, chat_repo, agent_name)
+        _log_outcome(connector_id, envelope, "/new")
         return
 
     if not should_reply(envelope, always_listen):
+        _log_outcome(connector_id, envelope, "not mentioned (no reply)")
         return
+
+    _log_outcome(connector_id, envelope, f"routed to {agent_name}")
 
     factory = get_factory()
     if factory is None:

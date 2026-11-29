@@ -109,6 +109,11 @@ envelope through, in order:
    whose body is the live pairing code consumes it and pairs the peer (see
    Pairing). The peer's directory name is recorded only for a peer that has a
    row, never for a stranger; peer rows play no part in channel admission.
+   Every envelope logs one `INFO` line (squawk 0459), metadata only:
+   `connector inbound: connector=<id> kind=<dm|channel> channel=<id> peer=<id> outcome=<...>`,
+   with outcome `routed to <agent>`, `not mentioned (no reply)`, `/new`,
+   `paired to <agent>` or `dropped: no owner`. Never the text, the sender's
+   name or username, or a pairing code.
 2. **`/new` interception** — runs *after* resolution (it needs the routed
    agent): a routed DM/channel message that is exactly `/new` writes an
    `ended_at` sentinel on that agent's matching session (if any) and
