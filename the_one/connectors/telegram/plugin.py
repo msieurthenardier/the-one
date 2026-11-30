@@ -23,6 +23,7 @@ from the_one.connectors.telegram._api import (
     TelegramApiError,
 )
 from the_one.connectors.telegram._render import render_telegram_html
+from the_one.connectors.text_split import split_message, utf16_len
 from the_one.db.models import Connector
 from the_one.encryption import Encryptor
 
@@ -34,6 +35,7 @@ _LIVENESS_GRACE_SECONDS = 10.0  # is_alive() window: 2*POLL_TIMEOUT+GRACE
 # under the 110 s liveness window, because the send runs inside the poll task.
 _PHOTO_BUDGET_SECONDS = 45.0
 _CAPTION_MAX = 1024
+_MAX_TEXT = 4096  # Telegram's cap on a message's text, in UTF-16 code units (squawk 0464)
 
 
 def _caption(title: str) -> str:
@@ -311,6 +313,18 @@ class TelegramClient:
         else:
             chat_id, thread_id = target.channel_id, target.thread_id
 
+        # Squawk 0464: split the SOURCE text at Telegram's cap (UTF-16 units) before
+        # rendering; each part then takes the render -> HTML -> one plain retry path alone.
+        # The first part's id is returned; a failing part raises, earlier parts are not resent.
+        first, *rest = split_message(content, _MAX_TEXT, utf16_len)  # always at least one part
+        result = await self._send_part(chat_id, thread_id, first, max_retry_after)
+        for part in rest:
+            await self._send_part(chat_id, thread_id, part, max_retry_after)
+        return result
+
+    async def _send_part(
+        self, chat_id: str, thread_id: str | None, content: str, max_retry_after: float
+    ) -> base.SendResult:
         rendered: str | None = None
         try:
             rendered = render_telegram_html(content)

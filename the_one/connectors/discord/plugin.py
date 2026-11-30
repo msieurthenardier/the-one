@@ -36,12 +36,14 @@ from the_one.connectors.base import (
 )
 from the_one.connectors.discord._gateway import GatewayConnection
 from the_one.connectors.discord._rest import DEFAULT_BASE_URL, DiscordRestError, RestClient
+from the_one.connectors.text_split import split_message
 from the_one.db.models import Connector
 from the_one.encryption import Encryptor
 
 logger = logging.getLogger(__name__)
 
 _DESCRIPTION_MAX = 1024  # Discord's cap on an attachment description
+_MAX_CONTENT = 2000  # Discord's cap on a message's content (squawk 0463)
 
 # Discord channel types (only the ones DM/thread detection needs).
 _CHANNEL_TYPE_DM = 1
@@ -351,9 +353,17 @@ class DiscordClient:
         return target.thread_id or target.channel_id
 
     async def send(self, target: SendTarget, content: str) -> SendResult:
+        """Post ``content``; over 2,000 characters it goes as ordered parts (squawk 0463).
+
+        ``platform_message_id`` is the first part's id. A failing part raises as it always
+        did: no retry, and the parts already posted are not resent."""
         channel_id = await self._resolve_channel_id(target)
-        message = await self._rest.create_message(channel_id, content)
-        return SendResult(platform_message_id=str(message.get("id", "")), details={})
+        first_id = ""
+        for i, part in enumerate(split_message(content, _MAX_CONTENT)):
+            message = await self._rest.create_message(channel_id, part)
+            if i == 0:
+                first_id = str(message.get("id", ""))
+        return SendResult(platform_message_id=first_id, details={})
 
     async def send_visual(
         self, target: SendTarget, content: str, images: Sequence[OutboundImage]
@@ -371,9 +381,12 @@ class DiscordClient:
             {"id": i, "filename": img.filename, "description": img.title[:_DESCRIPTION_MAX]}
             for i, img in enumerate(images)
         ]
+        # Over the 2,000 cap the images ride the FIRST part, so a 4xx refusal comes before any
+        # text is posted and the caller's whole-text resend cannot double-post (squawk 0463).
+        first, *rest = split_message(content, _MAX_CONTENT)
         try:
             message = await self._rest.create_message_with_files(
-                channel_id, content, attachments, [(img.filename, img.data) for img in images]
+                channel_id, first, attachments, [(img.filename, img.data) for img in images]
             )
         except DiscordRestError as exc:
             status = exc.status
@@ -391,6 +404,8 @@ class DiscordClient:
             err = VisualUploadError(f"discord upload -> {reason}")
             err.status = status  # type: ignore[attr-defined]
             raise err from None
+        for part in rest:
+            await self._rest.create_message(channel_id, part)
         return SendResult(
             platform_message_id=str(message.get("id", "")),
             details={"images_sent": len(images), "images_failed": 0},
@@ -399,8 +414,12 @@ class DiscordClient:
     async def send_visual_fallback(self, target: SendTarget, content: str) -> SendResult:
         """The text resend after a ``VisualUploadError``: one 429 retry, at most 10 s."""
         channel_id = await self._resolve_channel_id(target)
-        message = await self._rest.create_message(channel_id, content, clamped=True)
-        return SendResult(platform_message_id=str(message.get("id", "")), details={})
+        first_id = ""
+        for i, part in enumerate(split_message(content, _MAX_CONTENT)):
+            message = await self._rest.create_message(channel_id, part, clamped=True)
+            if i == 0:
+                first_id = str(message.get("id", ""))
+        return SendResult(platform_message_id=first_id, details={})
 
     async def history(self, target: SendTarget, limit: int) -> list[HistoryMessage]:
         channel_id = await self._resolve_channel_id(target)
