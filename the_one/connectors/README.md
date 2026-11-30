@@ -496,10 +496,13 @@ appends ` (1 image)` / ` (N images)` to its success line when `images_sent > 0`.
   `VisualUploadError` and the helper resends the text through `send_visual_fallback`
   (`create_message(clamped=True)`); a 5xx raises `DiscordRestError` and a transport failure
   `DiscordTransportError`, both propagate and nothing is resent (the message may have gone). Over-long
-  content is a 400 and so takes the fallback, which fails the same way: message splitting is out of scope.
-- **Telegram** `send_visual` sends the text exactly as `send` does (HTML, then the plain retry), then one
-  `sendPhoto` (multipart, caption = the title cut to 1024 characters with an ellipsis, no `parse_mode`) per
-  image in order, to the same chat and thread. A text failure propagates before any photo. After that
+  content is split first (squawk 0463): the images ride the first part, so a 4xx comes before any text is
+  posted, and the rest follow as plain messages. The splitter is shared (`text_split.split_message`).
+- **Telegram** `send` splits the source text at 4,096 UTF-16 units before rendering (squawk 0464; each part
+  takes the HTML send and its own one plain retry; first part's id returned). `send_visual` sends the
+  text exactly as `send` does (HTML, then the plain retry), then one `sendPhoto` (multipart, caption =
+  the title cut to 1024 characters with an ellipsis, no `parse_mode`) per image in order, to the same
+  chat and thread. A text failure propagates before any photo. After that
   nothing raises: a photo refused with a 4xx (a 413, a dimension limit, a 429 after its retry, or a
   401/404/409) sends that image's source as a follow-up text straight after it; a 5xx, a transport error
   or a budget timeout may have posted it, so it is logged and skipped with no fallback; the rest are still
