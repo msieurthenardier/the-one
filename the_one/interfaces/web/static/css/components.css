@@ -90,7 +90,32 @@
       background-color var(--motion-base) var(--ease-tactile),
       color var(--motion-base) var(--ease-tactile);
   }
-  .ui-rail-icon { display: inline-flex; align-items: center; justify-content: center; }
+  .ui-rail-icon { display: inline-flex; align-items: center; justify-content: center; position: relative; }
+  /* The count badge (M38 F1 L4): a pill at the icon's top-right, out of flow so it never
+     changes the item's size or the label's place. --fg-on-accent-fill on --accent-fill, a
+     2px --surface ring. Hidden at 0 (the hidden attribute beats the display below). */
+  .ui-rail-badge {
+    position: absolute;
+    top: -6px;
+    right: -10px;
+    box-sizing: border-box;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: var(--accent-fill);
+    color: var(--fg-on-accent-fill);
+    box-shadow: 0 0 0 2px var(--surface);
+    font-size: var(--font-size-tiny);
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .ui-rail-badge[hidden] { display: none; }
   .ui-rail-icon svg { width: 18px; height: 18px; display: block; }
   .ui-rail-label { white-space: nowrap; }
   .ui-rail-item:hover {
@@ -827,7 +852,7 @@
   }
   /* Row activity (M31 F6 L10b; rowStyle 'chats' only). Every chats row reserves
      the slot at a fixed 12px so the indicator never shifts the row. "Working"
-     is a spinning ring (a 2px --accent ring with a gap), "New reply" a filled
+     is a spinning ring (a 2px --accent ring with a gap), "Unread" a filled
      --accent dot; they differ in shape, not only motion or colour. Both are
      non-text marks gated at 3:1 on the aside ground and the selected wash
      (test_chats_row_activity_pairs_pass_ui_aa). Under reduced motion the ring
@@ -855,6 +880,9 @@
     animation: ui-list-pane-activity-spin 0.9s linear infinite;
   }
   .ui-list-pane-activity--new::before { background: var(--accent); }
+  /* An unread row (M38 F1): the title is semibold as well as dotted, so the state does not
+     rest on colour or shape alone. Keyed on the slot's class, so a setItems patch updates it. */
+  .ui-list-pane-row:has(.ui-list-pane-activity--new) .ui-list-pane-label { font-weight: 600; }
   @keyframes ui-list-pane-activity-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .ui-list-pane-activity--working::before { animation: none; }
@@ -2698,6 +2726,7 @@
     .ui-list-pane-styled .ui-list-pane-row[aria-current="page"],
     .ui-list-pane-styled .ui-list-pane-row[aria-current="true"] { border-color: Highlight; }
     .ui-rail-item[aria-current="page"] { border-color: Highlight; }
+    .ui-rail-badge { background: Highlight; color: HighlightText; outline: 1px solid CanvasText; }
     /* Nav items have no rest border: 1px less padding keeps the 28px item. */
     .ui-nav-groups-item[aria-current="page"] { border: 1px solid Highlight; padding: 5px 9px; }
     .ui-menu-item:focus,

@@ -20,9 +20,9 @@ set -euo pipefail
 
 # --- Per-area browser test lanes (F5; re-mapped to destinations in M25 F2) ---
 # `--lane <lane>` runs just one slice of the browser suite. The canonical lanes
-# are chats, chats-transcript, chats-widgets, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, connectors, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
+# are chats, chats-transcript, chats-widgets, chats-list, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, connectors, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
 # Aliases (kept for muscle memory and older docs):
-#   chat = chats + chats-transcript + chats-widgets, studio = agents + agent-tabs + agent-routines + library + knowledge + mcp + mcp-connection,
+#   chat = chats + chats-transcript + chats-widgets + chats-list + gleepglorp-chat, studio = agents + agent-tabs + agent-routines + library + knowledge + mcp + mcp-connection,
 #   system = settings + settings-tools + providers, gleepglorp = gleepglorp-chat + gleepglorp-fill + gleepglorp-kinds,
 #   contracts = contracts-overlay + contracts-chat + contracts-widget + contracts-widget-lifecycle + contracts-controls.
 # chats/agents/agent-tabs/library/mcp/settings-tools/providers are basename-glob buckets or explicit file
@@ -56,8 +56,8 @@ set -euo pipefail
 # parent SIGKILLed before its first child has started its watchdog (well under a
 # second) can leak that one child's pytest group.
 
-LANE_LIST="chats|chats-transcript|chats-widgets|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
-CANON_LANES=(chats chats-transcript chats-widgets gleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library connectors knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
+LANE_LIST="chats|chats-transcript|chats-widgets|chats-list|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
+CANON_LANES=(chats chats-transcript chats-widgets chats-list gleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library connectors knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
 
 # Per-lane wall-clock budgets in seconds (M35 F1 L1: contracts-chat re-budgeted 90 to 120 s when the two chart contract files joined it, measured 83 s solo on a host at load 1.2-2.4, not a quiet --parallel 3 reading, so M35's closing gate re-measures it; earlier: M33 F3 leg 8 --parallel 3 run, start load 1.11, total 1885 s, 17 lanes: routing 720 and agents 630 re-budgeted for headroom; others within 15%; earlier: re-measured in the M31 F6 L09b --parallel 3 run (start load 0.94, total 1763 s, 16 lanes): chats 329 s, chats-transcript 191 s, contracts-controls 463 s, contracts-overlay 241 s, contracts-chat 71 s (budgeted purely from this run); every other lane moved under 15% and kept its budget; earlier rows from the M31 F6 L01 run 2 after the chats and mcp splits;  earlier rows from the M31 F5 L12 --parallel 3 run after moving the library-list file from mcp to library, and from the M31 F4 L11 run; earlier rows from the M31 F3 L09 and M31 F2 L11 --parallel 3
 # gate run, plus about 25% headroom, rounded up to 30 s). Over budget is a warning, not a failure.
@@ -68,7 +68,8 @@ declare -A BUDGET=(
   [chats]=540   # M36 F4 L8, 2026-11-23, wall 427 s, quiet --parallel 3 (was 420)
   [chats-transcript]=540   # M35 F1 closing gate quiet-host: measured 430 s
   [chats-widgets]=240   # M35 F2 L6 provisional (widgets in chat flow tests); re-measured at the closing gate
-  [gleepglorp-chat]=330   # M36 F5 closing gate, 2026-11-24, wall 243 s, quiet --parallel 3 (provisional 330 confirmed)
+  [chats-list]=300   # M38 F1 L3 PROVISIONAL (two-context unread/viewing tests); re-measure at the quiet-host gate
+  [gleepglorp-chat]=330  # M36 F5 closing gate, 2026-11-24, wall 243 s, quiet --parallel 3 (provisional 330 confirmed)
   [gleepglorp-fill]=210   # M36 F5 closing gate, 2026-11-24, wall 145 s, quiet --parallel 3 (provisional 210 confirmed)
   [gleepglorp-kinds]=450   # M36 F5 closing gate, 2026-11-24, wall 352 s, quiet --parallel 3 (was 210 provisional)
   [agents]=780   # M36 F4 L8, 2026-11-23, wall 603 s, quiet --parallel 3 (was 630, measured 499 s)
@@ -218,6 +219,10 @@ gleepglorp_pat=("${gleepglorp_chat_pat[@]}" "${gleepglorp_fill_pat[@]}" "${gleep
 # and `chats-transcript` (which sat at 430 s of 540 s at Flight 1). `chats` is `chats_pat` MINUS
 # this list and the transcript list.
 chats_widgets_pat=('test_flow_chat_widgets.py' 'test_flow_chat_widgets_scroll.py' 'test_flow_chat_widgets_canvas.py' 'test_flow_chat_widgets_isolated.py')
+# Chats-list (M38 F1 L3, DD11): the unread / viewing flow tests, a glob so each later file joins
+# without an edit. It matches `chats_pat` (test_flow_chat*), so `chats` subtracts it; the `chat`
+# alias still expands `chats_pat` and so runs it.
+chats_list_pat=('test_flow_chats_list_*.py')
 # Library-owned files (explicit): connectors, library focus, and the
 # smaller MCP files. Each name also matches a studio glob, so it runs in this
 # lane only (agents = studio minus library and mcp).
@@ -303,7 +308,7 @@ agents_files() {
 # Files matching the chats globs minus the chats-transcript list, sorted.
 chats_files() {
   comm -23 <(expand_lane "${chats_pat[@]}" | sort -u) \
-           <(expand_lane "${chats_transcript_pat[@]}" "${chats_widgets_pat[@]}" "${gleepglorp_pat[@]}" | sort -u)
+           <(expand_lane "${chats_transcript_pat[@]}" "${chats_widgets_pat[@]}" "${chats_list_pat[@]}" "${gleepglorp_pat[@]}" | sort -u)
 }
 
 # Files matching the settings globs minus the settings-tools list, sorted.
@@ -325,6 +330,7 @@ resolve_lane() {
     chats)         mapfile -t lane_files < <(chats_files) ;;
     chats-transcript) mapfile -t lane_files < <(expand_lane "${chats_transcript_pat[@]}" | sort -u) ;;
     chats-widgets) mapfile -t lane_files < <(expand_lane "${chats_widgets_pat[@]}" | sort -u) ;;
+    chats-list)    mapfile -t lane_files < <(expand_lane "${chats_list_pat[@]}" | sort -u) ;;
     gleepglorp-chat) mapfile -t lane_files < <(expand_lane "${gleepglorp_chat_pat[@]}" | sort -u) ;;
     gleepglorp-fill) mapfile -t lane_files < <(expand_lane "${gleepglorp_fill_pat[@]}" | sort -u) ;;
     gleepglorp-kinds) mapfile -t lane_files < <(expand_lane "${gleepglorp_kinds_pat[@]}" | sort -u) ;;

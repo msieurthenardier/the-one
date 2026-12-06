@@ -115,9 +115,12 @@ def test_chat_session_list_primes_sessions_in_the_summary_shape() -> None:
     helper = _window(src, "function toSessionSummary(s) {", "\n    }")
     for key in ("id", "agent_name", "title", "created_at", "updated_at", "platform"):
         assert re.search(rf"\b{key}: s\.{key}\b", helper), key
-    # M31 F6 L10b: the two activity fields (busy is coerced, turn_seq passes through).
-    assert re.search(r"\bturn_seq: s\.turn_seq\b", helper)
+    # M38 F1 L3: the activity and read-state fields (busy and unread are coerced; the
+    # unread count passes through as reply_seq, 0 when absent).
     assert re.search(r"\bbusy: !!s\.busy\b", helper)
+    assert re.search(r"\bunread: !!s\.unread\b", helper)
+    assert re.search(r"\breply_seq: s\.reply_seq\b", helper)
+    assert not re.search(r"\bturn_seq\b", helper)
     assert helper.count(": s.") == 7
     handler = _window(
         sock, "if (data.type === 'session_list') {", "if (data.type === 'session_joined')"

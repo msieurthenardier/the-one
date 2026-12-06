@@ -98,7 +98,7 @@ def test_rail_api_and_markup(engine_page: Page) -> None:
           };
         }"""
     )
-    assert out["keys"] == "destroy,el,setCurrent,setHref"
+    assert out["keys"] == "destroy,el,setBadge,setCurrent,setHref"
     assert out["tag"] == "NAV" and out["cls"] == "ui-rail" and out["label"] == "Main"
     assert out["firstChild"] == "IMG"
     assert out["img"] == {"alt": "GleepGlorp AI", "w": 24, "h": 24, "cls": "ui-rail-brand"}
@@ -452,6 +452,170 @@ def test_rail_keyboard_focus_ring_is_visible(engine_page: Page, theme: str) -> N
     info = p.evaluate(ring_js)
     assert info["tid"] == "r-library" and info["focusVisible"] is True
     assert info["outlineStyle"] != "none" and info["outlineWidth"] >= 2
+
+
+# ── the count badge (M38 F1 L4, DD9) ────────────────────────────────────────
+
+BADGE_ITEMS = (
+    "[{id: 'chats', label: 'Chats', icon: 'chat', href: '#x-chats', testid: 'r-chats',"
+    " badge: 0, badgeLabel: 'unread'},"
+    " {id: 'agents', label: 'Agents', icon: 'studio', href: '#x-agents', testid: 'r-agents'}]"
+)
+BADGE_OPTS = f"{{items: {BADGE_ITEMS}}}"
+
+
+def _badge_state(page: Page) -> dict:
+    return page.evaluate(
+        """() => {
+          const a = document.querySelector('[data-testid=r-chats]');
+          const b = a.querySelector('.ui-rail-icon > .ui-rail-badge');
+          const h = a.querySelector(':scope > .visually-hidden');
+          return {
+            badge: !!b, hiddenAttr: b.hasAttribute('hidden'), ariaHidden: b.getAttribute('aria-hidden'),
+            text: b.textContent, run: h.textContent,
+            hiddenIsAfterLabel: h.previousElementSibling === a.querySelector('.ui-rail-label'),
+            agentsBadges: document.querySelectorAll('[data-testid=r-agents] .ui-rail-badge').length,
+          };
+        }"""
+    )
+
+
+@pytest.mark.parametrize(
+    ("n", "shown", "name"),
+    [
+        (0, "", "Chats"),
+        (1, "1", "Chats, 1 unread"),
+        (99, "99", "Chats, 99 unread"),
+        (100, "99+", "Chats, 99+ unread"),
+    ],
+)
+def test_rail_badge_markup_and_accessible_name(
+    engine_page: Page, n: int, shown: str, name: str
+) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS)
+    p.evaluate(f"() => window.__r.setBadge('chats', {n})")
+    st = _badge_state(p)
+    assert st["badge"] and st["ariaHidden"] == "true" and st["hiddenIsAfterLabel"]
+    assert st["text"] == shown and st["hiddenAttr"] is (n == 0)
+    assert st["run"] == ("" if n == 0 else name.removeprefix("Chats"))
+    assert st["agentsBadges"] == 0  # an item without the option has no badge
+    # The link's accessible name, as the browser computes it.
+    expect(p.get_by_role("link", name=name, exact=True)).to_have_count(1)
+    if n:
+        expect(p.get_by_role("link", name="Chats", exact=True)).to_have_count(0)
+
+
+def test_rail_badge_initial_count_and_visibility_at_mount(engine_page: Page) -> None:
+    p = engine_page
+    items = BADGE_ITEMS.replace("badge: 0", "badge: 3")
+    _mount(p, f"{{items: {items}}}")
+    st = _badge_state(p)
+    assert st["text"] == "3" and st["hiddenAttr"] is False and st["run"] == ", 3 unread"
+    expect(p.locator("[data-testid=r-chats] .ui-rail-badge")).to_be_visible()
+    p.evaluate("() => window.__r.setBadge('chats', 0)")
+    expect(p.locator("[data-testid=r-chats] .ui-rail-badge")).to_be_hidden()
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ("-1", "badge must be a non-negative integer"),
+        ("1.5", "badge must be a non-negative integer"),
+        ("'3'", "badge must be a non-negative integer"),
+        ("null", "badge must be a non-negative integer"),
+        ("NaN", "badge must be a non-negative integer"),
+        ("Infinity", "badge must be a non-negative integer"),
+    ],
+)
+def test_rail_badge_edge_rules_throw(engine_page: Page, bad: str, message: str) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS)
+    item = f"[{{id: 'x', label: 'X', icon: 'chat', badge: {bad}, badgeLabel: 'unread'}}]"
+    assert message in _throws(p, f"App.ui.rail({{items: {item}}});")
+    assert message in _throws(p, f"window.__r.setBadge('chats', {bad});")
+    # A rejected setBadge leaves the badge as it was.
+    assert _badge_state(p)["text"] == ""
+
+
+def test_rail_badge_requires_a_label_and_a_known_badged_item(engine_page: Page) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS)
+    msg = _throws(p, "App.ui.rail({items: [{id: 'x', label: 'X', icon: 'chat', badge: 0}]});")
+    assert "badgeLabel required with badge" in msg
+    assert "has no badge" in _throws(p, "window.__r.setBadge('nope', 1);")
+    assert "has no badge" in _throws(p, "window.__r.setBadge('agents', 1);")
+
+
+def test_rail_set_current_set_href_and_roving_never_touch_the_badge(engine_page: Page) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS)
+    p.evaluate("() => window.__r.setBadge('chats', 7)")
+    before = _badge_state(p)
+    p.evaluate("() => { window.__r.setCurrent('chats'); window.__r.setHref('chats', '#y'); }")
+    p.evaluate("() => { window.__r.setCurrent('agents'); window.__r.setCurrent(null); }")
+    p.focus("[data-testid=r-chats]")
+    p.keyboard.press("ArrowDown")
+    p.keyboard.press("ArrowUp")
+    assert _badge_state(p) == before
+    # setBadge never moves focus.
+    assert _active(p) == "r-chats"
+    p.evaluate("() => window.__r.setBadge('chats', 8)")
+    assert _active(p) == "r-chats"
+    assert _badge_state(p)["text"] == "8"
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_rail_badge_look_and_contrast(engine_page: Page, theme: str) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS, theme)
+    p.evaluate("() => window.__r.setBadge('chats', 100)")
+    out = p.evaluate(
+        """() => {
+          const a = document.querySelector('[data-testid=r-chats]');
+          const b = a.querySelector('.ui-rail-badge'), icon = a.querySelector('.ui-rail-icon');
+          const s = getComputedStyle(b), r = b.getBoundingClientRect(), ir = icon.getBoundingClientRect();
+          const ar = a.getBoundingClientRect();
+          const surface = getComputedStyle(document.querySelector('.ui-rail')).backgroundColor;
+          const label = a.querySelector('.ui-rail-label').getBoundingClientRect();
+          return {bg: s.backgroundColor, fg: s.color, shadow: s.boxShadow, surface,
+                  h: r.height, w: r.width, radius: s.borderRadius, weight: s.fontWeight,
+                  nums: s.fontVariantNumeric, pos: s.position,
+                  dTop: r.top - ir.top, dRight: r.right - ir.right,
+                  inside: r.left >= ar.left && r.right <= ar.right && r.top >= ar.top - 8,
+                  itemW: ar.width, itemH: ar.height, labelTop: label.top};
+        }"""
+    )
+    assert out["pos"] == "absolute" and out["h"] == 18 and out["w"] >= 18
+    assert out["radius"] == "9px" and out["weight"] in ("600", "700")
+    assert "tabular-nums" in out["nums"]
+    assert -8 <= out["dTop"] <= -4 and 8 <= out["dRight"] <= 12
+    assert out["inside"] and out["itemW"] == 60
+    # The 2px ring is the rail's surface colour.
+    assert out["shadow"].startswith(out["surface"]) and "2px" in out["shadow"]
+
+    def lum(css: str) -> float:
+        nums = [float(x) for x in css[css.index("(") + 1 : css.index(")")].split(",")[:3]]
+        c = [v / 255 for v in nums]
+        c = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+    def ratio(a: str, b: str) -> float:
+        hi, lo = sorted((lum(a), lum(b)), reverse=True)
+        return (hi + 0.05) / (lo + 0.05)
+
+    assert ratio(out["fg"], out["bg"]) >= 4.5, out  # the count against its fill
+    assert ratio(out["bg"], out["surface"]) >= 3.0, out  # the fill against the ring
+
+
+def test_rail_badge_does_not_move_the_item_or_label(engine_page: Page) -> None:
+    p = engine_page
+    _mount(p, BADGE_OPTS)
+    geo = "() => { const a = document.querySelector('[data-testid=r-chats]'); const l = a.querySelector('.ui-rail-label').getBoundingClientRect(); const r = a.getBoundingClientRect(); return [r.width, r.height, l.left, l.top]; }"
+    base = p.evaluate(geo)
+    for n in (1, 99, 1000):
+        p.evaluate(f"() => window.__r.setBadge('chats', {n})")
+        assert p.evaluate(geo) == base
 
 
 # ── the global .visually-hidden utility (AC6) ───────────────────────────────

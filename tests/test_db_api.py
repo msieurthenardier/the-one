@@ -3949,10 +3949,11 @@ def test_session_summary_keys_are_a_subset_of_the_ws_list_payload() -> None:
         "updated_at",
         "platform",
         "busy",
-        "turn_seq",
+        "unread",
+        "reply_seq",
     }
     assert summary["busy"] is False
-    assert summary["turn_seq"].endswith(":0")
+    assert summary["unread"] is False and summary["reply_seq"] == 0
     for key in summary:
         assert summary[key] == ws_row[key], key
 

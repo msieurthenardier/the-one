@@ -142,7 +142,7 @@ from the_one.secret_mask import looks_masked as _looks_masked  # noqa: F401 (re-
 from the_one.self_configuration import external_credentials as self_configuration_external
 from the_one.self_configuration import manage as self_configuration_manage
 from the_one.self_configuration.constants import EXTERNAL_CREDENTIAL_PREFIX
-from the_one.sessions import is_session_busy, turn_seq
+from the_one.sessions import is_session_busy
 from the_one.tools import config_service as tool_config_service
 from the_one.tools import override_validation
 from the_one.vectors import get_vector_store
@@ -3599,6 +3599,7 @@ async def get_chat_session(session_id: str) -> dict[str, Any]:
 @router.post("/chat/sessions", status_code=201)
 async def create_chat_session(request: Request) -> dict[str, Any]:
     data = await _read_json(request)
+    strip_read_state(data)  # M38 F1 DD1: the server owns reply_seq / read_seq
     if "id" not in data:
         data["id"] = uuid.uuid4().hex[:12]
     try:
@@ -3614,6 +3615,7 @@ async def create_chat_session(request: Request) -> dict[str, Any]:
 @router.put("/chat/sessions/{session_id}")
 async def update_chat_session(session_id: str, request: Request) -> dict[str, Any]:
     data = await _read_json(request)
+    strip_read_state(data)  # M38 F1 DD1: the stored values stay
     data["id"] = session_id
     repo = await _chat_repo()
     try:
@@ -3760,7 +3762,9 @@ def _session_summary(session: ChatSession) -> dict[str, Any]:
         "platform": session.platform,
         # M31 F6 L10b: same two keys as app.py's ``_session_to_list_payload``.
         "busy": is_session_busy(session.id),
-        "turn_seq": turn_seq(session.id),
+        # M38 F1 DD8: stored read state (a subset of the WS shape, like the rest).
+        "unread": session.platform is None and session.reply_seq > session.read_seq,
+        "reply_seq": session.reply_seq,
     }
 
 
@@ -5017,3 +5021,9 @@ router.include_router(_mcp_connection_router)
 from the_one.interfaces.web.connectors_api import router as _connectors_router  # noqa: E402
 
 router.include_router(_connectors_router)
+
+# ── Chat read route (M38 F1) and the create/PUT strip live in ``chat_read_api.py``. ──
+from the_one.interfaces.web.chat_read_api import router as _chat_read_router  # noqa: E402
+from the_one.interfaces.web.chat_read_api import strip_read_state  # noqa: E402
+
+router.include_router(_chat_read_router)

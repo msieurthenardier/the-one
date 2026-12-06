@@ -24,8 +24,8 @@ from the_one.sessions._locks import (
     is_session_busy,
     is_session_processing,
     session_locks,
+    set_turn_end_hook,
     track_turn,
-    turn_seq,
 )
 
 __all__ = [
@@ -33,7 +33,7 @@ __all__ = [
     "is_session_processing",
     "is_session_busy",
     "track_turn",
-    "turn_seq",
+    "set_turn_end_hook",
     "clear_locks_for_test",
     "add_socket",
     "remove_socket",
@@ -49,6 +49,10 @@ __all__ = [
 
 
 def clear_for_test() -> None:
-    """Convenience for autouse fixtures — clears both registries."""
+    """Convenience for autouse fixtures — clears the registries and the turn-end hook."""
+    from the_one.sessions._viewing import clear_for_test as clear_viewing_for_test
+
     clear_locks_for_test()
     clear_subscribers_for_test()
+    set_turn_end_hook(None)
+    clear_viewing_for_test()

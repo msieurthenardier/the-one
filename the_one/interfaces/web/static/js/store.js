@@ -16,8 +16,9 @@
 //                     (the server strips the id from their secret_ids).
 //   'sessions'       GET /api/chat/sessions            (M25 F4 L1, DD4)
 //                     rows {id, agent_name, title, created_at, updated_at,
-//                     platform}; the chat area also PRIMES it from every
-//                     WebSocket session_list reply (mapped to that shape).
+//                     platform, busy, unread, reply_seq}; the chat area also PRIMES
+//                     it from every WebSocket session_list reply (mapped to that
+//                     shape; `unread` is the server's stored read state, M38 F1).
 //
 //   App.store.get(name, {force})  -> Promise of a COPY of the list.
 //       Joins an in-flight request.  force=true joins an in-flight request
@@ -40,7 +41,9 @@
 // Freshness: REST is the source of truth; invalidate() is the rebuild
 // trigger; destination activation uses get(..., {force:true}) as the bound.
 // 'sessions' is the exception while Chats is active: the WebSocket is its
-// source (session_list primes it), with no extra REST fetches.
+// source (session_list primes it), with no extra REST fetches. One exception: the
+// GleepGlorp drawer's instance never lists over its socket, so it force-refetches
+// 'sessions' on its first open and on every socket reconnect (M38 F1 DD6).
 (function () {
   'use strict';
 

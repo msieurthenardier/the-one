@@ -181,7 +181,12 @@ def test_start_session_that_never_reached_the_server_is_resent_on_reconnect(
         what="all messages persisted",
     ) == ["hello", "second", "third"]
     assert len(_sessions(base)) == 1
-    sent = [(_action(f), f.get("session_id")) for f in wire if _action(f) != "list_sessions"]
+    # M38 F1: `viewing` frames (the read-state protocol) are not part of this contract.
+    sent = [
+        (_action(f), f.get("session_id"))
+        for f in wire
+        if _action(f) not in ("list_sessions", "viewing")
+    ]
     # On the wire: the re-sent start (the dropped one never left), then the
     # held message after the first turn's `done`. Never a `join` while
     # starting, never a plain message before the start.

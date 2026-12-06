@@ -215,6 +215,8 @@
       setLive(open);
       if (!open || firstOpenDone) return;
       firstOpenDone = true;
+      // M38 F1 DD6: the drawer never lists over its socket; catch the unread state up.
+      App.store.get('sessions', { force: true }).catch(function () {});
       var id = readStored();
       if (id && inst.sessionState().name === 'pending') inst.joinSession(id);
     });

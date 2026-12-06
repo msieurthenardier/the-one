@@ -203,22 +203,22 @@ async def test_cancelled_error_propagates(repos):
         await _run(store, Cancelling(responses=[]), [ws])
 
 
-# ── M31 F6 L10b: the connector turn seam (busy push, turn counter) ──────────
+# ── M31 F6 L10b: the connector turn seam (busy push; M38 F1: no read state) ──
 
 
-async def _turn_counts_and_pushes(repos, *, agent: bool, llm):
+async def _turn_pushes(repos, *, agent: bool, llm):
     from the_one.db import _session_changes
-    from the_one.sessions import is_session_processing, turn_seq
+    from the_one.sessions import is_session_processing
 
     conn_repo, _ = repos
     store = await _setup(conn_repo, agent=agent)
-    pushes: list[tuple[bool, str]] = []
+    pushes: list[bool] = []
     ws = _WS()
 
     def listener() -> None:
         sid = ws.session_id
         if sid:
-            pushes.append((is_session_processing(sid), turn_seq(sid)))
+            pushes.append(is_session_processing(sid))
 
     _session_changes.add_listener(listener)
     try:
@@ -228,26 +228,41 @@ async def _turn_counts_and_pushes(repos, *, agent: bool, llm):
     return ws, pushes
 
 
-async def test_a_connector_turn_pushes_at_start_and_after_release_and_bumps(repos):
-    ws, pushes = await _turn_counts_and_pushes(
+async def test_a_connector_turn_pushes_at_start_and_after_release_without_unread(repos):
+    ws, pushes = await _turn_pushes(
         repos, agent=True, llm=FakeLLM(responses=[Message.assistant(content="hi")])
     )
-    ends = [p for p in pushes if not p[0] and p[1].endswith(":1")]
-    starts = [p for p in pushes if p[0]]
-    assert starts and starts[0][1].endswith(":0")
-    assert ends, pushes  # the end push reads an idle session with the bumped counter
+    assert True in pushes  # the start push reads a held lock
+    assert pushes[-1] is False, pushes  # the end push reads an idle session
+    row = await repos[1].get(ws.session_id)
+    assert row.reply_seq == 0 and row.reply_seq <= row.read_seq  # never unread
 
 
-async def test_a_connector_early_return_does_not_bump(repos):
-    ws, pushes = await _turn_counts_and_pushes(
+async def test_a_connector_early_return_leaves_the_session_idle_and_read(repos):
+    ws, pushes = await _turn_pushes(
         repos,
         agent=False,
         llm=FakeLLM(responses=[]),  # AgentNotFoundError: early return
     )
-    from the_one.sessions import turn_seq
+    assert pushes[-1] is False if pushes else True
+    row = await repos[1].get(ws.session_id)
+    assert row.reply_seq == 0
 
-    assert turn_seq(ws.session_id).endswith(":0")
-    assert all(p[1].endswith(":0") for p in pushes), pushes
+
+async def test_a_connector_turn_never_calls_the_turn_end_hook(repos):
+    """M38 F1 DD2: ``track_turn(..., record_reply=False)``; connector chats never count."""
+    from the_one.sessions._locks import set_turn_end_hook
+
+    calls: list[str] = []
+
+    async def hook(session_id: str) -> None:
+        calls.append(session_id)
+
+    set_turn_end_hook(hook)
+    conn_repo, _ = repos
+    store = await _setup(conn_repo)
+    await _run(store, FakeLLM(responses=[Message.assistant(content="hi")]), [_WS()])
+    assert calls == []
 
 
 # ── Sortie 07 DD7: any other build failure ──────────────────────────────────
@@ -255,9 +270,7 @@ async def test_a_connector_early_return_does_not_bump(repos):
 
 async def test_an_unmapped_build_failure_is_logged_with_the_agent_and_returns(repos, caplog):
     """A build exception that is not one of the three factory errors is logged with the
-    agent name and ends the dispatch cleanly: nothing raised, no bump, the end frame sent."""
-    from the_one.sessions import turn_seq
-
+    agent name and ends the dispatch cleanly: nothing raised, the end frame sent."""
     conn_repo, _ = repos
     store = await _setup(conn_repo)
     ws = _WS()
@@ -274,7 +287,6 @@ async def test_an_unmapped_build_failure_is_logged_with_the_agent_and_returns(re
     assert "'bot'" in records[0].getMessage()
     assert records[0].exc_info is not None
     assert len(ws.frames) == 1 and ws.frames[0][1] is False
-    assert turn_seq(ws.session_id).endswith(":0")
     assert not session_locks[ws.session_id].locked()
 
 

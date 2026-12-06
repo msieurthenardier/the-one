@@ -451,6 +451,13 @@ def reset_lifespan_singletons():
 
     _session_changes.clear_for_test()
 
+    # M38 F1: no test leaks a turn-end hook or a socket's viewing state.
+    from the_one.sessions import _viewing
+    from the_one.sessions._locks import set_turn_end_hook
+
+    set_turn_end_hook(None)
+    _viewing.clear_for_test()
+
 
 # Modules that own the ONLY sanctioned real embedding-model load
 # (``tests.test_doctor_embedding_model`` — see that file's docstring) or

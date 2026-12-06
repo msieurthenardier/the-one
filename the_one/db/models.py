@@ -430,3 +430,6 @@ class ChatSession(BaseModel):
     peer_id: str | None = None
     session_metadata: dict[str, Any] | None = None
     last_inbound_at: str | None = None
+    # M38 F1 DD1: read state. Written only by ``db/_read_state.py``; never by create/update.
+    reply_seq: int = 0
+    read_seq: int = 0

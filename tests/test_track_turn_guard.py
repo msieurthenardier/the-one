@@ -1,6 +1,6 @@
 """Guard (squawk 0280): every session turn takes its lock through ``track_turn``.
 
-The Chats row activity (``busy``, ``turn_seq``, the ``sessions_changed`` start and end
+The Chats row activity (``busy``, the ``sessions_changed`` start and end
 pushes) depends on every turn acquiring the per-session lock through
 ``the_one.sessions.track_turn``. A turn path that wrote ``async with session_locks[...]``
 directly would run with no row activity and no new-reply dot, and every other test would

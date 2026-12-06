@@ -14,12 +14,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, AsyncIterator, Literal, NamedTuple
+from typing import Any, AsyncIterator, NamedTuple
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
 import the_one.retention as retention
 from the_one import __version__, time_zones
@@ -52,8 +51,8 @@ from the_one.api_credential import IdentifiedCaller, resolve_caller
 from the_one.config import settings
 from the_one.connectors.manager import ConnectorManager
 from the_one.connectors.manager import set_manager as _set_module_connector_manager
+from the_one.db import _read_state, close_connection, init_db
 from the_one.db import _session_changes as _db_session_changes
-from the_one.db import close_connection, init_db
 from the_one.db.codec import (
     decode_messages,
     encode_messages,
@@ -80,6 +79,7 @@ from the_one.db.repositories import (
 )
 from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
 from the_one.encryption import get_encryptor
+from the_one.interfaces.web._sessions_push import _SessionsPushListener
 from the_one.interfaces.web.api import read_execution_sandbox
 from the_one.interfaces.web.api import router as api_router
 from the_one.interfaces.web.handoff_store import HANDOFF_QUERY_PARAM, mint_handoff_credential
@@ -89,6 +89,7 @@ from the_one.interfaces.web.middleware import (
     OriginAllowlistMiddleware,
     build_default_allowlist,
 )
+from the_one.interfaces.web.window_api import router as _window_router
 from the_one.knowledge.manager import IndexingManager
 from the_one.knowledge.manager import set_manager as _set_module_indexing_manager
 from the_one.knowledge.watcher import WatchManager
@@ -115,11 +116,10 @@ from the_one.self_configuration import pending as _self_configuration_pending
 from the_one.self_configuration import surface as _self_configuration_surface
 from the_one.self_configuration.constants import MOUNT_PATH as _SELF_CONFIGURATION_MOUNT_PATH
 from the_one.self_configuration.credentials import register_credential_source_once
+from the_one.sessions import _viewing as _viewing_reg
 from the_one.sessions import (
     add_socket,
     add_subscriber,
-    all_sockets,
-    broadcast_to_all,
     is_session_busy,
     is_session_processing,
     remove_socket,
@@ -127,80 +127,13 @@ from the_one.sessions import (
     session_locks,
     subscribers_for,
     track_turn,
-    turn_seq,
 )
 from the_one.sessions._broadcast import broadcast_to_session as _broadcast_to_session
-from the_one.sessions._locks import _session_inflight, hold_session_lock
+from the_one.sessions._locks import _session_inflight, hold_session_lock, set_turn_end_hook
 from the_one.tools._session_registry import shutdown_drain as _session_registry_shutdown_drain
 from the_one.vectors import close_vector_store
 
 logger = logging.getLogger(__name__)
-
-
-class _SessionsPushListener:
-    """Coalesces `sessions_changed` signals into one trailing push.
-
-    `notify` is the db-layer listener: callable from any thread. The first
-    signal arms a push `WINDOW` seconds later; further signals inside the
-    window fold into it. The push clears `pending` BEFORE reading, so a
-    write landing during the read arms a new push (no write is lost).
-    """
-
-    WINDOW = 0.25
-
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self.loop = loop
-        self.pending: asyncio.Task[None] | None = None
-        self._tasks: set[asyncio.Task[None]] = set()
-        self.closed = False
-
-    def notify(self) -> None:
-        if self.closed:
-            return
-        try:
-            on_loop = asyncio.get_running_loop() is self.loop
-        except RuntimeError:
-            on_loop = False
-        if on_loop:
-            self._schedule()
-            return
-        if self.loop.is_closed():
-            return
-        try:
-            self.loop.call_soon_threadsafe(self._schedule)
-        except RuntimeError:
-            return  # loop closed between the check and the call
-
-    def _schedule(self) -> None:
-        if self.closed or self.pending is not None:
-            return
-        task = self.loop.create_task(self._push())
-        self.pending = task
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-
-    async def _push(self) -> None:
-        await asyncio.sleep(self.WINDOW)
-        self.pending = None
-        if self.closed or not all_sockets():
-            return
-        try:
-            rows = await (await _chat_repo()).list_summaries()
-        except Exception:
-            logger.warning("sessions_changed read failed; no push sent", exc_info=True)
-            return
-        await broadcast_to_all(
-            {"type": "sessions_changed", "sessions": [_session_to_list_payload(r) for r in rows]}
-        )
-
-    async def close(self) -> None:
-        self.closed = True
-        self.pending = None
-        for task in list(self._tasks):
-            if not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -599,6 +532,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # `sessions_changed` push per window.
         _sessions_push = _SessionsPushListener(asyncio.get_running_loop())
         _db_session_changes.add_listener(_sessions_push.notify)
+        # M38 F1 DD2: record each finished web reply (unregistered after the turn drain).
+        set_turn_end_hook(_read_state.make_turn_end_hook(get_connection))
         # M33 F1 L5: the routine scheduler starts last (its first step is the
         # startup sweep and catch-up pass, run on its own task so boot is not
         # delayed). A scheduler failure never blocks boot.
@@ -664,6 +599,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if _inflight_resume_tasks:
             with contextlib.suppress(Exception):
                 await asyncio.gather(*list(_inflight_resume_tasks), return_exceptions=True)
+        # M38 F1: the turns are drained; settle the viewing marks, then stop recording.
+        await _viewing_reg.drain_marks()
+        set_turn_end_hook(None)
         # M24 F04 L03, DD-7: drain the watch manager immediately before the
         # indexing manager's own drain below — no `request_index` can land
         # on an indexing manager that is stopping workers. Own try/except
@@ -1385,6 +1323,7 @@ async def _locked_message_processing(
                         logger.warning(
                             "could not store the approval message for %s", session.id, exc_info=True
                         )
+                    turn.record = False  # M38 F1: an approval stores no reply
                     return
                 if turn_info is not None:
                     turn_info["error"] = unavailable_sentence(gg_state)
@@ -2366,7 +2305,9 @@ def _session_to_list_payload(s: ChatSessionModel) -> dict[str, Any]:
         "last_inbound_at": s.last_inbound_at,
         # M31 F6 L10b: the Chats list's working indicator and new-reply marker.
         "busy": is_session_busy(s.id),
-        "turn_seq": turn_seq(s.id),
+        # M38 F1 DD8: stored read state (connector chats are never unread).
+        "unread": s.platform is None and s.reply_seq > s.read_seq,
+        "reply_seq": s.reply_seq,
     }
 
 
@@ -3293,6 +3234,7 @@ async def _resume_paused_session(session: Session) -> None:
     resume_input = 0
     resume_output = 0
     resume_last_input = 0
+    settled = False  # M38 F1 DD2: the resume finished a reply (not re-paused, not cancelled)
 
     try:
         re_paused = False
@@ -3326,7 +3268,9 @@ async def _resume_paused_session(session: Session) -> None:
                     {"type": "step_limit", "steps": session.agent.max_iterations},
                 )
             await _send_to_session(session, {"type": "done"})
+            settled = True
     except Exception:
+        settled = True
         logger.exception("Resume after auth failed for session %s", session.id)
         with contextlib.suppress(Exception):
             await _send_to_session(
@@ -3365,6 +3309,9 @@ async def _resume_paused_session(session: Session) -> None:
             output_tokens=resume_output,
             context_tokens=resume_last_input,
         )
+
+    if settled:
+        await _read_state.record_resume(get_connection, session)
 
 
 async def _send_proposals_snapshot(
@@ -3580,88 +3527,7 @@ async def mint_session_handoff(
     return {"url": f"{base_url}/?{HANDOFF_QUERY_PARAM}={token}"}
 
 
-class WindowFocusBody(BaseModel):
-    """Optional body of ``POST /api/window/focus`` (all fields optional)."""
-
-    # The launching desktop's XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID: opaque,
-    # used only to raise our window, and only a short prefix is ever logged.
-    activation_token: str | None = Field(default=None, max_length=256, pattern=r"^[\x21-\x7e]*$")
-
-
-@app.post("/api/window/focus")
-def window_focus(body: WindowFocusBody | None = None) -> dict[str, Any]:
-    # Lazy import: the web app must stay importable without the GUI stack
-    # (serve mode, CI). The desktop module pulls pywebview only when present.
-    from the_one.interfaces.desktop.window_control import focus_window
-
-    token = body.activation_token if body is not None else None
-    return {"focused": focus_window(token) if token else focus_window()}
-
-
-@app.get("/api/window/state")
-def window_state_get() -> dict[str, Any]:
-    """The desktop window's state, visibility read from GTK itself (M32 F2 L03)."""
-    try:
-        from the_one.interfaces.desktop.window_control import window_state
-
-        return window_state()
-    except Exception:
-        logger.warning("window_state: raised", exc_info=True)
-        # The shell could not be read: no desktop session is reachable from here,
-        # which is the same rule as ``mode: "serve"`` (``_session is None``).
-        return {
-            "desktop": False,
-            "mode": "serve",
-            "visible": None,
-            "mapped": None,
-            "pid": os.getpid(),
-        }
-
-
-@app.post("/api/window/quit")
-def window_quit() -> dict[str, Any]:
-    """Quit the desktop session (M32 F2 L03, L05).
-
-    ``state`` is what was quit: ``"window"``, ``"booting"`` (the quit is honoured
-    at the boot's next checkpoint), ``"browser"`` (the fallback server drains), or
-    null (a bare ``serve``: nothing to quit). ``quit`` is true for the first three.
-    """
-    try:
-        from the_one.interfaces.desktop.window_control import quit_desktop
-
-        state = quit_desktop()
-    except Exception:
-        logger.warning("window_quit: raised", exc_info=True)
-        state = None
-    return {"quit": state is not None, "pid": os.getpid(), "state": state}
-
-
-class WindowChromeBody(BaseModel):
-    """Body of ``POST /api/window/chrome``: the page's resolved theme."""
-
-    theme: Literal["light", "dark"]
-
-
-@app.post("/api/window/chrome")
-def window_chrome_post(body: WindowChromeBody) -> dict[str, Any]:
-    """Tell the desktop shell the page's resolved theme (M25 F5 L2).
-
-    A plain ``def`` so FastAPI runs it in its threadpool: the UI-thread apply
-    (bounded wait) must not block the event loop that serves the chat
-    WebSockets. Returns ``{"theme", "desktop", "tinted"}``; ``tinted`` is true,
-    false or ``"pending"``. Lazy import, as ``window_focus``.
-    """
-    from the_one.interfaces.desktop.window_control import set_window_theme
-
-    return set_window_theme(body.theme)
-
-
-@app.get("/api/window/chrome")
-def window_chrome_get() -> dict[str, Any]:
-    """The chrome state read-back (requested, last applied, HRESULTs, pending)."""
-    from the_one.interfaces.desktop import chrome
-
-    return chrome.snapshot()
+app.include_router(_window_router)
 
 
 @app.get("/api/selftest")
@@ -3758,6 +3624,7 @@ async def chat(request: Request) -> dict[str, Any]:
         session.title = "New chat"
         await _send_to_session(session, {"type": "system", "content": "Context cleared."})
         await _save_session_to_db(session)
+        await _read_state.clear_unread_via(get_connection, session.id)
         return {
             "session_id": session.id,
             "messages": [{"role": "system", "content": "Context cleared."}],
@@ -3784,6 +3651,7 @@ async def chat_reset(request: Request) -> dict[str, str]:
         s.last_activity = time.monotonic()  # F05 L01: touch on reset
         await _send_to_session(s, {"type": "system", "content": "Context cleared."})
         await _save_session_to_db(s)
+        await _read_state.clear_unread_via(get_connection, s.id)
     return {"status": "ok"}
 
 
@@ -3795,6 +3663,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
         await _websocket_loop(ws)
     finally:
         remove_socket(ws)
+        _viewing_reg.forget(ws)
 
 
 async def _websocket_loop(ws: WebSocket) -> None:
@@ -3826,6 +3695,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                         if ws not in subscribers_for(session.id):
                             add_subscriber(session.id, ws)
                         await ws.send_json(_build_session_joined_ok(session))
+                        _viewing_reg.show(ws, session.id, get_connection)
                         # F5 L3: replay a cached auth_required event to
                         # the new subscriber if the session is paused.
                         await _send_pause_snapshot_if_needed(session, ws)
@@ -3839,6 +3709,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                         session = None
                         await ws.send_json(await _build_session_joined_degraded(restored))
                         assert restored.db_session is not None
+                        _viewing_reg.show(ws, restored.db_session.id, get_connection)
                         await _send_proposals_snapshot(
                             ws, restored.db_session.id, restored.db_session.agent_name
                         )
@@ -3852,6 +3723,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     if session is not None:
                         remove_subscriber(session.id, ws)
                     session = None
+                    _viewing_reg.set_shows(ws, None)
                     await ws.send_json(
                         {"type": "join_failed", "session_id": session_id, "error": "not_found"}
                     )
@@ -3862,6 +3734,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     if ws not in subscribers_for(session.id):
                         add_subscriber(session.id, ws)
                     await ws.send_json(_build_session_joined_ok(session))
+                    _viewing_reg.show(ws, session.id, get_connection)
                     # F5 L3: replay a cached auth_required event on
                     # idempotent re-bind too.
                     await _send_pause_snapshot_if_needed(session, ws)
@@ -3886,6 +3759,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                 if ws not in subscribers_for(session.id):
                     add_subscriber(session.id, ws)
                 await ws.send_json(_build_session_joined_ok(session))
+                _viewing_reg.show(ws, session.id, get_connection)
                 # F5 L3: brand-new session has no pause state — the helper
                 # is a no-op here, included for code-pattern consistency.
                 await _send_pause_snapshot_if_needed(session, ws)
@@ -3902,6 +3776,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     remove_subscriber(session.id, ws)
                     session.last_activity = time.monotonic()
                     session = None
+                _viewing_reg.set_shows(ws, None)
                 continue
 
             # M25 F4 L2 (DD1): create the session on the first send. One
@@ -3992,6 +3867,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                                 ),
                             )
                         )
+                        _viewing_reg.show(ws, start_sid, get_connection)
                         await _send_pause_snapshot_if_needed(existing, ws)
                         await _send_proposals_snapshot(ws, existing.id, existing.agent_name)
                         if deliver:
@@ -4012,6 +3888,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                         session = None
                         await ws.send_json(await _build_session_joined_degraded(restored))
                         assert restored.db_session is not None
+                        _viewing_reg.show(ws, restored.db_session.id, get_connection)
                         await _send_proposals_snapshot(
                             ws, restored.db_session.id, restored.db_session.agent_name
                         )
@@ -4048,6 +3925,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     session = created_session
                     add_subscriber(session.id, ws)
                     await ws.send_json(_build_session_joined_ok(session, is_processing=True))
+                    _viewing_reg.show(ws, session.id, get_connection)
                     # Brand-new session: no pause state; kept for the pattern.
                     await _send_pause_snapshot_if_needed(session, ws)
                     await _send_proposals_snapshot(ws, session.id, session.agent_name)
@@ -4081,6 +3959,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
             if action == "delete_session":
                 sid = payload.get("session_id")
                 if sid:
+                    _viewing_reg.clear_shows_if(ws, sid)
                     # Remove from memory — under _sessions_lock to serialize
                     # with the reaper. F05 L01.
                     async with _sessions_lock:
@@ -4109,6 +3988,11 @@ async def _websocket_loop(ws: WebSocket) -> None:
             if action == "cancel":
                 if session is not None:
                     await _cancel_session_tasks(session.id, session)
+                continue
+
+            # M38 F1 DD5: the client says whether the shown chat is on screen. No reply frame.
+            if action == "viewing":
+                _viewing_reg.viewing_action(ws, payload, get_connection)
                 continue
 
             # Regular message. M16 F12 L08: `images` is an optional list of
@@ -4141,6 +4025,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     continue
                 add_subscriber(session.id, ws)
                 await ws.send_json(_build_session_joined_ok(session))
+                _viewing_reg.show(ws, session.id, get_connection)
                 # F5 L3: brand-new session — no-op, included for code-
                 # pattern consistency.
                 await _send_pause_snapshot_if_needed(session, ws)
@@ -4152,6 +4037,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                 session.title = "New chat"
                 await _send_to_session(session, {"type": "system", "content": "Context cleared."})
                 await _save_session_to_db(session)
+                await _read_state.clear_unread_via(get_connection, session.id)
                 continue
 
             _spawn_web_message(

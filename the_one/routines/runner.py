@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from the_one.db._read_state import record_reply
 from the_one.db.connection import get_connection
 from the_one.db.models import now_iso
 from the_one.db.repositories import ChatSessionRepository
@@ -24,6 +25,7 @@ from the_one.routines.repository import (
     RoutineRunRepository,
     _now_iso,
 )
+from the_one.sessions._viewing import is_viewed
 from the_one.sessions.turn_host import TurnHost, get_turn_host, set_turn_host
 
 logger = logging.getLogger(__name__)
@@ -314,6 +316,10 @@ async def run_routine(routine_id: str, trigger_kind: str, due_at: str | None = N
             else:
                 host.mark_silent_and_cancel(task)
             await asyncio.wait({task}, timeout=_CANCEL_WAIT_SECONDS)
+            if turn_info.get("started") and not (task.done() and not task.cancelled()):
+                # M38 F1 DD2: a started turn cut off by the time limit has output to read,
+                # and ``track_turn`` cannot tell this cancel from the operator's.
+                await _record_timeout(conn, sid)
         state = "done"
         if task.done():
             if task.cancelled():
@@ -349,6 +355,14 @@ async def run_routine(routine_id: str, trigger_kind: str, due_at: str | None = N
         raise
     finally:
         host.discard_silent(task)
+
+
+async def _record_timeout(conn: Any, sid: str) -> None:
+    """Record the reply a timed-out routine run left (never raises)."""
+    try:
+        await record_reply(conn, sid, is_viewed)
+    except Exception:
+        logger.warning("could not record the timed-out run's reply for %s", sid, exc_info=True)
 
 
 async def _post_steps(

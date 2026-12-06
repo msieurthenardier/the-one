@@ -365,7 +365,9 @@ def test_the_drawer_socket_sends_nothing_on_boot_or_unasked(
     _send(page, "hello")
     expect(_drawer_msgs(page, "assistant").last).to_contain_text("Quiet reply", timeout=15000)
     _wait_joined(page)
-    acts = _actions(_drawer_sent(page))
+    # M38 F1: once joined and open, the drawer tells the server it is viewing (`viewing` is
+    # the one action it adds; everything else stays quiet).
+    acts = [a for a in _actions(_drawer_sent(page)) if a != "viewing"]
     assert acts == ["start_session"], acts
     # A start failure (a frame for the in-flight start) restores the pending chat, still quiet.
     page.locator(NEW_CHAT).click()

@@ -63,6 +63,29 @@ def test_setup_script_is_repeatable_and_ordered(tmp_path: Path) -> None:
     assert all(w.rstrip().endswith("return true;\n})()") for w in wrapped)  # ends in true
 
 
+def test_backend_and_visibility_probe_flags_parse_and_default_to_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """M38 F1 L3: ``--backend`` pins GDK_BACKEND; ``--visibility-probe`` picks iconify or hide."""
+    base = ["--url", "http://127.0.0.1:8490/", "--data-dir", "/x"]
+    args = probe.parse_args(base)
+    assert args.backend is None and args.visibility_probe is None
+    args = probe.parse_args([*base, "--backend", "wayland", "--visibility-probe", "iconify"])
+    assert (args.backend, args.visibility_probe) == ("wayland", "iconify")
+    assert probe.parse_args([*base, "--visibility-probe", "hide"]).visibility_probe == "hide"
+    for bad in (["--backend", "mir"], ["--visibility-probe", "minimise"]):
+        with pytest.raises(SystemExit):
+            probe.parse_args([*base, *bad])
+    # The pin: an explicit backend wins over DISPLAY; none derives from DISPLAY as before.
+    for name in ("GDK_BACKEND", "WEBKIT_DISABLE_DMABUF_RENDERER"):
+        monkeypatch.setenv(name, "")  # pin_environment writes these; teardown unsets them
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert probe.pin_environment("wayland")["GDK_BACKEND"] == "wayland"
+    assert probe.pin_environment()["GDK_BACKEND"] == "x11"
+    monkeypatch.delenv("DISPLAY")
+    assert probe.pin_environment()["GDK_BACKEND"] == "wayland"
+
+
 def test_setup_script_default_is_empty() -> None:
     args = probe.parse_args(["--url", "http://127.0.0.1:8486/", "--data-dir", "/x"])
     assert args.setup_script == []

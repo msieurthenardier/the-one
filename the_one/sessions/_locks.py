@@ -10,10 +10,12 @@ and would have raced on agent.messages.
 from __future__ import annotations
 
 import asyncio
-import secrets
+import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+
+logger = logging.getLogger(__name__)
 
 # Module-level defaultdict. Locks created lazily on first use.
 # F10 hardening flag inherited from F3 _inbound.py:46-50: locks
@@ -40,29 +42,32 @@ def is_session_processing(session_id: str) -> bool:
 # never rebinds it; ``clear_locks_for_test`` does not touch it.
 _session_inflight: dict[str, set[asyncio.Task]] = {}
 
-# Process-local turn counters behind the Chats list's "new reply" marker. Never
-# pruned, like ``session_locks``. ``_BOOT_ID`` makes a restart visible to clients.
-_BOOT_ID = secrets.token_hex(4)
-_turn_counts: dict[str, int] = {}
-
 
 def is_session_busy(session_id: str) -> bool:
     """True iff a turn holds the session lock OR a web turn is spawned for it."""
     return is_session_processing(session_id) or bool(_session_inflight.get(session_id))
 
 
-def turn_seq(session_id: str) -> str:
-    """``"{boot_id}:{n}"``; ``n`` counts the turns that have finished here."""
-    return f"{_BOOT_ID}:{_turn_counts.get(session_id, 0)}"
-
-
 class TurnHandle:
     """Yielded by :func:`track_turn`; the body sets ``ran`` once a turn really starts."""
 
-    __slots__ = ("ran",)
+    __slots__ = ("ran", "record")
 
     def __init__(self) -> None:
         self.ran = False
+        # False when the turn stored no reply (a proposal approval): the turn-end hook skips it.
+        self.record = True
+
+
+# The turn-end hook (Mission 38 F1 DD2): registered by the web app's lifespan, awaited by
+# ``track_turn`` when a turn ran. None (unit tests, the CLI) is a no-op, so this module stays
+# DB-free.
+_turn_end_hook: Callable[[str], Awaitable[None]] | None = None
+
+
+def set_turn_end_hook(fn: Callable[[str], Awaitable[None]] | None) -> None:
+    global _turn_end_hook
+    _turn_end_hook = fn
 
 
 def _notify_sessions_changed() -> None:
@@ -73,28 +78,44 @@ def _notify_sessions_changed() -> None:
 
 
 @asynccontextmanager
-async def track_turn(session_id: str) -> AsyncIterator[TurnHandle]:
+async def track_turn(session_id: str, *, record_reply: bool = True) -> AsyncIterator[TurnHandle]:
     """Acquire the session lock for a turn and tell the Chats list about it.
 
     Notifies once the lock is held (start). In a ``finally`` OUTSIDE the lock,
     always notifies again once the start push went out (so an early return or an
-    exception before ``turn.ran`` still clears the busy state), and bumps the
-    session's turn counter only when the body set ``turn.ran``. The end push
-    never reads a held lock. A cancel while waiting for the lock neither bumps
-    nor notifies.
+    exception before ``turn.ran`` still clears the busy state). The end push
+    never reads a held lock. A cancel while waiting for the lock does not notify.
+
+    When the body set ``turn.ran``, left ``turn.record`` true and did not end in
+    ``CancelledError``, and ``record_reply`` is true, the registered turn-end hook
+    records the finished reply first (an error records, a cancel does not). A hook
+    failure is logged; a cancel during the hook propagates, and the end notify
+    still runs.
     """
     turn = TurnHandle()
     entered = False
+    cancelled = False
     try:
         async with session_locks[session_id]:
             entered = True
             _notify_sessions_changed()
-            yield turn
+            try:
+                yield turn
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
     finally:
-        if turn.ran:
-            _turn_counts[session_id] = _turn_counts.get(session_id, 0) + 1
-        if entered:
-            _notify_sessions_changed()
+        try:
+            if turn.ran:
+                hook = _turn_end_hook
+                if turn.record and record_reply and not cancelled and hook is not None:
+                    try:
+                        await hook(session_id)
+                    except Exception:
+                        logger.warning("turn-end hook failed", exc_info=True)
+        finally:
+            if entered:
+                _notify_sessions_changed()
 
 
 @asynccontextmanager

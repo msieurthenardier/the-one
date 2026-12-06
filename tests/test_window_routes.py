@@ -83,9 +83,9 @@ def test_credential_required():
 def test_routes_are_plain_defs():
     import inspect
 
-    from the_one.interfaces.web import app as appmod
+    from the_one.interfaces.web import window_api
 
-    for fn in (appmod.window_state_get, appmod.window_quit, appmod.window_focus):
+    for fn in (window_api.window_state_get, window_api.window_quit, window_api.window_focus):
         assert not inspect.iscoroutinefunction(fn)
 
 

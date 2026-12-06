@@ -330,11 +330,25 @@ def test_chats_session_list_primes_sessions_in_the_summary_shape(
         "() => { const p = App.store.peek('sessions'); return p.loaded && p.value.length === 2; }"
     )
     primed = page.evaluate("() => App.store.peek('sessions').value")
-    assert seen == [], "Chats primes from the WebSocket; it never fetches the list"
-    keys = {"id", "agent_name", "title", "created_at", "updated_at", "platform", "busy", "turn_seq"}
+    # The shell loads 'sessions' once at boot for the rail's unread count (M38 F1 L4); Chats
+    # itself primes from the WebSocket and adds no fetch of its own.
+    assert len(seen) == 1, f"one boot load for the rail count, none from Chats: {seen}"
+    keys = {
+        "id",
+        "agent_name",
+        "title",
+        "created_at",
+        "updated_at",
+        "platform",
+        "busy",
+        "unread",
+        "reply_seq",
+    }
     assert all(set(row) == keys for row in primed), primed
     assert sorted(r["platform"] or "" for r in primed) == ["", "discord"]
     fetched = page.evaluate("async () => App.store.get('sessions', {force: true})")
+    # The REST rows carry the same read-state keys; compare the client row shape's keys.
+    fetched = [{k: row[k] for k in keys} for row in fetched]
     assert sorted(fetched, key=lambda r: r["id"]) == sorted(primed, key=lambda r: r["id"])
 
 

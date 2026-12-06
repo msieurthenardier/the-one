@@ -126,9 +126,14 @@ def mint_handoff_url(origin: str, data_dir: Path) -> str:
         raise ProbeError(f"handoff mint failed at {origin}: {exc}") from exc
 
 
-def pin_environment() -> dict[str, str]:
-    """Choose and record the display/render env BEFORE gi/Gtk is imported."""
-    backend = "x11" if os.environ.get("DISPLAY") else "wayland"
+def pin_environment(backend: str | None = None) -> dict[str, str]:
+    """Choose and record the display/render env BEFORE gi/Gtk is imported.
+
+    *backend* (``--backend``, M38 F1 L3) pins ``GDK_BACKEND`` outright; without it the backend
+    is derived from ``DISPLAY`` as before.
+    """
+    if backend is None:
+        backend = "x11" if os.environ.get("DISPLAY") else "wayland"
     os.environ["GDK_BACKEND"] = backend
     os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"] = "1"
     return {
@@ -213,6 +218,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "the window's default size in pixels (default 1280x900). It is the OUTER window\n"
             "size: the viewport (innerWidth x innerHeight) can differ with the window\n"
             "manager's decoration or the GDK scale, so read both from the page"
+        ),
+    )
+    ap.add_argument(
+        "--backend",
+        choices=("x11", "wayland"),
+        default=None,
+        help=(
+            "pin GDK_BACKEND to this (M38 F1 L3); default: x11 when DISPLAY is set, else\n"
+            "wayland. The GDK display class actually in use is reported as display_class"
+        ),
+    )
+    ap.add_argument(
+        "--visibility-probe",
+        choices=("iconify", "hide"),
+        default=None,
+        help=(
+            "after the setup scripts and before the key phase, read document.visibilityState,\n"
+            "iconify (Gtk.Window.iconify) or hide (Gtk.Widget.hide) the window, wait up to 3 s,\n"
+            "read it again, restore the window, read it a third time; the three values and a\n"
+            "visibilitychange count go to `visibility` in the JSON (M38 F1 L3, DD4 premise: does\n"
+            "the desktop webview report hidden when the window is minimised?)"
         ),
     )
     ap.add_argument("--timeout", type=int, default=60, help="hard timeout, seconds (default 60)")
@@ -304,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
     except ProbeError as exc:
         print(f"webkitgtk_probe: {exc}", file=sys.stderr)
         return 2
-    env = pin_environment()
+    env = pin_environment(args.backend)
     resolver = RESOLVER_JS.read_text()
 
     import gi  # noqa: PLC0415 - must follow pin_environment()
@@ -325,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
             f"{WebKit2.get_minor_version()}.{WebKit2.get_micro_version()}"
         ),
         "env": env,
+        # The backend actually in use (measured, not assumed): GdkX11Display or GdkWaylandDisplay.
+        "display_class": type(Gdk.Display.get_default()).__name__,
         "theme": args.theme,
         "window_size": f"{window_size[0]}x{window_size[1]}",
         "url": args.url,
@@ -347,6 +375,19 @@ def main(argv: list[str] | None = None) -> int:
             None,
         )
     )
+    if args.visibility_probe:
+        # Counts the page's visibilitychange events (the visibility probe reads it).
+        content.add_script(
+            WebKit2.UserScript(
+                "window.__vcCount = 0;"
+                " document.addEventListener('visibilitychange',"
+                " function () { window.__vcCount++; });",
+                WebKit2.UserContentInjectedFrames.TOP_FRAME,
+                WebKit2.UserScriptInjectionTime.START,
+                None,
+                None,
+            )
+        )
     # pywebview (webview/platforms/gtk.py) registers its bridge exactly like this.
     handlers: dict[str, list] = {name: [] for name in handler_names}
 
@@ -523,9 +564,62 @@ def main(argv: list[str] | None = None) -> int:
         else:
             press_keys(after_keys)
 
+    # ── Visibility probe (M38 F1 L3, DD4's premise) ────────────────────────
+    vis_js = (
+        "({state: document.visibilityState, hidden: document.hidden,"
+        " changes: window.__vcCount || 0})"
+    )
+
+    def wait_visibility(want_hidden: bool, then) -> None:
+        deadline = GLib.get_monotonic_time() + 3_000_000
+
+        def check() -> bool:
+            def got(v) -> None:
+                reached = bool(v) and (v.get("state") != "visible") == want_hidden
+                if reached or GLib.get_monotonic_time() >= deadline:
+                    then(v)
+                else:
+                    GLib.timeout_add(100, check)
+
+            run_js(vis_js, got)
+            return False
+
+        check()
+
+    def visibility_phase(then) -> None:
+        if not args.visibility_probe:
+            then()
+            return
+        state["phase"] = "visibility"
+        vis = {"mode": args.visibility_probe}
+        out["visibility"] = vis
+
+        def before(v) -> None:
+            vis["before"] = v
+            if args.visibility_probe == "iconify":
+                window.iconify()
+            else:
+                window.hide()
+            wait_visibility(True, after_hide)
+
+        def after_hide(v) -> None:
+            vis["after_hide"] = v
+            if args.visibility_probe == "iconify":
+                window.deiconify()
+                window.present()
+            else:
+                window.show()
+            wait_visibility(False, after_restore)
+
+        def after_restore(v) -> None:
+            vis["after_restore"] = v
+            then()
+
+        run_js(vis_js, before)
+
     def run_setup(index: int) -> None:
         if index >= len(setup_scripts):
-            focus_then_keys()
+            visibility_phase(focus_then_keys)
             return
         state["phase"] = f"setup-{index + 1}"
 

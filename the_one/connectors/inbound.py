@@ -455,7 +455,7 @@ async def dispatch_inbound(
     )
 
     try:
-        async with track_turn(session_row.id) as turn:
+        async with track_turn(session_row.id, record_reply=False) as turn:
             await chat_repo.update_last_inbound(session_row.id, now_iso())
             try:
                 agent = await factory.create(agent_name)
