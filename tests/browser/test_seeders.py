@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -79,7 +78,8 @@ def test_seed_session_round_trips_past_dates_and_platform(app_with_agent: Seeded
     assert set(rows) == {old, recent}
     old_row = dict(rows[old])
     assert old_row.pop("busy") is False
-    assert re.fullmatch(r"[0-9a-f]+:0", old_row.pop("turn_seq"))
+    assert old_row.pop("unread") is False  # a seeded connector chat is never unread (M38 F1)
+    assert old_row.pop("reply_seq") == 0
     assert old_row == {
         "id": old,
         "agent_name": agent,

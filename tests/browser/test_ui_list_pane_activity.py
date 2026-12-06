@@ -73,7 +73,7 @@ def test_every_row_reserves_a_fixed_slot_and_the_name_run_is_separate(engine_pag
     ]
     assert rows[0]["hidden"] == [""] and rows[0]["text"].startswith("Chat a")
     assert rows[1]["hidden"] == [", Working"], rows[1]
-    assert rows[2]["hidden"] == [", New reply"], rows[2]
+    assert rows[2]["hidden"] == [", Unread"], rows[2]
     # No layout shift: a row's height is the same with and without an indicator.
     assert rows[0]["rowH"] == rows[1]["rowH"] == rows[2]["rowH"]
 
@@ -100,7 +100,27 @@ def test_the_row_link_name_carries_the_state_as_a_separate_run(engine_page: Page
         "() => Array.from(document.querySelectorAll('[data-testid=ac-root] .ui-list-pane-row')).map((r) => r.textContent.replace(/\\s+/g, ' ').trim())"
     )
     assert "Chat b, Working" in names[1], names
-    assert "Chat c, New reply" in names[2], names
+    assert "Chat c, Unread" in names[2], names
+
+
+_WEIGHTS_JS = """() => ['a', 'b', 'c'].map((id) => getComputedStyle(
+  document.querySelector('[data-testid=ac-row-' + id + '] .ui-list-pane-label')
+  || document.querySelector('[data-testid=ac-row-' + id + ']').closest('li')
+    .querySelector('.ui-list-pane-label')).fontWeight)"""
+
+
+def test_an_unread_row_title_is_semibold_and_follows_set_items(engine_page: Page) -> None:
+    _mount(engine_page)
+    p = engine_page
+    # Only the unread ("new") row is semibold; working and idle rows keep the normal weight.
+    normal = p.evaluate(_WEIGHTS_JS)
+    assert normal[2] == "600" and normal[0] == normal[1] != "600", normal
+    # The patch moves it: a was read, c is read now, a became unread.
+    p.evaluate(
+        "() => window.__pane.setItems([{id: 'today', label: 'Today', items: [window.__mk('a', 'new'), window.__mk('b'), window.__mk('c')]}])"
+    )
+    after = p.evaluate(_WEIGHTS_JS)
+    assert after[0] == "600" and after[1] == after[2] != "600", after
 
 
 def test_set_items_patches_the_slot_in_place_for_a_reused_armed_row(engine_page: Page) -> None:

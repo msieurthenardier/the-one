@@ -162,7 +162,7 @@
   //   .ui-list-pane-activity slot beside the time, so nothing shifts when it fills: 'working'
   //   adds --working (a spinning ring, a static gapped ring under reduced motion), 'new' adds
   //   --new (a filled dot). The slot is aria-hidden; the state is a separate visually hidden
-  //   run after nameSuffix: ", Working" or ", New reply". setItems patches the slot in place
+  //   run after nameSuffix: ", Working" or ", Unread". setItems patches the slot in place
   //   when it reuses an armed row.
   //
   // M25 F4 L6 (DD14): setQuery(q) sets the filter's value and query and
@@ -279,7 +279,7 @@
 
     // M31 F6 L10b: item.activity ('working' | 'new' | none, rowStyle 'chats' only; ignored in
     // the other styles) -> the slot's modifier class and the row name's separate text run.
-    var ACTIVITY_TEXT = { working: ', Working', 'new': ', New reply' };
+    var ACTIVITY_TEXT = { working: ', Working', 'new': ', Unread' };
     function patchActivity(entry) {
       if (!entry.activityMark) return;
       var a = entry.item.activity;

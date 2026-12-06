@@ -42,13 +42,16 @@
     var dests = App.router.destinations;
     var items = [];
     for (var i = 0; i < dests.length; i++) {
-      items.push({
+      var item = {
         id: dests[i].id,
         label: dests[i].label,
         icon: dests[i].iconKey,
         href: '#' + railRoute(dests[i].id, null),
         testid: 'rail-' + dests[i].id
-      });
+      };
+      // The Chats item carries the unread count (M38 F1 L4).
+      if (dests[i].id === 'chats') { item.badge = 0; item.badgeLabel = 'unread'; }
+      items.push(item);
     }
     var keys = jumpToKeys(isMacPlatform());
     var jumpTo = App.ui.button({
@@ -69,6 +72,18 @@
     });
     host.textContent = '';
     host.appendChild(rail.el);
+    // The Chats unread count (M38 F1 L4, DD9): the number of 'sessions' rows the server marks
+    // unread, repainted on every load or prime (either chat socket primes it). The server is the
+    // authority: no client-side adjustment. One get at boot covers a page whose chat sockets
+    // have not listed yet; a failed get leaves the badge as it was.
+    if (App.store) {
+      App.store.subscribe('sessions', function (rows) {
+        var n = 0;
+        for (var r = 0; r < rows.length; r++) if (rows[r] && rows[r].unread === true) n++;
+        rail.setBadge('chats', n);
+      });
+      App.store.get('sessions').catch(function () {});
+    }
     App.router.onCommit(function (destId) {
       rail.setCurrent(destId);
       for (var k = 0; k < dests.length; k++) {

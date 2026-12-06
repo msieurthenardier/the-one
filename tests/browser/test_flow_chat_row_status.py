@@ -1,9 +1,11 @@
-"""The Chats list's per-row activity: working ring and new-reply dot (M31 F6 L10b).
+"""The Chats list's per-row activity: the working ring (M31 F6 L10b).
 
-The server reports ``busy`` and ``turn_seq`` on every session row and pushes the
-list when a turn starts and ends (web and connector turns alike); the client turns
-those into a row indicator. The connector turns run through the stub seam; the
-mock provider's ``delay_ms`` makes "working" observable.
+The server reports ``busy`` on every session row and pushes the list when a turn
+starts and ends (web and connector turns alike); the client turns it into a row
+indicator. The connector turns run through the stub seam; the mock provider's
+``delay_ms`` makes "working" observable. Connector chats are never unread (M38 F1),
+so none of these turns leaves the unread dot; the web-chat unread coverage is
+``test_flow_chats_list_unread.py``.
 
 Falls in the ``chats`` browser lane (``test_flow_chat*``).
 """
@@ -72,7 +74,7 @@ def _li(page: Page, sid: str) -> Locator:
     return page.locator("li").filter(has=_chats.chat_row(page, sid))
 
 
-def test_a_connector_turn_in_another_chat_works_then_leaves_a_new_reply_dot(
+def test_a_connector_turn_in_another_chat_works_then_leaves_no_unread_dot(
     app_with_stub_connector: StubConnectorApp, page: Page
 ) -> None:
     app = app_with_stub_connector
@@ -87,10 +89,11 @@ def test_a_connector_turn_in_another_chat_works_then_leaves_a_new_reply_dot(
         expect(_li(page, a).locator(WORKING)).to_have_count(1, timeout=PUSH)
         expect(_chats.chat_row(page, a)).to_contain_text("Working")
         expect(_li(page, b).locator(ANY)).to_have_count(0)  # the open chat, idle
-        expect(_li(page, a).locator(NEW)).to_have_count(1, timeout=20000)
-        expect(_li(page, a).locator(WORKING)).to_have_count(0)
-        expect(_chats.chat_row(page, a)).to_contain_text("New reply")
-        # Opening the chat clears the dot (and never leaves one on the open chat).
+        expect(_li(page, a).locator(WORKING)).to_have_count(0, timeout=20000)
+        # A connector chat is never unread: the ring goes and nothing replaces it.
+        page.wait_for_timeout(500)
+        expect(_li(page, a).locator(NEW)).to_have_count(0)
+        expect(_chats.chat_row(page, a)).not_to_contain_text("Unread")
         _chats.open_chat(page, a)
         expect(_li(page, a).locator(ANY)).to_have_count(0)
     finally:
@@ -119,7 +122,7 @@ def test_a_turn_into_the_open_chat_leaves_no_dot_after_navigating_away(
         worker.join(timeout=30)
 
 
-def test_a_web_turn_from_another_tab_works_then_lights_the_dot(
+def test_a_web_turn_from_another_tab_works_but_a_connector_chat_never_lights_the_dot(
     app_with_stub_connector: StubConnectorApp, page: Page
 ) -> None:
     app = app_with_stub_connector
@@ -136,9 +139,11 @@ def test_a_web_turn_from_another_tab_works_then_lights_the_dot(
         box.fill("web hello")
         box.press("Enter")
         expect(_li(page, a).locator(WORKING)).to_have_count(1, timeout=PUSH)
-        expect(_li(page, a).locator(NEW)).to_have_count(1, timeout=20000)
+        expect(_li(page, a).locator(WORKING)).to_have_count(0, timeout=20000)
+        # The chat is a connector chat (its web replies are never recorded): no dot anywhere.
+        page.wait_for_timeout(500)
+        expect(_li(page, a).locator(ANY)).to_have_count(0)
         expect(_li(page, b).locator(ANY)).to_have_count(0)
-        # The tab that ran the turn had the chat open: no dot there.
         expect(_li(other, a).locator(ANY)).to_have_count(0)
     finally:
         other.close()
@@ -156,7 +161,7 @@ def test_the_pending_row_shows_no_activity(
     expect(pending.locator(".ui-list-pane-activity")).to_have_count(1)  # the reserved slot
     expect(pending.locator(ANY)).to_have_count(0)
     expect(pending).not_to_contain_text("Working")
-    expect(pending).not_to_contain_text("New reply")
+    expect(pending).not_to_contain_text("Unread")
 
 
 def test_an_armed_delete_survives_a_busy_flip_and_the_indicator_updates(
@@ -177,43 +182,3 @@ def test_an_armed_delete_survives_a_busy_flip_and_the_indicator_updates(
         expect(_li(page, a)).to_have_class(re.compile(r"\bconfirm-delete\b"))
     finally:
         worker.join(timeout=30)
-
-
-def test_the_activity_state_machine_handles_restarts_and_stale_rows(
-    app_with_stub_connector: StubConnectorApp, page: Page
-) -> None:
-    _nav.goto(page, app_with_stub_connector.base_url, "chats")
-    out = page.evaluate(
-        """() => {
-          const a = App.chat.activity.create();
-          const row = (id, seq, busy) => ({id, turn_seq: seq, busy: !!busy});
-          const log = [];
-          const st = (r, open) => log.push(a.stateFor(r, open));
-          // The first observe baselines silently.
-          a.observe([row('s', 'x:3'), row('t', 'x:0')], null);
-          st(row('s', 'x:3'), null);                       // null
-          // A later finished turn lights; busy shows working; the open chat never does.
-          a.observe([row('s', 'x:4'), row('t', 'x:0')], null);
-          st(row('s', 'x:4'), null);                       // new
-          st(row('s', 'x:4', true), null);                 // working
-          st(row('s', 'x:4'), 's');                        // null (open)
-          // A stale refetch never lowers the count.
-          a.observe([row('s', 'x:3')], null);
-          st(row('s', 'x:3'), null);                       // new
-          // A row first seen after baselining counts from 0.
-          a.observe([row('s', 'x:4'), row('u', 'x:1')], null);
-          st(row('u', 'x:1'), null);                       // new
-          // Opening clears it and keeps it clear.
-          a.observe([row('s', 'x:4'), row('u', 'x:1')], 'u');
-          st(row('u', 'x:1'), null);                       // null
-          // A restart (new epoch): silent re-baseline, even though n went down...
-          a.observe([row('s', 'y:0'), row('u', 'y:0')], null);
-          st(row('s', 'y:0'), null);                       // null
-          // ...and later turns still light.
-          a.observe([row('s', 'y:1'), row('u', 'y:0')], null);
-          st(row('s', 'y:1'), null);                       // new
-          st(row('u', 'y:0'), null);                       // null
-          return log;
-        }"""
-    )
-    assert out == [None, "new", "working", None, "new", "new", None, None, "new", None], out

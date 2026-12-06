@@ -1,7 +1,7 @@
 # Behavior Test: Unread chats last and every window agrees
 
 **Slug**: `chats-unread-lasts`
-**Status**: draft
+**Status**: ready
 **Created**: 2026-12-05
 **Last Run**: never
 
@@ -15,8 +15,16 @@ the chat is on screen stays read; and a GleepGlorp drawer conversation read in t
 Unit and browser tests cover each piece; only a real restart with two live windows shows that the
 state is durable and shared, which is what the operator reported broken.
 
-Draft: the testids, the exact rail name copy and the seeding calls are finalized against the
-shipped build in Flight 1 Leg 4, `rail-count` (DD12).
+Finalized against the shipped build in Flight 1 Leg 4, `rail-count` (DD12): the selectors, the
+rail copy and the seeding calls below are the shipped ones.
+
+Selectors used by the steps: the Chats rail link `[data-testid="rail-chats"]` and its badge
+`[data-testid="rail-chats"] .ui-rail-badge` (hidden at 0, otherwise the count, "99+" above 99);
+a chat's row `[data-testid="chat-row"][data-id="<session id>"]`, whose unread mark is
+`.ui-list-pane-activity--new` (a dot, a semibold `.ui-list-pane-label`) and whose accessible
+name ends ", Unread" (", Working" while its reply runs, the working ring is
+`.ui-list-pane-activity--working`); the drawer button `[data-testid="gg-corner-button"]` and the
+drawer `#gleepglorp-drawer`.
 
 ## Preconditions
 
@@ -26,10 +34,19 @@ shipped build in Flight 1 Leg 4, `rail-count` (DD12).
   a scratch working directory, PID recorded and confirmed to own the port.
 - The API credential exists in the scratch data directory (`the-one rotate-api-credential`
   with `THE_ONE_DATA_DIR` set); every REST call carries it as a bearer token, never printed.
-- Seeded through REST: one `mock` provider with `delay_ms: 1500` and a fixed reply text; one
-  agent "Unread Probe" on that provider; GleepGlorp settings pointed at the same provider and
-  model so GleepGlorp is ready; one chat titled "Bystander" with that agent (created before
-  step 1, so it is read and older than every chat the steps create). Record its id.
+- Seeded through REST (bearer credential, scratch instance with `THE_ONE_DEV_MODE=true`):
+  `POST /api/providers` `{"name":"unread-mock","type":"mock","base_url":"","config":
+  {"models":["mock-default"],"delay_ms":1500,"response":{"content":"Probe reply"}}}` (201, keep
+  the `id`); `POST /api/agents` `{"name":"Unread Probe","provider_config_id":"<id>",
+  "llm_model":"mock-default","system_prompt":"mock"}` (201); `PUT /api/gleepglorp`
+  `{"enabled":true,"provider_config_id":"<id>","model":"mock-default","web_access":true,
+  "memory":true,"retention_days":30}` (200) so GleepGlorp is ready; `POST /api/chat/sessions`
+  `{"agent_name":"Unread Probe","title":"Bystander","created_at":"<one hour ago, ISO UTC>",
+  "updated_at":"<same>"}` (201: a chat created before step 1, so it is read and older than every
+  chat the steps create). Record its id from the response.
+- Read a chat's state with `GET /api/chat/sessions`: each row carries `id`, `unread` and
+  `reply_seq`. The GleepGlorp chat is the row with `platform` null that is not the Bystander and
+  not the "Unread Probe" chat (it appears after step 10).
 - Chats opens the newest chat when it arrives with nothing open, and a chat on screen is read
   (flight DD4a). A window that must see an unread row without reading it therefore enters Chats
   by the deep link `#chats/<Bystander id>`, never by the rail.
@@ -39,9 +56,9 @@ shipped build in Flight 1 Leg 4, `rail-count` (DD12).
 ## Observables Required
 
 - **browser**: headless Chromium over CDP with real key and pointer input (Playwright), two
-  contexts. Reads: the Chats rail link's accessible name and its visible badge text; each Chats
-  row's unread state (the `ui-list-pane-activity--new` slot and its ", Unread" run); the
-  GleepGlorp drawer's open state.
+  contexts. Reads: the Chats rail link's accessible name (`get_by_role('link', name='Chats, 1
+  unread', exact=True)`) and its visible badge text; each Chats row's unread state (the
+  `ui-list-pane-activity--new` slot and its ", Unread" run); the GleepGlorp drawer's open state.
 - **http**: `GET /api/chat/sessions` with the bearer credential (each row's `unread` and
   `reply_seq`), via `curl`.
 - **shell**: stopping the instance by its recorded PID and starting it again on the same port and
@@ -64,7 +81,7 @@ shipped build in Flight 1 Leg 4, `rail-count` (DD12).
 | 11 | (Wait point) | Within 5 s of the reply finishing: both windows' badges read "1". Window B's Chats list shows the GleepGlorp chat as unread. |
 | 12 | Window A: open the GleepGlorp drawer. | Within 3 s, both windows' badges are hidden and window B's GleepGlorp row is no longer unread, without a reload. |
 | 13 | Window B: go to Settings. Window A: navigate to `#chats/<Bystander id>`, then open the "Unread Probe" chat from the list. Send "third", then go to Library before the reply finishes. Wait for it to finish. | Both badges read "1". REST shows the "Unread Probe" chat with `reply_seq: 3`, `unread: true`. |
-| 14 | Through REST, `POST /api/chat/sessions/read` with that chat's id and `reply_seq: 3`. | The response reports 1 marked. Within 3 s both badges are hidden without a reload. Repeating the same call reports 0 marked. |
+| 14 | Through REST, `POST /api/chat/sessions/read` with the body `{"sessions":[{"id":"<that chat's id>","reply_seq":3}]}`. | The response is `{"marked":1}` (1 marked). Within 3 s both badges are hidden without a reload. Repeating the same call responds `{"marked":0}` (0 marked). |
 | 15 | Stop the instance by its recorded PID. | The port is free and the scratch data directory is intact; nothing touched the operator's instance or default data directory. |
 
 ## Out of Scope

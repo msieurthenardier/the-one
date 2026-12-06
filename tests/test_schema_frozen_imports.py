@@ -11,12 +11,17 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 SCHEMA = Path(__file__).resolve().parent.parent / "the_one" / "db" / "schema.py"
+FROZEN_HELPERS = SCHEMA.with_name("_migrations_v48_v49.py")
 
 # Allowed ``the_one.*`` modules, each with the reason it is acceptable.
 ALLOWED: dict[str, str] = {
     # Frozen data: the provider type table, not behaviour.
     "the_one.db._provider_types": "frozen data",
+    # The frozen v48/v49 helpers, moved out of ``schema.py`` (M38 F1 L1); guarded below too.
+    "the_one.db._migrations_v48_v49": "frozen migration helpers",
     # Known exception: the v48/v49 routine converters read the operator's zone and the
     # clock through the live module. Freezing them would mean copying the setting format
     # and system-zone detection, which is a design call, so the import stays until a
@@ -44,11 +49,12 @@ def _imported_modules(tree: ast.AST) -> set[str]:
     return found
 
 
-def test_schema_imports_only_allowed_the_one_modules() -> None:
-    tree = ast.parse(SCHEMA.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("path", [SCHEMA, FROZEN_HELPERS], ids=lambda p: p.name)
+def test_schema_imports_only_allowed_the_one_modules(path: Path) -> None:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     extra = sorted(_imported_modules(tree) - set(ALLOWED))
     assert not extra, (
-        f"the_one/db/schema.py imports live code: {extra}. A migration must carry its own "
+        f"the_one/db/{path.name} imports live code: {extra}. A migration must carry its own "
         "frozen copy instead (agents.md, frozen-migration-imports); add to ALLOWED only "
         "for frozen data, with the reason."
     )

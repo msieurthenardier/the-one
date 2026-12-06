@@ -223,6 +223,53 @@ async def test_long_run_times_out_as_failed_with_partial(routine_app, monkeypatc
     assert any(m.content == "do the thing" for m in decode_messages(row.messages))
 
 
+async def _read_state_of(run) -> tuple[int, int]:
+    row = await ChatSessionRepository(await get_connection()).get(run["session_id"])
+    return row.reply_seq, row.read_seq
+
+
+async def test_a_finished_run_leaves_its_chat_unread(routine_app):
+    """M38 F1 DD2: the turn-end hook records the run's reply."""
+    h = routine_app
+    rt = await h.routine()
+    h.llm.script = [Message.assistant(content="the brief")]
+    await h.run_now(rt["id"])
+    assert await _read_state_of(await h.last_run(rt["id"])) == (1, 0)
+
+
+async def test_a_started_run_that_times_out_records_its_chat(routine_app, monkeypatch):
+    """M38 F1 DD2: ``track_turn`` sees the timeout cancel as a cancel, so the runner records."""
+    h = routine_app
+    monkeypatch.setattr(runner, "_TIMEOUT_FLOOR_SECONDS", 0.1)
+    monkeypatch.setenv("THE_ONE_ROUTINE_RUN_TIMEOUT_SECONDS", "0.3")
+    h.llm.delay = 5.0
+    rt = await h.routine()
+    await h.run_now(rt["id"])
+    run = await h.last_run(rt["id"])
+    assert run["outcome"] == "failed"
+    assert await _read_state_of(run) == (1, 0)
+
+
+async def test_a_run_that_times_out_before_it_started_records_nothing(routine_app, monkeypatch):
+    import asyncio
+
+    from the_one.interfaces.web import app as appmod
+
+    h = routine_app
+    monkeypatch.setattr(runner, "_TIMEOUT_FLOOR_SECONDS", 0.1)
+    monkeypatch.setenv("THE_ONE_ROUTINE_RUN_TIMEOUT_SECONDS", "0.3")
+
+    def never_starts(self, session, prompt, turn_info):
+        return asyncio.create_task(asyncio.sleep(30))
+
+    monkeypatch.setattr(appmod._RoutineTurnHost, "spawn_turn", never_starts)
+    rt = await h.routine()
+    await h.run_now(rt["id"])
+    run = await h.last_run(rt["id"])
+    assert run["outcome"] == "failed"
+    assert await _read_state_of(run) == (0, 0)
+
+
 async def test_drain_during_run_is_interrupted(routine_app):
     h = routine_app
     h.llm.delay = 30.0
@@ -241,6 +288,7 @@ async def test_drain_during_run_is_interrupted(routine_app):
     run = await h.last_run(rt["id"])
     assert run["outcome"] == "interrupted"
     assert run["reason"] == "The app stopped during this run."
+    assert await _read_state_of(run) == (0, 0)  # M38 F1: an interrupted run records nothing
 
 
 # ── M33 F2 L3: the flag snapshot and a cancel during the run ───────────────

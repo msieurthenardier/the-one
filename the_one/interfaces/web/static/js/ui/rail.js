@@ -19,7 +19,17 @@
         throw new Error('rail duplicate item id ' + item.id);
       }
       seen[item.id] = true;
+      if (item.badge !== undefined) {
+        if (!validCount(item.badge)) {
+          throw new Error('rail item ' + item.id + ': badge must be a non-negative integer');
+        }
+        if (!item.badgeLabel) throw new Error('rail item ' + item.id + ': badgeLabel required with badge');
+      }
     }
+  }
+
+  function validCount(n) {
+    return typeof n === 'number' && isFinite(n) && Math.floor(n) === n && n >= 0;
   }
 
   function validateFooter(footer) {
@@ -46,6 +56,13 @@
   //   They are not .ui-rail-item, so each focusable one is its own Tab stop,
   //   outside the items' roving ArrowUp/ArrowDown. An icon-only button there
   //   is a 44px square. setCurrent and setHref never touch the footer.
+  //   A count badge (M38 F1 L4): an item may carry badge (a non-negative
+  //   integer) and badgeLabel (the word after the count, e.g. 'unread'; required
+  //   with badge). It adds an aria-hidden span.ui-rail-badge in the icon (hidden
+  //   at 0, "99+" above 99) and a .visually-hidden run in the link, so the name
+  //   is "Label" at 0 and "Label, n unread" otherwise. setBadge(id, n) changes
+  //   it (throws for an item without a badge or an invalid n) and never moves
+  //   focus; setCurrent and setHref never touch it.
   // Items are plain <a> links with NO click handler: navigation, guarding and
   // modifier-click passthrough belong to the app's link interceptor. The rail
   // never reads App.router; the shell feeds it hrefs through setHref. It keeps
@@ -59,6 +76,18 @@
     var nodes = {};
     var order = [];
     var currentId = null;
+    var badges = {};
+
+    function paintBadge(b, n) {
+      var text = n > 99 ? '99+' : String(n);
+      b.badge.hidden = n === 0;
+      b.badge.textContent = n === 0 ? '' : text;
+      b.hidden.textContent = n === 0 ? '' : ', ' + text + ' ' + b.word;
+      // The absolutely positioned run would join the label with a stray space in the
+      // computed name (the tabs indicator's lesson), so the link names itself outright.
+      if (n === 0) b.link.removeAttribute('aria-label');
+      else b.link.setAttribute('aria-label', b.label + ', ' + text + ' ' + b.word);
+    }
 
     var nav = util.el('nav', { className: 'ui-rail', 'aria-label': opts.label || 'Main' });
     if (opts.brand && opts.brand.src) {
@@ -73,10 +102,21 @@
 
     for (var i = 0; i < opts.items.length; i++) {
       var item = opts.items[i];
+      var iconBox = util.el('span', { className: 'ui-rail-icon' }, [util.icon(item.icon)]);
       var link = util.el('a', { className: 'ui-rail-item', href: item.href || '#' }, [
-        util.el('span', { className: 'ui-rail-icon' }, [util.icon(item.icon)]),
+        iconBox,
         util.el('span', { className: 'ui-rail-label', text: item.label })
       ]);
+      if (item.badge !== undefined) {
+        var badgeEl = util.el('span', { className: 'ui-rail-badge', 'aria-hidden': 'true' });
+        var hiddenEl = util.el('span', { className: 'visually-hidden' });
+        iconBox.appendChild(badgeEl);
+        link.appendChild(hiddenEl);
+        badges[item.id] = {
+          badge: badgeEl, hidden: hiddenEl, link: link, label: item.label, word: item.badgeLabel
+        };
+        paintBadge(badges[item.id], item.badge);
+      }
       if (item.testid) link.setAttribute('data-testid', item.testid);
       nodes[item.id] = link;
       order.push(item.id);
@@ -111,11 +151,19 @@
       nodes[id].setAttribute('href', href);
     }
 
+    function setBadge(id, n) {
+      if (!Object.prototype.hasOwnProperty.call(badges, id)) {
+        throw new Error('App.ui.rail: item ' + id + ' has no badge');
+      }
+      if (!validCount(n)) throw new Error('App.ui.rail: badge must be a non-negative integer');
+      paintBadge(badges[id], n);
+    }
+
     function destroy() {
       unbind();
     }
 
     setCurrent(opts.currentId);
-    return { el: nav, setCurrent: setCurrent, setHref: setHref, destroy: destroy };
+    return { el: nav, setCurrent: setCurrent, setHref: setHref, setBadge: setBadge, destroy: destroy };
   };
 })();

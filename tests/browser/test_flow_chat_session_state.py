@@ -100,6 +100,7 @@ def test_initial_state_and_shape(sm_page: Page) -> None:
     assert keys == sorted(
         [
             "state",
+            "onEnter",
             "pick",
             "openConversation",
             "startSend",

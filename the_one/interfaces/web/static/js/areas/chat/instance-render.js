@@ -114,13 +114,13 @@
         created_at: s.created_at,
         updated_at: s.updated_at,
         platform: s.platform || null,
-        // M31 F6 L10b: the working indicator and the new-reply marker (see chat/chat-activity.js).
+        // M31 F6 L10b: the working indicator; M38 F1: the server's stored read state
+        // (`unread` and the `reply_seq` it was computed from; connector chats are never unread).
         busy: !!s.busy,
-        turn_seq: s.turn_seq || null
+        unread: !!s.unread,
+        reply_seq: s.reply_seq || 0
       };
     }
-
-    var chatActivity = App.chat.activity.create();
 
     // M25 F4 L4a (AC6): the ONE render of the Chats list. The rows are the
     // store's `sessions` (primed from every WebSocket session_list, DD4); the
@@ -143,16 +143,18 @@
       if (st.name === 'starting') {
         rows = rows.filter(function (r) { return r.id !== st.clientId; });
       }
-      // M31 F6 L10b: row activity. observe() sees every stored row (before the starting
-      // filter) and treats the joined chat as open, so it never owes a new-reply dot.
-      var openId = st.name === 'joined' ? chatState.boundId() : null;
-      var allRows = Array.isArray(peeked.value) ? peeked.value : [];
-      // Only a loaded collection baselines (an unloaded one reads as an empty list).
-      if (peeked.loaded && peeked.ok !== false) chatActivity.observe(allRows, openId);
+      // M31 F6 L10b / M38 F1 DD8: row activity. 'working' while busy; else 'new' (shown as
+      // "Unread") when the server says the chat is unread, except the chat this instance has
+      // joined while it is viewing (DD6's cosmetic layer: the server's mark is on its way, so
+      // the dot never flashes). `st.id` while joined, never boundId(), which also names a
+      // `joining` chat.
+      var viewingNow = !!(ctx.viewing && ctx.viewing.isViewing());
+      var joinedId = st.name === 'joined' ? st.id : null;
       var activity = {};
       for (var r = 0; r < rows.length; r++) {
-        var as = chatActivity.stateFor(rows[r], openId);
-        if (as) activity[rows[r].id] = as;
+        var row = rows[r];
+        if (row.busy) activity[row.id] = 'working';
+        else if (row.unread && !(viewingNow && joinedId === row.id)) activity[row.id] = 'new';
       }
       chatsList.render(rows, {
         activity: activity,

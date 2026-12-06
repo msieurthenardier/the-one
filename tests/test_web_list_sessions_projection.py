@@ -45,8 +45,11 @@ PRE_F5_FIELDS = (
 )
 
 
-# M31 F6 L10b: the Chats list's working indicator and new-reply marker.
-L10B_FIELDS = ("busy", "turn_seq")
+# M31 F6 L10b: the Chats list's working indicator (``turn_seq`` retired in M38 F1 L3).
+L10B_FIELDS = ("busy",)
+
+# M38 F1 DD8: the stored read state.
+M38_FIELDS = ("unread", "reply_seq")
 
 
 def test_projects_pre_f5_fields_unchanged_for_web_native_session() -> None:
@@ -140,8 +143,8 @@ def test_does_not_project_session_metadata_or_messages() -> None:
     )
 
 
-def test_projection_shape_is_exactly_thirteen_keys() -> None:
-    """Pin the wire contract to the thirteen documented keys. A new key
+def test_projection_shape_is_exactly_fourteen_keys() -> None:
+    """Pin the wire contract to the fourteen documented keys. A new key
     appearing here forces a deliberate edit to this test (and a
     corresponding leg/flight design decision) rather than landing
     silently.
@@ -160,7 +163,7 @@ def test_projection_shape_is_exactly_thirteen_keys() -> None:
     )
     payload = _session_to_list_payload(s)
 
-    expected_keys = set(PRE_F5_FIELDS) | set(F5_NEW_FIELDS) | set(L10B_FIELDS)
+    expected_keys = set(PRE_F5_FIELDS) | set(F5_NEW_FIELDS) | set(L10B_FIELDS) | set(M38_FIELDS)
     assert set(payload.keys()) == expected_keys, (
         f"projection shape drift — got {sorted(payload.keys())}, expected {sorted(expected_keys)}"
     )

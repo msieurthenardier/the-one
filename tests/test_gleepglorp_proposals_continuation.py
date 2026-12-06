@@ -551,6 +551,9 @@ async def test_the_race_stores_the_message_and_sends_no_system_frame(routine_app
     users = [m for m in await _stored(session.id) if m.role == Role.USER]
     assert [(m.proposal_id, m.proposal_event) for m in users] == [(prop, "approved_no_turn")]
     assert h.llm.calls == []
+    # M38 F1 DD2: an approval with no turn stores no reply, so nothing is recorded.
+    row = await ChatSessionRepository(conn).get(session.id)
+    assert (row.reply_seq, row.read_seq) == (0, 0)
 
 
 async def test_an_ordinary_message_while_unready_is_still_refused(routine_app) -> None:
@@ -574,3 +577,6 @@ async def test_an_ordinary_message_while_unready_is_still_refused(routine_app) -
     finally:
         appmod._send_to_session = keep
     assert info["error"] and [f for f in frames if f.get("type") == "system"]
+    # M38 F1 DD2: the refusal is an error the operator has to read, so it records.
+    row = await ChatSessionRepository(conn).get(session.id)
+    assert (row.reply_seq, row.read_seq) == (1, 0)

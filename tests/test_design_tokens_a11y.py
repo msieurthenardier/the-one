@@ -636,6 +636,12 @@ _FILL_SITES = [
         ("--accent-fill", "--fg-on-accent-fill"),
         ("var(--accent)", "var(--fg-on-accent)"),
     ),
+    (
+        "components.css",
+        ".ui-rail-badge",
+        ("--accent-fill", "--fg-on-accent-fill"),
+        ("var(--accent)", "var(--fg-on-accent)"),
+    ),
     # M31 F2 L08b: the studio pill (.tool-switch) is gone; the library toggle's
     # mixed (tristate master) track and thumb carry the indeterminate pin.
     (

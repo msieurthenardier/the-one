@@ -88,6 +88,19 @@
       return { name: name, id: null, agent: null, clientId: null, payload: null };
     }
 
+    // M38 F1 L3: listeners told of every state change (the viewing controller, chat-viewing.js).
+    // `enter()` is the one choke point, so a listener runs inside the transition that changed
+    // the state: before the caller sends the frame that follows it (a `join`).
+    var enterListeners = [];
+
+    function onEnter(fn) {
+      enterListeners.push(fn);
+      return function () {
+        var i = enterListeners.indexOf(fn);
+        if (i !== -1) enterListeners.splice(i, 1);
+      };
+    }
+
     function enter(name, fields) {
       var next = blank(name);
       fields = fields || {};
@@ -96,6 +109,10 @@
       if (fields.clientId != null) next.clientId = fields.clientId;
       if (fields.payload != null) next.payload = fields.payload;
       cur = next;
+      var ls = enterListeners.slice();
+      for (var i = 0; i < ls.length; i++) {
+        try { ls[i](name); } catch (e) { /* a listener must never break a transition */ }
+      }
     }
 
     function state() {
@@ -310,6 +327,7 @@
 
     return {
       state: state,
+      onEnter: onEnter,
       pick: pick,
       openConversation: openConversation,
       startSend: startSend,

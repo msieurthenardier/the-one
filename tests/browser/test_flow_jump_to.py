@@ -560,9 +560,12 @@ def test_cold_data_landing_never_moves_the_highlighted_row(world: dict, page: Pa
     request is held: the highlighted row is the first row then ("New chat…"). When the chats
     land, newer rows appear above it, and the highlighted row is still "New chat…" (the row
     Enter would pick), never the newest chat."""
-    _boot(page, world["base"], "agents")
+    # The shell loads the 'sessions' collection once at boot (the rail's unread count, M38 F1 L4),
+    # so the request is held from before the boot: the store is still cold when the palette opens
+    # and the palette's own load joins the held one.
     held: list[Route] = []
     page.route("**/api/chat/sessions", lambda route: held.append(route))
+    _boot(page, world["base"], "agents")
     _open_with_keys(page)
     expect(page.locator(RESULT).first).to_be_visible()
     before = page.evaluate(_ACTIVE_JS)

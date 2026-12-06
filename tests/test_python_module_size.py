@@ -29,12 +29,12 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
 ALLOWANCE: dict[str, int] = {
     # The route table; routes moved out in M37 F2 L1. 5126 -> 5040 (Sortie 22: sign-in flow moved).
     "interfaces/web/api.py": 5040,
-    # The app factory and its wiring. Raised 4139 -> 4171 (Sortie 20, PR #392: agent delete).
-    "interfaces/web/app.py": 4171,
+    # App factory. 4171 -> 4057 (M38 F1 L1 moved routes out; L4 trimmed its reserve at flight end).
+    "interfaces/web/app.py": 4057,
     # Every repository in one module. Raised 4121 -> 4170 (Sortie 20, PR #392: delete cascade).
     "db/repositories.py": 4170,
-    # The schema and its migration chain, append-only. Raised 3760 -> 3778 (Sortie 24, v59 is_bot).
-    "db/schema.py": 3778,
+    # Schema, append-only. 3778 -> 3467 (M38 F1 L1 moved helpers out; L4 trimmed the v60 reserve).
+    "db/schema.py": 3467,
     # The diagnostics report builders.
     "diagnostics.py": 1364,
     # The MCP client.

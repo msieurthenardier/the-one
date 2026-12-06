@@ -3352,7 +3352,7 @@ class ChatSessionRepository:
         sql = (
             "SELECT id, agent_name, title, created_at, updated_at, platform,"
             " connector_id, channel_id, thread_id, peer_id, last_inbound_at,"
-            " NULL AS messages, NULL AS session_metadata"
+            " reply_seq, read_seq, NULL AS messages, NULL AS session_metadata"
             " FROM chat_sessions ORDER BY updated_at DESC"
         )
         async with self.conn.execute(sql) as cur:
@@ -3580,7 +3580,8 @@ class ChatSessionRepository:
                 "DELETE FROM gleepglorp_fills WHERE session_id = ?", (session_id,)
             )
             await self.conn.execute(
-                "UPDATE chat_sessions SET messages='[]', updated_at=? WHERE id=?",
+                "UPDATE chat_sessions SET messages='[]', read_seq=reply_seq, updated_at=?"
+                " WHERE id=?",
                 (now_iso(), session_id),
             )
         notify_sessions_changed()
@@ -3779,6 +3780,8 @@ class ChatSessionRepository:
             peer_id=row["peer_id"],
             session_metadata=metadata,
             last_inbound_at=row["last_inbound_at"],
+            reply_seq=row["reply_seq"],
+            read_seq=row["read_seq"],
         )
 
 

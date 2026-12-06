@@ -371,6 +371,8 @@
     ctx.turnFrames = App.chat.turnFrames.create(ctx);
     ctx.sessionFlow = App.chat.sessionFlow.create(ctx);
     ctx.socket = App.chat.socket.create(ctx);
+    // M38 F1: tells the server when this instance is showing a chat (chat-viewing.js).
+    ctx.viewing = App.chat.viewing.create(ctx);
 
     // The list renders from the store subscription only (never also from session_list). The
     // Chats instance is never destroyed (deactivate keeps the WebSocket and the DOM), so its
@@ -456,6 +458,7 @@
         try { unsubs[i](); } catch (e) { /* already released */ }
       }
       unsubs = [];
+      ctx.viewing.destroy();
       ctx.socket.close();
       ctx.holdQueue.destroy();
       ctx.transcript.clearLog();

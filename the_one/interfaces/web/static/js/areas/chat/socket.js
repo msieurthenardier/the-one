@@ -27,6 +27,7 @@
     // or leave sent, or a session_joined received). Reconnect actions run
     // only for a binding made on an EARLIER socket.
     var boundOn = null;
+    var opens = 0; // sockets opened by this instance (the drawer's catch-up skips the first)
 
     // 0.3: false only when the agents store is loaded and ok and holds no agent of this name
     // (a deleted agent). An unloaded store (a cold deep link) says "may exist": the eager
@@ -95,7 +96,16 @@
 
       sock.onopen = function () {
         if (sock !== ws) { sock.close(); return; } // superseded before it opened
-        if (ctx.profile === 'drawer') { drawerOnOpen(); return; }
+        // M38 F1: the server forgot the old socket's viewing state; re-send it first.
+        ctx.viewing.onSocketOpen();
+        opens++;
+        if (ctx.profile === 'drawer') {
+          // DD6: the drawer never lists over its socket, so a reconnect catches the unread
+          // state up through the store (the Chats instance re-lists on every open).
+          if (opens > 1) App.store.get('sessions', { force: true }).catch(function () {});
+          drawerOnOpen();
+          return;
+        }
         state.firstListPending = true;
         var st = chatState.state();
         var boundEarlier = boundOn !== null && boundOn !== sock;

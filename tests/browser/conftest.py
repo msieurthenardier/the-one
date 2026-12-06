@@ -218,7 +218,13 @@ OLLAMA_LIBRARY_TEST_CATALOG = {
 
 
 def _spawn_app(
-    tmp_path: Path, extra_env: dict[str, str] | None = None, *, seed_db: bool = True
+    tmp_path: Path,
+    extra_env: dict[str, str] | None = None,
+    *,
+    seed_db: bool = True,
+    data_dir: Path | None = None,
+    port: int | None = None,
+    credential: LocalApiCredential | None = None,
 ) -> tuple[str, subprocess.Popen, LocalApiCredential, Path]:
     """Spawn a fresh app subprocess and return ``(base_url, proc, credential,
     data_dir)``.
@@ -244,14 +250,22 @@ def _spawn_app(
     ``Popen``, so the server's ``init_db`` finds the schema current and replays
     no migrations at boot. Pass ``seed_db=False`` for a test that asserts
     first-boot or migration behaviour.
-    """
-    port = _free_port()
-    data_dir = tmp_path / "the-one-data"
-    data_dir.mkdir()
-    if seed_db:
-        copy_template(data_dir / "the-one.db")
 
-    credential = _write_credential(data_dir)
+    Restart (M38 F1 L3): pass ``data_dir``, ``port`` and ``credential`` together to respawn
+    over an existing instance. They skip the ``mkdir``, the template seed, the credential
+    write and the registration (a new credential would invalidate the session cookie, an
+    HMAC over the credential's secret), so a browser context stays authenticated.
+    """
+    reuse = data_dir is not None
+    if reuse:
+        assert port is not None and credential is not None, "reuse needs data_dir, port, credential"
+    else:
+        port = _free_port()
+        data_dir = tmp_path / "the-one-data"
+        data_dir.mkdir()
+        if seed_db:
+            copy_template(data_dir / "the-one.db")
+        credential = _write_credential(data_dir)
 
     env = os.environ.copy()
     env["THE_ONE_DATA_DIR"] = str(data_dir)
@@ -307,7 +321,8 @@ def _spawn_app(
             f"--- stderr ---\n{stderr.decode(errors='replace')}"
         )
 
-    _register_credential(base_url, credential)
+    if not reuse:
+        _register_credential(base_url, credential)
     return base_url, proc, credential, data_dir
 
 
@@ -550,6 +565,53 @@ def app_with_agent(app_with_provider: SeededApp) -> Iterator[SeededApp]:
         provider_id=app_with_provider.provider_id,
         agent_name=agent_name,
     )
+
+
+class RestartableApp:
+    """A seeded app (mock provider + agent) that can be restarted over the same data directory,
+    port and credential (M38 F1 L3). ``restart()`` SIGTERMs the process, waits for it, and
+    respawns with the same env; the registered credential and any browser session cookie stay
+    valid. ``base_url`` is stable across restarts."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        base_url: str,
+        proc: subprocess.Popen,
+        credential: LocalApiCredential,
+        data_dir: Path,
+    ) -> None:
+        self._tmp_path = tmp_path
+        self.base_url = base_url
+        self.proc = proc
+        self.credential = credential
+        self.data_dir = data_dir
+        self.port = int(base_url.rsplit(":", 1)[1])
+        self.provider_id = ""
+        self.agent_name: str | None = None
+
+    def restart(self) -> None:
+        _teardown_proc(self.proc)
+        _url, self.proc, _cred, _dir = _spawn_app(
+            self._tmp_path,
+            data_dir=self.data_dir,
+            port=self.port,
+            credential=self.credential,
+        )
+
+
+@pytest.fixture
+def app_restartable(tmp_path: Path) -> Iterator[RestartableApp]:
+    """``app_with_agent`` as a ``RestartableApp``. Teardown kills the handle's CURRENT process."""
+    base_url, proc, credential, data_dir = _spawn_app(tmp_path)
+    app = RestartableApp(tmp_path, base_url, proc, credential, data_dir)
+    try:
+        app.provider_id = seed_mock_provider(base_url)
+        app.agent_name = seed_mock_agent(base_url, app.provider_id)
+        yield app
+    finally:
+        _unregister_credential(base_url)
+        _teardown_proc(app.proc)
 
 
 @pytest.fixture
