@@ -72,10 +72,14 @@ dependencies = [
     #    the minimum fixed version — squawk 0352)
     #  - lxml-html-clean, pure transitive via readability-lxml (no prior
     #    explicit floor; closes GHSA-4jhm-jv67-739f / CVE-2026-49825,
-    #    xlink:href javascript: URL bypass; fixed in 0.4.5)
+    #    xlink:href javascript: URL bypass; fixed in 0.4.5; floor raised to
+    #    0.4.7 for CVE-2026-141555, fixed in 0.4.7, uploaded 2026-11-26,
+    #    under the 14-day soak; soak waived by the operator 2026-12-06 for
+    #    this security fix, pinned at the minimum fixed version — squawk
+    #    0471)
     #  - lxml is not itself CVE-affected here; floor is forced by the
-    #    lxml-html-clean>=0.4.5 requirement above (lxml-html-clean 0.4.5
-    #    requires lxml>=6.1.1) — a dependency-of-the-pin floor, not an
+    #    lxml-html-clean requirement above (lxml-html-clean 0.4.5 and 0.4.7
+    #    both require lxml>=6.1.1) — a dependency-of-the-pin floor, not an
     #    independent CVE fix.
     #  - click, pure transitive via uvicorn/mcp (no prior explicit floor;
     #    closes PYSEC-2026-2132; fixed in 8.3.3 — 2026-07-28 pr-lint
@@ -85,7 +89,10 @@ dependencies = [
     #    closes CVE-2026-112940, CVE-2026-112913, CVE-2026-112907; fixed in
     #    4.2.1 (uploaded 2026-10-17, under the 14-day soak; soak waived by
     #    the operator 2026-10-24 for this security fix, pinned at the minimum
-    #    fixed version — squawk 0250)
+    #    fixed version — squawk 0250; floor raised to 4.3.0 for the 30
+    #    advisories reported 2026-12-06, CVE-2026-144333 to CVE-2026-144405
+    #    range, fixed in 4.3.0, uploaded 2026-11-22, past the 14-day soak on
+    #    2026-12-06, so no waiver — squawk 0471)
     #  - certifi, pure transitive via httpx/httpcore/requests (closes
     #    PYSEC-2026-4320; fixed in 2026.10.19 — squawks 0224, 0226)
     #  - opentelemetry-api, pure transitive via mcp 2.x (no prior explicit
@@ -100,10 +107,10 @@ dependencies = [
     "pydantic-settings>=2.14.2",
     "python-multipart>=0.0.31",
     "soupsieve>=4.0.0",
-    "lxml-html-clean>=0.4.5",
+    "lxml-html-clean>=0.4.7",
     "lxml>=6.1.1",
     "platformdirs>=4.0",
-    "filelock>=4.2.1",
+    "filelock>=4.3.0",
     # ConPTY backend for Windows PTY sessions (M15 F3 Leg 2). The env marker
     # ensures this never installs on Linux/macOS — pywinpty is Windows-only.
     "pywinpty>=2.0; sys_platform == \"win32\"",
