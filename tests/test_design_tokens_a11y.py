@@ -1157,12 +1157,73 @@ def test_chats_row_activity_rules_consume_the_gated_pair() -> None:
     assert ".ui-list-pane-activity--working::before { animation: none; }" in reduced, reduced
 
 
+_ACCENT_TRANSLUCENT_HOVER_ALPHA = {"dark": 0.16, "light": 0.13}
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_list_control_pairs_pass_aa(theme: str) -> None:
+    """M38 F2 L3: the pressed toggle (a 2px --accent inset border, 3:1 non-text, plus --fg on
+    the --accent-translucent wash and its hover wash, over the aside, --bg and --surface), the
+    menu trigger's count pill (--fg on the hover wash over --surface), the multi menu's count
+    (--fg-secondary) and checkbox outline (--accent when checked, --control-border when
+    unchecked, 1.4.11 3:1) on the popup's --surface-elevated and the item hover ground
+    (--surface), and the disclosure note
+    (--fg-secondary on --surface)."""
+    palette = _palette(theme)
+    a = _ACCENT_TRANSLUCENT_ALPHA[theme]
+    ah = _ACCENT_TRANSLUCENT_HOVER_ALPHA[theme]
+    pairs: dict[str, tuple[str, str, float]] = {}
+    for gname, ground in (
+        ("aside", _sidebar_ground(theme)),
+        ("bg", palette["bg"]),
+        ("surface", palette["surface"]),
+    ):
+        wash = _alpha_composite(palette["accent"], a, ground)
+        hover = _alpha_composite(palette["accent"], ah, ground)
+        pairs[f"pressed border (accent on {gname})"] = (palette["accent"], ground, 3.0)
+        pairs[f"pressed border (accent on wash over {gname})"] = (palette["accent"], wash, 3.0)
+        pairs[f"pressed label (fg on wash over {gname})"] = (palette["fg"], wash, 4.5)
+        pairs[f"pressed label (fg on hover wash over {gname})"] = (palette["fg"], hover, 4.5)
+    pill = _alpha_composite(palette["accent"], ah, palette["surface"])
+    pairs["trigger count pill (fg on hover wash)"] = (palette["fg"], pill, 4.5)
+    for gname in ("surface_elevated", "surface"):
+        pairs[f"menu item count (fg_secondary on {gname})"] = (
+            palette["fg_secondary"],
+            palette[gname],
+            4.5,
+        )
+        pairs[f"checked box (accent on {gname})"] = (palette["accent"], palette[gname], 3.0)
+        pairs[f"unchecked box (control_border on {gname})"] = (
+            palette["control_border"],
+            palette[gname],
+            3.0,
+        )
+    pairs["disclosure note (fg_secondary on surface)"] = (
+        palette["fg_secondary"],
+        palette["surface"],
+        4.5,
+    )
+    for name, (ink, ground, need) in pairs.items():
+        ratio = contrast_ratio(ink, ground)
+        assert ratio >= need, f"{theme} list control {name} = {ratio:.2f}:1 (need >= {need}:1)"
+
+
 def _reduced_motion_rules(css_file: str) -> str:
     css = re.sub(r"/\*.*?\*/", "", (_CSS_DIR / css_file).read_text(encoding="utf-8"), flags=re.S)
     blocks = re.findall(
         r"@media \(prefers-reduced-motion: reduce\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}", css
     )
     return " ".join(" ".join(b.split()) for b in blocks)
+
+
+def test_multi_menu_unchecked_box_consumes_the_gated_control_border() -> None:
+    """WCAG 1.4.11: the unchecked box outline is --control-border (gated 3:1 on the popup)."""
+    body = " ".join(
+        _rule_bodies(
+            "components.css", '.ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-check'
+        )
+    )
+    assert "border: 1px solid var(--control-border)" in body, body
 
 
 def test_chats_row_rules_consume_the_gated_pairs() -> None:

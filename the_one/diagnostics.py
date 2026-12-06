@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from the_one.db._chat_search import chat_search_capable, probe_chat_search
 from the_one.embeddings._backend import NORM_TOLERANCE, EmbeddingModelMissingError
 from the_one.embeddings.local import EMBEDDING_DIM, EMBEDDING_WEIGHTS_FILENAME, LocalStaticBackend
 from the_one.platform.env import _build_subprocess_env, is_frozen
@@ -817,6 +818,22 @@ def _probe_chart_images() -> ProbeResult:
         return ProbeResult(name, False, detail.encode("ascii", "replace").decode("ascii"))
 
 
+# ── Chat-search probe (M38 F2 L1, DD3a) ─────────────────────────────────────
+#
+# The chat search index needs FTS5 trigram with `remove_diacritics 1` and `secure-delete`
+# (SQLite 3.45+). A hard gate only when frozen; elsewhere an older SQLite (CI's 3.40.1) is
+# informational. A separate gate from `fts5` (whose line is pinned and never consults
+# `is_frozen()`). The detail is ASCII and never says "skipped" when the gate is OK.
+def _probe_chat_search() -> ProbeResult:
+    name = "chat search"
+    if chat_search_capable():
+        return ProbeResult(name, True, probe_chat_search()[1])
+    reason = probe_chat_search()[1] or f"SQLite {sqlite3.sqlite_version} cannot build the index"
+    if is_frozen():
+        return ProbeResult(name, False, f"message search index unavailable: {reason}")
+    return ProbeResult(name, True, f"skipped (needs SQLite 3.45): {reason}")
+
+
 # ── Embedding-model probe (M24 F01 L02, DD-1/DD-2/DD-5/DD-6/DD-7) ───────────
 #
 # The bundled float16 `potion-retrieval-32M` weights (the_one/embeddings/data/)
@@ -1231,8 +1248,9 @@ def run_doctor(out=None) -> int:
 
     Returns 0 when every gate passes — child spawn, python interpreter, desktop
     shell, llm providers, model catalog, usearch, fts5, embedding model, file
-    watcher, window chrome, time zones, mcp sdk and chart images — and non-zero otherwise.
-    Of those **thirteen**, four are frozen-only (desktop shell, llm providers, model
+    watcher, window chrome, time zones, mcp sdk, chart images and chat search (M38 F2: frozen-only,
+    like the four below) — and non-zero otherwise.
+    Of the first **thirteen**, four are frozen-only (desktop shell, llm providers, model
     catalog, usearch): on a dev host they downgrade a failure to an
     informational ``skipped`` line rather than failing the run. The other
     nine — child spawn, python interpreter, **fts5**, **embedding model**,
@@ -1329,6 +1347,8 @@ def run_doctor(out=None) -> int:
     # Chart-images gate (M35 F3 L1, DD12): unconditional; proves the bundled fonts, BASIC
     # layout and the exact design-unit width. Both CI lanes grep this name verbatim.
     chart_images_probe = _probe_chart_images()
+    # Chat-search gate (M38 F2 L1, DD3a): hard only when frozen; appended last.
+    chat_search_probe = _probe_chat_search()
     gates = [
         spawn,
         interp,
@@ -1343,6 +1363,7 @@ def run_doctor(out=None) -> int:
         time_zone_probe,
         mcp_sdk_probe,
         chart_images_probe,
+        chat_search_probe,
     ]
 
     for res in gates:

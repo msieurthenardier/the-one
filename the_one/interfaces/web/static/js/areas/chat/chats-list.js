@@ -34,7 +34,9 @@
 //
 // API:
 //   App.chat.chatsList.create({onNew(btn), onDelete(id, li, btn, title)})
-//     -> {el, newButton, render(rows, view), setNewDisabled(bool), destroy()}
+//     -> {el, newButton, render(rows, view), refilter(), setNewDisabled(bool), destroy()}
+//     opts.filter (M38 F2 L4): the chats-filter controller; its panel is the pane's filter
+//     block, with A-Z the items are one heading-less group; view.filter overrides it.
 //     view: {pending: {agent} | null, selectedId: id | null,
 //            activity: {sessionId: 'working' | 'new'} (M31 F6 L10b; the pending row never has one)}
 //   App.chat.chatsList.groups(rows, view, onDelete, now) -> the listPane groups
@@ -197,19 +199,81 @@
         if (typeof opts.onNew === 'function') opts.onNew(newButton);
       }
     });
-    var pane = App.ui.listPane({
+    // M38 F2 L4: the optional Search and filter controller (areas/chat/chats-filter.js). It
+    // owns the panel node, the empty-state texts and the view predicate.
+    var filter = opts.filter || null;
+    var paneOpts = {
       title: 'Chats',
       rowStyle: 'chats',
       block: newButton,
       emptyText: 'No conversations yet.',
       testid: 'chats-list',
       items: []
-    });
+    };
+    if (filter) {
+      paneOpts.filterBlock = filter.el;
+      paneOpts.emptyText = function () { return filter.emptyText(); };
+      paneOpts.emptyAction = {
+        label: 'Clear search and filters',
+        testid: 'chats-filter-clear',
+        onClick: function () { filter.clearAll(); }
+      };
+    }
+    var pane = App.ui.listPane(paneOpts);
+
+    // The pane shows the empty action whenever a view filter hides every row; while a message
+    // search is still pending the state is "Searching message text..." with no action.
+    function syncEmptyAction() {
+      if (!filter) return;
+      var btn = pane.el.querySelector('[data-testid="chats-filter-clear"]');
+      if (btn && filter.isSearchPending()) btn.hidden = true;
+    }
+
+    // Re-apply the view filter only (rows are not rebuilt).
+    function refilter() {
+      if (!filter) return;
+      pane.setViewFilter(filter.predicate);
+      syncEmptyAction();
+    }
+
+    // With A-Z the pending row stays first, then every chat by folded title (a stable sort over
+    // the newest-first order, so ties keep the newest first), in one group with no heading.
+    function flatten(grouped, f) {
+      var pendingItems = [];
+      var rest = [];
+      for (var g = 0; g < grouped.length; g++) {
+        for (var k = 0; k < grouped[g].items.length; k++) {
+          var item = grouped[g].items[k];
+          if (item.id === PENDING_ID) pendingItems.push(item);
+          else rest.push({ item: item, key: f.titleKey(item.id) });
+        }
+      }
+      rest.sort(function (a, b) {
+        if (a.key === b.key) return 0;
+        return a.key < b.key ? -1 : 1;
+      });
+      return pendingItems.concat(rest.map(function (e) { return e.item; }));
+    }
 
     function render(rows, view) {
       view = view || {};
-      pane.setItems(groups(rows, view, opts.onDelete));
+      var f = view.filter || filter;
+      var grouped = groups(rows, view, opts.onDelete);
+      if (f) {
+        for (var g = 0; g < grouped.length; g++) {
+          for (var k = 0; k < grouped[g].items.length; k++) {
+            var item = grouped[g].items[k];
+            var snippet = item.id === PENDING_ID ? '' : f.snippetFor(item.id);
+            if (snippet) item.snippet = snippet;
+          }
+        }
+      }
+      pane.setItems(f && f.sortAZ() ? flatten(grouped, f) : grouped);
       pane.setSelected(view.selectedId === undefined ? null : view.selectedId);
+      if (f) {
+        pane.setViewFilter(f.predicate);
+        syncEmptyAction();
+      }
     }
 
     function setNewDisabled(disabled) {
@@ -220,6 +284,7 @@
       el: pane.el,
       newButton: newButton,
       render: render,
+      refilter: refilter,
       setNewDisabled: setNewDisabled,
       destroy: pane.destroy
     };

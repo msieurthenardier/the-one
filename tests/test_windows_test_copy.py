@@ -1126,7 +1126,8 @@ def test_needles_match_build_ps1_list() -> None:
     assert m, "Get-DoctorNeedles list not found in build.ps1"
     recipe = tuple(re.findall(r"'([^']+)'", m.group(1)))
     assert recipe[: len(h.NEEDLES)] == h.NEEDLES
-    assert recipe[len(h.NEEDLES) :] == ("desktop shell: OK", "child spawn: OK")
+    # M38 F2 L1: the chat search gate joins the recipe only (the helper's list is unchanged).
+    assert recipe[len(h.NEEDLES) :] == ("desktop shell: OK", "child spawn: OK", "chat search: OK")
 
 
 def test_closure_commands_match_build_ps1() -> None:

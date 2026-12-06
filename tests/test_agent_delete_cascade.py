@@ -212,10 +212,15 @@ async def test_owned_entries_lose_their_owner_and_the_rest_are_untouched(conn, s
 # --- AC3: atomicity -------------------------------------------------------------------------
 
 
-async def test_a_failure_mid_transaction_leaves_everything_unchanged(conn, store) -> None:
+async def test_a_failure_in_the_final_transaction_keeps_the_agent_and_a_retry_finishes(
+    conn, store
+) -> None:
+    """M38 F2 L5: the chats are deleted in chunks (each chunk atomic), then ONE final transaction
+    deletes the agent row, so a failure there leaves the agent with its chats already gone (and
+    erased from the search index); every other row is untouched, and a retry completes."""
     await store.save(AgentConfig(name="doomed"))
     await _seed_agent_rows(conn, "doomed", "d")
-    # The agents delete is the last statement of the transaction: make it raise.
+    # The agents delete is the last statement of the final transaction: make it raise.
     await conn.execute(
         "CREATE TRIGGER boom BEFORE DELETE ON agents "
         "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
@@ -223,11 +228,22 @@ async def test_a_failure_mid_transaction_leaves_everything_unchanged(conn, store
     await conn.commit()
     before = await _snapshot(conn)
 
-    with pytest.raises(Exception, match="simulated failure"):
+    with pytest.raises(Exception, match="simulated failure") as info:
         await store.delete("doomed")
 
+    assert info.value.partial_chat_ids == ["d-c1", "d-c2"]
     assert await _count(conn, "SELECT COUNT(*) FROM agents WHERE name = 'doomed'") == 1
-    assert await _snapshot(conn) == before
+    after = await _snapshot(conn)
+    chat_tables = {"chat_sessions", "gleepglorp_proposals", "gleepglorp_fills"}
+    assert {t: rows for t, rows in after.items() if t not in chat_tables} == {
+        t: rows for t, rows in before.items() if t not in chat_tables
+    }
+    assert all(after[t] == [] for t in chat_tables)  # the chats and their rows went with the chunk
+    # A retry completes (the agent still exists, so no KeyError).
+    await conn.execute("DROP TRIGGER boom")
+    await conn.commit()
+    assert await store.delete("doomed") == []
+    assert await _count(conn, "SELECT COUNT(*) FROM agents WHERE name = 'doomed'") == 0
 
 
 # --- AC4: rename still carries chats --------------------------------------------------------

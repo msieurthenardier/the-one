@@ -162,6 +162,7 @@ def test_build_ps1_doctor_needles_are_by_name():
         "chart images: OK",
         "desktop shell: OK",
         "child spawn: OK",
+        "chat search: OK",
     ]
 
 

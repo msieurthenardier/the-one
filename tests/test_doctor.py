@@ -18,6 +18,7 @@ import types
 
 import pytest
 
+from tests._chat_search_fixtures import requires_chat_search
 from the_one import diagnostics
 from the_one.diagnostics import (
     ProbeResult,
@@ -864,7 +865,7 @@ class TestProbeFileWatcher:
         assert result.ok is False
         assert "import OK; round-trip:" in result.detail
 
-    def test_gates_list_has_thirteen_names_ending_with_chart_images(self) -> None:
+    def test_gates_list_has_fourteen_names_ending_with_chat_search(self) -> None:
         """The full gate line-up, in order, both CI lanes' needle depends on
         being present and last."""
         buf = io.StringIO()
@@ -885,6 +886,7 @@ class TestProbeFileWatcher:
             "time zones",
             "mcp sdk",
             "chart images",
+            "chat search",
         ]
 
     def test_chart_images_probe_passes_with_an_ascii_detail(self) -> None:
@@ -929,6 +931,36 @@ class TestProbeFileWatcher:
         result = _probe_chart_images()
         assert result.ok is False
         assert "1280x520" in result.detail
+
+    @requires_chat_search
+    def test_chat_search_gate_is_the_last_line_and_ok_with_an_ascii_detail(self) -> None:
+        buf = io.StringIO()
+        run_doctor(out=buf)
+        gate_lines = re.findall(r"(?m)^  [^:\n]+: (?:OK|FAIL) — .*$", buf.getvalue())
+        assert gate_lines[-1].startswith("  chat search: OK — ")
+        detail = gate_lines[-1].split(" — ", 1)[1]
+        detail.encode("ascii")
+        assert "skipped" not in detail and "3." in detail
+        assert "  fts5: OK" in buf.getvalue()
+
+    def test_chat_search_gate_not_capable_is_informational_unless_frozen(self, monkeypatch) -> None:
+        monkeypatch.setattr(diagnostics, "chat_search_capable", lambda: False)
+        monkeypatch.setattr(diagnostics, "is_frozen", lambda: False)
+        result = diagnostics._probe_chat_search()
+        assert (result.name, result.ok) == ("chat search", True)
+        assert "skipped" in result.detail
+        result.detail.encode("ascii")
+        buf = io.StringIO()
+        run_doctor(out=buf)
+        assert "  chat search: OK — skipped" in buf.getvalue()
+        monkeypatch.setattr(diagnostics, "is_frozen", lambda: True)
+        result = diagnostics._probe_chat_search()
+        assert result.ok is False and "skipped" not in result.detail
+        result.detail.encode("ascii")
+        buf = io.StringIO()
+        assert run_doctor(out=buf) != 0
+        assert "  chat search: FAIL — " in buf.getvalue()
+        assert "RESULT: FAIL" in buf.getvalue()
 
     def test_mcp_sdk_probe_passes_with_version_detail(self) -> None:
         from the_one.diagnostics import _probe_mcp_sdk

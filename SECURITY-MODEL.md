@@ -443,8 +443,12 @@ provenance.
 - **Deleting an agent deletes its chats, and the deleted content is scrubbed
   (sortie 20).** (1) `DELETE /api/agents/{name}` removes the agent, its chat
   sessions (interactive and connector-keyed), the GleepGlorp proposals and fills of
-  those chats, and the connector bindings that name it, in ONE transaction: the
-  agent and its chats are deleted together or not at all. Open sessions for those
+  those chats, and the connector bindings that name it. Since Mission 38 Flight 2
+  the chats go in chunks of whole chats (one transaction each, so the write lock is
+  not held for the whole delete) and the agent row, with any chats created meanwhile,
+  in one final transaction: a failure part-way leaves the agent in place with fewer
+  chats (those already deleted stay deleted and erased) and a retry finishes it; the
+  agent is never gone while its chats remain. Open sessions for those
   chats are cancelled, told (`session_deleted`) and evicted from memory. (2) Schema
   v57 purged, once on upgrade, the chats earlier agent deletions had left behind
   (it is irreversible on the operator's database). (3) Deleted content is scrubbed
@@ -458,6 +462,26 @@ provenance.
   GleepGlorp proposals and fills in GleepGlorp's own chats that name the deleted
   agent. A connector turn already running for the deleted agent finishes (its save
   is dropped) because the connector path is outside the in-memory session registry.
+  **The chat search index (Mission 38 Flight 2)** is covered by the same statement:
+  every path that deletes a chat or clears its messages (a single-chat delete, the
+  retention sweep, a purge, a `/reset`, deleting all of an agent's chats, deleting an
+  agent) removes the chat's search rows in the same transaction, and the index runs
+  FTS5 `secure-delete`, so the chat's text is erased from the index segments at the
+  delete, not merely unlinked. Erasure stays in the same transaction as each chat's
+  delete even for the bulk paths (the retention sweep, deleting all of an agent's
+  chats, deleting an agent): they run as chunks of whole chats, one transaction per
+  chunk, so the write lock is not held for the whole delete, and a chat's delete is
+  never separated from its erasure. A bulk delete that fails after some chunks leaves
+  those chats deleted and erased (never deleted but still indexed), and the callers
+  evict their in-memory sessions. A background merge keeps each erasure cheap; it
+  never delays one. A save whose re-index fails (a non-fatal index error) also erases the
+  chat's old search rows in the same transaction before it commits. A guard test pins every
+  SQL site that removes or rewrites chats (and the agent delete that cascades to them),
+  so a new path cannot skip the index. Scope is the same as above: only
+  the agent-delete route checkpoints the WAL, so after a single-chat delete or the
+  retention sweep the pre-delete index pages can remain in the `-wal` file until the
+  next checkpoint, as the chat blob's already do. On a SQLite below 3.45 there is no
+  index; deletes still remove the plain docs rows.
 - **External writes are provenance-tagged and honor the approval gate.** A
   write from an external principal is recorded in the F02 revision log with
   `source='external'` and `source_principal` = the `ext_` identifier (the

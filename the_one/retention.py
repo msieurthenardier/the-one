@@ -11,6 +11,7 @@ unit-testable in isolation. The app-layer wrapper in ``app.py`` calls
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -45,6 +46,24 @@ async def get_last_purge_at(conn: aiosqlite.Connection) -> str | None:
     return await AppMetadataRepository(conn).get(LAST_PURGE_KEY)
 
 
+async def _evict_after_failure(swept_ids: list[str], exc: BaseException) -> None:
+    """Evict the live sessions of every chat deleted before the sweep failed (never raises).
+
+    ``swept_ids`` are the chats of the agents finished so far; the failing agent's earlier
+    chunks come on the exception as ``partial_chat_ids`` (``db/_chat_chunks.py``). The eviction
+    lives in ``app.py`` (deferred import: this module stays cold-importable).
+    """
+    ids = list(dict.fromkeys([*swept_ids, *getattr(exc, "partial_chat_ids", [])]))
+    if not ids:
+        return
+    try:
+        from the_one.interfaces.web.app import _evict_deleted_sessions
+
+        await _evict_deleted_sessions(ids)
+    except Exception:
+        logging.getLogger(__name__).exception("purge sweep: evicting after a failure raised")
+
+
 async def run_purge_sweep(conn: aiosqlite.Connection) -> dict:
     """Per-agent age-based purge over all agents. Pure DB logic — does
     NOT touch app-layer _sessions (the app wrapper does). Returns
@@ -72,20 +91,30 @@ async def run_purge_sweep(conn: aiosqlite.Connection) -> dict:
     proposals_deleted = 0
     now = datetime.now(timezone.utc)
     all_ids: list[str] = []
-    for name, days in await agent_store.list_retention_windows():
-        cutoff = (now - timedelta(days=days)).isoformat()
-        all_ids.extend(await chat_repo.delete_older_than(name, cutoff))
-        runs_deleted += await run_repo.delete_finished_older_than(name, cutoff)
-        routines_deleted += await routine_repo.delete_done_older_than(name, cutoff)
-        proposals_deleted += await proposal_repo.delete_resolved_older_than(name, cutoff)
-    # GleepGlorp (M36 F1 L03): it has no agents row, so its window comes from its
-    # settings; it applies even while GleepGlorp is off. It has no routines.
-    from the_one.gleepglorp.settings import load_settings
-    from the_one.naming import GLEEPGLORP_AGENT_NAME
+    try:
+        for name, days in await agent_store.list_retention_windows():
+            cutoff = (now - timedelta(days=days)).isoformat()
+            all_ids.extend(await chat_repo.delete_older_than(name, cutoff))
+            runs_deleted += await run_repo.delete_finished_older_than(name, cutoff)
+            routines_deleted += await routine_repo.delete_done_older_than(name, cutoff)
+            proposals_deleted += await proposal_repo.delete_resolved_older_than(name, cutoff)
+        # GleepGlorp (M36 F1 L03): it has no agents row, so its window comes from its
+        # settings; it applies even while GleepGlorp is off. It has no routines.
+        from the_one.gleepglorp.settings import load_settings
+        from the_one.naming import GLEEPGLORP_AGENT_NAME
 
-    gg_days = (await load_settings(conn)).retention_days
-    gg_cutoff = (now - timedelta(days=gg_days)).isoformat()
-    all_ids.extend(await chat_repo.delete_older_than(GLEEPGLORP_AGENT_NAME, gg_cutoff))
+        gg_days = (await load_settings(conn)).retention_days
+        gg_cutoff = (now - timedelta(days=gg_days)).isoformat()
+        all_ids.extend(await chat_repo.delete_older_than(GLEEPGLORP_AGENT_NAME, gg_cutoff))
+    except Exception as exc:
+        # M38 F2 L5: the chunks that committed before the failure are deleted and erased from
+        # the search index, so their live sessions must not outlive them: evict before raising.
+        await _evict_after_failure(all_ids, exc)
+        raise
+    if all_ids:  # erasure leaves holes in the index segments: merge them in the background
+        from the_one.db import _chat_search_backfill
+
+        _chat_search_backfill.start_merge(conn)
     last_purge_at = now.isoformat()
     await meta.set(LAST_PURGE_KEY, last_purge_at)
     return {

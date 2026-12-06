@@ -550,7 +550,7 @@ first Architect review.
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `index-core` - v61 (the `AUTOINCREMENT` docs table) and `db/_chat_search.py`:
+- [x] `index-core` - v61 (the `AUTOINCREMENT` docs table) and `db/_chat_search.py`:
   `ensure_index` (3.45 floor, `secure-delete`); index on save (extraction before the lock, after
   the chat statement, only on one changed row, append path, savepoint, docs-row delete on
   failure, re-raise); `forget_chats` on every delete and clear path, before the chat statement;
@@ -558,20 +558,21 @@ first Architect review.
   snippet, ordering, joins); the erasure checks and the guard test; the `chat search` doctor
   gate and the packaging needles; `requires_chat_search` (unit and browser); the packaged SQLite
   versions; `SECURITY-MODEL.md` and `agents.md` (the index contract and its delete rule).
-- [ ] `search-route` - `ensure_index`, the startup sweep and the byte-sized background backfill
+- [x] `search-route` - `ensure_index`, the startup sweep and the byte-sized background backfill
   in a helper module (two guarded lifespan calls); `GET /api/chat/search` (`available`,
   `indexing`, the 422) over Leg 1's `search`, with route assertions added to Leg 1's delete-path
   tests; the 1,000-chat timing test and the `mark_read`
   measurement; `agents.md` (the route).
-- [ ] `list-controls` - `App.ui.button` `pressed`/`setPressed`/`setLabel`; `App.ui.menu`
+- [x] `list-controls` - `App.ui.button` `pressed`/`setPressed`/`setLabel`; `App.ui.menu`
   `multi` and `setItems`; the disclosure header note; `App.ui.listPane`'s second block, snippet
   line and patch, external predicate with its announcement, and empty-state action; the new
   icons; inventory rows, test-id registry, contract tests in both themes.
-- [ ] `search-panel` - `chats-filter.js` and the Chats list wiring (DD10, DD11); the app guide
+- [x] `search-panel` - `chats-filter.js` and the Chats list wiring (DD10, DD11); the app guide
   (one or two sentences in `overview.md`'s Chats section with an equal trim; no new topic, which
   would be platform prompt text); browser tests in `chats-list` (search, filters, A–Z, header
   note, reset, Mark read, the 1,000-chat timing) and `layout` (the smallest window); the
   behavior spec finalized to `ready`.
+- [x] `erasure-cost` - the erasure cost of the index (see the leg file).
 
 No HAT leg: the mission's Flight 3 (Alignment) walks both flights with the operator.
 

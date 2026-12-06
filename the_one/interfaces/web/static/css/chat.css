@@ -432,3 +432,13 @@
 
 /* L10d: the step-limit notice's Continue button sits on its own line below the text, centred. */
 .chat-instance .chat-step-limit-actions { display: block; margin-top: var(--space-2, 8px); text-align: center; }
+
+/* M38 F2 L4: the Chats list's Search and filter panel (areas/chat/chats-filter.js). Only the
+   panel's own layout lives here; the controls' looks belong to the library. */
+.chats-filter-body { display: flex; flex-direction: column; gap: var(--space-2, 8px); padding-top: var(--space-2, 8px); min-width: 0; }
+.chats-filter-bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; min-width: 0; }
+.chats-filter-bar .chats-filter-mark { margin-inline-start: auto; white-space: nowrap; }
+.chats-filter-note { margin: 0; font-size: 12px; color: var(--fg-secondary); }
+/* The status region stays rendered when empty (a live region present before its text is
+   announced reliably): zero height, and a negative top margin cancels the flex gap. */
+.chats-filter-note:empty { height: 0; overflow: hidden; margin-block-start: calc(-1 * var(--space-2, 8px)); }

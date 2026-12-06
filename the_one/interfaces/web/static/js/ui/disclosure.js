@@ -18,6 +18,9 @@
   //   summaryTestid, summaryTextTestid, dataset, className.
   //   The plain variant takes no meta, actions or chevron:true (it throws) and
   //   keeps the native marker; it carries no margin (the caller owns spacing).
+  //   note (string) and ctl.setNote(text): a short secondary note pushed to the summary's
+  //   right (both variants; part of the summary's accessible name; empty text hides it;
+  //   works while the summary is armed).
   //   The summary text always carries data-confirm-title, so App.ui.confirm armed
   //   on ctl.summary swaps and restores it. setSummary replaces only the text and
   //   is a no-op returning false while the summary is armed (.confirm-delete).
@@ -61,6 +64,15 @@
       labelIds.push(meta[i].id);
       summary.appendChild(meta[i]);
     }
+    // The header note (M38 F2 L3): always created, its id in aria-labelledby from the start so
+    // setNote never rewrites the attribute; empty text hides it (hidden drops it from the name).
+    var noteEl = util.el('span', {
+      className: 'ui-disclosure-note',
+      id: util.uid('disclosure-note'),
+      hidden: true
+    });
+    summary.appendChild(noteEl);
+    labelIds.push(noteEl.id);
     summary.setAttribute('aria-labelledby', labelIds.join(' '));
 
     var actionsEl = null;
@@ -97,6 +109,13 @@
       }
     }
     renderSummary(opts.summary);
+
+    function renderNote(value) {
+      var text = value === undefined || value === null ? '' : String(value);
+      noteEl.textContent = text;
+      noteEl.hidden = !text;
+    }
+    renderNote(opts.note);
 
     function markOpened() {
       if (opened || destroyed) return;
@@ -138,6 +157,11 @@
         if (summary.classList.contains('confirm-delete')) return false;
         renderSummary(value);
         return true;
+      },
+      // Unlike setSummary, this works while the summary is armed (App.ui.confirm).
+      setNote: function (text) {
+        if (destroyed) return;
+        renderNote(text);
       },
       destroy: function () {
         if (destroyed) return;

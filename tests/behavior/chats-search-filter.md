@@ -1,7 +1,7 @@
 # Behavior Test: Search, filter and mark read in the Chats list
 
 **Slug**: `chats-search-filter`
-**Status**: draft
+**Status**: ready
 **Created**: 2026-12-06
 **Last Run**: never
 
@@ -16,8 +16,26 @@ that is deleted, or that expires under the retention sweep, leaves the index, ob
 scratch database itself. Unit and browser tests cover each piece; only a real instance shows
 that the index, the retention sweep and the panel agree.
 
-Draft from flight design (DD14). Leg 4 (`search-panel`) finalizes the selectors, copy, test ids
-and seeding bodies below against the shipped build and sets the status to `ready`.
+Drafted from the flight design (DD14); finalized by Leg 4 (`search-panel`) against the shipped
+build: the selectors, copy and test ids below are the build's. Not run by Leg 4; the Flight
+Director runs it at landing.
+
+## Selectors and copy (as built)
+
+Test ids (`docs/ui-testid-registry.md`): the panel `chats-filter`, its summary
+`chats-filter-summary` (the header note is the text after "Search and filter"), the search field
+`chats-search` (named "Search chats"), the switch `chats-search-message-text` ("Include message
+text"; click its label), the icon bar `chats-filter-bar` (a group named "Filter and sort"),
+`chats-filter-unread` (named "Unread only, N"), `chats-filter-az` ("Sort by title"),
+`chats-filter-agent` (named "Filter by agent: all agents" / "Filter by agent: Search Probe"),
+the menu `chats-filter-agent-menu` (named "Agents") whose items (`chats-filter-agent-item`,
+role `menuitemcheckbox`) are told apart by name ("All agents", "Search Probe, 12"),
+`chats-mark-read` ("Mark all read" / "Mark N read"), the message-search note
+`chats-search-note`, the empty state's button `chats-filter-clear` ("Clear search and
+filters"), a row `chat-row` (its snippet is the muted second line). Mark read is never
+`disabled`: at zero, or while its request runs, it carries `aria-disabled="true"`. The rail
+badge is the Chats icon's name, "Chats, N unread". The empty text is "No chats match."; while a
+message search is pending it reads "Searching message text…" for a moment.
 
 ## Preconditions
 
@@ -68,7 +86,7 @@ and seeding bodies below against the shipped build and sets the status to `ready
 - **browser**: headless Chromium over CDP with real key and pointer input (Playwright). Reads:
   the panel's header text and expanded state; each Chats row's title, snippet line and unread
   state; the controls' accessible names, `aria-pressed` and `aria-checked`; the menu's open
-  state; the Mark read button's label and disabled state; the Chats rail badge; whether any
+  state; the Mark read button's label and `aria-disabled` state; the Chats rail badge; whether any
   control in the panel header or icon bar wraps to a second line.
 - **http**: `GET /api/chat/search?q=…` and `GET /api/chat/sessions` with the bearer credential;
   `POST /api/_test/purge-sweep`; `DELETE /api/chat/sessions/{id}`; via `curl`.
@@ -86,16 +104,16 @@ and seeding bodies below against the shipped build and sets the status to `ready
 | 5 | Replace the query with "cafe" (no accent). | "Budget notes" is shown with a snippet containing "café". |
 | 6 | Replace the query with "xyzzyplugh". | "No chats match." `GET /api/chat/search?q=xyzzyplugh` returns no results (tool output is not indexed). |
 | 7 | Replace the query with "qu" (two characters). | "No chats match." (no seeded title or agent contains "qu", and message text is not searched below 3 characters, although "quimbleton" contains it). |
-| 8 | Clear the search. Press Unread. | Unread is pressed (`aria-pressed="true"`). Only the two unread chats are shown. Mark read reads "Mark 2 read" and is enabled. |
+| 8 | Clear the search. Press Unread. | Unread is pressed (`aria-pressed="true"`). Only the two unread chats are shown. Mark read reads "Mark 2 read" and has no `aria-disabled`. |
 | 9 | Open the Agent menu and check "Search Probe". | The menu stays open, "Search Probe" is checked (`aria-checked="true"`). Only the Search Probe unread chat is shown. Mark read reads "Mark 1 read". |
 | 10 | Press Escape. | The menu closes and focus returns to the Agent button, which shows a count of 1; its name is "Filter by agent: Search Probe". |
 | 11 | Press A–Z, then collapse the panel. | The header note reads "1 of N shown · A–Z", where N is the number of chats in the list. |
-| 12 | Expand the panel. Press Mark 1 read. | Within 3 s the Search Probe chat's unread dot is gone, the rail badge reads "1", and Mark read is disabled. `GET /api/chat/sessions` shows the Other Probe unread chat still `unread: true`. |
-| 13 | Release Unread and the Agent filter. | With A–Z still on, the chats are listed by title in one group with no recency headings. Mark read reads "Mark all read" and is enabled. |
+| 12 | Expand the panel. Press Mark 1 read. | Within 3 s the Search Probe chat's unread dot is gone and the rail badge reads "1". Because Unread and the agent are still chosen, no chat matches: "No chats match.", the header "0 of N shown · A–Z", and Mark read reads "Mark 0 read" with `aria-disabled="true"` and keeps focus. `GET /api/chat/sessions` shows the Other Probe unread chat still `unread: true`. |
+| 13 | Release Unread and the Agent filter (choose "All agents"). | With A–Z still on, the chats are listed by title in one group with no recency headings. Mark read reads "Mark all read" and has no `aria-disabled` (the Other Probe chat is still unread). |
 | 14 | Go to Settings, then back to Chats by `#chats/<Bystander id>`. | The panel is collapsed with no header note; on expanding it, the search is empty, "Include message text" is on, and Unread, Agent and A–Z are all off. The list is in recency groups. |
 | 15 | Note the "Delete me" doc id (read-only query). Delete the chat with its row's delete control in the browser. Search "zorblax". | Before the delete the chat has a `chat_search_docs` row, FTS rows, and instances of "zorblax" in the vocabulary. After it: "No chats match."; `GET /api/chat/search?q=zorblax` returns no results; the database has no `chat_search_docs` row for the id, no FTS row in its rowid range, no instance of "zorblax" in the vocabulary, no `chat_search_fts_content` row containing it, and `secure-delete` = 1 in the config. |
 | 16 | Search "frobnicate" (shows "Old thread"). Note its doc id. `POST /api/_test/purge-sweep`. Search "frobnicate" again. | Before the sweep "Old thread" is found with a snippet. The sweep reports `deleted` of at least 1. After it: "Old thread" is gone from the list, the search shows "No chats match.", the REST search returns nothing, and the database has no `chat_search_docs` row, no FTS row, no instance of "frobnicate" in the vocabulary and no content row containing it. |
-| 17 | Resize the viewport to 624x321. Open Chats, expand the panel, press Unread and A–Z, and check an agent. | No control in the panel header or the icon bar wraps or overlaps; the header note and "Mark N read" are fully visible. [rendered] |
+| 17 | Resize the viewport to 624x321. Open Chats by the rail (from Settings, so the list shows), expand the panel, press Unread and A–Z, and check an agent. | No control in the panel header or the icon bar wraps or overlaps; the header note and "Mark N read" are fully visible. [rendered] |
 | 18 | Stop the instance by its recorded PID. | The port is free and the scratch data directory is intact; nothing touched the operator's instance or default data directory. |
 
 ## Out of Scope
