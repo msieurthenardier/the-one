@@ -202,7 +202,7 @@ Facts about the codebase that shape the design. They come from a survey at
 > and created one at a time as work progresses. This list will evolve based on
 > discoveries during implementation.
 
-- [ ] Flight 1: **Unread that lasts.** Lasting per-chat read state (schema
+- [x] Flight 1: **Unread that lasts.** Lasting per-chat read state (schema
   migration, set read on open and in the GleepGlorp drawer, a "mark these chats
   read" action), unread in the list projections and every window, web chats only,
   existing chats start read, the Chats rail badge, and the per-tab baseline

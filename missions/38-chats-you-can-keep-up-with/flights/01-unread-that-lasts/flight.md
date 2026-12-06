@@ -1,6 +1,6 @@
 # Flight: Unread that lasts
 
-**Status**: in-flight
+**Status**: completed
 **Mission**: [Chats You Can Keep Up With](../../mission.md)
 
 ## Contributing to Criteria

@@ -221,6 +221,24 @@
   reviewers) fixed in one pass (the "Review fix pass" note above: unit 12805 / 15 / 0). The Flight
   Director read both diffs; as reviewer-proposed, single-clause fixes, no further review cycle.
   All four legs set `completed`; one flight commit follows.
+- **2026-12-06, flight commit `17a6694e`** (`flight/1: Unread that lasts`, 75 files; `env.sh`
+  and `ev*ls/` left untracked). `git push` was refused by the session's auto-mode classifier;
+  not retried or routed elsewhere. The draft PR waits for the operator's approval to push.
+- **Behavior test `chats-unread-lasts`: PASS, 15/15 checkpoints** (run
+  `tests/behavior/chats-unread-lasts/runs/2026-12-06-03-44-12.md`; live mode, Sonnet Executor
+  and Validator, scratch instance on 8491 with a scratch data directory, removed afterwards).
+  Checkpoint 11 was INCONCLUSIVE on its first run (the Executor sampled about 11 s after the
+  reply finished) and passed on a rerun (0.31 s); checkpoint 13's first attempt pressed Enter
+  during the join, which `send.js` drops by design (unchanged by this flight), and passed on a
+  rerun that waited for the join. Both reruns were Flight Director decisions under the
+  operator's delegation. The Validator's seven spec-quality notes are in the run log; carry
+  them to the debrief. Product wrinkle for the Flight 3 walk: Enter right after opening a chat
+  is silently ignored (the text stays in the composer).
+- **Pushed and draft PR #415 opened** after the operator approved the push (2026-12-06).
+- **Flight landed.** `flight.md` set `landed`; Flight 1 checked off in `mission.md`. Debrief
+  next, on this branch.
+- **Debrief written** (`flight-debrief.md`). Squawks 0467-0470 logged from its action items;
+  flight set `completed` (both approved by the operator, 2026-12-06).
 
 ## Leg Progress
 
