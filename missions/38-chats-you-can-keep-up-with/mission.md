@@ -211,6 +211,6 @@ Facts about the codebase that shape the design. They come from a survey at
 - [x] Flight 2: **Search and filter the Chats list.** Server search over titles,
   agent names and message text; the collapsed "Search and filter" panel; the icon
   bar (Unread, A–Z, the multi-select Agent menu, Mark read on the chats shown).
-- [ ] Flight 3 *(optional)*: **Alignment.** A hands-on session with the operator
+- [x] Flight 3 *(optional)*: **Alignment.** A hands-on session with the operator
   across both flights' surfaces, making adjustments that benefit from real-time
   judgment.

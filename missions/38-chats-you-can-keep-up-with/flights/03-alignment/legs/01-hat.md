@@ -1,6 +1,6 @@
 # Leg: hat
 
-**Status**: ready
+**Status**: completed (walk passed 2026-12-07; two HAT fixes reviewed; carried questions decided)
 **Flight**: [Alignment](../flight.md)
 
 ## Objective

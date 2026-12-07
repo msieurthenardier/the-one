@@ -177,8 +177,9 @@
   //     count on the polite status only when it differs from the last announced one (setQuery
   //     stays silent). When the row holding focus is hidden, focus moves to the first visible
   //     row, else the empty-state action, else the empty title (tabindex -1); never <body>.
-  //   emptyAction {label, onClick, testid}: a button built once in the empty state, shown only
-  //     while the pane has items and the query or view filter hides them all.
+  //   emptyAction {label, onClick, testid, variant}: a button built once in the empty state,
+  //     shown only while the pane has items and the query or view filter hides them all.
+  //     variant is App.ui.button's (default secondary; an unknown one throws).
   //
   // M25 F4 L6 (DD14): setQuery(q) sets the filter's value and query and
   //   applies the view (rows shown or hidden, the selection, the tab stop and
@@ -282,7 +283,8 @@
       emptyActionBtn = App.ui.button({
         label: opts.emptyAction.label,
         onClick: opts.emptyAction.onClick,
-        testid: opts.emptyAction.testid
+        testid: opts.emptyAction.testid,
+        variant: opts.emptyAction.variant
       });
       emptyActionBtn.hidden = true;
     }

@@ -1,6 +1,6 @@
 # Flight: Alignment
 
-**Status**: in-flight
+**Status**: landed
 **Mission**: [Chats You Can Keep Up With](../../mission.md)
 
 ## Contributing to Criteria
@@ -9,16 +9,17 @@ This flight does not add new features. It is where the operator confirms, in rea
 criterion Flights 1 and 2 delivered. It also settles the questions those flights left for a
 person to decide. Any fixes made along the way are its only code.
 
-- [ ] A new reply stays unread until the operator reads it (reload, server restart, app restart)
-- [ ] Reading a chat clears it everywhere (two windows, the GleepGlorp drawer)
-- [ ] Only web chats count
-- [ ] The Chats rail item shows the unread count
-- [ ] The operator can find a chat by what was said in it
-- [ ] The operator can narrow and sort the list
-- [ ] Mark read acts on what is shown
-- [ ] Every new control works by keyboard and screen reader
-- [ ] Every new control meets the contrast gates in both themes
-- [ ] Everything fits the smallest supported window
+- [x] A new reply stays unread until the operator reads it (reload, server restart, app restart)
+- [x] Reading a chat clears it everywhere (two windows, the GleepGlorp drawer)
+- [x] Only web chats count (explained, unit-tested; routine runs walked by the operator)
+- [x] The Chats rail item shows the unread count
+- [x] The operator can find a chat by what was said in it
+- [x] The operator can narrow and sort the list
+- [x] Mark read acts on what is shown
+- [x] Every new control works by keyboard and screen reader (keyboard walked; screen reader by
+  review)
+- [x] Every new control meets the contrast gates in both themes
+- [x] Everything fits the smallest supported window (desktop 640x360 and narrowest browser)
 
 ---
 
@@ -42,15 +43,15 @@ through the fix-vs-feature gate.
   nothing writes to the Windows drive (operator, 2026-12-06).
 - [x] Anything the operator wants to try first? → "Nothing specific": walk everything, fix as
   we go (operator, 2026-12-06).
-- [ ] What should the operator see after an agent delete that only partly succeeded? → decided
-  at walk step 13 (DD5).
-- [ ] When a reply lands in a minimized Linux desktop window, should the chat be marked unread?
-  Accept, or add a signal? → decided at walk step 7.
-- [ ] Should Enter, pressed while a chat is still opening, send or keep the text? → decided at
-  walk step 8.
-- [ ] Should the newest chat, opened automatically when the app starts, count as read? →
-  re-confirmed at walk step 6. The operator chose this on 2026-12-05 (DD4a); the walk shows it
-  in practice.
+- [x] What should the operator see after an agent delete that only partly succeeded? → decided
+  at walk step 13 (DD5): reword the error to "Some chats were deleted. Try again to finish."
+- [x] When a reply lands in a minimized Linux desktop window, should the chat be marked unread?
+  Accept, or add a signal? → decided at walk step 7: accept.
+- [x] Should Enter, pressed while a chat is still opening, send or keep the text? → decided at
+  walk step 8: accept as is.
+- [x] Should the newest chat, opened automatically when the app starts, count as read? →
+  re-confirmed at walk step 6: keep. The operator chose this on 2026-12-05 (DD4a); the walk
+  showed it in practice.
 
 ### Design Decisions
 
@@ -178,15 +179,15 @@ Verified against the working tree at `e6e57c49`.
 - [x] PR #417 merged (`e6e57c49`); branch `flight/03-alignment` from it.
 - [x] WSLg display present (`DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`).
 - [x] Port 8490 free and no `the-one` instance running (`ss -ltnp`, checked at planning).
-- [ ] The environment Developer's self-check passes (leg `hat`, Environment).
-- [ ] The operator is at the Windows desktop with a browser.
+- [x] The environment Developer's self-check passes (leg `hat`, Environment).
+- [x] The operator is at the Windows desktop with a browser.
 
 ### Pre-Flight Checklist
 
 - [x] All open questions resolved, or scheduled to a named walk step
 - [x] Design decisions documented
 - [x] Citation Audit complete
-- [ ] Prerequisites verified
+- [x] Prerequisites verified
 - [x] Validation approach defined
 - [x] Legs defined
 
@@ -211,11 +212,12 @@ Verified against the working tree at `e6e57c49`.
 
 ### Checkpoints
 
-- [ ] Environment ready and self-checked
-- [ ] Flight 1 surfaces walked (steps 1-8)
-- [ ] Flight 2 surfaces walked (steps 9-14)
-- [ ] Carried questions decided
-- [ ] Fixes reviewed and the closing gate is green
+- [x] Environment ready and self-checked
+- [x] Flight 1 surfaces walked (steps 1-8)
+- [x] Flight 2 surfaces walked (steps 9-14)
+- [x] Carried questions decided
+- [x] Fixes reviewed and the closing gate green on every lane owning a touched file (the full
+  gate was cut short at the operator's request; see the flight log)
 
 ### Adaptation Criteria
 
@@ -235,7 +237,7 @@ Verified against the working tree at `e6e57c49`.
 > at a time as the flight progresses. This list will evolve based on discoveries during
 > implementation.
 
-- [ ] `hat` - Guided walk of Flights 1 and 2 with the operator, fixing inline, deciding the
+- [x] `hat` - Guided walk of Flights 1 and 2 with the operator, fixing inline, deciding the
   carried questions
 
 ---
@@ -244,10 +246,11 @@ Verified against the working tree at `e6e57c49`.
 
 ### Completion Checklist
 
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated (the app guide, if any label changed)
+- [x] Tests passing (owning lanes; see the flight log)
+- [x] Documentation updated (no label changed; `docs/ui-control-inventory.md` documents
+  `emptyAction.variant`)
 
 ### Verification
 
