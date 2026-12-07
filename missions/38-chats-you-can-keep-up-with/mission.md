@@ -1,6 +1,6 @@
 # Mission: Chats You Can Keep Up With
 
-**Status**: active
+**Status**: completed
 
 ## Outcome
 
@@ -85,7 +85,7 @@ Facts about the codebase that shape the design. They come from a survey at
 
 ## Success Criteria
 
-- [ ] **A new reply stays unread until the operator reads it.**
+- [x] **A new reply stays unread until the operator reads it.**
   - A web chat that finishes a reply while the operator is not viewing it shows
     as unread in the Chats list.
   - It is still unread after a page reload, a server restart and an app restart.
@@ -97,27 +97,27 @@ Facts about the codebase that shape the design. They come from a survey at
     cancels does not (operator decision, 2026-12-05).
   - The "working" indicator for a running turn is unchanged.
   - *(Behavior-test-backed: a reply lands, then the server restarts.)*
-- [ ] **Reading a chat clears it everywhere.**
+- [x] **Reading a chat clears it everywhere.**
   - Opening a chat in Chats, or reading it in the GleepGlorp drawer, marks it read.
   - Every open window shows the change without a reload.
   - *(Behavior-test-backed: two windows.)*
-- [ ] **Only web chats count.** Replies in GleepGlorp chats and routine runs mark
+- [x] **Only web chats count.** Replies in GleepGlorp chats and routine runs mark
   their chat unread. Connector chats (Discord, Telegram, Slack) never show as
   unread and never count. Each routine run is its own chat, so a frequent routine
   raises the count by one per run; the operator accepts that (2026-12-05).
-- [ ] **The Chats rail item shows the unread count.**
+- [x] **The Chats rail item shows the unread count.**
   - It shows the number of unread chats (not messages) on every destination,
     Chats included.
   - It is hidden at 0 and shows "99+" above 99.
   - Screen readers hear it as part of the item's name, e.g. "Chats, 4 unread".
-- [ ] **Upgrading starts clean.** After upgrading, every existing chat starts read.
-- [ ] **The operator can find a chat by what was said in it.**
+- [x] **Upgrading starts clean.** After upgrading, every existing chat starts read.
+- [x] **The operator can find a chat by what was said in it.**
   - The search box matches chat titles and agent names. With "Include message
     text" on (the default), it also matches the text of the chat's messages.
   - The list updates as the operator types, with results within one second on a
     history of 1,000 chats (operator target, 2026-12-05).
   - A chat found only by its message text shows the matching line.
-- [ ] **The operator can narrow and sort the list.**
+- [x] **The operator can narrow and sort the list.**
   - **Unread** (showing the unread count) narrows the list to unread chats.
   - **Agent** narrows it to one or more chosen agents.
   - **A–Z** lists the chats by title instead of in recency groups.
@@ -126,15 +126,15 @@ Facts about the codebase that shape the design. They come from a survey at
     anything narrows or re-sorts the list, its header says so ("3 of 12 shown ·
     A–Z").
   - Search, filters and sort reset on each visit.
-- [ ] **Mark read acts on what is shown.**
+- [x] **Mark read acts on what is shown.**
   - With nothing set it reads "Mark all read" and marks every unread chat read.
   - With a search or filter on it reads "Mark N read" and marks only the unread
     chats shown.
   - It is disabled when nothing shown is unread.
-- [ ] **Every new control works by keyboard and screen reader.** The panel, the
+- [x] **Every new control works by keyboard and screen reader.** The panel, the
   icon bar, the agent menu and the rail count.
-- [ ] **Every new control meets the project's contrast gates in both themes.**
-- [ ] **Everything fits the smallest supported window** as well as desktop widths,
+- [x] **Every new control meets the project's contrast gates in both themes.**
+- [x] **Everything fits the smallest supported window** as well as desktop widths,
   with no wrapping or crowding in the panel header, the icon bar or the rail item.
 
 ## Stakeholders
