@@ -164,7 +164,7 @@
     // hidden (the programmatic association, WCAG 1.3.1/4.1.2).
     var promptInput = own(ui.textarea({
       id: 'studio-system-prompt',
-      rows: 8,
+      rows: 20,
       value: cfg.system_prompt || '',
       placeholder: 'Instructions for the agent...',
       dataset: { field: 'system_prompt' },

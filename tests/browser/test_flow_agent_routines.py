@@ -619,6 +619,42 @@ def test_details_use_headings_and_runs_read_with_separators(
     assert row.locator('[data-testid="routine-last"]').get_attribute("title") is None
 
 
+def test_details_prompt_shrinks_when_short_and_caps_at_24rem_when_long(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    """Squawk 0479: the read-only prompt block fits a short prompt, caps at 24rem, then scrolls."""
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    long_prompt = "\n".join(f"line {i}" for i in range(40))
+    for name, prompt in (("short-one", "One line."), ("long-one", long_prompt)):
+        r = httpx.post(
+            f"{base}/api/agents/{agent}/routines",
+            json={"name": name, "prompt": prompt, "schedule": canon("09:00")},
+            headers=auth_headers_for(base),
+            timeout=5,
+        )
+        assert r.status_code == 201, r.text
+    _open_tab(page, base, agent)
+    cap = page.evaluate(
+        "() => 24 * parseFloat(getComputedStyle(document.documentElement).fontSize)"
+    )
+    short_row, long_row = _row(page, "short-one"), _row(page, "long-one")
+    short_row.locator('[data-testid="routine-details-toggle"]').click()
+    long_row.locator('[data-testid="routine-details-toggle"]').click()
+    short = short_row.locator('[data-testid="routine-details-prompt"]')
+    long = long_row.locator('[data-testid="routine-details-prompt"]')
+    expect(short).to_be_visible(timeout=8000)
+    expect(long).to_be_visible(timeout=8000)
+    height = "(e) => e.getBoundingClientRect().height"
+    assert short.evaluate(height) < cap
+    assert short.get_attribute("tabindex") is None
+    assert long.evaluate("(e) => parseFloat(getComputedStyle(e).maxHeight)") == pytest.approx(
+        cap, abs=1
+    )
+    assert long.evaluate(height) == pytest.approx(cap, abs=1)
+    expect(long).to_have_attribute("tabindex", "0")
+    expect(long).to_have_attribute("role", "region")
+
+
 def test_each_run_is_one_aligned_line_with_the_link_at_the_end(
     app_with_agent: SeededApp, page: Page
 ) -> None:

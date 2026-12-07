@@ -62,6 +62,20 @@ def test_field_ids_and_classes(app_with_agent: SeededApp, page: Page) -> None:
     assert attrs == ["1", "365", "number"]
 
 
+def test_system_prompt_box_is_20_rows_and_does_not_auto_grow(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    """Squawk 0479: a fixed 20-row box, the same height empty or with a long prompt."""
+    _open(page, app_with_agent.base_url, app_with_agent.agent_name)
+    box = page.locator("#studio-system-prompt")
+    assert box.evaluate("(e) => e.rows") == 20
+    height = "(e) => e.getBoundingClientRect().height"
+    box.fill("")
+    empty = box.evaluate(height)
+    box.fill("\n".join(f"line {i}" for i in range(60)))
+    assert abs(box.evaluate(height) - empty) <= 1
+
+
 @pytest.mark.parametrize(
     "selector,value",
     [
