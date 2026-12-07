@@ -255,6 +255,15 @@ worked as expected.
   - Docs check: no new command, route, setting or label. `docs/ui-control-inventory.md` covers
     `emptyAction.variant`.
   - The HAT scratch instance is stopped. `$HOME/the-one-hat-m38` is kept until the debrief.
+- **Debrief (2026-12-07).**
+  - `flight-debrief.md` is written. Test metrics reuse the flight's gate under the crew rule:
+    the diff since `185a2548` is log-only, and the operator had called the full suite too long.
+  - Developer and Architect interviews ran on Sonnet.
+  - Operator answers: plan the full-suite speed-up after Mission 38; the walk had no friction.
+  - Squawks logged: 0477 (delete-flash timeout) and 0478 (HAT fixes close on owning lanes). The
+    test-gap and HAT-notes squawks were offered and declined, and are kept as notes in the
+    debrief. Squawk 0473 now cites 839 lines.
+  - Flight marked completed (operator).
 
 ---
 
