@@ -249,6 +249,12 @@ worked as expected.
   - Load rose from 0.36 to about 6 during the run (another workload), so these walls are not
     budget readings.
 - **Leg `hat` completed.**
+- **Flight landed.**
+  - Commit `185a2548` was pushed, and PR #418 opened, ready for review.
+  - The lint and format checks ran before the commit (squawk 0476's lesson) and were clean.
+  - Docs check: no new command, route, setting or label. `docs/ui-control-inventory.md` covers
+    `emptyAction.variant`.
+  - The HAT scratch instance is stopped. `$HOME/the-one-hat-m38` is kept until the debrief.
 
 ---
 
