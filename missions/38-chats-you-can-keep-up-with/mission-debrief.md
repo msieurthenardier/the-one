@@ -100,7 +100,8 @@ second cycle.
   - Both unnecessary kinds are prompts the flight-debrief skill mandates (Phases 6 and 7). The
     Flight Director also added setup questions during F3 planning.
   - A `CLAUDE.md` rule delegating them to ATC was drafted at this debrief. The permission check
-    blocked it as a change to oversight, so it waits for the operator (Action Items).
+    blocked it as a change to oversight. The operator then approved it, and it was added under
+    Flight Operations.
 - **Cost premises for write paths were measured without the durable write** (F2). The plan
   measured "21 ms to re-index"; with the commit and flush it was about 113 ms per median chat
   and 4.2 s for a 1,956-message chat. Measure write-path costs with the commit on, at 1x and
@@ -167,7 +168,7 @@ numbers say where each came from, so a sweep counts each occurrence once.
      the skills still mandate asking.
    - Cost: operator interruptions the operator judged unnecessary, at least six across the
      mission.
-   - A local fix is pending (Action Items).
+   - Local fix applied: the `CLAUDE.md` Flight Operations delegation, approved by the operator.
 2. **flight, Phase 4 (premise audit): measuring empirical premises.** *Methodology
    observation.* Recurrence: 2 of 3 flights (F1 observation 5, F2 observation 1).
    - F1 recorded DD4's webview-visibility premise as unverified and moved it to a leg instead of
@@ -217,14 +218,10 @@ numbers say where each came from, so a sweep counts each occurrence once.
 ## Action Items
 
 **Operator:**
-- [ ] Approve or reject adding the check-in delegation to `CLAUDE.md`, under Flight Operations,
-  after the ATC paragraph. The proposed text:
-  - The Flight Director decides two kinds of thing itself and reports them in its summary:
-    debrief bookkeeping (which follow-ups to log as squawks, marking a flight completed), and
-    test and setup details (where and how to test, the scratch environment).
-  - Only these go to the operator: design choices, keep-or-change calls during a HAT, scope and
-    merges.
-  - The permission check blocked the edit at this debrief.
+- [x] Approve adding the check-in delegation to `CLAUDE.md`, under Flight Operations, after the
+  ATC paragraph.
+  - The permission check blocked the first attempt.
+  - The operator approved ("yes, add it", 2026-12-07) and it was added in the same PR.
 - [ ] Merge PR #418 (F3 and both debriefs).
 - [ ] `pre-commit install` on this host (F2).
 
