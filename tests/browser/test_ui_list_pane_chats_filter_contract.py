@@ -468,6 +468,32 @@ def test_empty_action_shows_for_a_query_that_hides_everything(engine_page: Page)
     expect(p.get_by_test_id("fr-empty-act")).to_be_hidden()
 
 
+def test_empty_action_variant_and_gap(engine_page: Page) -> None:
+    p = engine_page
+    _mount(
+        p,
+        "{emptyAction: {label: 'Clear filters', testid: 'fr-empty-act', variant: 'primary', onClick() {}}}",
+    )
+    p.evaluate("() => window.__pane.setViewFilter(() => false)")
+    act = p.get_by_test_id("fr-empty-act")
+    expect(act).to_be_visible()
+    expect(act).to_have_class(re.compile(r"\bbtn-filled-primary\b"))
+    gap = p.evaluate(
+        "() => { const a = document.querySelector('[data-testid=fr-empty-act]');"
+        " const t = a.parentElement.querySelector('.ui-empty-title');"
+        " return a.getBoundingClientRect().top - t.getBoundingClientRect().bottom; }"
+    )
+    assert gap >= 8, gap
+    # Default stays secondary.
+    _mount(p, "{emptyAction: {label: 'Clear filters', testid: 'fr-empty-act', onClick() {}}}")
+    p.evaluate("() => window.__pane.setViewFilter(() => false)")
+    expect(p.get_by_test_id("fr-empty-act")).to_have_class(re.compile(r"\bbtn-outlined-primary\b"))
+    assert 'unknown variant "loud"' in _throws(
+        p,
+        "App.ui.listPane({title: 'x', items: [], emptyAction: {label: 'x', variant: 'loud', onClick() {}}})",
+    )
+
+
 def test_empty_action_needs_label_and_on_click(engine_page: Page) -> None:
     p = engine_page
     _mount(p)

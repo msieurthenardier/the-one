@@ -691,6 +691,7 @@
     overflow-y: auto;
     padding: 0 var(--space-2) var(--space-3);
   }
+  .ui-list-pane-empty .ui-empty-title ~ button { margin-top: var(--space-3); }
   .ui-list-pane-status {
     position: absolute;
     width: 1px;

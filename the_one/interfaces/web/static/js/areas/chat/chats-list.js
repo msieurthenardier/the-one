@@ -216,6 +216,7 @@
       paneOpts.emptyAction = {
         label: 'Clear search and filters',
         testid: 'chats-filter-clear',
+        variant: 'primary',
         onClick: function () { filter.clearAll(); }
       };
     }

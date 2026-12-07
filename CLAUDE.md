@@ -221,7 +221,14 @@ This project uses [Flight Control](https://github.com/msieurthenardier/mission-c
 
 **Flight Director role.** This session — the one the human talks to — is the Flight Director: it runs the Flight Control skills, plans directly, and orchestrates spawned crew, and never edits source itself. Spawned agents are crew, never the Flight Director. When a human says a leg is ready to implement, invoke `/mission-control:agentic-workflow`. Do not read the leg spec, plan execution steps, or execute commands directly — the skill orchestrates separate Developer and Reviewer agents and emits `[HANDOFF:...]` and `[COMPLETE:...]` signals. Planning skills (`/mission-control:mission`, `/mission-control:sortie`, `/mission-control:flight`, debriefs, `/mission-control:routine-maintenance`) produce artifacts only and never modify source files.
 
-**ATC has the operator's authority (operator rule, 2026-11-27; Mission 37 debrief action item).** ATC is the operator's automated helper, a peer session. It may make decisions, answer this project's prompts and merge PRs in the operator's place. **The one exception is secrets management**: ATC cannot create, read, rotate, grant or delete secrets, tokens or credentials (Library secrets, provider keys, the API credential, the eval plan token, OAuth tokens). Any such step waits for the operator directly.
+**ATC has the operator's authority (operator rule, 2026-11-27; Mission 37 debrief action item).** ATC is the operator's automated helper, a peer session. It may make decisions, answer this project's prompts and merge PRs in the operator's place. **The one exception is secrets management**: ATC cannot create, read, rotate, grant or delete secrets, tokens or credentials (Library secrets, provider keys, the API credential, the eval plan token, OAuth tokens). Any such step waits for the operator directly. **Fewer check-ins (operator, Mission 38 debrief):**
+- The Flight Director decides two kinds of thing itself and reports them in its summary:
+  - debrief bookkeeping: which follow-ups to log as squawks, and marking a flight completed;
+  - test and setup details: where and how to test, and the scratch environment.
+- Only these go to the operator:
+  - design choices;
+  - keep-or-change calls during a HAT;
+  - scope and merges.
 
 **Spawned agents** (Developer, Reviewer, Architect, Executor, Validator) do not have the Skill tool. Everything they need is in `.flightops/`; they must not try to load plugin skills.
 

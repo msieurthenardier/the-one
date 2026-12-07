@@ -17,6 +17,8 @@ lines and nothing failed. `ui/key-value-table.js` (818) was already over. Extend
 - `wc -l the_one/interfaces/web/static/js/ui/*.js` at `22a20de8`: `list-pane.js` 837,
   `key-value-table.js` 818; `git show af60ecfa:.../ui/list-pane.js | wc -l` 720.
 - Mission 38 Flight 2 debrief, Technical.
+- Mission 38 Flight 3 (`185a2548`) added the `emptyAction.variant` pass-through, bringing
+  `list-pane.js` to 839 lines. Use the size at completion as the ceiling.
 
 ## Corrective Action
 *(written at completion)*

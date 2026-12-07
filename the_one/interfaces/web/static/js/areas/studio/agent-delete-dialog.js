@@ -10,6 +10,12 @@
 //     the response ({status, chats_deleted}). It runs even when Escape closed the dialog while
 //     the request was in flight. Cancel and Escape send nothing.
 //
+// A failed DELETE keeps the dialog open (Delete enabled again) and flashes the server detail, or
+// "Delete failed". The server deletes chats in chunks, so a late failure can leave the agent with
+// fewer chats: the count is then re-read, and when it is lower than the count at open the flash
+// reads "Some chats were deleted. Try again to finish." and the message states the remaining
+// count. The flash shows even when Escape closed the dialog mid-request.
+//
 // A composition, not a control-library factory: the modal's own actions always close it, so the
 // dialog builds its Cancel and Delete buttons and passes them as footerEnd (precedent:
 // routines-custom-recurrence.js). The count is a fresh read of the sessions store filtered by
@@ -20,6 +26,7 @@
   window.App.studio = window.App.studio || {};
 
   var busy = false; // true from the first click until the dialog has closed
+  var PARTIAL_TEXT = 'Some chats were deleted. Try again to finish.';
 
   function plural(n) { return n + (n === 1 ? ' chat' : ' chats'); }
 
@@ -111,7 +118,14 @@
           setRunning(false);
           if (closed) busy = false; // Escape closed it mid-request: the opener is free again
           else deleteBtn.focus(); // still ticked: the user can retry
-          App.ui.flash((err && err.message) || 'Delete failed', { error: true });
+          // The server deletes chats in chunks: a later chunk can fail after earlier ones
+          // committed. Re-read the count to tell a partial delete from a plain failure.
+          return countChats(name).then(function (now) {
+            var partial = typeof count === 'number' && typeof now === 'number' && now < count;
+            if (partial && !closed) message.textContent = messageText(now);
+            App.ui.flash(partial ? PARTIAL_TEXT : ((err && err.message) || 'Delete failed'),
+              { error: true });
+          });
         });
     }
 

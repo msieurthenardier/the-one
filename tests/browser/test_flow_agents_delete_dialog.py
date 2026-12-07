@@ -248,6 +248,63 @@ def test_failure_keeps_the_dialog_open_and_a_retry_succeeds(
     assert not _agent_exists(base, name)
 
 
+def test_partial_failure_says_some_chats_were_deleted(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    """A late chunk failure: chats already gone, plain-text 500 -> the partial message."""
+    base, name = app_with_agent.base_url, app_with_agent.agent_name
+    _seed_chats(base, name, 3)
+    _open_editor(page, base, name)
+    _open_dialog(page)
+    expect(page.locator(DIALOG)).to_contain_text("its 3 chats")
+
+    def partial(route) -> None:  # noqa: ANN001
+        if route.request.method != "DELETE":
+            route.fallback()
+            return
+        for chat in _chats_of(base, name)[:2]:
+            r = httpx.delete(
+                f"{base}/api/chat/sessions/{chat['id']}",
+                headers=auth_headers_for(base),
+                timeout=5.0,
+            )
+            assert r.status_code == 200, r.text
+        route.fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+
+    page.route("**/api/agents/*", partial)
+    page.locator(ACK).check()
+    page.locator(CONFIRM).click()
+    expect(page.locator(f"{DIALOG} .app-flash")).to_have_text(
+        "Some chats were deleted. Try again to finish.", timeout=8000
+    )
+    expect(page.locator(DIALOG)).to_be_visible()
+    expect(page.locator(CONFIRM)).to_be_enabled()
+    expect(page.locator(DIALOG)).to_contain_text("its 1 chat, with")
+    assert _agent_exists(base, name)
+
+
+def test_plain_failure_with_no_chats_removed_says_delete_failed(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, name = app_with_agent.base_url, app_with_agent.agent_name
+    _seed_chats(base, name, 2)
+    _open_editor(page, base, name)
+    _open_dialog(page)
+
+    def plain(route) -> None:  # noqa: ANN001
+        if route.request.method == "DELETE":
+            route.fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+        else:
+            route.fallback()
+
+    page.route("**/api/agents/*", plain)
+    page.locator(ACK).check()
+    page.locator(CONFIRM).click()
+    expect(page.locator(f"{DIALOG} .app-flash")).to_have_text("Delete failed", timeout=8000)
+    expect(page.locator(DIALOG)).to_contain_text("its 2 chats")
+    expect(page.locator(CONFIRM)).to_be_enabled()
+
+
 def test_escape_while_the_request_runs_still_navigates_and_flashes(
     app_with_agent: SeededApp, page: Page
 ) -> None:
