@@ -747,3 +747,24 @@
     so the flight commit passed a pre-commit hook that did not cover them (or was not installed);
     a push to `main` would fail CI lint. Formatted in the follow-up commit; debrief item. Commit
     Developer spawned: lint, unit tier, `contracts-controls` and `chats-list`, then one commit.
+  - Committed `22a20de8` (10 files) and pushed: unit tier 12,942 passed, 15 skipped;
+    contracts-controls 1,392 passed, 4 skipped; chats-list 41 passed; `ruff format --check` and
+    `ruff check` clean over the CI paths. The pre-commit hook is **not installed** on this host
+    (`.git/hooks/pre-commit` absent), which is how two unformatted files reached `fdd4c405`;
+    debrief item (CLAUDE.md asks for `pre-commit install` once).
+- **Flight landed** (`[COMPLETE:flight]`): all five legs `completed`, the behavior test passed
+  18/18, all 26 lanes and the unit tier pass. Flight status `landed`; checked off in the mission.
+  PR #417 stays draft until the debrief joins it. Docs check: `the_one/agents.md`,
+  `SECURITY-MODEL.md`, `docs/ui-control-inventory.md`, `docs/ui-testid-registry.md`, the app
+  guide and CLAUDE.md's skip-count clause were updated by the legs; no new command, endpoint or
+  setting is missing from them (the one new route, `GET /api/chat/search`, is in agents.md;
+  naming it in SECURITY-MODEL.md is squawk 0474;
+  SECURITY-MODEL.md covers the index's erasure at line ~465 and the route sits behind the
+  standard credential gate without being named there).
+- **Debrief** (`flight-debrief.md`): Developer and Architect interviews (Sonnet). The Developer
+  ran the unit tier (12,942 passed, 15 skipped) and was ended by hand-back enforcement while
+  waiting for a quiet host, so the Flight Director ran the browser tier from a background
+  command that waited for load below 1.0: `PARALLEL_RESULT rc=0 total=2972s lanes=26
+  failed=-`, a quiet-host reading (load 0.82 at start, no other test process). No human
+  interview (the log records the operator's decisions). Squawks 0473-0476 logged on the
+  operator's approval; flight marked `completed` on the operator's approval.
