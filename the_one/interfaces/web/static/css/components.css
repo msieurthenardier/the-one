@@ -599,6 +599,9 @@
   .btn-icon svg { width: 16px; height: 16px; }
   .btn-icon.btn-sm { width: 24px; height: 24px; padding: 0; }
   .btn-icon.btn-sm svg { width: 14px; height: 14px; }
+  /* A menu trigger showing a count pill (menu.js setTriggerCount) grows to hold icon and pill. */
+  .btn-icon.ui-menu-trigger--counted { width: auto; min-width: 32px; padding: 0 var(--space-1); gap: var(--space-1); }
+  .btn-icon.btn-sm.ui-menu-trigger--counted { min-width: 24px; }
 
   /* === Chip + Chip-Remove (single-use lift for vocabulary completeness) === */
   /* Mission 08 F2 L5 polish: accent-tinted flat color (no gradient, no bezel)

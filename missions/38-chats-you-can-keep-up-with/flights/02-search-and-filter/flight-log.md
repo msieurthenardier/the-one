@@ -463,6 +463,19 @@
   passed; UI guard and token tests (455 incl. erasure) passed; `layout` and `contracts-controls`
   lanes: `layout` 132 passed, `contracts-controls` 1392 passed, 4 skipped.
 
+### Behavior-test fix: Agent trigger overflow (step 17)
+
+- **Fix (control library).** `App.ui.menu` `setTriggerCount` toggles `ui-menu-trigger--counted`
+  on the trigger; `components.css` gives `.btn-icon.btn-sm.ui-menu-trigger--counted`
+  `width: auto; min-width: 24px; padding: 0 var(--space-1); gap: var(--space-1)`. Height stays
+  24 px, the focus ring follows the grown box, the square returns when the count clears.
+- **Tests.** `test_ui_menu_multi_contract.py::test_icon_only_small_trigger_grows_to_hold_its_count_pill`
+  (24x24 at rest and after clearing; counted: scrollWidth <= clientWidth, icon and pill inside
+  the box) and the narrow layout test (agent chosen; `clipped` list of bar controls whose
+  scrollWidth exceeds clientWidth must be empty), both Chromium and WebKit. Falsified: yes (rule
+  renamed out; both fail in both engines).
+- Docs: `docs/ui-control-inventory.md` Menu row.
+
 ---
 
 ## Flight Director Notes
@@ -679,3 +692,58 @@
   gap token (same token and fallback, both in `chat.css`); `.visually-hidden` while empty
   would decouple it. Review cycle 2 of 3. Commit Developer spawned: one commit, leg statuses
   `completed`.
+- **Committed** `fdd4c405` (71 files), pushed; PR #417 body updated (five legs checked,
+  verification, reviewer notes). Flight status stays `in-flight` until the behavior test.
+- **Quiet-host gate** started 16:51 (1-minute load 0.89, no other test process):
+  `make gate` (unit tier, then `--parallel 3`) with `THE_ONE_TEST_NETNS=1`,
+  `THE_ONE_REQUIRE_WEBKIT=1`, `TEST_TIMEOUT=3600`. Its lane times feed the re-budgets
+  (squawk 0470 rule). The behavior test runs after it, not beside it.
+  - Result: unit tier 12,942 passed, 15 skipped (160 s). The browser run was SIGKILLed at its
+    3,600 s bound (rc 137) with 16 of 26 lanes finished, **all 16 passed**: routing 786 s,
+    agents 787, layout 832, library 563, chats 578, agent-tabs 848, chats-list 222,
+    chats-transcript 659, contracts-controls 938, settings 699, gleepglorp-kinds 678, mcp 502,
+    knowledge 380, providers 523, shared 662, mcp-connection 590. Ten lanes never ran.
+  - **Not a quiet-host reading**: another project's Docker release self-test loaded the host
+    during the run (1-minute load 31 at the end). No re-budget is taken from it; `chats-list`
+    at 222 s under load sits inside its provisional 480 s. Squawk 0470's re-budget stays open
+    for a quiet host (debrief item).
+  - The ten unrun lanes (contracts-widget-lifecycle, contracts-overlay, contracts-widget,
+    contracts-chat, chats-widgets, gleepglorp-chat, gleepglorp-fill, connectors,
+    agent-routines, settings-tools) run now, three at a time, for pass/fail only.
+  - **All ten passed** (17:56-18:10, load falling from 29 to 5): contracts-widget-lifecycle
+    113, contracts-widget 156 (2 skipped), contracts-chat 358, contracts-overlay 724 (1
+    skipped), chats-widgets 32, gleepglorp-fill 45 (the known flake did not recur),
+    gleepglorp-chat 84, connectors 49, agent-routines 84, settings-tools 174. **All 26 lanes
+    and the unit tier pass at `fdd4c405`.** Next: behavior test `chats-search-filter`.
+- **Behavior test `chats-search-filter`** (run 2026-12-07-00-11-08, live mode, cold cache,
+  scratch instance on 8492): steps 1-16 PASS, including the operator's requirement (steps 15
+  and 16: a deleted chat and a retention-expired chat leave the index, the Validator's own
+  read-only database check agreeing). **Step 17 FAIL**: the Agent filter button is a fixed
+  24 px icon button, and with an agent chosen its count pill overflows it (content 29 px in a
+  22 px box), clipping the icon against A–Z; present at every width, caught at 624x321. The
+  narrow layout test compared outer boxes only, so it missed this. Flight Director call: fix
+  in the control library (the trigger grows to hold its pill), tighten the contract and layout
+  tests, re-review, commit separately, then re-run step 17 on the live instance after a reload
+  (rerun-checkpoint) before step 18. Also a spec gap at step 17: one rail Chats click from
+  Settings at 624 px opens the remembered chat; a second click shows the list (documented in
+  the guide); the Orchestrator authorized the extra click.
+  - Fix (Developer, Sonnet): `setTriggerCount` toggles `ui-menu-trigger--counted`; the trigger
+    grows to hold icon and pill. Scoped review (Haiku): one blocking item (a test line failing
+    `ruff format --check`) and two taken suggestions (generalize the rule to every icon-only
+    trigger size; list the class in the inventory row); applied by the same Developer.
+  - **Step 17 rerun PASS** on the live instance after a reload (Agent button 45 px, content fits;
+    no wrap, overlap or overflow). Step 18 PASS. **Run result: 18/18 pass**, run log
+    `tests/behavior/chats-search-filter/runs/2026-12-07-00-11-08.md`; spec updated with the run's
+    notes (the second rail click, arm-then-confirm delete, per-trigram vocabulary wording, the
+    old-doc-id range query, ISO `find` timestamps with a positive control).
+  - Orchestrator error caught by the Validator: the first default-data-directory check used a
+    `find -newermt` timestamp this host's `find` rejects, with stderr discarded, so it printed
+    nothing and would have passed whatever happened (the squawk 0084 class). Re-run in ISO form
+    with a positive control: nothing changed. Debrief item.
+  - Review items applied (the generalized rule covers both icon trigger sizes, falsified on the
+    default size); the reviewer's confirm was conditional on the lint fix, which landed, so no
+    second review pass. **Lint escape found**: `ruff format --check` (the CI command) flags two
+    files already in `fdd4c405` (`test_flow_chats_list_search.py`, `test_design_tokens_a11y.py`),
+    so the flight commit passed a pre-commit hook that did not cover them (or was not installed);
+    a push to `main` would fail CI lint. Formatted in the follow-up commit; debrief item. Commit
+    Developer spawned: lint, unit tier, `contracts-controls` and `chats-list`, then one commit.

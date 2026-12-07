@@ -274,8 +274,10 @@ def test_note_region_is_rendered_when_empty_without_a_layout_gap(
     assert note.evaluate("n => n.getAttribute('role')") == "status"
     box = note.evaluate("n => { const r = n.getBoundingClientRect(); return [r.height, r.top]; }")
     assert box[0] == 0
-    bar_bottom = F.panel(page).locator("[data-testid='chats-filter-bar']").evaluate(
-        "n => n.getBoundingClientRect().bottom"
+    bar_bottom = (
+        F.panel(page)
+        .locator("[data-testid='chats-filter-bar']")
+        .evaluate("n => n.getBoundingClientRect().bottom")
     )
     assert abs(box[1] - bar_bottom) < 1, (box, bar_bottom)
 

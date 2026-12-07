@@ -3,7 +3,8 @@
 **Slug**: `chats-search-filter`
 **Status**: ready
 **Created**: 2026-12-06
-**Last Run**: never
+**Last Run**: 2026-12-07-00-11-08 (pass, 18/18, after a fix and a rerun of step 17; run log
+`chats-search-filter/runs/2026-12-07-00-11-08.md`)
 
 ## Intent
 
@@ -79,7 +80,16 @@ message search is pending it reads "Searching message text…" for a moment.
   `fts5vocab(main, chat_search_fts, instance)` (created as `temp.v`, which a read-only
   connection allows), which must be none after the delete since the word appears in no other
   chat; any `chat_search_fts_content` row containing the word; and `secure-delete` = 1 in
-  `chat_search_fts_config`. Leg 1 records the exact script here.
+  `chat_search_fts_config`. The index is a trigram index, so its vocabulary holds 3-grams: "no
+  instance of the word" means every 3-gram of the word has 0 instances (the words are chosen so
+  that each 3-gram appears in that chat only). After a delete the chat has no docs row, so query
+  the FTS rows by the doc id noted before (`rowid >> 20 = <old doc id>` in
+  `chat_search_fts_content` and `chat_search_fts_docsize`). The content table's columns are `id`
+  and `c0`.
+- Timestamps given to `find -newermt` on this host must be ISO form (`2026-12-07T00:11:00Z`); the
+  host's `find` (bfs) rejects "2026-12-07 00:11:00 UTC". Never discard its stderr, and pair the
+  check with a positive control (an earlier cutoff that lists something), so an error cannot read
+  as "nothing changed".
 
 ## Observables Required
 
@@ -104,17 +114,17 @@ message search is pending it reads "Searching message text…" for a moment.
 | 5 | Replace the query with "cafe" (no accent). | "Budget notes" is shown with a snippet containing "café". |
 | 6 | Replace the query with "xyzzyplugh". | "No chats match." `GET /api/chat/search?q=xyzzyplugh` returns no results (tool output is not indexed). |
 | 7 | Replace the query with "qu" (two characters). | "No chats match." (no seeded title or agent contains "qu", and message text is not searched below 3 characters, although "quimbleton" contains it). |
-| 8 | Clear the search. Press Unread. | Unread is pressed (`aria-pressed="true"`). Only the two unread chats are shown. Mark read reads "Mark 2 read" and has no `aria-disabled`. |
+| 8 | Clear the search. Press Unread. | Unread is pressed (`aria-pressed="true"`). Only the two unread chats are shown. Mark read reads "Mark 2 read" and has no `aria-disabled` attribute. |
 | 9 | Open the Agent menu and check "Search Probe". | The menu stays open, "Search Probe" is checked (`aria-checked="true"`). Only the Search Probe unread chat is shown. Mark read reads "Mark 1 read". |
 | 10 | Press Escape. | The menu closes and focus returns to the Agent button, which shows a count of 1; its name is "Filter by agent: Search Probe". |
 | 11 | Press A–Z, then collapse the panel. | The header note reads "1 of N shown · A–Z", where N is the number of chats in the list. |
 | 12 | Expand the panel. Press Mark 1 read. | Within 3 s the Search Probe chat's unread dot is gone and the rail badge reads "1". Because Unread and the agent are still chosen, no chat matches: "No chats match.", the header "0 of N shown · A–Z", and Mark read reads "Mark 0 read" with `aria-disabled="true"` and keeps focus. `GET /api/chat/sessions` shows the Other Probe unread chat still `unread: true`. |
 | 13 | Release Unread and the Agent filter (choose "All agents"). | With A–Z still on, the chats are listed by title in one group with no recency headings. Mark read reads "Mark all read" and has no `aria-disabled` (the Other Probe chat is still unread). |
 | 14 | Go to Settings, then back to Chats by `#chats/<Bystander id>`. | The panel is collapsed with no header note; on expanding it, the search is empty, "Include message text" is on, and Unread, Agent and A–Z are all off. The list is in recency groups. |
-| 15 | Note the "Delete me" doc id (read-only query). Delete the chat with its row's delete control in the browser. Search "zorblax". | Before the delete the chat has a `chat_search_docs` row, FTS rows, and instances of "zorblax" in the vocabulary. After it: "No chats match."; `GET /api/chat/search?q=zorblax` returns no results; the database has no `chat_search_docs` row for the id, no FTS row in its rowid range, no instance of "zorblax" in the vocabulary, no `chat_search_fts_content` row containing it, and `secure-delete` = 1 in the config. |
+| 15 | Note the "Delete me" doc id (read-only query). Delete the chat with its row's delete control in the browser: the control arms ("Delete chat: Delete me" becomes "Confirm delete: Delete me") and the armed state lapses after a few seconds, so click it and confirm in one driver invocation. Search "zorblax". | Before the delete the chat has a `chat_search_docs` row, FTS rows, and instances of "zorblax" in the vocabulary. After it: "No chats match."; `GET /api/chat/search?q=zorblax` returns no results; the database has no `chat_search_docs` row for the id, no FTS row in its rowid range, no instance of "zorblax" in the vocabulary, no `chat_search_fts_content` row containing it, and `secure-delete` = 1 in the config. |
 | 16 | Search "frobnicate" (shows "Old thread"). Note its doc id. `POST /api/_test/purge-sweep`. Search "frobnicate" again. | Before the sweep "Old thread" is found with a snippet. The sweep reports `deleted` of at least 1. After it: "Old thread" is gone from the list, the search shows "No chats match.", the REST search returns nothing, and the database has no `chat_search_docs` row, no FTS row, no instance of "frobnicate" in the vocabulary and no content row containing it. |
-| 17 | Resize the viewport to 624x321. Open Chats by the rail (from Settings, so the list shows), expand the panel, press Unread and A–Z, and check an agent. | No control in the panel header or the icon bar wraps or overlaps; the header note and "Mark N read" are fully visible. [rendered] |
-| 18 | Stop the instance by its recorded PID. | The port is free and the scratch data directory is intact; nothing touched the operator's instance or default data directory. |
+| 17 | Resize the viewport to 624x321. Open Chats by the rail from Settings; below 768 px that opens the last chat, so choose the rail's Chats item once more to show the list (the guide's way back to a list). Expand the panel, press Unread and A–Z, and check an agent ("Other Probe", which still has an unread chat), then press Escape. | No control in the panel header or the icon bar wraps, overlaps or is clipped, judged from the screenshot and an enlarged crop of the icon bar (each control's content fits its box: `scrollWidth` ≤ `clientWidth`; the Agent button holds its whole icon and count); the header note and "Mark N read" are fully visible. [rendered] |
+| 18 | Stop the instance by its recorded PID. List the default data directory's files changed since the run began (`find <default data dir> -newermt <run start, ISO>`, with a positive control; see Preconditions). | The port is free and the scratch data directory is intact; nothing touched the operator's instance or default data directory (the `find` lists nothing; its control lists something). |
 
 ## Out of Scope
 

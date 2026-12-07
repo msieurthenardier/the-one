@@ -393,6 +393,8 @@
         }
         countPill.textContent = text;
         countPill.hidden = !text;
+        // An icon-only small trigger grows to hold its icon and the pill (CSS keys on this).
+        trigger.classList.toggle('ui-menu-trigger--counted', !!text);
         var last = trigger.lastChild;
         var hasPrior = trigger.childNodes.length > 1;
         var trailingSvg = last && last !== countPill && hasPrior && (

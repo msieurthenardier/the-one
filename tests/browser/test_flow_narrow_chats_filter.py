@@ -57,6 +57,8 @@ _GEOMETRY_JS = """() => {
       if (w > 1 && h > 1) out.overlaps.push([bar[i], bar[j]]);
     }
   }
+  // Content fits its own box (an outer-box check misses a clipped icon or pill).
+  out.clipped = bar.filter((n) => parts[n].scrollWidth > parts[n].clientWidth);
   // One row: every bar control sits on the same line (no wrapping).
   const tops = bar.map((n) => out.boxes[n].t);
   out.barRowSpread = Math.max(...tops) - Math.min(...tops);
@@ -91,6 +93,13 @@ def test_panel_never_wraps_overlaps_or_overflows(
         )
         F.open_panel(page)
         F.az_btn(page).click()
+        # An agent chosen shows the count pill inside the icon-only Agent trigger.
+        F.agent_trigger(page).click()
+        F.agent_item(page, app.agent_name).click()
+        page.keyboard.press("Escape")
+        expect(
+            page.locator('[data-testid="chats-filter-agent"] .ui-menu-trigger-count')
+        ).to_be_visible()
         F.search_box(page).fill("chat")
         expect(F.msg_note(page)).to_have_text(
             "Still indexing older chats. Some results may be missing."
@@ -102,6 +111,7 @@ def test_panel_never_wraps_overlaps_or_overflows(
         assert geo["listOverflow"] <= 0, geo
         assert not geo["overlaps"], geo
         assert not geo["outside"], geo
+        assert not geo["clipped"], geo
         assert geo["barRowSpread"] <= 1, geo
         # Collapsed: the summary and its note stay on the row they started on.
         F.summary(page).click()

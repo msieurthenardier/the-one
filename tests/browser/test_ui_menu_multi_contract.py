@@ -415,6 +415,42 @@ def test_trigger_count_pill_placement_and_hiding(engine_page: Page) -> None:
     expect(p.get_by_test_id("mm-trigger")).to_have_accessible_name("Agents")
 
 
+@pytest.mark.parametrize(("size", "square"), [("sm", 24), (None, 32)])
+def test_icon_only_trigger_grows_to_hold_its_count_pill(
+    engine_page: Page, size: str | None, square: int
+) -> None:
+    p = engine_page
+    load_harness(p, "dark")
+    p.evaluate(
+        """(size) => {
+          window.__m = App.ui.menu({
+            multi: true, popupLabel: 'Agents', testid: 'mm-popup',
+            trigger: {variant: 'ghost', size, icon: 'bot', iconOnly: true, ariaLabel: 'Filter by agent', testid: 'mm-trigger'},
+            items: [{value: 'a', label: 'Alpha', checked: false, onSelect() {}}],
+          });
+          document.getElementById('harness-root').append(window.__m.el);
+        }""",
+        size,
+    )
+    measure = """() => {
+      const t = window.__m.trigger, r = t.getBoundingClientRect();
+      const inside = (e) => { const b = e.getBoundingClientRect(); return b.left >= r.left - 0.5 && b.right <= r.right + 0.5 && b.top >= r.top - 0.5 && b.bottom <= r.bottom + 0.5; };
+      const pill = t.querySelector('.ui-menu-trigger-count');
+      return {w: r.width, h: r.height, scroll: t.scrollWidth, client: t.clientWidth,
+        svg: inside(t.querySelector('svg')), pill: pill && !pill.hidden ? inside(pill) : null};
+    }"""
+    rest = p.evaluate(measure)
+    assert (rest["w"], rest["h"]) == (square, square), rest
+    p.evaluate("() => window.__m.setTriggerCount(2)")
+    counted = p.evaluate(measure)
+    assert counted["scroll"] <= counted["client"], counted
+    assert counted["svg"] and counted["pill"], counted
+    assert counted["h"] == square and counted["w"] > square, counted
+    p.evaluate("() => window.__m.setTriggerCount(0)")
+    cleared = p.evaluate(measure)
+    assert (cleared["w"], cleared["h"]) == (square, square), cleared
+
+
 def test_trigger_count_zero_before_any_count_creates_nothing(engine_page: Page) -> None:
     p = engine_page
     _mount(p)

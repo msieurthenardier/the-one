@@ -1219,9 +1219,7 @@ def _reduced_motion_rules(css_file: str) -> str:
 def test_multi_menu_unchecked_box_consumes_the_gated_control_border() -> None:
     """WCAG 1.4.11: the unchecked box outline is --control-border (gated 3:1 on the popup)."""
     body = " ".join(
-        _rule_bodies(
-            "components.css", '.ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-check'
-        )
+        _rule_bodies("components.css", '.ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-check')
     )
     assert "border: 1px solid var(--control-border)" in body, body
 
