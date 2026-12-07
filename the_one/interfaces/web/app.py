@@ -370,6 +370,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # purge-loop start. Due-based catch-up on entry, then sleep+recheck.
         global _catalog_refresh_task
         _catalog_refresh_task = asyncio.create_task(_model_catalog_refresh_loop())
+        # M38 F2: sweep orphan chat-search rows, then index unindexed chats in the background.
+        from the_one.db._chat_search_backfill import start_backfill
+
+        start_backfill()
         # Mission 23 Flight 2 Leg 2 (design review Q1, resolved): dual-gated
         # stub-registration startup hook — the new-gate successor to the
         # retired THE_ONE_REGISTER_STUB_CONNECTOR hook. Own guarded block,
@@ -653,6 +657,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await _model_catalog_refresh_shutdown_drain()
         except Exception:
             logger.exception("model-catalog refresh shutdown failed")
+        try:
+            from the_one.db._chat_search_backfill import stop_backfill
+
+            await stop_backfill()
+        except Exception:
+            logger.exception("chat search backfill shutdown failed")
         try:
             await _session_registry_shutdown_drain()
         except Exception:

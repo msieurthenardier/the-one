@@ -533,6 +533,21 @@
      lapse adds an outline, not a fill), and a disabled button keeps its disabled colour. */
   .btn-ghost.btn-tone-danger:not(.confirm-delete):not(:disabled),
   .btn-ghost.btn-tone-danger:not(.confirm-delete):not(:disabled):hover { color: var(--status-danger); }
+  /* Pressed toggle (App.ui.button pressed: true | false, M38 F2 L3). Opt-in through the
+     btn-toggle marker class, so a hand-set aria-pressed on a plain button (the agent drawer
+     toggle) is not restyled. The cue is a wash plus a 2px inset accent border, so the state
+     reads by shape as well as colour; the border is --accent (3:1 against the surface in
+     both themes, gated in test_ui_button_toggle_contract.py). */
+  .btn-ghost.btn-toggle[aria-pressed="true"],
+  .btn-outlined-primary.btn-toggle[aria-pressed="true"] {
+    background-color: var(--accent-translucent);
+    box-shadow: inset 0 0 0 2px var(--accent);
+    color: var(--fg);
+  }
+  .btn-ghost.btn-toggle[aria-pressed="true"]:hover,
+  .btn-outlined-primary.btn-toggle[aria-pressed="true"]:hover {
+    background-color: var(--accent-translucent-hover);
+  }
   /* A busy button kept focusable with aria-disabled="true" (Rotate, M31 F4) looks disabled too. */
   .btn-outlined-primary[aria-disabled="true"] { color: var(--btn-disabled-fg); border-color: var(--btn-disabled-border); cursor: not-allowed; }
   .btn-filled-primary[aria-disabled="true"] { background-color: var(--btn-disabled-bg); border-color: var(--btn-disabled-border); color: var(--btn-disabled-fg); cursor: not-allowed; }
@@ -584,6 +599,9 @@
   .btn-icon svg { width: 16px; height: 16px; }
   .btn-icon.btn-sm { width: 24px; height: 24px; padding: 0; }
   .btn-icon.btn-sm svg { width: 14px; height: 14px; }
+  /* A menu trigger showing a count pill (menu.js setTriggerCount) grows to hold icon and pill. */
+  .btn-icon.ui-menu-trigger--counted { width: auto; min-width: 32px; padding: 0 var(--space-1); gap: var(--space-1); }
+  .btn-icon.btn-sm.ui-menu-trigger--counted { min-width: 24px; }
 
   /* === Chip + Chip-Remove (single-use lift for vocabulary completeness) === */
   /* Mission 08 F2 L5 polish: accent-tinted flat color (no gradient, no bezel)
@@ -819,6 +837,13 @@
     gap: 10px;
     padding: 0 var(--space-4) var(--space-3);
   }
+  /* The second block slot (M38 F2 L3, listPane filterBlock): after the block, same gutter. */
+  .ui-list-pane-filter-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 var(--space-4) var(--space-3);
+  }
   /* rowStyle 'chats' (M25 F4 L1, DD5, A8; reference spec 5.1): a two-line
      row, 8px 10px. Line 1: the 13px --fg title (ellipsis) with the 11px
      --fg-muted time pushed to the end; line 2: the 11px --fg-secondary agent
@@ -838,6 +863,17 @@
   .ui-list-pane-line > .ui-list-pane-label,
   .ui-list-pane-line > .ui-list-pane-meta { flex: 0 1 auto; min-width: 0; }
   .ui-list-pane-style-chats .ui-list-pane-label { color: var(--fg); }
+  /* item.snippet (M38 F2 L3): one line between the two row lines, ellipsis. --fg-secondary
+     (not --fg-muted) so it passes body AA on the selected wash, like the meta line. */
+  .ui-list-pane-snippet {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+  }
   .ui-list-pane-time {
     margin-left: auto;
     flex-shrink: 0;
@@ -1069,6 +1105,53 @@
   .ui-menu-item-check svg { width: 16px; height: 16px; }
   .ui-menu-item[aria-checked="true"] .ui-menu-item-check { visibility: visible; }
   .ui-menu-item[aria-checked="true"] { color: var(--accent); }
+  /* A multi menu's item (menuitemcheckbox): the slot is always a visible 16px box, with the
+     check inside it when checked, so state is shape, not colour alone. The label keeps its
+     ink (the accent label is the single-select cue). */
+  .ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-check {
+    visibility: visible;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--control-border);
+    border-radius: 3px;
+    align-items: center;
+    justify-content: center;
+  }
+  .ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-check svg { visibility: hidden; width: 12px; height: 12px; }
+  .ui-menu-item[role="menuitemcheckbox"][aria-checked="true"] .ui-menu-item-check {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .ui-menu-item[role="menuitemcheckbox"][aria-checked="true"] .ui-menu-item-check svg { visibility: visible; }
+  .ui-menu-item[role="menuitemcheckbox"][aria-checked="true"] { color: var(--fg); }
+  .ui-menu-item[role="menuitemcheckbox"] .ui-menu-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* The trailing count (multi menus): muted, pushed to the end; its hidden ", " lives inside. */
+  .ui-menu-item-count {
+    margin-left: auto;
+    padding-left: var(--space-2);
+    flex-shrink: 0;
+    font-size: var(--font-size-caption);
+    font-variant-numeric: tabular-nums;
+    color: var(--fg-secondary);
+  }
+  /* The trigger's count pill (setTriggerCount): a small accent-washed capsule. */
+  .ui-menu-trigger-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: 8px;
+    background: var(--accent-translucent-hover);
+    color: var(--fg);
+    font-size: var(--font-size-caption);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+  }
+  .ui-menu-trigger-count[hidden] { display: none; }
 
   /* === App.ui.searchList (M25 F4 L1, DD14, A10) ===
      A combobox input over a grouped listbox: the picker's and the palette's
@@ -2696,6 +2779,11 @@
     .btn-muted-destructive:disabled, .ui-progress-cancel:disabled {
       color: GrayText; border-color: GrayText;
     }
+    .btn-ghost.btn-toggle[aria-pressed="true"],
+    .btn-outlined-primary.btn-toggle[aria-pressed="true"] {
+      background: Highlight; border-color: Highlight; color: HighlightText;
+      forced-color-adjust: none;
+    }
     .ui-radio-option:has(> .ui-radio-label > .ui-radio-input:checked),
     .ui-radio-option.is-checked { border-color: Highlight; border-width: 2px; }
     .ui-radio-option.is-disabled { color: GrayText; border-color: GrayText; opacity: 1; }
@@ -2893,6 +2981,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The header note (App.ui.disclosure note / setNote): pushed to the summary's right. */
+  .ui-disclosure-note {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--fg-secondary);
+    flex-shrink: 0;
+  }
+  .ui-disclosure-note[hidden] { display: none; }
+  /* The plain summary is not a flex row (it keeps the native marker, which display:flex
+     would drop), so its note floats to the right edge instead. */
+  .ui-disclosure--plain > .ui-disclosure-summary > .ui-disclosure-note { float: right; }
   .ui-disclosure-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
   /* Load-bearing: Blink tests the click's target node, so an <svg> inside an action
      would reach the summary and toggle the details. */

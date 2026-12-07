@@ -208,7 +208,7 @@ Facts about the codebase that shape the design. They come from a survey at
   existing chats start read, the Chats rail badge, and the per-tab baseline
   retired. Its first leg makes room in `db/schema.py` and `interfaces/web/app.py`
   with no change in behavior (real scope, not housekeeping).
-- [ ] Flight 2: **Search and filter the Chats list.** Server search over titles,
+- [x] Flight 2: **Search and filter the Chats list.** Server search over titles,
   agent names and message text; the collapsed "Search and filter" panel; the icon
   bar (Unread, A–Z, the multi-select Agent menu, Mark read on the chats shown).
 - [ ] Flight 3 *(optional)*: **Alignment.** A hands-on session with the operator

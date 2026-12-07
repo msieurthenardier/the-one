@@ -447,7 +447,9 @@ def test_chats_column_is_300px_with_a_full_width_new_chat(
                   title: pane.querySelector('h2').textContent,
                   btnW: Math.round(b.width), inner: Math.round(inner), btnH: Math.round(b.height),
                   cls: btn.className, svg: !!btn.querySelector('svg'),
-                  filter: !!pane.querySelector('input')};
+                  // The pane's own filter input (M38 F2 L4: the Search and filter panel
+                  // holds its own search field, in the filter block).
+                  filter: !!pane.querySelector('.ui-list-pane-filter')};
         }"""
     )
     assert geo["aside"] == 300, geo

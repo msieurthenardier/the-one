@@ -23,6 +23,7 @@ ALLOWED_DIRECT_CALLERS: dict[str, str] = {
     "tests/test_db_migration.py": "exercises the real migration path on purpose",
     "tests/test_schema.py": "exercises schema creation and upgrades on purpose",
     "tests/test_db_connection.py": "asserts get_connection/ensure_schema behaviour on fresh files",
+    "tests/test_chat_search_index.py": "v61 and ensure_index on upgraded or capability-less dbs",
     "tests/_schema_template.py": "builds the template (self-exempt)",
     "tests/test_schema_template.py": "equivalence guard builds a real replay (self-exempt)",
 }

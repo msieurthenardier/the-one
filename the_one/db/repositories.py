@@ -20,6 +20,8 @@ from cryptography.fernet import InvalidToken
 # `_row_to_config`, which imports it locally instead.
 if TYPE_CHECKING:
     from the_one.agent.config import AgentConfig
+from the_one.db import _chat_search
+from the_one.db._chat_chunks import attach_partial, delete_chats_chunked
 from the_one.db._kb_types import (
     KB_ITEM_STATUSES,
     KB_ITEM_TRANSITIONS,
@@ -444,38 +446,57 @@ class SQLiteAgentStore:
         return rowcount == 1
 
     async def delete(self, name: str) -> list[str]:
-        """Delete an agent and everything keyed to it in one transaction.
+        """Delete an agent and everything keyed to it.
 
         Removes the agent's chat sessions (interactive and connector-keyed)
-        with their GleepGlorp proposals and fills, clears the connector
-        entry rows' owner (``ON DELETE SET NULL``), then deletes the ``agents`` row (whose
-        ``ON DELETE CASCADE`` children go with it). Returns the deleted chat
-        ids so the route can stop and evict the live sessions. Raises
-        ``KeyError`` for a missing agent, before any write. Does not notify:
-        the caller pushes ``sessions_changed`` once after eviction.
+        with their GleepGlorp proposals and fills and their search index rows,
+        clears the connector entry rows' owner (``ON DELETE SET NULL``), then
+        deletes the ``agents`` row (whose ``ON DELETE CASCADE`` children go with
+        it). Returns the deleted chat ids so the route can stop and evict the
+        live sessions. Raises ``KeyError`` for a missing agent, before any
+        write. Does not notify on success: the caller pushes ``sessions_changed``
+        once after eviction.
+
+        M38 F2 L5: the chats go in chunks of whole chats (``_chat_chunks``, one
+        transaction each, so the write lock is not held for the whole delete);
+        then ONE final transaction deletes the chats created meanwhile (with their
+        proposals, fills and index rows) and the ``agents`` row. A failure after
+        a chunk leaves the agent row with fewer chats (the committed chunks stay
+        deleted and erased); the exception carries those ids on ``partial_chat_ids``
+        (the route evicts them), ``sessions_changed`` is pushed, and a retry
+        completes the delete (the existence check is the only ``KeyError``).
         """
         if not await self.exists(name):
             raise KeyError(f"Agent config not found: {name}")
-        async with write_transaction(self.conn):
-            async with self.conn.execute(
-                "SELECT id FROM chat_sessions WHERE agent_name = ?", (name,)
-            ) as cur:
-                chat_ids = [row["id"] for row in await cur.fetchall()]
-            await self.conn.execute(
-                "DELETE FROM gleepglorp_proposals WHERE session_id IN "
-                "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
-                (name,),
-            )
-            await self.conn.execute(
-                "DELETE FROM gleepglorp_fills WHERE session_id IN "
-                "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
-                (name,),
-            )
-            await self.conn.execute("DELETE FROM chat_sessions WHERE agent_name = ?", (name,))
-            # Connector entry rows (connector_peers / connector_channels) clear their owner
-            # through the ON DELETE SET NULL foreign key (Sortie 23 DD10).
-            await self.conn.execute("DELETE FROM agents WHERE name = ?", (name,))
-        return chat_ids
+        chat_ids: list[str] = []
+        try:
+            await delete_chats_chunked(self.conn, name, chat_ids, notify=False)
+            async with write_transaction(self.conn):
+                async with self.conn.execute(
+                    "SELECT id FROM chat_sessions WHERE agent_name = ?", (name,)
+                ) as cur:
+                    late_ids = [row["id"] for row in await cur.fetchall()]
+                await self.conn.execute(
+                    "DELETE FROM gleepglorp_proposals WHERE session_id IN "
+                    "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
+                    (name,),
+                )
+                await self.conn.execute(
+                    "DELETE FROM gleepglorp_fills WHERE session_id IN "
+                    "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
+                    (name,),
+                )
+                await _chat_search.forget_chats(self.conn, "agent_name = ?", (name,))
+                await self.conn.execute("DELETE FROM chat_sessions WHERE agent_name = ?", (name,))
+                # Connector entry rows (connector_peers / connector_channels) clear their owner
+                # through the ON DELETE SET NULL foreign key (Sortie 23 DD10).
+                await self.conn.execute("DELETE FROM agents WHERE name = ?", (name,))
+        except BaseException as exc:
+            attach_partial(exc, chat_ids)
+            if chat_ids:
+                notify_sessions_changed()
+            raise
+        return [*chat_ids, *late_ids]
 
     async def exists(self, name: str) -> bool:
         async with self.conn.execute("SELECT 1 FROM agents WHERE name = ?", (name,)) as cur:
@@ -3410,6 +3431,7 @@ class ChatSessionRepository:
         return self._row_to_model(row)
 
     async def create(self, session: ChatSession) -> None:
+        extracted = _chat_search.extract(session.messages)  # before the write lock (M38 F2 DD4)
         async with write_transaction(self.conn):
             await self.conn.execute(
                 "INSERT INTO chat_sessions ("
@@ -3435,6 +3457,7 @@ class ChatSessionRepository:
                     session.last_inbound_at,
                 ),
             )
+            await _chat_search.index_chat(self.conn, session.id, extracted)
         notify_sessions_changed()
 
     async def update(self, session: ChatSession) -> None:
@@ -3463,11 +3486,15 @@ class ChatSessionRepository:
         ) as cur:
             if await cur.fetchone() is None:
                 raise KeyError(f"Chat session not found: {session.id}")
+        extracted = _chat_search.extract(session.messages)  # before the write lock (M38 F2 DD4)
         async with write_transaction(self.conn):
-            await self.conn.execute(
+            async with self.conn.execute(
                 "UPDATE chat_sessions SET title=?, messages=?, updated_at=? WHERE id=?",
                 (session.title, session.messages, now_iso(), session.id),
-            )
+            ) as cur:
+                changed = cur.rowcount
+            if changed == 1:  # a chat deleted after the check above is never re-indexed
+                await _chat_search.index_chat(self.conn, session.id, extracted)
         notify_sessions_changed()
 
     async def delete(self, session_id: str) -> None:
@@ -3483,6 +3510,7 @@ class ChatSessionRepository:
             await self.conn.execute(
                 "DELETE FROM gleepglorp_fills WHERE session_id = ?", (session_id,)
             )
+            await _chat_search.forget_chats(self.conn, "id = ?", (session_id,))
             await self.conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
         notify_sessions_changed()
 
@@ -3496,25 +3524,10 @@ class ChatSessionRepository:
         so this neither cascades nor is blocked. Rename-safe because
         rename() re-points chat_sessions.agent_name in one transaction.
         """
-        async with write_transaction(self.conn):
-            # M36 F2 L2: a proposal belongs to its chat (no foreign key), so it goes with it.
-            await self.conn.execute(
-                "DELETE FROM gleepglorp_proposals WHERE session_id IN "
-                "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
-                (agent_name,),
-            )
-            await self.conn.execute(
-                "DELETE FROM gleepglorp_fills WHERE session_id IN "
-                "(SELECT id FROM chat_sessions WHERE agent_name = ?)",
-                (agent_name,),
-            )
-            async with self.conn.execute(
-                "DELETE FROM chat_sessions WHERE agent_name = ?", (agent_name,)
-            ) as cur:
-                count = cur.rowcount
-        if count:
-            notify_sessions_changed()
-        return count
+        # M38 F2 L5: chunks of whole chats (proposals, fills, index rows, chat), each chunk one
+        # transaction, so the write lock is never held for the whole delete. A failure carries
+        # the ids of the chats already deleted on ``exc.partial_chat_ids``. Notifies itself.
+        return await delete_chats_chunked(self.conn, agent_name, [])
 
     async def delete_older_than(self, agent_name: str, cutoff: str) -> list[str]:
         """Delete an agent's chat sessions whose ``updated_at`` predates
@@ -3533,36 +3546,17 @@ class ChatSessionRepository:
         Name-keyed and rename-safe for the same reasons as
         :meth:`delete_all_for_agent`. Returns ``[]`` when nothing matches.
 
-        Form: SELECT the ids, then DELETE the same predicate, on the
-        serial connection (DD2 — no ``RETURNING``). Not atomic, but safe:
-        ``updated_at`` only moves forward, so an interleaving bump can only
-        move a captured row OUT of the predicate, never an uncaptured row
-        in — the returned ids are always a superset of rows actually
-        deleted (no false deletion; at worst a benign spurious eviction
-        downstream).
+        Form (M38 F2 L5): chunks of whole chats (``_chat_chunks``), each chunk one
+        transaction that re-checks the predicate per chat. The ids of a chunk are
+        selected just before its transaction, so an interleaving save that bumps
+        ``updated_at`` in that window moves a captured chat OUT of the predicate:
+        it is not deleted (nor un-indexed) but is still returned, so the returned
+        ids are always a superset of the rows actually deleted (no false deletion;
+        at worst a benign spurious eviction downstream). On a failure the exception
+        carries the ids of the chunks that committed on ``partial_chat_ids``.
         """
-        async with self.conn.execute(
-            "SELECT id FROM chat_sessions WHERE agent_name = ? AND updated_at < ?",
-            (agent_name, cutoff),
-        ) as cur:
-            ids = [row[0] for row in await cur.fetchall()]
-        if ids:
-            async with write_transaction(self.conn):
-                await self.conn.execute(
-                    "DELETE FROM gleepglorp_proposals WHERE session_id IN "
-                    "(SELECT id FROM chat_sessions WHERE agent_name = ? AND updated_at < ?)",
-                    (agent_name, cutoff),
-                )
-                await self.conn.execute(
-                    "DELETE FROM gleepglorp_fills WHERE session_id IN "
-                    "(SELECT id FROM chat_sessions WHERE agent_name = ? AND updated_at < ?)",
-                    (agent_name, cutoff),
-                )
-                await self.conn.execute(
-                    "DELETE FROM chat_sessions WHERE agent_name = ? AND updated_at < ?",
-                    (agent_name, cutoff),
-                )
-            notify_sessions_changed()
+        ids: list[str] = []
+        await delete_chats_chunked(self.conn, agent_name, ids, cutoff=cutoff)
         return ids
 
     async def purge_messages(self, session_id: str) -> None:
@@ -3579,6 +3573,7 @@ class ChatSessionRepository:
             await self.conn.execute(
                 "DELETE FROM gleepglorp_fills WHERE session_id = ?", (session_id,)
             )
+            await _chat_search.forget_chats(self.conn, "id = ?", (session_id,))
             await self.conn.execute(
                 "UPDATE chat_sessions SET messages='[]', read_seq=reply_seq, updated_at=?"
                 " WHERE id=?",

@@ -169,9 +169,11 @@ def test_accessible_names_meta_in_actions_out(engine_page: Page) -> None:
         )
         is True
     )
+    # text + meta + the always-present (hidden when empty) note, whose id is in from the start
+    # (M38 F2 L3).
     assert (
         p.evaluate("() => window.__d.summary.getAttribute('aria-labelledby').split(' ').length")
-        == 2
+        == 3
     )
     assert p.evaluate("() => window.__d.actions.parentNode === window.__d.summary")
 

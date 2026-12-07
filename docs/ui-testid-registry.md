@@ -26,6 +26,11 @@ parameters, invisible to regex extraction. The guard asserts each still
 appears as a plain string literal somewhere in the JS sources, so deletion is
 caught — but it cannot see where the attribute is emitted.
 
+M38 F2 L3 added no id of its own: the new `App.ui.listPane` `emptyAction` option
+(`{label, onClick, testid}`) places a caller-supplied id on its button, so the id is
+registered by the caller that passes it (the Chats list panel, Leg 4), like every other
+factory test id option.
+
 ## Literal testids
 
 | Testid | Surface | Notes |
@@ -247,8 +252,21 @@ caught — but it cannot see where the attribute is emitted.
 | `chat-stop-btn` | chat | The composer's Stop (`btn-muted-destructive`), hidden unless the open chat has a turn in flight; just before Send when shown |
 | `chat-welcome` | chat | The pane's empty and setup-guidance state (idle with no chat to auto-join): the mascot, the "Hello." `h1`, the idle notice, then the prompt and `chat-empty-new-btn` (setup complete) or the guidance links (setup incomplete). Since M25 F4 L4b it no longer holds an agent list |
 | `chat-welcome-mascot` | chat | |
+| `chats-filter` | chat | The Chats list's "Search and filter" panel: a plain-variant `App.ui.disclosure` in the pane's filter block, collapsed on arrival (M38 F2 L4) |
+| `chats-filter-agent` | chat | The panel's Agent menu trigger (a multi `App.ui.menu`, icon-only `bot`, a count pill; named "Filter by agent: all agents" / "Filter by agent: A, B") (M38 F2 L4) |
+| `chats-filter-agent-item` | chat | An Agent menu item (`menuitemcheckbox`): "All agents" and one per agent with its chat count. All share this id and are told apart by accessible name; there is no per-item `data-value` (M38 F2 L4) |
+| `chats-filter-agent-menu` | chat | The Agent menu's popup (`role=menu`, named "Agents") (M38 F2 L4) |
+| `chats-filter-az` | chat | The A-Z toggle (icon-only, "Sort by title", `aria-pressed`) (M38 F2 L4) |
+| `chats-filter-bar` | chat | The panel's icon bar, a `role=group` named "Filter and sort" (not a toolbar) holding Unread, A-Z, Agent and Mark read (M38 F2 L4) |
+| `chats-filter-clear` | chat | The empty state's "Clear search and filters" button (the list pane's `emptyAction`); hidden while a message search is pending (M38 F2 L4) |
+| `chats-filter-summary` | chat | The panel's `<summary>` ("Search and filter" with the header note: "N of M shown", " · A–Z", "All chats · A–Z") (M38 F2 L4) |
+| `chats-filter-unread` | chat | The Unread toggle (ghost, `dot` icon, the bare count as its label, named "Unread only, N", `aria-pressed`) (M38 F2 L4) |
 | `chats-list` | chat | Chats list column root, the `App.ui.listPane` `<section>` in the aside (title "Chats", 300px; M25 F4 L4a) |
+| `chats-mark-read` | chat | "Mark all read" / "Mark N read" on the unread chats shown; `aria-disabled` (never `disabled`) at zero and while its request runs (M38 F2 L4) |
 | `chats-new-btn` | chat | The Chats list's full-width New chat button (the pane's header block); opens the agent picker; natively disabled while setup is incomplete (M25 F4 L4a) |
+| `chats-search` | chat | The panel's search input (`App.ui.clearableInput`, named "Search chats"; Escape clears) (M38 F2 L4) |
+| `chats-search-message-text` | chat | The "Include message text" switch (on by default; on the native input) (M38 F2 L4) |
+| `chats-search-note` | chat | The panel's polite live note for message search: unavailable, or still indexing (M38 F2 L4); always rendered, zero height when empty |
 | `confirm-dialog-overlay` | shell | |
 | `connector-card` | studio | Library list connector row (an `<a href="#library/connectors/{id}">`, M25 F3 L4a; was the Connectors grid tile, M23 F02 L02) |
 | `connector-delete-error` | studio | Connector-editor Danger Zone failed-DELETE notice (`App.ui.dangerZone` `notice`, role=alert) (M31 F3 L07b) |

@@ -165,6 +165,21 @@
   //   run after nameSuffix: ", Working" or ", Unread". setItems patches the slot in place
   //   when it reuses an armed row.
   //
+  // M38 F2 L3 (all opt-in; a pane without them is unchanged):
+  //   filterBlock: a caller node after the block (or the header), in a
+  //     .ui-list-pane-filter-block wrapper.
+  //   item.snippet (rowStyle 'chats' only): a one-line .ui-list-pane-snippet span between the
+  //     row's two lines, aria-hidden (not part of the row's name) and the row's
+  //     aria-describedby. patchSnippet creates, updates or removes it on a built row and on a
+  //     reused armed row (setItems reuses ONLY armed rows; every other row is a new node).
+  //   setViewFilter(fn | null): an external predicate fn(item) -> bool ANDed with the filter
+  //     query inside applyView's single loop (rows never rebuilt). It announces the shown
+  //     count on the polite status only when it differs from the last announced one (setQuery
+  //     stays silent). When the row holding focus is hidden, focus moves to the first visible
+  //     row, else the empty-state action, else the empty title (tabindex -1); never <body>.
+  //   emptyAction {label, onClick, testid}: a button built once in the empty state, shown only
+  //     while the pane has items and the query or view filter hides them all.
+  //
   // M25 F4 L6 (DD14): setQuery(q) sets the filter's value and query and
   //   applies the view (rows shown or hidden, the selection, the tab stop and
   //   the count re-derived; rows never rebuilt, so focus survives). It is
@@ -197,6 +212,8 @@
     var filterInput = null;
     var countEl = null;
     var lastShown = 0; // rows the last applyView left visible (for announce)
+    var viewFilter = null; // setViewFilter's external predicate (M38 F2 L3)
+    var lastAnnounced = null; // the status text last announced while a view filter is set
 
     var title = util.el('h2', { className: 'ui-list-pane-title', id: titleId, text: opts.title });
     var header = util.el('header', { className: 'ui-list-pane-header' }, [title]);
@@ -214,6 +231,10 @@
     if (opts.block !== undefined && opts.block !== null) {
       if (!opts.block.nodeType) throw new Error('App.ui.listPane: block must be a node');
       root.appendChild(util.el('div', { className: 'ui-list-pane-block' }, [opts.block]));
+    }
+    if (opts.filterBlock !== undefined && opts.filterBlock !== null) {
+      if (!opts.filterBlock.nodeType) throw new Error('App.ui.listPane: filterBlock must be a node');
+      root.appendChild(util.el('div', { className: 'ui-list-pane-filter-block' }, [opts.filterBlock]));
     }
     if (opts.intro) root.appendChild(util.el('p', { className: 'ui-list-pane-intro', text: opts.intro }));
 
@@ -251,7 +272,24 @@
     function emptyTextFor(q) {
       return typeof opts.emptyText === 'function' ? opts.emptyText(q) : opts.emptyText;
     }
-    var empty = App.ui.emptyState({ title: emptyTextFor('') || 'Nothing to show' });
+    // emptyAction (M38 F2 L3): built once, shown only while items exist and the query or view
+    // filter hides them all.
+    var emptyActionBtn = null;
+    if (opts.emptyAction) {
+      if (!opts.emptyAction.label || typeof opts.emptyAction.onClick !== 'function') {
+        throw new Error('App.ui.listPane: emptyAction needs label and onClick');
+      }
+      emptyActionBtn = App.ui.button({
+        label: opts.emptyAction.label,
+        onClick: opts.emptyAction.onClick,
+        testid: opts.emptyAction.testid
+      });
+      emptyActionBtn.hidden = true;
+    }
+    var empty = App.ui.emptyState({
+      title: emptyTextFor('') || 'Nothing to show',
+      action: emptyActionBtn || undefined
+    });
     var emptyTitle = empty.querySelector('.ui-empty-title');
     empty.classList.add('ui-list-pane-empty');
     empty.hidden = true;
@@ -290,6 +328,34 @@
       if (entry.activityText.textContent !== text) entry.activityText.textContent = text;
     }
 
+    // M38 F2 L3: item.snippet (rowStyle 'chats' only) -> a one-line muted span between the
+    // row's two lines. It is aria-hidden (so it never joins the row's name) and referenced by
+    // the row's aria-describedby (so it is the row's description). Called when a row is built
+    // and when an armed row is reused, so it creates, updates or removes in place.
+    function patchSnippet(entry) {
+      if (!entry.line1) return;
+      var text = entry.item.snippet;
+      text = text === undefined || text === null ? '' : String(text);
+      if (!text) {
+        if (entry.snippetEl) {
+          entry.row.removeAttribute('aria-describedby');
+          if (entry.snippetEl.parentNode) entry.snippetEl.parentNode.removeChild(entry.snippetEl);
+          entry.snippetEl = null;
+        }
+        return;
+      }
+      if (!entry.snippetEl) {
+        entry.snippetEl = util.el('span', {
+          className: 'ui-list-pane-snippet',
+          id: util.uid('lp-snippet'),
+          'aria-hidden': 'true'
+        });
+        entry.row.insertBefore(entry.snippetEl, entry.line1.nextSibling);
+        entry.row.setAttribute('aria-describedby', entry.snippetEl.id);
+      }
+      if (entry.snippetEl.textContent !== text) entry.snippetEl.textContent = text;
+    }
+
     // The row element for an entry. The click handler reads entry.item at
     // click time (an armed row is reused with the entry's item replaced).
     function buildRow(entry) {
@@ -316,13 +382,14 @@
         entry.activityMark = util.el('span', { className: 'ui-list-pane-activity', 'aria-hidden': 'true' });
         entry.activityText = util.el('span', { className: 'visually-hidden' });
         patchActivity(entry);
-        node.appendChild(util.el('span', { className: 'ui-list-pane-line' }, [
+        entry.line1 = util.el('span', { className: 'ui-list-pane-line' }, [
           label,
           suffix,
           entry.activityText,
           entry.activityMark,
           hasTime ? util.el('span', { className: 'ui-list-pane-time', text: String(item.time) }) : null
-        ]));
+        ]);
+        node.appendChild(entry.line1);
         if (item.meta || hasBadges) {
           node.appendChild(util.el('span', { className: 'ui-list-pane-line' }, [
             item.meta ? util.el('span', { className: 'ui-list-pane-meta', text: item.meta }) : null,
@@ -352,6 +419,8 @@
         }
       }
       if (item.testid) node.setAttribute('data-testid', item.testid);
+      entry.row = node;
+      patchSnippet(entry);
       return node;
     }
 
@@ -450,7 +519,7 @@
       for (i = 0; i < groupNodes.length; i++) groupShown.push(0);
       for (i = 0; i < entries.length; i++) {
         var entry = entries[i];
-        var visible = !query || predicate(entry.item, query);
+        var visible = (!query || predicate(entry.item, query)) && (!viewFilter || !!viewFilter(entry.item));
         // entry.hidden / entry.current mirror the row's hidden and
         // aria-current (only this file writes them), so no DOM read per row.
         if (entry.hidden === visible) {
@@ -472,7 +541,7 @@
       }
       for (i = 0; i < groupNodes.length; i++) {
         var group = groupNodes[i];
-        var lineShown = group.emptyLine && !query;
+        var lineShown = group.emptyLine && !query && !viewFilter;
         if (lineShown) anyGroupLine = true;
         var groupVisible = lineShown || groupShown[i] > 0;
         if (group.node.hidden === groupVisible) group.node.hidden = !groupVisible;
@@ -489,15 +558,27 @@
       }
       empty.hidden = shown > 0 || anyGroupLine;
       body.hidden = !empty.hidden;
+      if (emptyActionBtn) {
+        emptyActionBtn.hidden = !(entries.length && shown === 0 && (query || viewFilter));
+      }
     }
 
+    // The polite status. A query alone announces on every call (as before); once a view
+    // filter is set it announces only when the text differs from the last one announced, so
+    // a re-apply that changes nothing stays quiet while "Searching..." then "No chats match."
+    // (both 0 shown) still reach the status.
     function announce() {
-      if (!query) {
+      if (!query && !viewFilter) {
         status.textContent = '';
         return;
       }
       var n = lastShown;
-      status.textContent = n === 0 ? emptyTextFor(query.trim()) || 'No matches' : n === 1 ? '1 result' : n + ' results';
+      var text = n === 0 ? emptyTextFor(query.trim()) || 'No matches' : n === 1 ? '1 result' : n + ' results';
+      if (viewFilter) {
+        if (lastAnnounced === text) return;
+        lastAnnounced = text;
+      }
+      status.textContent = text;
     }
 
     // Where focus is in the body: {entry, onAction, index (in the OLD
@@ -571,6 +652,20 @@
         focusNode(target, target);
       } else if (filterInput) {
         filterInput.focus();
+      } else {
+        focusEmpty();
+      }
+    }
+
+    // Nothing visible holds focus: the empty-state action when it is shown, else the empty
+    // state's title (focusable only programmatically). Never <body>.
+    function focusEmpty() {
+      if (empty.hidden) return;
+      if (emptyActionBtn && !emptyActionBtn.hidden) {
+        emptyActionBtn.focus();
+      } else {
+        emptyTitle.setAttribute('tabindex', '-1');
+        emptyTitle.focus();
       }
     }
 
@@ -618,6 +713,7 @@
             entry.item = item;
             entry.group = g;
             patchActivity(entry);
+            patchSnippet(entry);
           } else {
             entry = buildEntry(item, g);
           }
@@ -681,6 +777,26 @@
       query = next;
       applyView();
       status.textContent = '';
+      lastAnnounced = null;
+    }
+
+    // An external predicate fn(item) -> bool (M38 F2 L3), ANDed with the filter query in
+    // applyView's single loop; null clears it. Rows are never rebuilt. A row that held focus
+    // and is now hidden hands focus to the first visible row, else to the empty state.
+    function setViewFilter(fn) {
+      if (fn !== null && fn !== undefined && typeof fn !== 'function') {
+        throw new Error('App.ui.listPane: setViewFilter takes a function or null');
+      }
+      viewFilter = fn || null;
+      if (!viewFilter) lastAnnounced = null;
+      var focused = focusedEntry();
+      applyView();
+      if (focused && focused.entry.hidden) {
+        var first = body.querySelector(ROW_SELECTOR);
+        if (first) focusNode(first, first);
+        else focusEmpty();
+      }
+      announce();
     }
 
     function getItems() {
@@ -707,6 +823,7 @@
       scrollToSelected: scrollToSelected,
       scrollToGroup: scrollToGroup,
       setQuery: setQuery,
+      setViewFilter: setViewFilter,
       getItems: getItems,
       // The row elements in item order (hidden rows included unless visibleOnly), so a
       // consumer can move focus without naming the row class.

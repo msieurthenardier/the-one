@@ -156,6 +156,8 @@
         if (row.busy) activity[row.id] = 'working';
         else if (row.unread && !(viewingNow && joinedId === row.id)) activity[row.id] = 'new';
       }
+      // M38 F2 L4: the Search and filter panel counts the same rows by the same rule as the dot.
+      if (ctx.chatsFilter) ctx.chatsFilter.update(rows, viewingNow ? joinedId : null);
       chatsList.render(rows, {
         activity: activity,
         pending: pendingActive ? { agent: st.agent } : null,

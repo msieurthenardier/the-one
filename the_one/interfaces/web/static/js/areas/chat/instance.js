@@ -203,8 +203,36 @@
     // agent picker) above the cross-agent history in recency groups, with a
     // delete action per row and the pending chat's row. Created only with a sidebar.
     var chatsList = null;
+    // M38 F2 L4: the Search and filter panel's controller (areas/chat/chats-filter.js), beside
+    // the list. A change that only narrows re-applies the view filter; one that changes the
+    // items (A-Z, the hit set, a reset) re-renders the list from the store.
+    var chatsFilter = null;
     if (sidebar) {
+      chatsFilter = App.chat.chatsFilter.create({
+        onChange: function (kind) {
+          if (destroyed || !chatsList) return;
+          if (kind === 'items') ctx.renderChatsList();
+          else chatsList.refilter();
+        },
+        // The authenticated GET of the search route (js/api.js: same-origin cookie session).
+        fetchSearch: function (q) {
+          return App.api.fetchJson('/api/chat/search?q=' + encodeURIComponent(q));
+        },
+        // The authenticated POST of the read route, one chunk of {id, reply_seq} pairs.
+        markRead: function (pairs) {
+          return App.api.fetchJson('/api/chat/sessions/read', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessions: pairs })
+          });
+        },
+        // mark_read pushes only when it moved a row, so ask the store for a fresh list.
+        refresh: function () {
+          App.store.get('sessions', { force: true }).catch(function () { /* the next push wins */ });
+        }
+      });
       chatsList = App.chat.chatsList.create({
+        filter: chatsFilter,
         onNew: function (btn) { openPicker(btn); },
         onDelete: function (id, li, btn, title) {
           // Two-step confirm (arm, then confirm) via App.ui.confirm on the row's <li>; the
@@ -340,6 +368,7 @@
       content: content,
       agentDrawer: agentDrawer,
       chatsList: chatsList,
+      chatsFilter: chatsFilter,
       healthBanner: healthBanner,
       router: router,
       config: config,
@@ -459,6 +488,7 @@
       }
       unsubs = [];
       ctx.viewing.destroy();
+      if (chatsFilter) chatsFilter.destroy();
       ctx.socket.close();
       ctx.holdQueue.destroy();
       ctx.transcript.clearLog();

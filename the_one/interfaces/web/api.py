@@ -1230,6 +1230,14 @@ async def _update_agent_mcp_credentials_locked(
     return await _full_agent_response(cfg)
 
 
+async def _evict_partial_chats(exc: BaseException) -> None:
+    """A chunked bulk delete failed: stop and evict the chats its earlier chunks deleted."""
+    if ids := getattr(exc, "partial_chat_ids", None):
+        from the_one.interfaces.web.app import _evict_deleted_sessions
+
+        await _evict_deleted_sessions(ids)
+
+
 @router.delete("/agents/{name}")
 async def delete_agent(name: str) -> dict[str, Any]:
     store = await _agent_store()
@@ -1239,6 +1247,9 @@ async def delete_agent(name: str) -> dict[str, Any]:
         chat_ids = await store.delete(name)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+    except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
+        await _evict_partial_chats(exc)
+        raise
     # DD9: fold the WAL so the deleted content does not linger in the -wal file.
     # Never fails the delete (busy or an error is logged inside).
     from the_one.db.connection import checkpoint_wal
@@ -3651,7 +3662,11 @@ async def delete_chat_session(session_id: str) -> dict[str, str]:
 @router.delete("/agents/{name}/chat/sessions")
 async def delete_agent_chat_sessions(name: str) -> dict[str, Any]:
     repo = await _chat_repo()
-    deleted = await repo.delete_all_for_agent(name)
+    try:
+        deleted = await repo.delete_all_for_agent(name)
+    except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
+        await _evict_partial_chats(exc)
+        raise
     # M33 F1 (DD1): run history refers to the chats just deleted; the routines stay.
     runs_deleted = await RoutineRunRepository(repo.conn).delete_all_for_agent(name)
     # M33 F3 (DD4): resolved routine changes go too; pending ones and routines stay.
@@ -5027,3 +5042,7 @@ from the_one.interfaces.web.chat_read_api import router as _chat_read_router  # 
 from the_one.interfaces.web.chat_read_api import strip_read_state  # noqa: E402
 
 router.include_router(_chat_read_router)
+
+from the_one.interfaces.web.chat_search_api import router as _chat_search_router  # noqa: E402
+
+router.include_router(_chat_search_router)
