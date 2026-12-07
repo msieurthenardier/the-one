@@ -48,7 +48,7 @@
     // The stored prompt is shown as the app shows other stored text (Settings > Prompts, the
     // approval queue): a read-only code block, textContent only.
     var promptBlock = App.ui.codeBlock({
-      text: '', maxHeight: 'short', label: 'Prompt', testid: 'routine-details-prompt'
+      text: '', maxHeight: 'tall', label: 'Prompt', testid: 'routine-details-prompt'
     });
     region.appendChild(promptBlock.el);
 
@@ -145,6 +145,12 @@
       setOpen: function (flag) {
         open = !!flag;
         if (open && !loaded) load(false);
+        // The block was filled while the card body was collapsed (no layout, so no overflow
+        // was measured); measure again now it can be seen, so a long prompt is keyboard-reachable.
+        if (open) {
+          promptBlock.refresh();
+          if (window.requestAnimationFrame) window.requestAnimationFrame(promptBlock.refresh);
+        }
       },
       isOpen: function () { return open; },
       update: function (next) {

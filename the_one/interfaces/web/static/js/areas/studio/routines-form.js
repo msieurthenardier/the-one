@@ -82,7 +82,7 @@
     root.appendChild(nameField.el);
 
     var promptInput = App.ui.textarea({
-      value: fs.prompt, rows: 5, testid: 'routine-form-prompt',
+      value: fs.prompt, rows: 20, testid: 'routine-form-prompt',
       onInput: function () { fs.prompt = promptInput.value; promptField.setError(null); refreshSave(); }
     });
     var promptField = App.ui.field({

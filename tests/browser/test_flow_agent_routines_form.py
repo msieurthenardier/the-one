@@ -183,6 +183,13 @@ REPEAT = {
 }
 
 
+def test_the_prompt_box_is_20_rows(app_with_agent: SeededApp, page: Page) -> None:
+    """Squawk 0479: the routine prompt edit box is 20 rows."""
+    _open_tab(page, app_with_agent.base_url, app_with_agent.agent_name)
+    _new_form(page)
+    assert _tid(page, "routine-form-prompt").evaluate("(e) => e.rows") == 20
+
+
 def test_each_preset_saves_the_canonical_schedule_it_means(
     app_with_agent: SeededApp, page: Page
 ) -> None:
