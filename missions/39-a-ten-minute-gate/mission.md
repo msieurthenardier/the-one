@@ -213,11 +213,21 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   and written into CLAUDE.md and the crew files, replacing squawk 0334's manual rule. This
   flight comes first because it is the operator's top priority and its decisions (the path map,
   the tier rules) are independent of how the tests run.
-- [ ] Flight 2: **Less dead weight.** A redundancy audit of the browser suite, flow files first:
+- [x] Flight 2: **Less dead weight.** A redundancy audit of the browser suite, flow files first:
   merge duplicates, move checks that need no browser to the unit or API tier, and bring a deletion
   list of low-value tests to the operator. The flight boundary is that approval: the operator
   sees the list before anything uncovered is removed. Before Flight 3, so it converts fewer
   tests.
+  - *Landed 2026-12-08, re-scoped by the operator.*
+    - Per-test coverage found that UI tests barely differ in the code they reach (94% of
+      flow time came back as candidates).
+    - A merge pilot measured 1.37 s saved per removed test, about 2 to 3% of a full run.
+      It was reverted.
+    - No test was found uncovered, so there was no deletion list.
+    - It measured server boot at about 62% of flow test time (about 1.46 s a test), which
+      makes Flight 3's per-file server reuse the lever, at about 15 min of wall time.
+    - It ships per-test recording, the shortlister, a durable baseline and
+      `--durations-from`. See the flight log.
 - [ ] Flight 3: **Cheaper startup and a rebalanced suite.** Shared servers and browsers with
   per-test isolation where it is safe, splitting or rebalancing the longest lanes, CI's
   browser job, the 0467 flake, and quiet re-budgets of every lane (0470 included). Its own

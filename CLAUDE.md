@@ -60,6 +60,7 @@ make test-browser           # all browser lanes, 3 at a time (run-tests.sh --par
 make gate                   # STANDARD gate (M39): test-unit in full, then only the browser tests the change touches plus smoke (scripts/standard_gate.sh); GATE_SELECT_ARGS="--range A..B" gates a range
 make gate-full              # FULL gate: test-unit, then test-browser (never concurrent)
 make test-map               # record the local test map the standard gate selects from (about an hour; see Testing)
+make test-map-per-test      # record per-test usage for the redundancy shortlist (about an hour; the map is untouched)
 make lint                   # ruff check
 make format                 # ruff format
 make verify-serving         # curl-check that admin sub-modules return 200

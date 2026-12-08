@@ -11,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from scripts.test_map import build, store, tree_check
+from scripts.test_map import build, grain, store, tree_check
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_TEST_TIMEOUT = "5400"
@@ -42,11 +42,61 @@ def _build_and_install(raw: Path, args: argparse.Namespace, common: Path) -> int
 
 def cmd_build(args: argparse.Namespace) -> int:
     """Build a map from RAW (the caller asserts the run passed). Keeps RAW."""
-    return _build_and_install(Path(args.raw), args, _common_dir_or_exit())
+    try:
+        return _build_and_install(Path(args.raw), args, _common_dir_or_exit())
+    except grain.GrainError as exc:
+        print(f"test-map: refusing: {exc}", file=sys.stderr)
+        return 1
+
+
+def cmd_build_per_test(args: argparse.Namespace) -> int:
+    """Build the per-test store from a kept raw dir (what ``record --per-test`` ends with)."""
+    from scripts.test_map import record_per_test, spawners
+
+    in_scope, excluded = spawners.derive(REPO)
+    return record_per_test.build_and_check(
+        Path(args.raw), REPO, _common_dir_or_exit(), in_scope, excluded, 0, args.out
+    )
+
+
+def cmd_baseline(args: argparse.Namespace) -> int:
+    """Write ``baseline-f1.json`` (node id, file, lane, seconds) from a plain run's junit dir."""
+    from scripts.test_map import baseline, testfiles
+
+    directory = Path(args.junit)
+    rows = baseline.rows_from_junit(directory, REPO, testfiles.Lanes(REPO).lane_of())
+    target = Path(args.out) if args.out else store.baseline_path(_common_dir_or_exit())
+    baseline.write_baseline(target, directory, rows)
+    print(f"test-map: wrote {target}: {len(rows)} rows")
+    return 0
+
+
+def cmd_redundancy(args: argparse.Namespace) -> int:
+    """Shortlist the tests whose usage others cover (the audit's evidence, never a verdict)."""
+    from scripts.test_map import redundancy
+
+    common = _common_dir_or_exit()
+    result = redundancy.run(
+        REPO,
+        Path(args.store) if args.store else store.per_test_path(common),
+        Path(args.baseline) if args.baseline else store.baseline_path(common),
+    )
+    text = redundancy.render_json(result) if args.json else redundancy.render_markdown(result)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
+    if args.json_out:
+        Path(args.json_out).write_text(redundancy.render_json(result), encoding="utf-8")
+    return 0
 
 
 def cmd_record(args: argparse.Namespace) -> int:
     common = _common_dir_or_exit()
+    if args.per_test:
+        from scripts.test_map import record_per_test
+
+        return record_per_test.cmd(args, REPO, common)
     reasons, harness = tree_check.check_clean(REPO)
     if reasons:
         for reason in reasons:
@@ -70,7 +120,7 @@ def cmd_record(args: argparse.Namespace) -> int:
     env.setdefault("PYTHON", sys.executable)
     start = time.monotonic()
     done = subprocess.run(
-        ["bash", "scripts/run-tests.sh", "--parallel", "3", "--tb=short"],
+        ["bash", "scripts/run-tests.sh", "--parallel", "3", "--tb=short"],  # per-file grain
         cwd=REPO,
         env=env,
         check=False,
@@ -123,7 +173,15 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     from scripts.test_map import backtest
 
     rules = None if args.rules is None else tuple(r for r in args.rules.split(",") if r)
-    text = backtest.report(REPO, args.cases, args.map, args.head, args.since, rules)
+    text = backtest.report(
+        REPO,
+        args.cases,
+        args.map,
+        args.head,
+        args.since,
+        rules,
+        Path(args.durations_from) if args.durations_from else None,
+    )
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
     else:
@@ -149,8 +207,33 @@ def main(argv: list[str] | None = None) -> int:
         "record", help="record the browser suite, then build the map (make test-map)"
     )
     rec.add_argument("--durations-from", help="a plain --parallel run's junit dir")
-    rec.add_argument("--out", help="write the map here instead of the store")
+    rec.add_argument("--out", help="write the map (or, per-test, the store) here instead")
+    rec.add_argument(
+        "--per-test",
+        action="store_true",
+        help="record each test that can spawn a server, one test at a time, into "
+        "per-test.json.gz (make test-map-per-test); the map itself is untouched",
+    )
     rec.set_defaults(func=cmd_record)
+    bpt = sub.add_parser(
+        "build-per-test", help="build per-test.json.gz from a kept per-test raw dir"
+    )
+    bpt.add_argument("raw")
+    bpt.add_argument("--out")
+    bpt.set_defaults(func=cmd_build_per_test)
+    base = sub.add_parser("baseline", help="write baseline-f1.json from a plain run's junit dir")
+    base.add_argument("junit")
+    base.add_argument("--out")
+    base.set_defaults(func=cmd_baseline)
+    red = sub.add_parser(
+        "redundancy", help="shortlist tests whose usage other tests cover (per-test store)"
+    )
+    red.add_argument("--store", help="a per-test store instead of the stored one")
+    red.add_argument("--baseline", help="a baseline file instead of the stored one")
+    red.add_argument("--output", help="write the report here instead of stdout")
+    red.add_argument("--json", action="store_true", help="print or write JSON, not markdown")
+    red.add_argument("--json-out", help="also write the JSON report here")
+    red.set_defaults(func=cmd_redundancy)
     bld = sub.add_parser("build", help="build a map from a raw dir (assumes the run passed)")
     bld.add_argument("raw")
     bld.add_argument("--durations-from")
@@ -186,6 +269,10 @@ def main(argv: list[str] | None = None) -> int:
         "--rules",
         help="comma list of the precision rules to keep on (new-files, version-line, imports, "
         "run-tests-lanes; empty: the Leg 4 selector); default: all",
+    )
+    bt.add_argument(
+        "--durations-from",
+        help="a plain run's junit dir: override the map's per-file durations in memory",
     )
     bt.add_argument("--output", help="write the markdown report here instead of stdout")
     bt.set_defaults(func=cmd_backtest)
