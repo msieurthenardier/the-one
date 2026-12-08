@@ -183,7 +183,9 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
 - [ ] **What is redundant?** How much of the browser suite repeats itself or checks things that
   need no browser. Flow files come first, because each of their tests pays about 1.5 s of
   startup; the large contract files already share a server and come second. (Flight 2)
-- [ ] **What can safely share a server?** Which fixtures can move to module or session scope
+- [x] **What can safely share a server?** Superseded at Flight 3 planning: the operator chose
+  a warm pool of fresh servers, so no fixture shares a server. Original question: Which
+  fixtures can move to module or session scope
   with a per-test reset (database copy, store reset, a new credential and browser context),
   and which tests really need a fresh process (restart, first boot, migration, seam environment
   variables). It needs an audit of server-side state first: the `lru_cache`s, module globals,
@@ -197,6 +199,10 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
 - [ ] **Is 30 minutes the right full-gate bar?** It is set from today's numbers: setup is about
   half of flow-lane time, and Flight 2 shrinks the suite. Flight 3 confirms or revises it with
   the operator.
+  - Update, 2026-12-08: Flight 2 did not shrink the suite; merging measured at 2 to 3%. Boot
+    is about 62% of flow test time.
+  - The operator decided the bar is settled after Flight 3 measures the warm pool's saving,
+    at Flight 4's planning.
 
 ## Known Issues
 
@@ -228,8 +234,26 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
       makes Flight 3's per-file server reuse the lever, at about 15 min of wall time.
     - It ships per-test recording, the shortlister, a durable baseline and
       `--durations-from`. See the flight log.
-- [ ] Flight 3: **Cheaper startup and a rebalanced suite.** Shared servers and browsers with
+- ~~Flight 3: **Cheaper startup and a rebalanced suite.** Shared servers and browsers with
   per-test isolation where it is safe, splitting or rebalancing the longest lanes, CI's
   browser job, the 0467 flake, and quiet re-budgets of every lane (0470 included). Its own
   flight because fixture scope changes carry isolation risk across the whole suite, and its
-  closing quiet gate measures the full-suite criterion.
+  closing quiet gate measures the full-suite criterion.~~ Split by the operator at Flight 3
+  planning (2026-12-08):
+- [x] Flight 3: **Cheaper startup.** A warm server pool: each lane starts the next test's server
+  in the background, so startup leaves the critical path while every test keeps its own fresh
+  process.
+  - The operator chose this over shared servers with a reset, which needed a server-state
+    audit, and over lazy imports, which change the product.
+  - The flight also fixes squawk 0467 and retires Flight 2's shortlister.
+  - **Landed 2026-12-08.** The full pool-on run took 2,074 s against Flight 1's 2,879 s
+    (-28%), at load 0.79, so it is reference-grade. 2,155 servers were taken, with 0
+    fallbacks. `contracts-controls` (582 s) is now the longest lane, an input to Flight 4.
+- [ ] Flight 4: **A rebalanced suite.**
+  - Splitting or rebalancing the longest lanes as a lane-definition-only edit;
+  - CI's browser job;
+  - quiet re-budgets of every lane (squawk 0470 included);
+  - the closing quiet gate, which measures the full-suite criterion.
+
+  The 30-minute bar is confirmed or restated with the operator at its planning, from Flight
+  3's measured saving.

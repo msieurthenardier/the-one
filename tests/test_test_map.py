@@ -65,9 +65,12 @@ def test_off_does_not_import_coverage_or_open_cdp() -> None:
 
 
 def test_conftest_wiring_is_behind_the_recording_module() -> None:
-    src = (REPO / "tests" / "browser" / "conftest.py").read_text()
-    assert "recording.wrap_server(recording.server_command(port), env)" in src
-    assert "import coverage" not in src
+    # The spawn code moved from conftest.py to _app_spawn.py (M39 F3 L2).
+    browser = REPO / "tests" / "browser"
+    spawn_src = (browser / "_app_spawn.py").read_text()
+    assert "recording.wrap_server(recording.server_command(port), env)" in spawn_src
+    for name in ("conftest.py", "_app_spawn.py"):
+        assert "import coverage" not in (browser / name).read_text()
 
 
 # ── recording on ───────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ Falls in the ``shared`` browser lane (it is not claimed by a named lane glob).
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -539,8 +540,20 @@ def _fills(w: SimpleNamespace) -> dict[int, dict]:
     return {f["id"]: f for f in r.json()["fills"]}
 
 
-def _view(w: SimpleNamespace, fid: int) -> dict:
-    return _fills(w)[fid]
+def _view(w: SimpleNamespace, fid: int, timeout: float = 5.0) -> dict:
+    """The fill's view, polled until the server lists it (squawk 0467: one read under load did
+    not show a fill the test had already committed). Raises naming the fill and the ids seen."""
+    deadline = time.monotonic() + timeout
+    while True:
+        fills = _fills(w)
+        if fid in fills:
+            return fills[fid]
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"fill {fid} not listed for session {w.sid!r} after {timeout}s; "
+                f"saw ids {sorted(fills)}"
+            )
+        time.sleep(0.1)
 
 
 def _deliver(page: Page, w: SimpleNamespace, *fids: int) -> None:
