@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from scripts.test_map import SCHEMA_VERSION
+from scripts.test_map import SCHEMA_VERSION, grain
 from scripts.test_map.identity import (
     LineIndex,
     normalise_python_path,
@@ -106,13 +106,19 @@ def junit_seconds(directory: Path, repo: Path) -> dict[str, float]:
     return {k: round(v, 3) for k, v in seconds.items()}
 
 
-def _classname_to_path(classname: str, repo: Path) -> str | None:
+def classname_parts(classname: str, repo: Path) -> tuple[str, list[str]] | None:
+    """``(test file path, class segments)`` of a junit classname (``a.b.test_x.TestC``)."""
     parts = classname.split(".")
     for i in range(len(parts), 0, -1):
         candidate = "/".join(parts[:i]) + ".py"
         if (repo / candidate).is_file():
-            return candidate
+            return candidate, parts[i:]
     return None
+
+
+def _classname_to_path(classname: str, repo: Path) -> str | None:
+    found = classname_parts(classname, repo)
+    return found[0] if found else None
 
 
 class _JsMerger:
@@ -177,6 +183,7 @@ def build_map(
     """Merge *raw* into a map dict. Reads ``the_one/`` and the static JS under *repo*."""
     import coverage
 
+    grain.require(raw, "file")  # first: a ``t-<hash>`` key must never be ``unquote``d to a path
     py_keys, js_keys, mark_keys = _keys(raw, "py"), _keys(raw, "js"), _keys(raw, "marks")
     all_keys = sorted(set(py_keys) | set(js_keys) | set(mark_keys))
 

@@ -120,7 +120,7 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     if config.getoption("--snapshot-update"):
         os.environ["_PYTEST_SNAPSHOT_UPDATE"] = "1"
-    recording.configure()
+    recording.configure(config)
 
 
 def pytest_runtest_logstart(nodeid: str, location: tuple) -> None:

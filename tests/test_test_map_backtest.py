@@ -235,6 +235,53 @@ def test_the_report_shows_before_and_after_and_the_remaining_causes(repo, tmp_pa
     run(repo.root, "status")  # the temporary repo is still healthy
 
 
+def _junit(directory, seconds: dict[str, float]):
+    directory.mkdir()
+    cases = "".join(
+        f'<testcase classname="tests.browser.{stem}" name="t" time="{s}"/>'
+        for stem, s in seconds.items()
+    )
+    (directory / "lane.xml").write_text(f"<testsuites><testsuite>{cases}</testsuite></testsuites>")
+    return directory
+
+
+def _browser_seconds(text: str, sha: str) -> float:
+    (row,) = [ln for ln in text.splitlines() if ln.startswith(f"| {sha[:7]} ")]
+    return float(row.split("|")[7])
+
+
+def test_durations_from_changes_the_replay_b_estimate_without_rewriting_the_map(
+    repo,  # noqa: F811
+    tmp_path,
+) -> None:
+    mp = build_map(repo, tmp_path)
+    new = repo.commit({MOD: EDIT_F2})
+    cases = _cases(tmp_path / "cases.json", new, ["tests/browser/test_b.py"], [MOD])
+    on_disk = open(mp, "rb").read()
+    fast = backtest.report(
+        repo.root, cases, mp, new, "1970-01-01", None, _junit(tmp_path / "j1", {"test_b": 5.0})
+    )
+    slow = backtest.report(
+        repo.root, cases, mp, new, "1970-01-01", None, _junit(tmp_path / "j2", {"test_b": 500.0})
+    )
+    assert _browser_seconds(fast, new) == 5.0
+    assert _browser_seconds(slow, new) == 500.0
+    assert open(mp, "rb").read() == on_disk  # the map is only overridden in memory
+    plain = backtest.report(repo.root, cases, mp, new, "1970-01-01")
+    assert _browser_seconds(plain, new) not in (5.0, 500.0)  # no override leaks out of a report
+
+
+def test_cli_backtest_accepts_durations_from(repo, tmp_path, monkeypatch, capsys) -> None:  # noqa: F811
+    mp = build_map(repo, tmp_path)
+    new = repo.commit({MOD: EDIT_F2})
+    cases = _cases(tmp_path / "cases.json", new, ["tests/browser/test_b.py"], [MOD])
+    junit = _junit(tmp_path / "j", {"test_b": 7.0})
+    argv = ["backtest", "--cases", cases, "--map", mp, "--head", new, "--since", "1970-01-01"]
+    monkeypatch.setattr(cli, "REPO", repo.root)
+    assert cli.main([*argv, "--durations-from", str(junit)]) == 0
+    assert _browser_seconds(capsys.readouterr().out, new) == 7.0
+
+
 def test_an_unknown_rule_name_is_refused_not_ignored(repo) -> None:  # noqa: F811
     with pytest.raises(ValueError):
         backtest.report(repo.root, None, None, rules=("nope",))

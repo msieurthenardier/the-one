@@ -43,6 +43,23 @@ def map_path(common_dir: Path) -> Path:
     return store_dir(common_dir) / MAP_NAME
 
 
+BASELINE_NAME = "baseline-f1.json"
+PER_TEST_NAME = "per-test.json.gz"
+SHORTLIST_NAME = "shortlist-f2.json"
+
+
+def baseline_path(common_dir: Path) -> Path:
+    return store_dir(common_dir) / BASELINE_NAME
+
+
+def per_test_path(common_dir: Path) -> Path:
+    return store_dir(common_dir) / PER_TEST_NAME
+
+
+def shortlist_path(common_dir: Path) -> Path:
+    return store_dir(common_dir) / SHORTLIST_NAME
+
+
 def write_map_atomic(path: Path, data: dict[str, Any]) -> None:
     """Write *data* to *path* through a temp file and a rename."""
     path.parent.mkdir(parents=True, exist_ok=True)

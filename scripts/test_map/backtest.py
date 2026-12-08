@@ -23,7 +23,7 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.test_map import causes, diff, select, store, testfiles, tree_check, tuning
+from scripts.test_map import build, causes, diff, select, store, testfiles, tree_check, tuning
 from scripts.test_map.rules import glob_match
 
 CASES = Path(__file__).with_name("backtest_cases.json")
@@ -307,10 +307,18 @@ def report(
     head: str | None = None,
     since: str = "2026-11-25",
     rules: tuple[str, ...] | None = None,
+    durations_from: Path | None = None,
 ) -> str:
-    """``rules``: run with only these precision rules on (a measurement aid; default: all)."""
+    """``rules``: run with only these precision rules on (a measurement aid; default: all).
+
+    ``durations_from``: a plain run's junit dir; the map's per-file durations are replaced by its
+    times in memory (the map file is never rewritten) and the estimates are not deflated.
+    """
+    seconds = build.junit_seconds(durations_from, repo) if durations_from else None
+    _BEFORE.clear()  # cached selections depend on the durations in force
     with tuning.only(tuning.ALL_RULES if rules is None else rules):
-        return _report(repo, cases_file, map_file, head, since)
+        with select.durations_override(seconds):
+            return _report(repo, cases_file, map_file, head, since)
 
 
 def _report(repo: Path, cases_file, map_file, head, since) -> str:

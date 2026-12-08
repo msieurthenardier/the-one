@@ -1,6 +1,6 @@
 # Flight: Less Dead Weight
 
-**Status**: ready
+**Status**: landed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 ## Contributing to Criteria
@@ -311,6 +311,20 @@ Verified against the working tree at `45270558`:
 
 ### Technical Approach
 
+> **Pivot after Leg 1 (2026-12-08, operator decision; see the flight log Decisions).**
+>
+> - Leg 1 found that coverage barely discriminates: 2,041 of 2,125 units are candidates.
+> - Leg 2 now works **per file**, limited to the same-file cut: `contained` or `union`
+>   units whose covers are all in the same file. That is 538 units, 1,565 s summed, 103
+>   files.
+> - Its main lever is **merging** tests that share setup into fewer tests that keep every
+>   assertion, so each file pays fewer server and browser boots. `delete-covered` is kept for
+>   exact duplicates only.
+> - Leg 2 runs as three lane-group legs (2a chats and GleepGlorp, 2b studio, 2c settings and
+>   the rest). The deletion checkpoint and the closing leg follow them.
+> - The text below is the original plan, kept as written. The leg list at the end is the
+>   live one.
+
 1. **Leg 1 (`per-test-usage`):**
    - confirm the rebuilt map and the backtest re-run;
    - write the baseline into the flight log;
@@ -369,11 +383,22 @@ Verified against the working tree at `45270558`:
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `per-test-usage` - The map-rebuild and backtest check, the baseline in the log, the
+- [x] `per-test-usage` - The map-rebuild and backtest check, the baseline in the log, the
   per-test recording mode, the redundancy shortlister and the shortlist report.
-- [ ] `consolidate` - Assertion review of the shortlist. Land merges, tier moves and covered
-  deletions with the ledger, the guards and the backtest-case re-pointing. Draft the uncovered
-  list.
+- ~~`consolidate`~~: split after Leg 1 (pivot above). After Leg 2a's design review, the
+  merge lever is first proved on a pilot:
+  - [x] `merge-pilot` - three uniform files. It measures the boot share and the saving per
+    removed boot, and projects it to the whole cut. **Operator checkpoint after it:**
+    continue, stop, or move the effort to per-file server reuse.
+  - **Operator, after the pilot (2026-12-08): land Flight 2 and go to Flight 3. The legs
+    below and `deletion-approval` are cancelled, and the pilot's merges are reverted (the
+    ledger stays).** Kept as planned, for the record:
+  - [ ] `consolidate-chats` - same-file merges in the chats and GleepGlorp lanes (105 units,
+    313 s, 34 files).
+  - [ ] `consolidate-studio` - agents, agent-tabs, agent-routines, library, connectors,
+    knowledge, routing (212 units, 679 s, 36 files).
+  - [ ] `consolidate-settings` - settings, settings-tools, providers, mcp, mcp-connection,
+    layout, shared (221 units, 576 s, 33 files).
 - [ ] `deletion-approval` - **Operator checkpoint.** The operator approves or rejects each
   `delete-uncovered` row.
 - [ ] `approved-deletions` - Remove the approved tests, re-run the backtest, run the closing

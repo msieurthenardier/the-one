@@ -6,6 +6,7 @@ Output formats (selection file, ``--explain``, ``--json``) are in ``render``.
 
 from __future__ import annotations
 
+import contextlib
 import statistics
 import subprocess
 from dataclasses import dataclass, field
@@ -109,7 +110,31 @@ def _load_map(repo: Path, map_file: str | None, sel: Selection) -> dict | None:
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         sel.set_full(f"usage map schema {data.get('schema') if isinstance(data, dict) else '?'}")
         return None
+    if _SECONDS_OVERRIDE is not None:
+        data["durations"] = {
+            "source": "plain",
+            "inflated": False,
+            "seconds": {
+                str(i): _SECONDS_OVERRIDE[p]
+                for i, p in enumerate(data["tests"])
+                if p in _SECONDS_OVERRIDE
+            },
+        }
     return data
+
+
+_SECONDS_OVERRIDE: dict[str, float] | None = None
+
+
+@contextlib.contextmanager
+def durations_override(seconds_by_file: dict[str, float] | None):
+    """Replace the loaded map's per-file durations (in memory only) inside the ``with``."""
+    global _SECONDS_OVERRIDE
+    saved, _SECONDS_OVERRIDE = _SECONDS_OVERRIDE, seconds_by_file
+    try:
+        yield
+    finally:
+        _SECONDS_OVERRIDE = saved
 
 
 def _warnings(repo, data, change, in_history) -> list[str]:

@@ -245,6 +245,11 @@ test-map: ## Record which code each browser test file runs into the local test m
 	@$(MAKE) --no-print-directory _ensure-playwright
 	PYTHON=$(PY) $(PY) -m scripts.test_map record
 
+.PHONY: test-map-per-test
+test-map-per-test: ## Record per-test usage of every test that can spawn a server into per-test.json.gz (refuses a changed the_one/; about an hour; the map itself is untouched)
+	@$(MAKE) --no-print-directory _ensure-playwright
+	PYTHON=$(PY) $(PY) -m scripts.test_map record --per-test
+
 .PHONY: gate
 GATE_SELECT_ARGS ?=
 gate: ## Standard gate: unit tests in full, then only the browser tests the change touches plus smoke (full suite with no test map; GATE_SELECT_ARGS="--range A..B" gates a range)
