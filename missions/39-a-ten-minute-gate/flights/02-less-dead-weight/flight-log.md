@@ -414,3 +414,11 @@ run, 2 to 3% of a full run**); the ceiling, if every unit could merge in groups 
   - The cancelled legs are listed in `flight.md`.
   - The mission's Flight 2 entry is checked off with its outcome.
   - The closing gate was waived by the operator.
+- **Debrief, 2026-12-08** (requested by ATC). It was written to `flight-debrief.md`.
+  - Developer and Architect interviews, both Sonnet. The Architect's claims that modules need
+    size ceilings and that no full measurement exists since Flight 1 were corrected against
+    the record.
+  - No full-suite run: the closing gate was waived, so the metrics are this flight's runs,
+    marked reference-grade.
+  - No squawks were logged.
+  - The flight is marked `completed` (Flight Director bookkeeping).
