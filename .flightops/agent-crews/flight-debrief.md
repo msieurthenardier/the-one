@@ -52,8 +52,8 @@ This narrows the flight-debrief skill's "run the full suite once" instruction fo
 this project (Mission 33 Flight 2 debrief, Methodology Observation 1). Before
 briefing the Developer, the Flight Director decides:
 
-- **Reuse** the flight's last full gate (a unit run plus a quiet-host
-  `--parallel 3` browser run, both on the same commit) when
+- **Reuse** the flight's last gate (standard `make gate` or `make gate-full`; say which
+  tier it was) for counts when it was a unit run plus a browser run on the same commit and
   `git diff <gate commit>..HEAD` touches nothing under `the_one/`, `tests/` or
   `scripts/` except the lane-budget table in `scripts/run-tests.sh` and Markdown
   under `the_one/` (`the_one/agents.md` and other developer docs; a closing
@@ -72,6 +72,8 @@ briefing the Developer, the Flight Director decides:
   timing re-measure (for example a loaded gate whose re-measure moved to a later
   flight), reuse the gate's counts and record its timings as reference only,
   citing the deferral.
+- **Lane budgets:** compare them only against a `make gate-full` reading on a quiet host.
+  When the flight had no full gate, report budgets as "not measured this flight".
 - **Either way,** say which run each number came from.
 
 ## Template Variables

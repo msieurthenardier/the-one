@@ -224,7 +224,8 @@ pip install -e ".[all-llms,dev]"
 pre-commit install   # ruff on every commit
 make up              # run the server in the background on 127.0.0.1:8484
 make test-unit       # unit tests
-make gate            # the full local gate: unit tests, then every browser lane
+make gate            # the standard gate: unit tests, then the browser tests your change touches (the full suite on a clone with no test map)
+make gate-full       # the full gate: unit tests, then every browser lane
 make lint            # ruff check
 ```
 

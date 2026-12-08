@@ -30,6 +30,7 @@ from playwright.sync_api import Page, expect
 
 
 @pytest.mark.browser
+@pytest.mark.smoke
 def test_first_start_provider_setup_flow(app_clean: str, page: Page) -> None:
     base_url = app_clean
 

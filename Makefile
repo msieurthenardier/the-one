@@ -240,8 +240,20 @@ test-browser: ## Run all browser lanes 3 at a time (run-tests.sh --parallel 3)
 	@$(MAKE) --no-print-directory _ensure-playwright
 	PYTHON=$(PY) bash scripts/run-tests.sh --parallel 3 --tb=short
 
+.PHONY: test-map
+test-map: ## Record which code each browser test file runs into the local test map (refuses a changed the_one/; about an hour)
+	@$(MAKE) --no-print-directory _ensure-playwright
+	PYTHON=$(PY) $(PY) -m scripts.test_map record
+
 .PHONY: gate
-gate: ## Full local gate: unit tests, then the parallel browser lanes (never concurrent)
+GATE_SELECT_ARGS ?=
+gate: ## Standard gate: unit tests in full, then only the browser tests the change touches plus smoke (full suite with no test map; GATE_SELECT_ARGS="--range A..B" gates a range)
+	$(MAKE) test-unit
+	@$(MAKE) --no-print-directory _ensure-playwright
+	PYTHON=$(PY) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" bash scripts/standard_gate.sh
+
+.PHONY: gate-full
+gate-full: ## Full gate: unit tests, then every browser lane, 3 at a time (a mission's last flight, a release, lane budget readings)
 	$(MAKE) test-unit
 	$(MAKE) test-browser
 

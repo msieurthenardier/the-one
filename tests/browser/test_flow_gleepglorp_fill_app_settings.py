@@ -76,6 +76,7 @@ def _describes(page: Page, control: str, note: str) -> bool:
     return nid in (page.locator(control).get_attribute("aria-describedby") or "").split()
 
 
+@pytest.mark.smoke
 def test_a_fill_opens_the_page_writes_all_four_fields_and_leaves_it_dirty(
     app_with_data_dir: tuple[str, Any], page: Page
 ) -> None:

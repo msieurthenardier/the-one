@@ -190,6 +190,13 @@ async def routine_app(tmp_path, monkeypatch):
     finally:
         stop.set()
         await asyncio.wait_for(server, 60)
+        # The lifespan's shutdown latched the MCP pool and session registry; clear them here
+        # so no user of this helper has to remember `reset_lifespan_singletons` (squawk 0480).
+        from the_one.mcp._pool import _clear_for_test as _clear_mcp_pool
+        from the_one.tools._session_registry import _clear_for_test as _clear_session_registry
+
+        await _clear_session_registry()
+        await _clear_mcp_pool()
         _write_lock.reset_for_test()
         clear_locks_for_test()
         appmod._sessions.clear()

@@ -68,9 +68,19 @@ The Flight Director (Mission Control) orchestrates this phase using the
 1. Flight Director spawns **Developer** to commit the whole flight
 2. Developer commits code + artifacts in one commit, reports the commit ref
 
+### Gate tiers (M39; squawk 0478)
+1. A leg, a fix pass (review fix, HAT fix, post-gate change), a flight (before its commit)
+   and a squawk close on the standard gate, `THE_ONE_TEST_NETNS=1 make gate`: the unit tier
+   in full, then the browser tests the change touches plus smoke. It runs the full suite by
+   itself when the selector says so (harness paths, no map).
+2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
+   unit" rule). The flight log records the gate's `standard gate: ...` selection line.
+3. `make gate-full` runs only for a mission's last flight, a release and lane budget readings.
+
 ### Outward steps (workflow dispatch, tag push, release)
 Project rule (squawk 0268). This is project configuration, not a plugin file; if
 `/mission-control:init-project` ever resets this file, re-apply it.
+A release closes on `make gate-full` before the tag.
 1. An outward step runs as its own command, never chained after a commit or a push
    with `;` or `&&` (a failed commit must not still dispatch on the old head).
 2. Before it runs, check the pushed head equals the intended commit
@@ -81,13 +91,14 @@ Project rule (squawk 0268). This is project configuration, not a plugin file; if
 The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
 run in planned batches with a checkpoint commit at each batch end, and one HAT
 closes the flight.
-1. Each leg runs its own lanes plus the unit-tier static guards before signalling.
+1. Each leg runs `THE_ONE_TEST_NETNS=1 make gate` (standard) before signalling; `make
+   test-unit` plus a hand-picked lane is allowed only for quick iteration before it.
 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
    deleted selector, class, testid and moved path, and for exact pins of any response
    shape the batch changed, then run the owning lane of each hit.
 3. At each batch end, check every touched lane's wall time against its budget.
-4. Lane budget readings count only from a quiet-host `--parallel 3` run (CLAUDE.md
-   "Quiet-host rule"), never from a solo `--lane` run or a loaded host.
+4. Lane budget readings count only from a quiet-host `make gate-full` run (CLAUDE.md
+   "Quiet-host rule"), never from a standard gate, a solo `--lane` run or a loaded host.
 
 ## Template Variables
 
@@ -340,8 +351,9 @@ or removes fields in a response shape, grep the tests (every lane, plus `scripts
 and `tests/behavior/`) for its pins, including exact-dict assertions on that shape,
 and update them in the same fix (Mission 36 Flight 1: a HAT fix added `cleared` to
 the provider delete response and the stale `{"status": "ok"}` pin reached the gate).
-Before signalling, run `THE_ONE_TEST_NETNS=1 make test-unit` and
-the owning browser lane of every file you touched, and report both results. This
+Before signalling, run `THE_ONE_TEST_NETNS=1 make gate` (the standard gate;
+`make test-unit` plus a hand-picked lane is for quick iteration only), and report its
+selection line and result. This
 applies to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31:
 in Flights 4, 5 and 6 an untested late change failed the next gate). Signal
 [HANDOFF:review-needed] when fixes are complete.

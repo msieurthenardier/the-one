@@ -1,10 +1,10 @@
 # Squawk 0478: State how a HAT leg's inline fixes are closed (owning lanes plus unit)
 
-**Status**: open
+**Status**: completed
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-07
-**Completed**: —
+**Completed**: 2026-12-08
 
 ## Report
 
@@ -30,12 +30,26 @@ Code Review:
 - `CLAUDE.md`, "Choose gate lanes by what asserts on a shared list (squawk 0334)".
 
 ## Corrective Action
-*(written at completion)*
+
+Mission 39 Flight 1 Leg 6 replaced the "owning lanes plus unit" rule with the standard gate.
+`make gate` now runs the unit tier in full, then only the browser tests the change touches plus
+smoke (`scripts/standard_gate.sh`; the full suite when the selector says FULL or crashes);
+`make gate-full` is the old full gate. `.flightops/agent-crews/leg-execution.md` gained a "Gate
+tiers" section in the Interaction Protocol: a HAT leg's inline fixes close on the standard gate,
+the flight log records its `standard gate: ...` selection line, and `make gate-full` runs only
+for a mission's last flight, a release and lane budget readings. The Developer fix-pass rule and
+batch mode say the same. `the_one/agents.md` "Gate tiers (M39 F1)" carries the tier list, and
+CLAUDE.md's "Gates (M39)" bullet points to it.
 
 ## Verification
 
-The crew file states the rule. A crew-file structure check, if any (`## Crew`, `## Interaction
-Protocol`, `## Prompts` with fenced blocks), still passes.
+The crew file states the rule (`.flightops/agent-crews/leg-execution.md`, "Gate tiers"). Its
+structure (`## Crew`, `## Interaction Protocol`, `## Prompts` with fenced blocks) is intact.
 
 ## Sign-Off
-*(written at completion)*
+**Reviewer**: the Mission 39 Flight 1 Reviewer (Haiku), flight review cycles 1 and 2, which
+checked that the crew file's "Gate tiers" section agrees with `the_one/agents.md`.
+`[HANDOFF:confirmed]`.
+**Verdict**: confirmed
+**Commit**: the `flight/1: Run what the change touches (Mission 39)` commit on
+`flight/01-run-what-the-change-touches`.

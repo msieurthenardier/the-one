@@ -18,6 +18,7 @@ from playwright.sync_api import Page, expect
 
 
 @pytest.mark.browser
+@pytest.mark.smoke
 def test_chat_send_receives_mock_response(app_with_agent: SeededApp, page: Page) -> None:
     base_url = app_with_agent.base_url
     agent_name = app_with_agent.agent_name  # "test-agent"
