@@ -1,6 +1,6 @@
 # Flight: Run What the Change Touches
 
-**Status**: landed
+**Status**: completed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 ## Contributing to Criteria
