@@ -1,6 +1,6 @@
 # Flight: Cheaper Startup
 
-**Status**: landed
+**Status**: completed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 ## Contributing to Criteria

@@ -228,6 +228,17 @@ The flight landed on 2026-12-08, with both legs completed.
 
   Both legs are `completed`, squawk 0467's sign-off is filled in, and the flight is
   `landed`.
+- **Debrief** (requested by ATC; `flight-debrief.md`).
+  - Crew: Developer (Sonnet) and Architect (Sonnet), both read-only.
+  - Test metrics reuse the flight's gate, with no fresh run, by ATC's instruction. They are
+    reference-grade (load 0.79).
+  - Main finding: the suite is throughput-bound, with lanes packed at about 98%, so Flight
+    4 should cut summed lane time rather than rebalance.
+  - One correction to the Architect's input: the spare data dir sitting outside `tmp_path`
+    *was* called out. It is Leg 2's "checked assumption".
+  - Flight Director bookkeeping (operator rule):
+    - no new squawks: the follow-ups are Flight 4 scope, or already squawks 0481 and 0482;
+    - the flight is marked `completed`.
 - **Reconnaissance of Flight 2 debrief items:**
 
   | Item | Classification | Evidence | Action |
