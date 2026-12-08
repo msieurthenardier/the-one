@@ -71,26 +71,6 @@ def cmd_baseline(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_redundancy(args: argparse.Namespace) -> int:
-    """Shortlist the tests whose usage others cover (the audit's evidence, never a verdict)."""
-    from scripts.test_map import redundancy
-
-    common = _common_dir_or_exit()
-    result = redundancy.run(
-        REPO,
-        Path(args.store) if args.store else store.per_test_path(common),
-        Path(args.baseline) if args.baseline else store.baseline_path(common),
-    )
-    text = redundancy.render_json(result) if args.json else redundancy.render_markdown(result)
-    if args.output:
-        Path(args.output).write_text(text, encoding="utf-8")
-    else:
-        print(text, end="")
-    if args.json_out:
-        Path(args.json_out).write_text(redundancy.render_json(result), encoding="utf-8")
-    return 0
-
-
 def cmd_record(args: argparse.Namespace) -> int:
     common = _common_dir_or_exit()
     if args.per_test:
@@ -225,15 +205,6 @@ def main(argv: list[str] | None = None) -> int:
     base.add_argument("junit")
     base.add_argument("--out")
     base.set_defaults(func=cmd_baseline)
-    red = sub.add_parser(
-        "redundancy", help="shortlist tests whose usage other tests cover (per-test store)"
-    )
-    red.add_argument("--store", help="a per-test store instead of the stored one")
-    red.add_argument("--baseline", help="a baseline file instead of the stored one")
-    red.add_argument("--output", help="write the report here instead of stdout")
-    red.add_argument("--json", action="store_true", help="print or write JSON, not markdown")
-    red.add_argument("--json-out", help="also write the JSON report here")
-    red.set_defaults(func=cmd_redundancy)
     bld = sub.add_parser("build", help="build a map from a raw dir (assumes the run passed)")
     bld.add_argument("raw")
     bld.add_argument("--durations-from")

@@ -2696,7 +2696,7 @@ def pick_port() -> int:
 
 def write_credential(data_dir: Path) -> str:
     """The long-lived local-API credential, written before the server starts
-    (same sequence as tests/browser/conftest.py::_write_credential)."""
+    (same sequence as tests/browser/_app_spawn.py::_write_credential)."""
     token = f"loc_{secrets.token_hex(8)}.{secrets.token_hex(32)}"
     path = data_dir / "api-credential"
     tmp = path.with_name(f"{path.name}.tmp.{secrets.token_hex(4)}")

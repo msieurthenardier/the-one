@@ -1,6 +1,6 @@
 # Flight: Cheaper Startup
 
-**Status**: ready
+**Status**: landed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 ## Contributing to Criteria
@@ -306,11 +306,12 @@ Corrected at design review (2026-12-08):
    - the full pool-on `--parallel 3` run, as gate and measurement (DD5).
 
 ### Checkpoints
-- [ ] The probe passes, and the depth is chosen, before Leg 2 is designed
-- [ ] The 0467 wait, the shortlister's removal and the agents.md facts land, with the unit
+- [x] The probe passes, and the depth is chosen, before Leg 2 is designed (depth 2, by the
+  operator's decision)
+- [x] The 0467 wait, the shortlister's removal and the agents.md facts land, with the unit
   tier green (Leg 1)
-- [ ] The pool's unit tests and the environment guard pass (Leg 2)
-- [ ] The full pool-on run passes, with lane walls and the total against Flight 1 in the
+- [x] The pool's unit tests and the environment guard pass (Leg 2)
+- [x] The full pool-on run passes, with lane walls and the total against Flight 1 in the
   flight log (Leg 2)
 
 ### Adaptation Criteria
@@ -330,9 +331,9 @@ Corrected at design review (2026-12-08):
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `groundwork` - Squawk 0467's wait and recorded cause, the shortlister retired, and
+- [x] `groundwork` - Squawk 0467's wait and recorded cause, the shortlister retired, and
   Flight 2's measured facts in `the_one/agents.md`.
-- [ ] `warm-pool` - The spawn-module move, the warm app pool for `app_clean` and
+- [x] `warm-pool` - The spawn-module move, the warm app pool for `app_clean` and
   `app_with_data_dir` with a thread-free take and release, the environment guard, unit tests
   and docs, and the full pool-on run as gate and measurement.
 
@@ -341,11 +342,11 @@ Corrected at design review (2026-12-08):
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing: the unit tier and the full pool-on browser run
-- [ ] Documentation updated (`the_one/agents.md`, CLAUDE.md Testing)
-- [ ] Squawk 0467 completed (and a product squawk logged if its cause is product-side)
+- [x] Tests passing: the unit tier and the full pool-on browser run
+- [x] Documentation updated (`the_one/agents.md`, CLAUDE.md Testing)
+- [x] Squawk 0467 completed (and product squawk 0481 logged for its suspected cause)
 
 ### Verification
 - The pool's unit tests and the environment guard (DD2).

@@ -48,28 +48,32 @@ a regression — a genuine regression fails isolated too.
 
 from __future__ import annotations
 
-import json
 import os
-import signal
-import socket
 import subprocess
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from browser import _app_pool as app_pool
 from browser import _test_map_recording as recording
-from browser._app_ready import app_ready_timeout
+from browser._app_spawn import (  # noqa: F401 - re-exported for the test files
+    OLLAMA_LIBRARY_TEST_CATALOG,
+    AppHandle,
+    _free_port,
+    _spawn_app,
+    _teardown_proc,
+    _wait_for_ready,
+    _write_credential,
+    start_app,
+    wait_app,
+)
 from browser._credential_registry import (
     auth_headers_for,
 )
 from browser._credential_registry import (
     credential_for as _credential_for,
-)
-from browser._credential_registry import (
-    register as _register_credential,
 )
 from browser._credential_registry import (
     unregister as _unregister_credential,
@@ -86,8 +90,6 @@ from browser.seeders import (
 )
 from playwright.sync_api import Browser, BrowserContext, Page, Playwright, sync_playwright
 
-from tests._schema_template import copy_template
-from the_one import api_credential
 from the_one.api_credential import LocalApiCredential
 
 # ── pytest CLI extension ──────────────────────────────────────────────────
@@ -121,6 +123,11 @@ def pytest_configure(config: pytest.Config) -> None:
     if config.getoption("--snapshot-update"):
         os.environ["_PYTEST_SNAPSHOT_UPDATE"] = "1"
     recording.configure(config)
+    app_pool.validate(config)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    app_pool.configure(session)
 
 
 def pytest_runtest_logstart(nodeid: str, location: tuple) -> None:
@@ -129,211 +136,15 @@ def pytest_runtest_logstart(nodeid: str, location: tuple) -> None:
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     recording.finish()
+    app_pool.finish()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
 
 
-def _free_port() -> int:
-    """Return an OS-allocated free TCP port on 127.0.0.1.
-
-    Tiny race window between this call and the subprocess actually binding
-    the port. Acceptable at the test scale of this flight (~5 flow tests).
-    """
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
-def _wait_for_ready(
-    base_url: str,
-    proc: subprocess.Popen | None = None,
-    timeout: float | None = None,
-) -> None:
-    """Poll ``/api/live`` until 200, or raise TimeoutError.
-
-    Mission 20 / Flight 1 / Leg 3: polls the unauthenticated liveness
-    endpoint (DD5) rather than ``/api/info`` — the exemption exists
-    precisely so a bootstrap probe like this one works before any
-    credential is presented. Using ``/api/info`` here would also leak the
-    agent's system prompt to every readiness poll (DD5's rationale) even
-    before the gate is registered.
-
-    If ``proc`` is given and the subprocess dies during startup, raises
-    RuntimeError immediately rather than waiting for the full timeout —
-    saves the whole timeout per port-collision/import-error scenario.
-
-    ``timeout`` defaults to ``app_ready_timeout()`` (45 s, overridable by
-    ``THE_ONE_TEST_APP_READY_TIMEOUT``; squawk 0438).
-    """
-    if timeout is None:
-        timeout = app_ready_timeout()
-    deadline = time.monotonic() + timeout
-    last_exc: Exception | None = None
-    while time.monotonic() < deadline:
-        if proc is not None and proc.poll() is not None:
-            raise RuntimeError(f"App subprocess exited with code {proc.returncode} during startup")
-        try:
-            r = httpx.get(f"{base_url}/api/live", timeout=1.0)
-            if r.status_code == 200:
-                return
-        except httpx.HTTPError as exc:
-            last_exc = exc
-        time.sleep(0.03)
-    raise TimeoutError(f"App at {base_url} not ready within {timeout}s (last error: {last_exc})")
-
-
-def _write_credential(data_dir: Path) -> LocalApiCredential:
-    """Write a fresh long-lived local-API credential into *data_dir* and
-    return it.
-
-    Mission 20 / Flight 1 / Leg 3 (leg Edge Cases: "Which Leg 1 entry point
-    writes the credential"). Deliberately uses the path-taking writer
-    (``api_credential._write_new_credential_atomic``) rather than
-    ``get_credential()``: every caller of this function spawns a SEPARATE
-    SUBPROCESS with its own ``THE_ONE_DATA_DIR``, so ``get_credential()``'s
-    ambient ``settings.data_dir`` read would resolve to the pytest
-    PROCESS's own data dir, not the fixture's isolated one — the exact
-    "natural-looking call is wrong here" trap the leg artifact calls out.
-    Writing directly to the known *data_dir* removes the ambiguity (and
-    the race the leg's acceptance criteria also forbid solving by polling
-    for server-side creation): the fixture owns the directory and writes
-    the credential into it before ``subprocess.Popen`` ever runs.
-    """
-    credential = LocalApiCredential.generate()
-    api_credential._write_new_credential_atomic(
-        data_dir / api_credential._CREDENTIAL_FILENAME, credential
-    )
-    return credential
-
-
 # ── App subprocess ────────────────────────────────────────────────────────
-
-
-# A small catalog covering all four statuses (the shape the seam pins: name, size in
-# bytes or null, status). Sizes are the registry's real layers + config for the two
-# llama3.2 variants. ``shaky:7b`` is the `unknown` entry; `wizardlm` and `kimi-k3` are
-# real `missing` / `cloud` cases.
-OLLAMA_LIBRARY_TEST_CATALOG = {
-    "models": [
-        {"name": "llama3.2:1b", "size": 1321098329, "status": "ok"},
-        {"name": "llama3.2:3b", "size": 2019377376, "status": "ok"},
-        {"name": "nomic-embed-text", "size": 274302915, "status": "ok"},
-        {"name": "kimi-k3", "size": None, "status": "cloud"},
-        {"name": "wizardlm", "size": None, "status": "missing"},
-        {"name": "shaky:7b", "size": None, "status": "unknown"},
-    ]
-}
-
-
-def _spawn_app(
-    tmp_path: Path,
-    extra_env: dict[str, str] | None = None,
-    *,
-    seed_db: bool = True,
-    data_dir: Path | None = None,
-    port: int | None = None,
-    credential: LocalApiCredential | None = None,
-) -> tuple[str, subprocess.Popen, LocalApiCredential, Path]:
-    """Spawn a fresh app subprocess and return ``(base_url, proc, credential,
-    data_dir)``.
-
-    Mission 20 / Flight 1 / Leg 3 (``harness-credential-plumbing`) —
-    THE consolidated app-spawn path. Before this leg there were 10
-    independent implementations of this same spawn-plus-readiness-poll
-    logic (``app_clean``, ``test_markdown.py``'s module-scoped
-    ``app_clean_module``, and an ``app_with_data_dir`` fixture duplicated
-    verbatim across 8 ``test_flow_*.py`` files); consolidating onto this
-    one function means the credential-writing work — and any future change
-    to how the app is spawned — happens once instead of ten times.
-
-    The credential is written into the isolated *data_dir* BEFORE
-    ``subprocess.Popen`` (leg acceptance criterion): the caller-supplied
-    *tmp_path* is entirely ours before the server process exists, so there
-    is no server-side-creation race to poll for — the deferred open
-    question the flight spec left for this leg is avoided rather than
-    resolved, exactly as the leg artifact directs.
-
-    Unless ``seed_db=False``, ``data_dir / "the-one.db"`` is seeded from the
-    session's migrated schema template (``tests/_schema_template.py``) before
-    ``Popen``, so the server's ``init_db`` finds the schema current and replays
-    no migrations at boot. Pass ``seed_db=False`` for a test that asserts
-    first-boot or migration behaviour.
-
-    Restart (M38 F1 L3): pass ``data_dir``, ``port`` and ``credential`` together to respawn
-    over an existing instance. They skip the ``mkdir``, the template seed, the credential
-    write and the registration (a new credential would invalidate the session cookie, an
-    HMAC over the credential's secret), so a browser context stays authenticated.
-    """
-    reuse = data_dir is not None
-    if reuse:
-        assert port is not None and credential is not None, "reuse needs data_dir, port, credential"
-    else:
-        port = _free_port()
-        data_dir = tmp_path / "the-one-data"
-        data_dir.mkdir()
-        if seed_db:
-            copy_template(data_dir / "the-one.db")
-        credential = _write_credential(data_dir)
-
-    env = os.environ.copy()
-    env["THE_ONE_DATA_DIR"] = str(data_dir)
-    env["THE_ONE_DEV_MODE"] = "true"
-    # Default Ollama pull catalog (stateless seam, dev mode only): no browser test ever
-    # reaches ollama.com / registry.ollama.ai. Set before ``extra_env`` so a test can
-    # override it.
-    env["THE_ONE_OLLAMA_LIBRARY_TEST_JSON"] = json.dumps(OLLAMA_LIBRARY_TEST_CATALOG)
-    # Note: THE_ONE_PORT/THE_ONE_HOST omitted — uvicorn binds via the explicit
-    # --host/--port flags below; nothing in app.py reads settings.port post-init.
-    if extra_env:
-        env.update(extra_env)
-
-    # Resolve the ready timeout before spawning: a bad THE_ONE_TEST_APP_READY_TIMEOUT
-    # raises here, not after a child is already running (squawk 0438).
-    ready_timeout = app_ready_timeout()
-
-    # Use python -m uvicorn so the app is importable via the editable install
-    # without depending on the `the-one` console script.
-    # Usage recording (M39 F1 L1): a no-op unless THE_ONE_TEST_MAP_RAW is set.
-    cmd, env = recording.wrap_server(recording.server_command(port), env)
-    proc = subprocess.Popen(
-        cmd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-
-    base_url = f"http://127.0.0.1:{port}"
-
-    try:
-        _wait_for_ready(base_url, proc=proc, timeout=ready_timeout)
-    except (TimeoutError, RuntimeError):
-        # Capture subprocess output to help diagnose startup failures.
-        proc.terminate()
-        try:
-            stdout, stderr = proc.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            stdout, stderr = proc.communicate()
-        raise RuntimeError(
-            f"App subprocess on port {port} did not become ready.\n"
-            f"--- stdout ---\n{stdout.decode(errors='replace')}\n"
-            f"--- stderr ---\n{stderr.decode(errors='replace')}"
-        )
-
-    if not reuse:
-        _register_credential(base_url, credential)
-    return base_url, proc, credential, data_dir
-
-
-def _teardown_proc(proc: subprocess.Popen) -> None:
-    proc.send_signal(signal.SIGTERM)
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        recording.note_killed()
-        proc.kill()
-        proc.wait()
+# The spawn code lives in ``_app_spawn.py`` (re-exported above); the warm pool in
+# ``_app_pool.py`` (M39 F3 L2).
 
 
 @pytest.fixture
@@ -342,10 +153,18 @@ def app_clean(tmp_path: Path) -> Iterator[str]:
 
     Yields the base URL (e.g., ``http://127.0.0.1:54321``).
 
-    Each test gets its own subprocess, port, and data_dir — no state bleed.
-    Subprocess is launched with ``THE_ONE_DEV_MODE=true`` so seeded mock
-    providers are accepted (see leg 04).
+    Each test gets its own subprocess, port, and data_dir — no state bleed. The server is
+    taken from the warm pool when it is on (default; ``THE_ONE_TEST_APP_POOL=0`` turns it
+    off), else spawned directly. Subprocess is launched with ``THE_ONE_DEV_MODE=true`` so
+    seeded mock providers are accepted (see leg 04).
     """
+    if app_pool.active():
+        base_url, proc, _credential, _data_dir = app_pool.take(tmp_path)
+        try:
+            yield base_url
+        finally:
+            app_pool.release(proc, base_url)
+        return
     base_url, proc, _credential, _data_dir = _spawn_app(tmp_path)
     try:
         yield base_url
@@ -364,8 +183,16 @@ def app_with_data_dir(tmp_path: Path) -> Iterator[tuple[str, Path]]:
     Tests that need direct sqlite/encryption-key access alongside the
     running app (seeding a ``chat_sessions`` row, seeding Fernet-encrypted
     OAuth secrets) request this fixture instead of ``app_clean``, which
-    hides ``data_dir``.
+    hides ``data_dir``. Pooled like ``app_clean`` (the spare's own data dir is the one
+    yielded).
     """
+    if app_pool.active():
+        base_url, proc, _credential, data_dir = app_pool.take(tmp_path)
+        try:
+            yield base_url, data_dir
+        finally:
+            app_pool.release(proc, base_url)
+        return
     base_url, proc, _credential, data_dir = _spawn_app(tmp_path)
     try:
         yield base_url, data_dir

@@ -27,7 +27,7 @@ def auth_headers() -> dict[str, str]:
     Deliberately uses ``get_credential()`` — the AMBIENT-``settings.
     data_dir``-reading, create-on-first-use entry point — rather than the
     path-taking writer the browser harness uses (see
-    ``tests/browser/conftest.py::_write_credential``). That distinction
+    ``tests/browser/_app_spawn.py::_write_credential``). That distinction
     matters only when the caller's app runs OUTSIDE this process (a
     subprocess with its own ``THE_ONE_DATA_DIR``, as every browser fixture
     spawns): there, this pytest process's ambient ``settings.data_dir`` is

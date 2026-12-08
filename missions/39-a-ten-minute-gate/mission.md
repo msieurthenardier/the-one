@@ -240,12 +240,15 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   flight because fixture scope changes carry isolation risk across the whole suite, and its
   closing quiet gate measures the full-suite criterion.~~ Split by the operator at Flight 3
   planning (2026-12-08):
-- [ ] Flight 3: **Cheaper startup.** A warm server pool: each lane starts the next test's server
+- [x] Flight 3: **Cheaper startup.** A warm server pool: each lane starts the next test's server
   in the background, so startup leaves the critical path while every test keeps its own fresh
   process.
   - The operator chose this over shared servers with a reset, which needed a server-state
     audit, and over lazy imports, which change the product.
   - The flight also fixes squawk 0467 and retires Flight 2's shortlister.
+  - **Landed 2026-12-08.** The full pool-on run took 2,074 s against Flight 1's 2,879 s
+    (-28%), at load 0.79, so it is reference-grade. 2,155 servers were taken, with 0
+    fallbacks. `contracts-controls` (582 s) is now the longest lane, an input to Flight 4.
 - [ ] Flight 4: **A rebalanced suite.**
   - Splitting or rebalancing the longest lanes as a lane-definition-only edit;
   - CI's browser job;

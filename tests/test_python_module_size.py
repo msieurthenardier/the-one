@@ -91,6 +91,8 @@ def _harness_sizes() -> dict[str, int]:
     """The test-usage-map harness (M39 F1): no allowance entries, ever."""
     paths = [*sorted((REPO / "scripts" / "test_map").glob("*.py"))]
     paths.append(REPO / "tests" / "browser" / "_test_map_recording.py")
+    paths.append(REPO / "tests" / "browser" / "_app_spawn.py")  # M39 F3 L2
+    paths.append(REPO / "tests" / "browser" / "_app_pool.py")
     return {
         p.relative_to(REPO).as_posix(): len(p.read_text(encoding="utf-8").splitlines())
         for p in paths

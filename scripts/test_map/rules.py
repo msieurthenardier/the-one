@@ -95,6 +95,8 @@ HARNESS = (
     "tests/browser/_ui_engines.py",
     "tests/browser/_test_map_recording.py",
     "tests/browser/_test_map_coverage.rc",
+    "tests/browser/_app_spawn.py",
+    "tests/browser/_app_pool.py",
     "scripts/run-tests.sh",
     "scripts/test_map/**",
     "Makefile",
