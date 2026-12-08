@@ -39,6 +39,7 @@ def _is_agents_post(r) -> bool:
 
 
 @pytest.mark.browser
+@pytest.mark.smoke
 def test_studio_agent_crud_flow(app_with_provider: SeededApp, page: Page) -> None:
     base_url = app_with_provider.base_url
 

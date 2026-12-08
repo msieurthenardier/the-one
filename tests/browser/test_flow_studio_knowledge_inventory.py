@@ -147,6 +147,7 @@ def _create_knowledge_base(page: Page, name: str) -> str:
 
 
 @pytest.mark.browser
+@pytest.mark.smoke
 def test_knowledge_grid_renders_real_inventory_no_stub(app_clean: str, page: Page) -> None:
     """AC-1 (M25 F3 L4a shape): the Knowledge bases group with its empty line,
     the always-visible Add, and the section root's empty state whose action

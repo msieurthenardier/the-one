@@ -399,6 +399,8 @@ FAKE_PYTHON = """#!/usr/bin/env bash
 # Stands in for `python -m pytest`: records argv, writes the junit file, exits $FAKE_RC.
 out="${FAKE_OUT:?}"
 printf '%s\\n' "$@" > "$out/args.$$"
+printf 'lane=%s\\nselect=%s\\nwebkit=%s\\n' "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" \\
+  "${RUN_TESTS_SELECT_FILE-unset}" "${THE_ONE_REQUIRE_WEBKIT-unset}" > "$out/env.$$"
 for a in "$@"; do
   case "$a" in
     --junitxml=*)
@@ -411,7 +413,9 @@ exit "${FAKE_RC:-0}"
 """
 
 
-def _run_parallel(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+def _run_parallel(
+    tmp_path: Path, *extra: str, **env: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
     tmp_path.mkdir(parents=True, exist_ok=True)
     fake = tmp_path / "fake-python"
     fake.write_text(FAKE_PYTHON)
@@ -419,8 +423,13 @@ def _run_parallel(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProce
     out = tmp_path / "out"
     out.mkdir()
     lane_dir = tmp_path / "lanes"
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("THE_ONE_REQUIRE_WEBKIT", "RUN_TESTS_SELECT_FILE")
+    }
     full_env = {
-        **os.environ,
+        **base,
         "PYTHON": str(fake),
         "FAKE_OUT": str(out),
         "TEST_LANE_DIR": str(lane_dir),
@@ -428,7 +437,7 @@ def _run_parallel(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProce
         **env,
     }
     proc = subprocess.run(
-        ["bash", str(SCRIPT), "--parallel", "3", "--tb=short"],
+        ["bash", str(SCRIPT), "--parallel", "3", *extra, "--tb=short"],
         cwd=REPO,
         capture_output=True,
         text=True,
@@ -469,6 +478,218 @@ def test_parallel_exit_codes(tmp_path: Path) -> None:
     proc, _ = _run_parallel(tmp_path / "noxml", FAKE_NO_XML="1")
     assert proc.returncode == 1
     assert "junit xml missing or empty" in proc.stdout
+
+
+# --- Selection mode and per-lane WebKit (M39 F1 L3) -------------------------------
+# `--select FILE` runs a selection (the selector's file format); a lane child learns it through
+# RUN_TESTS_SELECT_FILE, its argv stays `--lane <lane> ...`.
+
+RAIL = "tests/browser/test_flow_chats_list_rail.py"  # chats-list
+NOTICE = "tests/browser/test_ui_notice_contract.py"  # contracts-chat
+BADGE = "tests/browser/test_flow_narrow_rail_badge.py"  # layout
+PICKER = "tests/browser/test_flow_picker.py"  # shared
+WEBKIT_LANES = {
+    "contracts-overlay",
+    "contracts-chat",
+    "contracts-widget",
+    "contracts-widget-lifecycle",
+    "contracts-controls",
+    "layout",
+}
+
+
+def _selection(tmp_path: Path, *lines: str) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    f = tmp_path / "selection.txt"
+    f.write_text("\n".join(lines) + "\n")
+    return f
+
+
+def test_select_argument_errors_exit_2(tmp_path: Path) -> None:
+    sel = _selection(tmp_path, RAIL)
+    for args in (
+        ["--select", str(sel)],  # needs --parallel
+        ["--select", str(sel), "--lane", "chats"],
+        ["--select", str(sel), "--lane", "chats", "--list"],
+        ["--parallel", "3", "--select", str(tmp_path / "missing.txt")],
+        ["--parallel", "3", "--select", str(tmp_path)],  # a directory is not a file
+        ["--parallel", "3", "--select"],
+    ):
+        proc = _list(*args)
+        assert proc.returncode == 2, f"{args} exited {proc.returncode}"
+        assert "--select" in proc.stderr, args
+
+
+def _plan_rows(stdout: str) -> dict[str, str]:
+    return {m.group(1): m.group(2) for m in re.finditer(r"^\s+\d+\.\s+(\S+)\s+(.*)$", stdout, re.M)}
+
+
+def test_plan_select_lists_only_selected_lanes_counts_and_smoke_nodes(tmp_path: Path) -> None:
+    sel = _selection(
+        tmp_path,
+        "# base: abc",
+        RAIL,
+        NOTICE,
+        f"{BADGE}::test_x",
+        f"{PICKER}::test_skip_link_first_tab",
+    )
+    proc = _list("--parallel", "3", "--plan", "--select", str(sel))
+    assert proc.returncode == 0, proc.stderr
+    rows = _plan_rows(proc.stdout)
+    assert list(rows) == ["chats-list", "contracts-chat", "selected-smoke"]
+    assert "files=1" in rows["chats-list"] and "webkit" not in rows["chats-list"]
+    assert "files=1" in rows["contracts-chat"] and "webkit=required" in rows["contracts-chat"]
+    assert "nodes=2" in rows["selected-smoke"] and "webkit=required" in rows["selected-smoke"]
+
+
+def test_plan_select_smoke_only_needs_webkit_only_for_webkit_lane_nodes(tmp_path: Path) -> None:
+    sel = _selection(tmp_path, f"{PICKER}::test_skip_link_first_tab")
+    rows = _plan_rows(_list("--parallel", "3", "--plan", "--select", str(sel)).stdout)
+    assert list(rows) == ["selected-smoke"]
+    assert "nodes=1" in rows["selected-smoke"] and "webkit" not in rows["selected-smoke"]
+
+
+def test_plan_marks_webkit_required_on_exactly_the_contracts_lanes_and_layout() -> None:
+    proc = _list("--parallel", "3", "--plan")
+    assert proc.returncode == 0, proc.stderr
+    rows = _plan_rows(proc.stdout)
+    assert list(rows) == [n for n, _ in _plan()]  # same lanes, same order as `_plan`
+    assert {lane for lane, rest in rows.items() if "webkit=required" in rest} == WEBKIT_LANES
+    assert len(rows) == len(LANES)
+
+
+def test_plan_select_full_and_empty(tmp_path: Path) -> None:
+    full = _selection(tmp_path / "full", "# c", "FULL harness or build file changed: Makefile")
+    proc = _list("--parallel", "3", "--plan", "--select", str(full))
+    assert proc.returncode == 0, proc.stderr
+    assert sorted(_plan_rows(proc.stdout)) == sorted(LANES)
+
+    empty = _selection(tmp_path / "empty", "# base: abc", "# warning: nothing")
+    proc = _list("--parallel", "3", "--plan", "--select", str(empty))
+    assert proc.returncode == 0
+    assert "no browser tests selected" in proc.stdout
+    assert _plan_rows(proc.stdout) == {}
+
+
+def _children(out: Path) -> dict[str, tuple[list[str], dict[str, str]]]:
+    kids: dict[str, tuple[list[str], dict[str, str]]] = {}
+    for f in out.glob("args.*"):
+        env_file = out / f"env.{f.name.split('.', 1)[1]}"
+        env = dict(line.split("=", 1) for line in env_file.read_text().splitlines())
+        kids[env["lane"]] = (f.read_text().splitlines(), env)
+    return kids
+
+
+def test_select_run_starts_only_selected_lanes_then_smoke_without_budget_warnings(
+    tmp_path: Path,
+) -> None:
+    sel = _selection(tmp_path / "s", RAIL, NOTICE, f"{PICKER}::test_skip_link_first_tab")
+    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "PARALLEL_RESULT rc=0" in proc.stdout and "lanes=3" in proc.stdout
+    assert "OVER BUDGET" not in proc.stdout and "budget=" not in proc.stdout.split("summary")[1]
+    started = re.findall(r"started (\S+) ", proc.stdout)
+    assert started[-1] == "selected-smoke"
+    assert sorted(started[:-1]) == ["chats-list", "contracts-chat"]
+    kids = _children(out)
+    assert set(kids) == {"chats-list", "contracts-chat", "selected-smoke"}
+    lane_args, lane_env = kids["chats-list"]
+    assert [a for a in lane_args if a.startswith("tests/")] == [RAIL]
+    assert lane_env["select"] == str(sel) and lane_env["webkit"] == "unset"
+    assert kids["contracts-chat"][1]["webkit"] == "1"
+    smoke_args, smoke_env = kids["selected-smoke"]
+    assert smoke_args[:4] == ["-m", "pytest", "-m", "browser"]
+    assert f"{PICKER}::test_skip_link_first_tab" in smoke_args
+    assert "no:cacheprovider" in smoke_args and "--tb=short" in smoke_args
+    assert any(a.startswith("--junitxml=") and a.endswith("selected-smoke.xml") for a in smoke_args)
+    assert smoke_env["select"] == "unset" and smoke_env["webkit"] == "unset"
+    for banned in ("--parallel", "--plan", "--lane", "--select"):
+        assert all(banned not in a for _, (args, _e) in kids.items() for a in args)
+
+
+def test_select_run_gives_the_smoke_child_webkit_for_a_layout_node(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", f"{BADGE}::test_x")
+    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    kids = _children(out)
+    assert set(kids) == {"selected-smoke"}
+    assert kids["selected-smoke"][1]["webkit"] == "1"
+
+
+def test_select_run_with_a_failing_lane_fails_the_run(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", RAIL, f"{PICKER}::test_skip_link_first_tab")
+    proc, _ = _run_parallel(tmp_path / "r", "--select", str(sel), FAKE_RC="1")
+    assert proc.returncode == 1
+    assert "failed=chats-list,selected-smoke" in proc.stdout
+
+
+def test_select_full_and_empty_runs(tmp_path: Path) -> None:
+    full = _selection(tmp_path / "f", "FULL a rule fired")
+    proc, out = _run_parallel(tmp_path / "fr", "--select", str(full))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    kids = _children(out)
+    assert set(kids) == set(LANES)  # exactly the normal full run, no selected-smoke
+    assert all(env["select"] == "unset" for _, env in kids.values())
+
+    empty = _selection(tmp_path / "e", "# base: abc")
+    proc, out = _run_parallel(tmp_path / "er", "--select", str(empty))
+    assert proc.returncode == 0
+    assert "no browser tests selected" in proc.stdout
+    assert list(out.glob("args.*")) == []
+
+
+def test_select_unknown_files_are_warned_and_ignored(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", "tests/browser/test_visual_snapshots.py", RAIL)
+    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "test_visual_snapshots.py' is in no canonical lane" in proc.stderr
+    assert set(_children(out)) == {"chats-list"}
+
+
+def test_webkit_is_required_per_lane_in_every_parallel_run_and_a_callers_value_wins(
+    tmp_path: Path,
+) -> None:
+    proc, out = _run_parallel(tmp_path / "a")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    kids = _children(out)
+    for lane, (_, env) in kids.items():
+        assert env["webkit"] == ("1" if lane in WEBKIT_LANES else "unset"), lane
+
+    proc, out = _run_parallel(tmp_path / "b", THE_ONE_REQUIRE_WEBKIT="0")
+    assert proc.returncode == 0
+    assert {env["webkit"] for _, env in _children(out).values()} == {"0"}
+
+
+def test_a_lane_child_reads_the_selection_only_through_the_env_var(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", RAIL)
+    for name, env, want in (
+        ("plain", {}, None),
+        ("selected", {"RUN_TESTS_SELECT_FILE": str(sel)}, [RAIL]),
+    ):
+        tmp = tmp_path / name
+        tmp.mkdir()
+        fake = tmp / "fake-python"
+        fake.write_text(FAKE_PYTHON)
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        (tmp / "out").mkdir()
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), "--lane", "chats-list"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env={
+                **os.environ,
+                "PYTHON": str(fake),
+                "FAKE_OUT": str(tmp / "out"),
+                "TEST_TIMEOUT": "60",
+                **env,
+            },
+        )
+        assert proc.returncode == 0, proc.stderr
+        (args_file,) = (tmp / "out").glob("args.*")
+        files = [a for a in args_file.read_text().splitlines() if a.startswith("tests/")]
+        assert files == (want or sorted(_lane_files("chats-list")))
 
 
 # --- CI browser task (M26 F1 L5) ------------------------------------------------

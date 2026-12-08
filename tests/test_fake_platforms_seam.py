@@ -15,6 +15,10 @@ from the_one.connectors.fake_platforms_seam import FakeUrls, Refused, fake_platf
 
 ROOT = Path(__file__).resolve().parent.parent
 
+# The lifespan tests below run the real shutdown, which latches the MCP pool and session
+# registry (squawk 0480).
+pytestmark = pytest.mark.usefixtures("reset_lifespan_singletons")
+
 
 @pytest.mark.parametrize(
     ("raw", "host"),

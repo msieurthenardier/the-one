@@ -53,7 +53,6 @@ import os
 import signal
 import socket
 import subprocess
-import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -61,6 +60,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from browser import _test_map_recording as recording
 from browser._app_ready import app_ready_timeout
 from browser._credential_registry import (
     auth_headers_for,
@@ -120,6 +120,15 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     if config.getoption("--snapshot-update"):
         os.environ["_PYTEST_SNAPSHOT_UPDATE"] = "1"
+    recording.configure()
+
+
+def pytest_runtest_logstart(nodeid: str, location: tuple) -> None:
+    recording.on_test_start(nodeid)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    recording.finish()
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────
@@ -285,19 +294,10 @@ def _spawn_app(
 
     # Use python -m uvicorn so the app is importable via the editable install
     # without depending on the `the-one` console script.
+    # Usage recording (M39 F1 L1): a no-op unless THE_ONE_TEST_MAP_RAW is set.
+    cmd, env = recording.wrap_server(recording.server_command(port), env)
     proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "uvicorn",
-            "the_one.interfaces.web.app:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--log-level",
-            "warning",
-        ],
+        cmd,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -331,6 +331,7 @@ def _teardown_proc(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
+        recording.note_killed()
         proc.kill()
         proc.wait()
 

@@ -59,6 +59,7 @@ def _textarea_length(page: Page) -> int:
     return int(page.evaluate("() => document.getElementById('ptext').value.length"))
 
 
+@pytest.mark.smoke
 def test_a_focus_loop_cannot_steal_typing_from_the_page(
     engine_page: Page, sink: WidgetSink
 ) -> None:

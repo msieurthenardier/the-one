@@ -43,6 +43,7 @@ def _rows(n: int) -> str:
     )
 
 
+@pytest.mark.smoke
 def test_the_99_plus_badge_fits_the_item_and_the_scrolling_rail_at_the_smallest_window(
     app_with_agent: SeededApp, page: Page
 ) -> None:

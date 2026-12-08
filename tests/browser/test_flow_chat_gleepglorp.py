@@ -157,6 +157,7 @@ def _wait_state(page: Page, state: str) -> None:
 # ── The picker ─────────────────────────────────────────────────────────────
 
 
+@pytest.mark.smoke
 def test_the_picker_has_a_built_in_group_that_follows_the_settings(
     app_with_agent: SeededApp, page: Page
 ) -> None:

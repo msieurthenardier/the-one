@@ -105,6 +105,11 @@ usage: run-tests.sh [--lane LANE [--list]] [--parallel N [--plan]] [pytest args.
                       longest budget first; per-lane logs and junit files go to
                       \$TEST_LANE_DIR (default: a fresh mktemp -d)
   --plan              with --parallel: print the schedule and exit
+  --select FILE       with --parallel: run only the selection in FILE (the output of
+                      \`python -m scripts.test_map select\`): the lanes holding a selected
+                      file, each restricted to those files, then one selected-smoke child
+                      for the node ids. A FULL line runs everything; no entries runs nothing.
+                      Budget warnings are skipped (the lanes are partial).
   --help              this text
 
 Lane budgets (seconds of wall time in a --parallel 3 run; over budget warns):
@@ -117,6 +122,8 @@ Host policy: at most 3 browser lanes run concurrently on a local host; the
 unit suite runs outside the concurrent set; a local gate and a CI build never
 run at the same time. Env: TEST_TIMEOUT (seconds; default 1200, or 2400 with
 --parallel, where it bounds the whole run), TEST_LANE_DIR, PYTHON, THE_ONE_TEST_NETNS, THE_ONE_REQUIRE_WEBKIT.
+In every --parallel run the contracts-* lanes and layout start with THE_ONE_REQUIRE_WEBKIT=1
+unless the caller's environment already sets it (any value, including empty, wins).
 EOF
 }
 
@@ -124,6 +131,7 @@ lane=""
 list=0
 parallel=""
 plan=0
+select_file=""
 pytest_args=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -145,6 +153,18 @@ while [[ $# -gt 0 ]]; do
         exit 2
       fi ;;
     --plan) plan=1; shift ;;
+    --select) select_file="${2:-}"; shift; [[ $# -gt 0 ]] && shift
+      if [[ -z "$select_file" ]]; then
+        echo "run-tests.sh: --select needs a selection file" >&2
+        usage >&2
+        exit 2
+      fi ;;
+    --select=*) select_file="${1#--select=}"; shift
+      if [[ -z "$select_file" ]]; then
+        echo "run-tests.sh: --select needs a selection file" >&2
+        usage >&2
+        exit 2
+      fi ;;
     --help) usage; exit 0 ;;
     *) pytest_args+=("$1"); shift ;;
   esac
@@ -154,6 +174,18 @@ if [[ -n "$parallel" && -n "$lane" ]]; then
   echo "run-tests.sh: --parallel runs every lane; it cannot be combined with --lane" >&2
   usage >&2
   exit 2
+fi
+if [[ -n "$select_file" && -z "$parallel" ]]; then
+  echo "run-tests.sh: --select needs --parallel N (and cannot be combined with --lane)" >&2
+  usage >&2
+  exit 2
+fi
+if [[ -n "$select_file" && ( ! -f "$select_file" || ! -r "$select_file" ) ]]; then
+  echo "run-tests.sh: --select file '$select_file' is missing or unreadable" >&2
+  exit 2
+fi
+if [[ -n "$select_file" ]]; then
+  select_file="$(realpath -- "$select_file")"
 fi
 if [[ "$plan" -eq 1 && -z "$parallel" ]]; then
   echo "run-tests.sh: --plan needs --parallel N" >&2
@@ -294,8 +326,9 @@ contracts_widget_pat=('test_ui_widget_frame*' 'test_ui_widget_card*')
 contracts_widget_lifecycle_pat=('test_ui_widget_lifecycle*' 'test_ui_widget_hang*')
 contracts_all_pat=('test_ui_*')
 # Layout (sortie 21 L1): the narrow-window layout tests, a glob so each later leg's file joins
-# without an edit here. Core assertions run in Chromium and WebKit: run it with
-# THE_ONE_REQUIRE_WEBKIT=1 (the caller sets it, as for the contracts lanes).
+# without an edit here. Core assertions run in Chromium and WebKit: every --parallel run starts
+# it (and the contracts lanes) with THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it
+# (M39 F1 L3, DD8); a single `--lane` run still leaves it to the caller.
 layout_pat=('test_flow_narrow_*')
 
 # Files matching the studio globs minus the library, knowledge, mcp, mcp-connection,
@@ -383,19 +416,121 @@ schedule_lanes() {
   done | sort -k1,1nr -k2,2n | awk '{print $3}'
 }
 
+# Lanes that need WebKit (DD8): the contracts lanes and layout run both engines.
+webkit_lane() {
+  case "$1" in contracts-*|layout) return 0 ;; *) return 1 ;; esac
+}
+
+# Selection file (M39 F1 L2 format): one entry per line, a test file path, a node id
+# (path::name) or a single `FULL <reason>` line; `#` comments and blank lines are ignored.
+# Fills sel_full (0/1), sel_files (assoc: path -> 1) and sel_nodes (array).
+sel_full=0
+declare -A sel_files=()
+sel_nodes=()
+parse_selection() {
+  local line
+  sel_full=0
+  sel_files=()
+  sel_nodes=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ "$line" == FULL || "$line" == "FULL "* ]]; then
+      sel_full=1
+    elif [[ "$line" == *::* ]]; then
+      sel_nodes+=("$line")
+    else
+      sel_files["$line"]=1
+    fi
+  done < "$1"
+}
+
+# Restrict the global lane_files to the selection's whole-file entries.
+intersect_selection() {
+  local kept=() f
+  for f in "${lane_files[@]}"; do
+    if [[ -n "${sel_files[$f]:-}" ]]; then kept+=("$f"); fi
+  done
+  lane_files=("${kept[@]}")
+}
+
 # ---------------------------------------------------------------------------
 # Parallel mode
 # ---------------------------------------------------------------------------
 if [[ -n "$parallel" ]]; then
   mapfile -t sched < <(schedule_lanes)
 
+  # Selection mode (M39 F1 L3, DD3/DD5): keep the lanes holding a selected file, restricted to
+  # those files, plus one selected-smoke child for the node ids. A FULL selection falls through
+  # to the normal full run.
+  sel_active=0
+  declare -A sel_count=()
+  smoke_webkit=0
+  if [[ -n "$select_file" ]]; then
+    parse_selection "$select_file"
+    if [[ "$sel_full" -eq 1 ]]; then
+      echo "run-tests.sh: selection is FULL ($(grep -m1 -E '^FULL( |$)' "$select_file")): running every lane"
+    else
+      sel_active=1
+      declare -A owner=()
+      declare -A claimed=()
+      kept_sched=()
+      for l in "${sched[@]}"; do
+        resolve_lane "$l" || true
+        for f in "${lane_files[@]}"; do owner["$f"]="$l"; done
+        intersect_selection
+        sel_count[$l]="${#lane_files[@]}"
+        for f in "${lane_files[@]}"; do claimed["$f"]=1; done
+        if [[ "${#lane_files[@]}" -gt 0 ]]; then kept_sched+=("$l"); fi
+      done
+      for f in "${!sel_files[@]}"; do
+        if [[ -z "${claimed[$f]:-}" ]]; then
+          echo "run-tests.sh: warning: selected file '$f' is in no canonical lane; ignored" >&2
+        fi
+      done
+      kept_nodes=()
+      for nid in "${sel_nodes[@]}"; do
+        nf="${nid%%::*}"
+        if [[ -z "${owner[$nf]:-}" ]]; then
+          echo "run-tests.sh: warning: selected node '$nid' is in no canonical lane; ignored" >&2
+          continue
+        fi
+        kept_nodes+=("$nid")
+        if webkit_lane "${owner[$nf]}"; then smoke_webkit=1; fi
+      done
+      sel_nodes=("${kept_nodes[@]}")
+      sched=("${kept_sched[@]}")
+      if [[ ${#sel_nodes[@]} -gt 0 ]]; then sched+=(selected-smoke); fi
+      if [[ ${#sched[@]} -eq 0 ]]; then
+        echo "run-tests.sh: no browser tests selected"
+        exit 0
+      fi
+    fi
+  fi
+
   if [[ "$plan" -eq 1 ]]; then
-    echo "run-tests.sh: parallel plan — up to $parallel lane(s) at a time, longest budget first"
+    if [[ "$sel_active" -eq 1 ]]; then
+      echo "run-tests.sh: parallel plan (selection) — up to $parallel lane(s) at a time, longest budget first, selected-smoke last"
+    else
+      echo "run-tests.sh: parallel plan — up to $parallel lane(s) at a time, longest budget first"
+    fi
     echo "  effective TEST_TIMEOUT=${TEST_TIMEOUT}s"
     n=1
     for l in "${sched[@]}"; do
-      resolve_lane "$l" || true
-      printf '  %d. %-10s budget=%ss files=%d\n' "$n" "$l" "${BUDGET[$l]}" "${#lane_files[@]}"
+      wk=""
+      if [[ "$l" == selected-smoke ]]; then
+        if [[ "$smoke_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
+        printf '  %d. %-10s nodes=%d%s\n' "$n" "$l" "${#sel_nodes[@]}" "$wk"
+      else
+        if webkit_lane "$l"; then wk=" webkit=required"; fi
+        if [[ "$sel_active" -eq 1 ]]; then
+          printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${sel_count[$l]}" "$wk"
+        else
+          resolve_lane "$l" || true
+          printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${#lane_files[@]}" "$wk"
+        fi
+      fi
       n=$((n + 1))
     done
     exit 0
@@ -498,8 +633,28 @@ if [[ -n "$parallel" ]]; then
     # missing-junit rule with an old file.
     rm -f "${lane_dir:?}/${l}.xml" "${lane_dir:?}/${l}.log" \
           "${lane_dir:?}/${l}.pgids" "${lane_dir:?}/${l}.pgids.parent-died"
-    RUN_TESTS_PARENT_PID="$$" RUN_TESTS_PGID_FILE="$lane_dir/$l.pgids" \
-      setsid bash "$0" --lane "$l" -p no:cacheprovider "${pytest_args[@]}" \
+    # Child environment (env keeps the pid: it execs setsid). A lane child gets the selection
+    # file through RUN_TESTS_SELECT_FILE (its argv stays `--lane <lane> ...`); the contracts
+    # lanes and layout get THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (DD8).
+    local envs=(RUN_TESTS_PARENT_PID="$$" RUN_TESTS_PGID_FILE="$lane_dir/$l.pgids")
+    local cmd=() want_webkit=0
+    if [[ "$l" == selected-smoke ]]; then
+      cmd=(-m browser "${sel_nodes[@]}" -p no:cacheprovider "${pytest_args[@]}")
+      want_webkit="$smoke_webkit"
+      envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
+    else
+      cmd=(--lane "$l" -p no:cacheprovider "${pytest_args[@]}")
+      if webkit_lane "$l"; then want_webkit=1; fi
+      if [[ "$sel_active" -eq 1 ]]; then
+        envs+=(RUN_TESTS_SELECT_FILE="$select_file")
+      else
+        envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
+      fi
+    fi
+    if [[ "$want_webkit" -eq 1 && -z ${THE_ONE_REQUIRE_WEBKIT+x} ]]; then
+      envs+=(THE_ONE_REQUIRE_WEBKIT=1)
+    fi
+    env "${envs[@]}" setsid bash "$0" "${cmd[@]}" \
         --junitxml="$lane_dir/$l.xml" > "$lane_dir/$l.log" 2>&1 &
     pid=$!
     running[$pid]="$l"
@@ -558,6 +713,11 @@ if [[ -n "$parallel" ]]; then
       if [[ "$final" -eq 0 ]]; then final="$rc"; fi
     fi
     over=""
+    if [[ "$l" == selected-smoke || "$sel_active" -eq 1 ]]; then
+      # Partial lanes (and the smoke child) have no budget: no over-budget warning.
+      printf '  %-10s rc=%-3s wall=%4ss%s\n' "$l" "$rc" "${lane_wall[$l]}" "$note"
+      continue
+    fi
     if [[ "${lane_wall[$l]}" -gt "${BUDGET[$l]}" ]]; then over="  OVER BUDGET"; fi
     printf '  %-10s rc=%-3s wall=%4ss budget=%ss%s%s\n' \
       "$l" "$rc" "${lane_wall[$l]}" "${BUDGET[$l]}" "$over" "$note"
@@ -588,6 +748,23 @@ if [[ -n "$lane" ]]; then
   if [[ "$list" -eq 1 ]]; then
     printf '%s\n' "${lane_files[@]}"
     exit 0
+  fi
+
+  # A --parallel --select parent hands its selection to the lane child here (the child's argv
+  # stays `--lane <lane>`); a direct `--lane` run never sees it unless the var is exported.
+  if [[ -n "${RUN_TESTS_SELECT_FILE:-}" ]]; then
+    if [[ ! -r "$RUN_TESTS_SELECT_FILE" ]]; then
+      echo "run-tests.sh: RUN_TESTS_SELECT_FILE '$RUN_TESTS_SELECT_FILE' is unreadable" >&2
+      exit 2
+    fi
+    parse_selection "$RUN_TESTS_SELECT_FILE"
+    if [[ "$sel_full" -eq 0 ]]; then
+      intersect_selection
+      if [[ ${#lane_files[@]} -eq 0 ]]; then
+        echo "run-tests.sh: lane '$lane' has no selected files in $RUN_TESTS_SELECT_FILE" >&2
+        exit 2
+      fi
+    fi
   fi
 
   echo "run-tests.sh: lane '$lane' — ${#lane_files[@]} browser test file(s)" >&2

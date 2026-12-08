@@ -38,6 +38,7 @@ def _navigate_to_self_configuration_tab(page: Page, base_url: str, agent_name: s
 
 
 @pytest.mark.browser
+@pytest.mark.smoke
 def test_tab_renders_disabled_by_default(app_clean: str, page: Page) -> None:
     _seed_agent(app_clean, "self-config-default-agent")
     _navigate_to_self_configuration_tab(page, app_clean, "self-config-default-agent")

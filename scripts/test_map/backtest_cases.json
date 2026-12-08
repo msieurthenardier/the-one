@@ -1,0 +1,188 @@
+{
+  "_about": "Replay (a) cases for `python -m scripts.test_map backtest` (M39 F1 L4). kind: recorded = a browser test failed in the log; derived = the log records an existing pin edited for the change (the failure is inferred from the edit); unreplayable and excluded are listed, not replayed. Every merge below is a squash (one parent), so the whole flight is one commit: breaking_paths names the source the log says broke the tests, and the replay selects from only those paths (tests/ dropped, as --source-only does). failing[].file is the name at the time, now is today's path (null: test gone, into names the file it moved into).",
+  "cases": [
+    {
+      "id": "s10-library-groups",
+      "kind": "recorded",
+      "title": "Sortie 10 leg 3 part A: a fifth Library group, a third Tools-tab section, a fourth Prompts layer",
+      "source": "sorties/10-secrets/flight-log.md, 'Part A pins found at G2' (also sorties/10-secrets/flight-debrief.md item 2, squawk 0334)",
+      "commit": "8d4d0fbe",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/js/areas/studio/library-pane.js",
+        "the_one/interfaces/web/static/js/areas/studio/agent-editor.js",
+        "the_one/interfaces/web/static/js/areas/admin/system-page.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_flow_agents_root_heading.py", "now": "tests/browser/test_flow_agents_root_heading.py"},
+        {"file": "tests/browser/test_flow_studio_navigation.py", "now": "tests/browser/test_flow_studio_navigation.py"},
+        {"file": "tests/browser/test_flow_provider_library.py", "now": "tests/browser/test_flow_provider_library.py"},
+        {"file": "tests/browser/test_studio_mcps_tab.py", "now": "tests/browser/test_studio_mcps_tab.py"},
+        {"file": "tests/browser/test_flow_admin_encryption_page.py", "now": "tests/browser/test_flow_admin_encryption_page.py"}
+      ],
+      "note": "12 failures in the agents, providers and settings lanes at the first full gate; part A's own gate ran only the lanes that own the changed files."
+    },
+    {
+      "id": "m38f2-disclosure-names",
+      "kind": "recorded",
+      "title": "Mission 38 Flight 2 leg 3: the disclosure's note became a third aria-labelledby id",
+      "source": "missions/38-chats-you-can-keep-up-with/flights/02-search-and-filter/flight-log.md, leg 3 results ('The 2 contracts-controls failures')",
+      "commit": "e6e57c49",
+      "breaking_paths": ["the_one/interfaces/web/static/js/ui/disclosure.js"],
+      "failing": [
+        {"file": "tests/browser/test_ui_disclosure_contract.py", "now": "tests/browser/test_ui_disclosure_contract.py"}
+      ],
+      "note": "Two failures in contracts-controls, found by the full run, not by the Chats lanes the leg owned."
+    },
+    {
+      "id": "m38f2-list-pane-input",
+      "kind": "recorded",
+      "title": "Mission 38 Flight 2 leg 4: the Chats pane gained a filter field, breaking 'no input in the pane'",
+      "source": "missions/38-chats-you-can-keep-up-with/flights/02-search-and-filter/flight-log.md, leg 4 ('One existing pin updated: test_flow_chat_list.py::test_chats_column_is_300px')",
+      "commit": "e6e57c49",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/js/ui/list-pane.js",
+        "the_one/interfaces/web/static/js/areas/chat/chats-filter.js",
+        "the_one/interfaces/web/static/js/areas/chat/chats-list.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_flow_chat_list.py", "now": "tests/browser/test_flow_chat_list.py"}
+      ],
+      "note": "Two failures in the chats lane; the lane that owned the change. Listed because the same list-pane.js is shared."
+    },
+    {
+      "id": "m38f1-boot-get",
+      "kind": "derived",
+      "title": "Mission 38 Flight 1 leg 4: the boot now fetches sessions, moving two existing pins",
+      "source": "missions/38-chats-you-can-keep-up-with/flights/01-unread-that-lasts/flight-log.md, 'Leg 4 landed' (two existing pins adjusted for the boot get('sessions'): test_flow_jump_to.py, test_store.py)",
+      "commit": "af60ecfa",
+      "breaking_paths": ["the_one/interfaces/web/static/js/app.js"],
+      "failing": [
+        {"file": "tests/browser/test_store.py", "now": "tests/browser/test_store.py"},
+        {"file": "tests/browser/test_flow_jump_to.py", "now": "tests/browser/test_flow_jump_to.py"}
+      ],
+      "note": "The log records the pins as adjusted, not their failure; the same entry says the boot get touches every page."
+    },
+    {
+      "id": "m36f3-shell",
+      "kind": "derived",
+      "title": "Mission 36 Flight 3 leg 2: the drawer shell changed the app shell's rows and Jump to's candidates",
+      "source": "missions/36-gleepglorp-assistant/flights/03-drawer-and-form-filling/flight-log.md, 'Leg 2 (drawer-shell)', 'Edited existing assertions'",
+      "commit": "f1607fc4",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/index.html",
+        "the_one/interfaces/web/static/js/jump-to.js",
+        "the_one/interfaces/web/static/js/gleepglorp-drawer/shell.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_shell_rail.py", "now": "tests/browser/test_shell_rail.py"},
+        {"file": "tests/browser/test_flow_jump_to.py", "now": "tests/browser/test_flow_jump_to.py"}
+      ],
+      "note": "Both were edited so the new shell would pass; the first full run is the log's first sight of the effect."
+    },
+    {
+      "id": "m36f3-drawer-chat",
+      "kind": "recorded",
+      "title": "Mission 36 Flight 3 leg 3: a second chat instance doubled the held frames",
+      "source": "missions/36-gleepglorp-assistant/flights/03-drawer-and-form-filling/flight-log.md, 'Leg 3 (drawer-chat)' (the _HOLD_JS pair; 'chats-transcript 178 passed and 2 failed')",
+      "commit": "f1607fc4",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/js/areas/chat/socket.js",
+        "the_one/interfaces/web/static/js/areas/chat/instance.js",
+        "the_one/interfaces/web/static/js/areas/chat/window-frames.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_flow_chat_gleepglorp.py", "now": "tests/browser/test_flow_chat_gleepglorp.py"}
+      ],
+      "note": "Two failures in chats-transcript, found by running the lane after the leg's own files."
+    },
+    {
+      "id": "m36f1-default-agent",
+      "kind": "derived",
+      "title": "Mission 36 Flight 1 leg 4: GleepGlorp on by default changed the picker, Jump to, list and drawer rows",
+      "source": "missions/36-gleepglorp-assistant/flights/01-gleepglorp-exists-and-answers/flight-log.md, leg 4 ('Existing tests rewritten, not deleted')",
+      "commit": "b3ee1b91",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/js/areas/chat/session-state.js",
+        "the_one/interfaces/web/static/js/areas/chat/agent-picker.js",
+        "the_one/interfaces/web/static/js/areas/chat/agent-kind.js",
+        "the_one/interfaces/web/static/js/areas/chat/chats-list.js",
+        "the_one/interfaces/web/static/js/areas/chat/agent-drawer.js",
+        "the_one/interfaces/web/static/js/jump-to.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_flow_chat_list.py", "now": "tests/browser/test_flow_chat_list.py"},
+        {"file": "tests/browser/test_flow_chat_pane.py", "now": "tests/browser/test_flow_chat_pane.py"},
+        {"file": "tests/browser/test_flow_jump_to.py", "now": "tests/browser/test_flow_jump_to.py"},
+        {"file": "tests/browser/test_flow_chat_drawer.py", "now": "tests/browser/test_flow_chat_drawer.py"},
+        {"file": "tests/browser/test_flow_chat_picker.py", "now": "tests/browser/test_flow_chat_picker.py"}
+      ],
+      "note": "Rewritten pins: 'Default agent' became 'Unknown agent'; picker, Jump to and setup tests turn GleepGlorp off."
+    },
+    {
+      "id": "m35f2-chart-notice-selectors",
+      "kind": "derived",
+      "title": "Mission 35 Flight 2: the visual notice's classes changed under a Chats flow test",
+      "source": "missions/35-rich-visuals-in-chat/flights/02-live-visuals/flight-log.md, 'Edits to pre-existing tests' (the same two selectors in test_flow_chat_charts.py)",
+      "commit": "f76efdd3",
+      "breaking_paths": ["the_one/interfaces/web/static/js/ui/visual-notice.js"],
+      "failing": [
+        {"file": "tests/browser/test_flow_chat_charts.py", "now": "tests/browser/test_flow_chat_charts.py"}
+      ],
+      "note": "The leg's own contract test was edited by design; the flow test in another file pinned the same selectors."
+    },
+    {
+      "id": "m35f2-util-keys",
+      "kind": "recorded",
+      "title": "Mission 35 Flight 2: App.ui.util gained chartParts under a library contract pin",
+      "source": "missions/35-rich-visuals-in-chat/flights/02-live-visuals/flight-log.md, 'Pre-existing pin fixed' (test_ui_library_contract.py::test_core_namespace_and_helpers)",
+      "commit": "f76efdd3",
+      "breaking_paths": [
+        "the_one/interfaces/web/static/js/ui/chart-parse.js",
+        "the_one/interfaces/web/static/js/ui/chart-layout.js"
+      ],
+      "failing": [
+        {"file": "tests/browser/test_ui_library_contract.py", "now": "tests/browser/test_ui_library_contract.py"}
+      ],
+      "note": "The log says 'added by leg 1/2': the pin was stale since Flight 1 and only failed at a later full run, so this commit may not be the one that broke it."
+    },
+    {
+      "id": "m36f3-hidden-second-chat",
+      "kind": "unreplayable",
+      "title": "Mission 36 Flight 3 leg 3: an attached hidden second chat broke 12 existing Chats tests",
+      "source": "missions/36-gleepglorp-assistant/flights/03-drawer-and-form-filling/flight-log.md, 'Leg 3 (drawer-chat)', Deviations",
+      "commit": "f1607fc4",
+      "reason": "The log says 'broke 12 of them' without naming the files, and the fix (a detached DOM) was made before any commit existed."
+    },
+    {
+      "id": "m36f1-hidden-banner",
+      "kind": "unreplayable",
+      "title": "Mission 36 Flight 1 leg 4: a hidden second .ui-banner broke '.area-chat .ui-banner'",
+      "source": "missions/36-gleepglorp-assistant/flights/01-gleepglorp-exists-and-answers/flight-log.md, leg 4 Deviation",
+      "commit": "b3ee1b91",
+      "reason": "The failing test files are not named; the break was fixed in the leg and the squashed flight holds the fix."
+    },
+    {
+      "id": "m38f2-consumer-lists",
+      "kind": "excluded",
+      "title": "Mission 38 Flight 2: frozen-import allowlists and Sortie 20's atomicity test",
+      "source": "missions/38-chats-you-can-keep-up-with/mission-debrief.md, 'Consumer lists were recalled, not grepped'",
+      "commit": "e6e57c49",
+      "reason": "Unit-tier failures (frozen-import allowlist and atomicity tests). The unit tier always runs in full (DD4); the other two (the aria-labelledby and no-input pins) are replayed above."
+    },
+    {
+      "id": "s10-static-guards",
+      "kind": "excluded",
+      "title": "Sortie 10: area-module size, testid registry prefixes, a raw route hash in a test",
+      "source": "sorties/10-secrets/flight-log.md, leg 3 part B 'Unit'",
+      "commit": "8d4d0fbe",
+      "reason": "Static guards in the unit tier."
+    },
+    {
+      "id": "s17-provider-editor-tests",
+      "kind": "excluded",
+      "title": "Sortie 17: two provider-editor tests named for rewrite",
+      "source": "sorties/17-thinking-follows-the-model/flight-log.md, leg 1 design",
+      "reason": "Predicted at design and rewritten in the owning providers lane; no failure was recorded in another lane."
+    }
+  ]
+}

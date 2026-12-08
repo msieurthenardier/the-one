@@ -84,6 +84,25 @@ def test_python_modules_respect_the_line_rule() -> None:
     assert violations(_sizes(), ALLOWANCE) == []
 
 
+REPO = PACKAGE.parent
+
+
+def _harness_sizes() -> dict[str, int]:
+    """The test-usage-map harness (M39 F1): no allowance entries, ever."""
+    paths = [*sorted((REPO / "scripts" / "test_map").glob("*.py"))]
+    paths.append(REPO / "tests" / "browser" / "_test_map_recording.py")
+    return {
+        p.relative_to(REPO).as_posix(): len(p.read_text(encoding="utf-8").splitlines())
+        for p in paths
+    }
+
+
+def test_test_map_harness_modules_respect_the_line_rule() -> None:
+    sizes = _harness_sizes()
+    assert "scripts/test_map/select.py" in sizes and len(sizes) >= 8
+    assert violations(sizes, {}) == []
+
+
 def test_guard_detects_each_failure_mode() -> None:
     sizes = {"a.py": 801, "b.py": 900, "c.py": 800, "d.py": 120}
     assert violations(sizes, {}) == [

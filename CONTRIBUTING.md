@@ -46,12 +46,13 @@ Open a [GitHub issue](https://github.com/msieurthenardier/the-one/issues) before
 
 ## Host and gate
 
-Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser` and `make gate`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
+Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser`, `make gate` and `make gate-full`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
 
 ```bash
 pip install -e ".[all-llms,dev]"
 pre-commit install
-make gate            # unit tests, then every browser lane
+make gate            # standard gate: unit tests, then the browser tests your change touches (a fresh clone has no test map, so it runs every browser lane)
+make gate-full       # full gate: unit tests, then every browser lane (release or harness change)
 ```
 
 On WSL2 with mirrored networking, browser runs need `THE_ONE_TEST_NETNS=1`; see "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:

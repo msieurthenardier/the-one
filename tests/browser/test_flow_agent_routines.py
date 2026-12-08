@@ -83,6 +83,7 @@ def _runs(base: str, agent: str, rid: str) -> list[dict]:
     return r.json()["runs"]
 
 
+@pytest.mark.smoke
 def test_tab_order_route_and_empty_state(app_with_agent: SeededApp, page: Page) -> None:
     base, agent = app_with_agent.base_url, app_with_agent.agent_name
     _open_tab(page, base, agent)

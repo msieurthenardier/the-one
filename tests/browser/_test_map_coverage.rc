@@ -1,0 +1,7 @@
+# Coverage config for the test usage map (Mission 39 F1 L1); see _test_map_recording.py.
+# Passed with --rcfile to the server and read by the pytest process's own coverage.
+[run]
+source = the_one
+sigterm = true
+core = sysmon
+relative_files = true
