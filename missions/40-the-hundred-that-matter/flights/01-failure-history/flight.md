@@ -1,6 +1,6 @@
 # Flight: Failure history
 
-**Status**: landed
+**Status**: completed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
