@@ -121,9 +121,16 @@ EOF
 Host policy: at most 3 browser lanes run concurrently on a local host; the
 unit suite runs outside the concurrent set; a local gate and a CI build never
 run at the same time. Env: TEST_TIMEOUT (seconds; default 1200, or 2400 with
---parallel, where it bounds the whole run), TEST_LANE_DIR, PYTHON, THE_ONE_TEST_NETNS, THE_ONE_REQUIRE_WEBKIT.
-In every --parallel run the contracts-* lanes and layout start with THE_ONE_REQUIRE_WEBKIT=1
-unless the caller's environment already sets it (any value, including empty, wins).
+--parallel, where it bounds the whole run), TEST_LANE_DIR, PYTHON, THE_ONE_TEST_NETNS, THE_ONE_REQUIRE_WEBKIT,
+THE_ONE_TEST_ENGINES.
+THE_ONE_TEST_ENGINES (M39 F4) is a comma list of chromium and webkit; unset means both. A
+Chromium-only run collects no WebKit params, so the contracts lanes and layout run in
+Chromium alone. Anything else (set but empty, an empty element, another name) exits 2.
+Lane budgets are both-engine readings (make gate-release); a Chromium-only run is faster.
+In a --parallel run that includes WebKit the contracts-* lanes and layout start with
+THE_ONE_REQUIRE_WEBKIT=1 unless the caller's environment already sets it (any value,
+including empty, wins); with WebKit out of the engines nothing sets it. --plan and the
+PARALLEL_RESULT line show the engines.
 EOF
 }
 
@@ -169,6 +176,48 @@ while [[ $# -gt 0 ]]; do
     *) pytest_args+=("$1"); shift ;;
   esac
 done
+
+# Engines (M39 F4 DD1): THE_ONE_TEST_ENGINES is a comma list of chromium and webkit; unset
+# means both. Same rules as tests/browser/_ui_engines.py::engines_from_env (a test pins the
+# two parsers together): set-but-empty (`${VAR+x}`), an empty element or any name other than
+# lowercase chromium or webkit exits 2. Sets engines_list (canonical order, no duplicates, as
+# printed in the plan and PARALLEL_RESULT) and engines_webkit (0/1). --help has already
+# exited above; every other mode validates here, before doing anything else. The variable
+# itself is inherited unchanged by the lane children (pytest imports _ui_engines under it).
+parse_engines() {
+  engines_list="chromium,webkit"
+  engines_webkit=1
+  if [[ -z ${THE_ONE_TEST_ENGINES+x} ]]; then return 0; fi
+  local raw="$THE_ONE_TEST_ENGINES" part want_chromium=0 want_webkit=0
+  local -a parts=()
+  if [[ -z "$raw" || "$raw" == ,* || "$raw" == *, || "$raw" == *,,* ]]; then
+    echo "run-tests.sh: THE_ONE_TEST_ENGINES='$raw': expected a comma list of chromium and webkit (no empty element)" >&2
+    exit 2
+  fi
+  IFS=, read -ra parts <<< "$raw"
+  for part in "${parts[@]}"; do
+    part="${part#"${part%%[![:space:]]*}"}"
+    part="${part%"${part##*[![:space:]]}"}"
+    case "$part" in
+      chromium) want_chromium=1 ;;
+      webkit) want_webkit=1 ;;
+      *)
+        echo "run-tests.sh: THE_ONE_TEST_ENGINES='$raw': expected a comma list of chromium and webkit, got '$part'" >&2
+        exit 2 ;;
+    esac
+  done
+  if [[ "${#parts[@]}" -eq 0 ]]; then
+    echo "run-tests.sh: THE_ONE_TEST_ENGINES='$raw': expected a comma list of chromium and webkit" >&2
+    exit 2
+  fi
+  engines_list=""
+  if [[ "$want_chromium" -eq 1 ]]; then engines_list="chromium"; fi
+  if [[ "$want_webkit" -eq 1 ]]; then engines_list="${engines_list:+$engines_list,}webkit"; fi
+  engines_webkit="$want_webkit"
+}
+engines_list=""
+engines_webkit=1
+parse_engines
 
 if [[ -n "$parallel" && -n "$lane" ]]; then
   echo "run-tests.sh: --parallel runs every lane; it cannot be combined with --lane" >&2
@@ -326,9 +375,10 @@ contracts_widget_pat=('test_ui_widget_frame*' 'test_ui_widget_card*')
 contracts_widget_lifecycle_pat=('test_ui_widget_lifecycle*' 'test_ui_widget_hang*')
 contracts_all_pat=('test_ui_*')
 # Layout (sortie 21 L1): the narrow-window layout tests, a glob so each later leg's file joins
-# without an edit here. Core assertions run in Chromium and WebKit: every --parallel run starts
-# it (and the contracts lanes) with THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it
-# (M39 F1 L3, DD8); a single `--lane` run still leaves it to the caller.
+# without an edit here. Core assertions run in Chromium and WebKit: every --parallel run that
+# includes WebKit (THE_ONE_TEST_ENGINES, M39 F4) starts it (and the contracts lanes) with
+# THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (M39 F1 L3, DD8); a single
+# `--lane` run still leaves it to the caller.
 layout_pat=('test_flow_narrow_*')
 
 # Files matching the studio globs minus the library, knowledge, mcp, mcp-connection,
@@ -497,7 +547,7 @@ if [[ -n "$parallel" ]]; then
           continue
         fi
         kept_nodes+=("$nid")
-        if webkit_lane "${owner[$nf]}"; then smoke_webkit=1; fi
+        if webkit_lane "${owner[$nf]}" && [[ "$engines_webkit" -eq 1 ]]; then smoke_webkit=1; fi
       done
       sel_nodes=("${kept_nodes[@]}")
       sched=("${kept_sched[@]}")
@@ -516,6 +566,7 @@ if [[ -n "$parallel" ]]; then
       echo "run-tests.sh: parallel plan — up to $parallel lane(s) at a time, longest budget first"
     fi
     echo "  effective TEST_TIMEOUT=${TEST_TIMEOUT}s"
+    echo "  engines: ${engines_list}"
     n=1
     for l in "${sched[@]}"; do
       wk=""
@@ -523,7 +574,7 @@ if [[ -n "$parallel" ]]; then
         if [[ "$smoke_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
         printf '  %d. %-10s nodes=%d%s\n' "$n" "$l" "${#sel_nodes[@]}" "$wk"
       else
-        if webkit_lane "$l"; then wk=" webkit=required"; fi
+        if webkit_lane "$l" && [[ "$engines_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
         if [[ "$sel_active" -eq 1 ]]; then
           printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${sel_count[$l]}" "$wk"
         else
@@ -591,7 +642,7 @@ if [[ -n "$parallel" ]]; then
         joined="$(IFS=,; echo "${unfinished[*]}")"
       fi
       echo "run-tests.sh: parallel run aborted (exit $code) after ${SECONDS}s; logs in $lane_dir"
-      echo "PARALLEL_RESULT rc=$code total=${SECONDS}s lanes=${#sched[@]} failed=$joined"
+      echo "PARALLEL_RESULT rc=$code total=${SECONDS}s lanes=${#sched[@]} engines=$engines_list failed=$joined"
     fi
     exit "$code"
   }
@@ -600,7 +651,7 @@ if [[ -n "$parallel" ]]; then
   trap 'exit 130' INT
   trap 'exit 137' USR1
 
-  echo "run-tests.sh: parallel $parallel — ${#sched[@]} lanes; logs in $lane_dir"
+  echo "run-tests.sh: parallel $parallel — ${#sched[@]} lanes; engines: $engines_list; logs in $lane_dir"
 
   # Parent watchdog: own session, `sleep 1` loop. Exits when the parent is gone
   # (so a SIGKILLed parent leaves no orphaned sleep); at TEST_TIMEOUT sends USR1
@@ -635,7 +686,8 @@ if [[ -n "$parallel" ]]; then
           "${lane_dir:?}/${l}.pgids" "${lane_dir:?}/${l}.pgids.parent-died"
     # Child environment (env keeps the pid: it execs setsid). A lane child gets the selection
     # file through RUN_TESTS_SELECT_FILE (its argv stays `--lane <lane> ...`); the contracts
-    # lanes and layout get THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (DD8).
+    # lanes and layout get THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (DD8),
+    # and only when WebKit is among the engines (M39 F4 DD1).
     local envs=(RUN_TESTS_PARENT_PID="$$" RUN_TESTS_PGID_FILE="$lane_dir/$l.pgids")
     local cmd=() want_webkit=0
     if [[ "$l" == selected-smoke ]]; then
@@ -644,7 +696,7 @@ if [[ -n "$parallel" ]]; then
       envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
     else
       cmd=(--lane "$l" -p no:cacheprovider "${pytest_args[@]}")
-      if webkit_lane "$l"; then want_webkit=1; fi
+      if webkit_lane "$l" && [[ "$engines_webkit" -eq 1 ]]; then want_webkit=1; fi
       if [[ "$sel_active" -eq 1 ]]; then
         envs+=(RUN_TESTS_SELECT_FILE="$select_file")
       else
@@ -726,7 +778,7 @@ if [[ -n "$parallel" ]]; then
   failed_str="-"
   if [[ ${#failed[@]} -gt 0 ]]; then failed_str="$(IFS=,; echo "${failed[*]}")"; fi
   echo "run-tests.sh: total wall ${SECONDS}s; logs in $lane_dir"
-  echo "PARALLEL_RESULT rc=$final total=${SECONDS}s lanes=${#sched[@]} failed=$failed_str"
+  echo "PARALLEL_RESULT rc=$final total=${SECONDS}s lanes=${#sched[@]} engines=$engines_list failed=$failed_str"
   summary_done=1
   exit "$final"
 fi

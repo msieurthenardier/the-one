@@ -22,6 +22,10 @@ WebKit skip/require policy (a pure function, :func:`webkit_policy`):
 - ``THE_ONE_WEBKIT_FORCE_UNAVAILABLE=1``: TEST-ONLY seam. Makes the launch count
   as failed so the skip path can be demonstrated on a host where WebKit works.
 
+Engine selection (M39 F4 DD1): ``THE_ONE_TEST_ENGINES`` (comma list of ``chromium`` /
+``webkit``; unset means both) sets :data:`ENGINES`, so a Chromium-only run collects no
+``[webkit`` params and launches no WebKit. See :func:`engines_from_env`.
+
 Userland WebKit (no sudo; see ``scripts/setup-webkit-userland.sh``): when
 ``$THE_ONE_WEBKIT_DEPS`` (default ``~/.cache/the-one-webkit-deps``) holds the
 generated ``webkit-wrapper.sh``, the WebKit launch uses it as ``executable_path``
@@ -38,18 +42,49 @@ the ``@layer`` order statement first, then every ``/static/css/*.css`` link, the
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from browser._harness_doc import (  # noqa: F401 - re-exported for the contract tests
+    INDEX_HTML,
+    STATIC_DIR,
+    harness_document,
+    index_css_paths,
+    index_layer_statement,
+    index_ui_script_paths,
+)
 from playwright.sync_api import Browser, Page, Playwright
 
-STATIC_DIR = Path(__file__).resolve().parents[2] / "the_one" / "interfaces" / "web" / "static"
-INDEX_HTML = STATIC_DIR / "index.html"
+ENGINES_ENV = "THE_ONE_TEST_ENGINES"
+ALL_ENGINES = ("chromium", "webkit")
 
-ENGINES = ["chromium", "webkit"]
+
+def engines_from_env(env: Mapping[str, str]) -> list[str]:
+    """The engines to parametrize over, from ``THE_ONE_TEST_ENGINES`` (M39 F4 DD1).
+
+    Absent (``name not in env``) means both. Otherwise a comma list of exactly the
+    lowercase names ``chromium`` and ``webkit`` (whitespace around a name trimmed),
+    returned in canonical order with duplicates removed. A set-but-empty value, an
+    empty element or any other name raises ``ValueError`` naming the variable, so a
+    typo fails loudly instead of running nothing. ``scripts/run-tests.sh``
+    ``parse_engines`` applies the same rules (pinned by
+    ``tests/test_run_tests_lanes.py``)."""
+    if ENGINES_ENV not in env:
+        return list(ALL_ENGINES)
+    raw = env[ENGINES_ENV]
+    names = [part.strip() for part in raw.split(",")]
+    for name in names:
+        if name not in ALL_ENGINES:
+            raise ValueError(
+                f"{ENGINES_ENV}={raw!r}: expected a comma list of "
+                f"{' and '.join(ALL_ENGINES)}, got {name!r}"
+            )
+    return [engine for engine in ALL_ENGINES if engine in names]
+
+
+ENGINES = engines_from_env(os.environ)
 
 REQUIRE_ENV = "THE_ONE_REQUIRE_WEBKIT"
 FORCE_UNAVAILABLE_ENV = "THE_ONE_WEBKIT_FORCE_UNAVAILABLE"
@@ -191,52 +226,29 @@ def engine_page(engine_browser: Browser, record_property) -> Iterator[Page]:
 # ── Disk harness ────────────────────────────────────────────────────────────
 
 
-def _index_text() -> str:
-    return INDEX_HTML.read_text()
-
-
-def index_layer_statement() -> str:
-    m = re.search(r"<style>\s*(@layer [^<]+?;)\s*</style>", _index_text())
-    assert m, "no @layer order statement found in static/index.html"
-    return m.group(1)
-
-
-def index_css_paths() -> list[Path]:
-    hrefs = re.findall(r'<link[^>]+href="/static/(css/[^"]+\.css)"', _index_text())
-    return [STATIC_DIR / h for h in hrefs]
-
-
-def index_ui_script_paths() -> list[Path]:
-    srcs = re.findall(r'<script[^>]+src="/static/(js/ui/[^"]+\.js)"', _index_text())
-    return [STATIC_DIR / s for s in srcs]
-
-
 def load_harness(page: Page, theme: str = "dark", url: str | None = None) -> None:
-    """Blank page + index-derived assets + a themed root ``#harness-root``.
+    """Load the harness as one document (M39 F4 L2, DD3; built by ``_harness_doc``).
 
-    ``url`` (M35 F2 L1): load a real http URL (a blank page served with the page's own frame
-    policy header) instead of ``set_content``; every other step is unchanged.
+    ``url is None``: one ``set_content``. ``url`` (M35 F2 L1): one ``goto`` of a real http page
+    that serves the same document under the page's own frame policy header (the sink's
+    ``/harness``); ``theme`` is appended as a query parameter. Page errors during the load are
+    collected and reported if the harness did not come up.
 
-    ``@font-face`` URLs 404 from a blank page; that is acceptable."""
+    ``@font-face`` URLs are rewritten to ``url(data:,)`` in the harness document, so no font
+    request is made."""
     assert theme in ("dark", "light"), theme
-    if url is None:
-        page.set_content("<!doctype html><html><head></head><body></body></html>")
-    else:
-        page.goto(url)
-    page.add_style_tag(content=index_layer_statement())  # must be the FIRST style tag
-    for css in index_css_paths():
-        page.add_style_tag(path=str(css))
-    page.add_script_tag(path=str(STATIC_DIR / "js" / "icons.js"))
-    for script in index_ui_script_paths():
-        page.add_script_tag(path=str(script))
-    page.evaluate(
-        """(theme) => {
-            const root = document.createElement('div');
-            root.id = 'harness-root';
-            root.setAttribute('data-theme', theme);
-            root.style.color = 'var(--fg)';
-            root.style.background = 'var(--bg)';
-            document.body.appendChild(root);
-        }""",
-        theme,
-    )
+    errors: list[str] = []
+
+    def on_error(exc: object) -> None:
+        errors.append(str(exc))
+
+    page.on("pageerror", on_error)
+    try:
+        if url is None:
+            page.set_content(harness_document(theme))
+        else:
+            page.goto(url + ("&" if "?" in url else "?") + "theme=" + theme)
+        ok = page.evaluate("window.__harnessReady === true && !!window.App && !!App.ui")
+    finally:
+        page.remove_listener("pageerror", on_error)
+    assert ok, f"contract harness did not load; page errors: {errors or 'none'}"

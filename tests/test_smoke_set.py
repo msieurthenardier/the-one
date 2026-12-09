@@ -8,6 +8,7 @@ and markers from an `ast` scan: this test never runs pytest on the browser suite
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -33,6 +34,13 @@ def _lane_files(lane: str) -> list[str]:
         capture_output=True,
         text=True,
         timeout=30,
+        # A caller's engine variables must not change a --list (M39 F4 DD1); an invalid
+        # exported value would exit 2 here.
+        env={
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("THE_ONE_TEST_ENGINES", "THE_ONE_REQUIRE_WEBKIT")
+        },
     )
     assert proc.returncode == 0, proc.stderr
     return [line for line in proc.stdout.splitlines() if line.strip()]

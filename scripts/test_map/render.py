@@ -4,7 +4,9 @@ Selection file format (UTF-8, one entry per line, ``#`` comment lines allowed):
   - a repo-relative browser test file path, or a node id (``path::name``, ``path::Class::name``,
     no parametrize brackets), or
   - a single line ``FULL <reason>`` (run the whole suite).
-An empty selection is a file of comments only.
+An empty selection is a file of comments only. A ``# engines: chromium,webkit (<reason>)`` comment
+(written before any ``FULL`` line) says the change can break WebKit; the standard gate reads the
+engines from ``--json``, never from this file, and the runner ignores comments.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ def _header(sel: Selection) -> list[str]:
     return [
         f"# test-map select: base {base}, map {str(m.get('commit', '-'))[:8]}",
         *(f"# warning: {w}" for w in sel.warnings),
+        *([f"# engines: {','.join(sel.engines)} ({sel.engines_reason})"] if sel.engines else []),
     ]
 
 
@@ -44,6 +47,8 @@ def as_json(sel: Selection) -> str:
             "lanes": sel.lanes,
             "est_browser_seconds": None if sel.full else sel.est_seconds,
             "warnings": sel.warnings,
+            "engines": sel.engines,
+            "engines_reason": sel.engines_reason,
             "map": sel.map_info,
             "base": sel.base,
             "measured_lines": sel.measured_lines,
@@ -56,6 +61,11 @@ def as_json(sel: Selection) -> str:
 def explain(sel: Selection) -> str:
     out = [f"base: {(sel.base or '-')[:8]}  map: {str(sel.map_info.get('commit', '-'))[:8]}"]
     out.extend(f"warning: {w}" for w in sel.warnings)
+    out.append(
+        f"engines: {','.join(sel.engines)} ({sel.engines_reason})"
+        if sel.engines
+        else "engines: the caller's default (THE_ONE_TEST_ENGINES)"
+    )
     if sel.full:
         out.append(f"FULL: {sel.reason}")
         return "\n".join(out) + "\n"

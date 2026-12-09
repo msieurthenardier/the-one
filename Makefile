@@ -226,6 +226,16 @@ UNIT_WORKERS ?= 4
 # running to the whole-tier watchdog (squawk 0435). Override: make test-unit UNIT_TEST_TIMEOUT=300
 UNIT_TEST_TIMEOUT ?= 120
 
+# Browser engines (M39 F4 DD1; see CLAUDE.md "Testing"). A plain Make variable, NOT exported:
+# only the browser recipes below hand it to their runner, so `make test-unit` never sees it
+# (tests/test_run_tests_lanes.py strips it anyway). The local gates run Chromium only; `make
+# gate-release` (and, for now, `make gate-full`, DD10) overrides it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES`
+# in the shell beats this default (and `make gate` still runs both engines when the selector asks).
+THE_ONE_TEST_ENGINES ?= chromium
+# A pool-on, Chromium-only --parallel junit directory for `make test-map` to take per-file
+# durations from (M39 F4 DD7); empty records the map's own timings.
+TEST_MAP_DURATIONS ?=
+
 test-unit: ## Run unit tests only host-native, in parallel (UNIT_WORKERS=0 for serial; excludes browser, live, pixel, requires_bwrap)
 	# Keep this -m in sync with pyproject.toml addopts' default-deselect set.
 	# pytest-xdist: -n $(UNIT_WORKERS) workers, each with its own THE_ONE_DATA_DIR (tests/conftest.py).
@@ -236,31 +246,37 @@ eval: ## Prompt evals (local only, never in CI): make eval ARGS="run --help"
 	$(PY) -m evals $(ARGS)
 
 .PHONY: test-browser
-test-browser: ## Run all browser lanes 3 at a time (run-tests.sh --parallel 3)
+test-browser: ## Run all browser lanes 3 at a time, Chromium only unless THE_ONE_TEST_ENGINES says otherwise (run-tests.sh --parallel 3)
 	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) bash scripts/run-tests.sh --parallel 3 --tb=short
+	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) bash scripts/run-tests.sh --parallel 3 --tb=short
 
 .PHONY: test-map
-test-map: ## Record which code each browser test file runs into the local test map (refuses a changed the_one/; about an hour)
+test-map: ## Record which code each browser test file runs into the local test map, Chromium only (refuses a changed the_one/; about an hour; TEST_MAP_DURATIONS=<junit dir> for per-file durations)
 	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) $(PY) -m scripts.test_map record
+	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) $(PY) -m scripts.test_map record $(if $(TEST_MAP_DURATIONS),--durations-from $(TEST_MAP_DURATIONS))
 
 .PHONY: test-map-per-test
-test-map-per-test: ## Record per-test usage of every test that can spawn a server into per-test.json.gz (refuses a changed the_one/; about an hour; the map itself is untouched)
+test-map-per-test: ## Record per-test usage of every test that can spawn a server into per-test.json.gz, Chromium only (refuses a changed the_one/; about an hour; the map itself is untouched)
 	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) $(PY) -m scripts.test_map record --per-test
+	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) $(PY) -m scripts.test_map record --per-test
 
 .PHONY: gate
 GATE_SELECT_ARGS ?=
-gate: ## Standard gate: unit tests in full, then only the browser tests the change touches plus smoke (full suite with no test map; GATE_SELECT_ARGS="--range A..B" gates a range)
+gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then only the browser tests the change touches plus smoke (full suite with no test map; GATE_SELECT_ARGS="--range A..B" gates a range)
 	$(MAKE) test-unit
 	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" bash scripts/standard_gate.sh
+	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" bash scripts/standard_gate.sh
 
 .PHONY: gate-full
-gate-full: ## Full gate: unit tests, then every browser lane, 3 at a time (a mission's last flight, a release, lane budget readings)
+gate-full: ## Full gate, both engines for now: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (Chromium only once CI's browser job runs again; a release, a mission's last flight and budget readings use gate-release)
 	$(MAKE) test-unit
-	$(MAKE) test-browser
+# DD10, Mission 39 Flight 4: until Concourse runs the browser job again; then drop this override so gate-full is Chromium-only.
+	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
+
+.PHONY: gate-release
+gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (a release, a mission's last flight, lane budget readings)
+	$(MAKE) test-unit
+	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
 
 .PHONY: test-pixel
 test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — local regen only)

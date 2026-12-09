@@ -19,6 +19,9 @@ import socket
 import socketserver
 import threading
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from browser._harness_doc import harness_document
 
 from the_one.interfaces.web.app import FRAME_POLICY
 
@@ -56,10 +59,18 @@ class WidgetSink:
                     self.end_headers()
                     self.wfile.write(body)
                     return
-                if self.path == HARNESS_PATH:
-                    body = b"<!doctype html><html><head></head><body></body></html>"
+                split = urlsplit(self.path)
+                if split.path == HARNESS_PATH:
+                    # The combined harness document (M39 F4 L2); never counted.
+                    theme = parse_qs(split.query).get("theme", ["dark"])[0]
+                    if theme not in ("dark", "light"):
+                        self.send_response(400)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    body = harness_document(theme).encode("utf-8")
                     self.send_response(200)
-                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Security-Policy", FRAME_POLICY)
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()

@@ -51,13 +51,26 @@ LANES = (
 )
 
 
-def _list(*args: str) -> subprocess.CompletedProcess[str]:
+def _clean_env(**extra: str) -> dict[str, str]:
+    """The caller's environment minus the engine variables (M39 F4 DD1): a shell that exports
+    THE_ONE_TEST_ENGINES (or THE_ONE_REQUIRE_WEBKIT) must not change what these tests see.
+    Engine-aware tests pass the value explicitly through ``extra``."""
+    base = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("THE_ONE_TEST_ENGINES", "THE_ONE_REQUIRE_WEBKIT")
+    }
+    return {**base, **extra}
+
+
+def _list(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(SCRIPT), *args],
         cwd=REPO,
         capture_output=True,
         text=True,
         timeout=30,
+        env=_clean_env(**env),
     )
 
 
@@ -366,7 +379,7 @@ def test_plan_lists_every_canonical_lane_once_with_a_numeric_budget() -> None:
 
 
 def _plan_timeout(**env: str) -> str:
-    base = {k: v for k, v in os.environ.items() if k != "TEST_TIMEOUT"}
+    base = {k: v for k, v in _clean_env().items() if k != "TEST_TIMEOUT"}
     proc = subprocess.run(
         ["bash", str(SCRIPT), "--parallel", "3", "--plan"],
         cwd=REPO,
@@ -399,8 +412,9 @@ FAKE_PYTHON = """#!/usr/bin/env bash
 # Stands in for `python -m pytest`: records argv, writes the junit file, exits $FAKE_RC.
 out="${FAKE_OUT:?}"
 printf '%s\\n' "$@" > "$out/args.$$"
-printf 'lane=%s\\nselect=%s\\nwebkit=%s\\n' "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" \\
-  "${RUN_TESTS_SELECT_FILE-unset}" "${THE_ONE_REQUIRE_WEBKIT-unset}" > "$out/env.$$"
+printf 'lane=%s\\nselect=%s\\nwebkit=%s\\nengines=%s\\n' \\
+  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" "${RUN_TESTS_SELECT_FILE-unset}" \\
+  "${THE_ONE_REQUIRE_WEBKIT-unset}" "${THE_ONE_TEST_ENGINES-unset}" > "$out/env.$$"
 for a in "$@"; do
   case "$a" in
     --junitxml=*)
@@ -423,11 +437,7 @@ def _run_parallel(
     out = tmp_path / "out"
     out.mkdir()
     lane_dir = tmp_path / "lanes"
-    base = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("THE_ONE_REQUIRE_WEBKIT", "RUN_TESTS_SELECT_FILE")
-    }
+    base = {k: v for k, v in _clean_env().items() if k != "RUN_TESTS_SELECT_FILE"}
     full_env = {
         **base,
         "PYTHON": str(fake),
@@ -660,6 +670,111 @@ def test_webkit_is_required_per_lane_in_every_parallel_run_and_a_callers_value_w
     assert {env["webkit"] for _, env in _children(out).values()} == {"0"}
 
 
+# --- Engines (M39 F4 L1, DD1) -----------------------------------------------------
+# THE_ONE_TEST_ENGINES picks the engines; unset means both. run-tests.sh and
+# tests/browser/_ui_engines.py::engines_from_env parse it separately and must agree.
+
+_ENGINE_ROWS: list[tuple[str | None, str]] = [
+    (None, "ok"),
+    ("chromium", "ok"),
+    ("webkit,chromium", "ok"),
+    (" webkit , chromium ", "ok"),
+    ("chromium,webkit,chromium", "ok"),
+    ("", "bad"),
+    ("chromium,,webkit", "bad"),
+    ("Chromium", "bad"),
+    ("firefox", "bad"),
+]
+
+
+def test_the_bash_and_python_engine_parsers_agree() -> None:
+    from browser._ui_engines import engines_from_env
+
+    for value, kind in _ENGINE_ROWS:
+        env = {} if value is None else {"THE_ONE_TEST_ENGINES": value}
+        try:
+            want = engines_from_env(env)
+            py_ok = True
+        except ValueError:
+            want, py_ok = [], False
+        assert py_ok == (kind == "ok"), value
+        proc = _list("--lane", "chats", "--list", **env)
+        assert (proc.returncode == 0) == py_ok, (value, proc.returncode, proc.stderr)
+        if not py_ok:
+            assert proc.returncode == 2 and "THE_ONE_TEST_ENGINES" in proc.stderr, value
+            continue
+        plan = _list("--parallel", "3", "--plan", **env)
+        assert plan.returncode == 0, (value, plan.stderr)
+        assert f"engines: {','.join(want)}\n" in plan.stdout, value
+
+
+def test_help_exits_before_the_engines_are_validated() -> None:
+    proc = _list("--help", THE_ONE_TEST_ENGINES="firefox")
+    assert proc.returncode == 0
+    assert "THE_ONE_TEST_ENGINES" in proc.stdout
+
+
+def test_every_mode_validates_the_engines_before_running_anything(tmp_path: Path) -> None:
+    bad = {"THE_ONE_TEST_ENGINES": "firefox"}
+    for args in (["--lane", "chats", "--list"], ["--parallel", "3", "--plan"], ["--parallel", "3"]):
+        proc = _list(*args, **bad)
+        assert proc.returncode == 2, args
+        assert "firefox" in proc.stderr, args
+    # A plain pytest-passthrough run too: the fake runner must never start.
+    fake = tmp_path / "fake-python"
+    fake.write_text('#!/usr/bin/env bash\ntouch "$(dirname "$0")/ran"\n')
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    proc = _list("tests/x.py", PYTHON=str(fake), **bad)
+    assert proc.returncode == 2 and not (tmp_path / "ran").exists()
+
+
+def test_a_chromium_only_plan_has_no_webkit_marks_and_names_the_engine(tmp_path: Path) -> None:
+    proc = _list("--parallel", "3", "--plan", THE_ONE_TEST_ENGINES="chromium")
+    assert proc.returncode == 0, proc.stderr
+    assert "webkit=required" not in proc.stdout
+    assert "engines: chromium\n" in proc.stdout
+    assert len(_plan_rows(proc.stdout)) == len(LANES)
+    # The selection's smoke row drops its mark too (a layout node would otherwise ask for it).
+    sel = _selection(tmp_path / "x", f"{BADGE}::test_x")
+    proc = _list("--parallel", "3", "--plan", "--select", str(sel), THE_ONE_TEST_ENGINES="chromium")
+    assert proc.returncode == 0 and "webkit" not in proc.stdout.replace("engines: chromium", "")
+    # With both engines the same selection keeps the mark.
+    proc = _list("--parallel", "3", "--plan", "--select", str(sel))
+    assert "webkit=required" in proc.stdout
+
+
+def test_both_engines_plan_is_unchanged_when_the_variable_is_stripped() -> None:
+    proc = _list("--parallel", "3", "--plan")
+    rows = _plan_rows(proc.stdout)
+    assert {lane for lane, rest in rows.items() if "webkit=required" in rest} == WEBKIT_LANES
+    assert "engines: chromium,webkit\n" in proc.stdout
+
+
+def test_a_chromium_only_parallel_run_gives_children_no_require_webkit(tmp_path: Path) -> None:
+    proc, out = _run_parallel(tmp_path / "c", THE_ONE_TEST_ENGINES="chromium")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "engines: chromium;" in proc.stdout
+    assert re.search(
+        r"PARALLEL_RESULT rc=0 total=\d+s lanes=\d+ engines=chromium failed=-", proc.stdout
+    )
+    kids = _children(out)
+    assert len(kids) == len(LANES)
+    for lane, (_, env) in kids.items():
+        assert env["webkit"] == "unset", lane
+        assert env["engines"] == "chromium", lane  # inherited unchanged
+
+    proc, out = _run_parallel(tmp_path / "b")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert re.search(r"lanes=\d+ engines=chromium,webkit failed=-", proc.stdout)
+    for lane, (_, env) in _children(out).items():
+        assert env["webkit"] == ("1" if lane in WEBKIT_LANES else "unset"), lane
+        assert env["engines"] == "unset", lane  # an unset variable stays unset
+
+    # A failing run keeps `failed=` last, so ci/tasks/browser.yml's sed still extracts it.
+    proc, _ = _run_parallel(tmp_path / "f", FAKE_RC="1")
+    assert re.search(r"engines=chromium,webkit failed=\S+\s*$", proc.stdout)
+
+
 def test_a_lane_child_reads_the_selection_only_through_the_env_var(tmp_path: Path) -> None:
     sel = _selection(tmp_path / "s", RAIL)
     for name, env, want in (
@@ -678,13 +793,7 @@ def test_a_lane_child_reads_the_selection_only_through_the_env_var(tmp_path: Pat
             capture_output=True,
             text=True,
             timeout=60,
-            env={
-                **os.environ,
-                "PYTHON": str(fake),
-                "FAKE_OUT": str(tmp / "out"),
-                "TEST_TIMEOUT": "60",
-                **env,
-            },
+            env=_clean_env(PYTHON=str(fake), FAKE_OUT=str(tmp / "out"), TEST_TIMEOUT="60", **env),
         )
         assert proc.returncode == 0, proc.stderr
         (args_file,) = (tmp / "out").glob("args.*")
@@ -723,6 +832,8 @@ def test_ci_browser_task_runs_every_lane_through_parallel_1() -> None:
     # WebKit is required in this one task: the contracts lanes are engine-parametrized.
     assert "THE_ONE_REQUIRE_WEBKIT=1" in script
     assert "chromium webkit" in script
+    # Both engines are named explicitly (M39 F4 DD1), not left to the default.
+    assert "THE_ONE_TEST_ENGINES=chromium,webkit" in script
 
 
 def test_no_ci_task_sets_container_limits() -> None:

@@ -68,13 +68,17 @@ class Harness:
         self.direct_dirs: list[Path] = []
         self.bad: set[int] = set()  # spare numbers that fail to become ready
         self.dead_on_start: set[int] = set()
+        self.fail_start_at: set[int] = set()  # start() call numbers that raise
         self.now = 0.0
         self.logs: list[str] = []
         self.next_proc: FakeProc | None = None
+        self.next_spawn_proc: FakeProc | None = None
 
     def start(self, spare_dir: Path, *a: object, **k: object) -> _app_spawn.AppHandle:
         n = self.n
         self.n += 1
+        if n in self.fail_start_at:
+            raise OSError(f"start {n} failed")
         self.start_dirs.append(spare_dir)
         proc = self.next_proc or FakeProc(dead=n in self.dead_on_start)
         self.next_proc = None
@@ -95,7 +99,8 @@ class Harness:
 
     def spawn(self, tmp_path: Path, *a: object, **k: object):
         self.direct_dirs.append(tmp_path)
-        proc = FakeProc()
+        proc = self.next_spawn_proc or FakeProc()
+        self.next_spawn_proc = None
         self.procs.append(proc)
         return "http://127.0.0.1:7000", proc, "direct-cred", tmp_path / "the-one-data"
 
@@ -284,6 +289,48 @@ def test_an_unready_spare_falls_back_to_a_direct_spawn(h: Harness) -> None:
     assert any("not ready" in line for line in h.logs)
     nxt = pool.take(_t(h))[0]  # the next spare is intact
     assert nxt == "http://127.0.0.1:9001"
+
+
+# ── a raising refill gives the produced server back (squawk 0482) ──────────
+
+
+def test_a_raising_refill_releases_the_claimed_server(h: Harness) -> None:
+    pool = h.make(depth=1, demand=4)
+    h.next_proc = FakeProc(ignore_term=True)  # stays alive, so it stays on the dying list
+    pool.fill()  # start call 0
+    h.fail_start_at = {1}  # the refill inside take
+    with pytest.raises(OSError, match="start 1 failed"):
+        pool.take(_t(h))
+    assert h.registered == ["http://127.0.0.1:9000"]  # claimed, registered...
+    assert h.unregistered == ["http://127.0.0.1:9000"]  # ...then given back
+    assert [p for p, _ in pool.dying] == [h.procs[0]]
+    assert h.procs[0].signals == [signal.SIGTERM]
+
+
+def test_a_raising_refill_releases_the_fallback_server(h: Harness) -> None:
+    pool = h.make(depth=1, demand=4)
+    h.bad = {0}
+    pool.fill()  # start call 0, which will not become ready
+    h.fail_start_at = {1}
+    direct = h.next_spawn_proc = FakeProc(ignore_term=True)
+    with pytest.raises(OSError, match="start 1 failed"):
+        pool.take(_t(h))
+    assert pool.fallbacks == 1
+    assert h.unregistered == ["http://127.0.0.1:7000"]  # the direct spawn handed back
+    assert direct.signals == [signal.SIGTERM]
+    assert direct in [p for p, _ in pool.dying]
+
+
+def test_a_raising_refill_releases_the_direct_server(h: Harness) -> None:
+    pool = h.make(depth=1, demand=4)  # no fill: take spawns directly
+    h.fail_start_at = {0}
+    direct = h.next_spawn_proc = FakeProc(ignore_term=True)
+    with pytest.raises(OSError, match="start 0 failed"):
+        pool.take(_t(h))
+    assert pool.direct == 1
+    assert h.unregistered == ["http://127.0.0.1:7000"]
+    assert direct.signals == [signal.SIGTERM]
+    assert direct in [p for p, _ in pool.dying]
 
 
 # ── release and the dying list ─────────────────────────────────────────────
