@@ -19,6 +19,14 @@ from pathlib import Path
 
 import pytest
 
+# The history hook tests run the real runner script. Limits nest: the runner's own TEST_TIMEOUT
+# (60 s) fires first and aborts through its own watchdog, then the subprocess timeout (120 s),
+# then this pytest cap (240 s, above the unit tier's 120 s default). The cap is applied only to
+# the history hook tests (``@_HISTORY_TIMEOUT``); the older tests keep the unit default.
+_HISTORY_TIMEOUT = pytest.mark.timeout(240)
+_RUNNER_TIMEOUT = "60"
+_SUBPROCESS_TIMEOUT = 120
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "run-tests.sh"
 LANES = (
@@ -60,7 +68,9 @@ def _clean_env(**extra: str) -> dict[str, str]:
         for k, v in os.environ.items()
         if k not in ("THE_ONE_TEST_ENGINES", "THE_ONE_REQUIRE_WEBKIT")
     }
-    return {**base, **extra}
+    # THE_ONE_TEST_HISTORY=0 (M40 F1): no test run through this script records into the real
+    # failure store (the hook tests below turn it on, with their own store directory).
+    return {**base, "THE_ONE_TEST_HISTORY": "0", **extra}
 
 
 def _list(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
@@ -854,3 +864,344 @@ def test_ci_tasks_install_from_the_lockfile() -> None:
         assert "pip install" not in text.replace("pip install uv==0.9.30", ""), name
         if name == "windows-tests":
             assert "pip install uv==0.9.30" in text
+
+
+# --- Failure history hooks (M40 F1 L2, DD5) -----------------------------------------------
+# The recorder is real (the fake PYTHON hands `-m scripts.test_history` to the venv Python) and
+# writes into a scratch store; the fake pytest writes a chosen junit file and logs its argv.
+
+FAKE_HISTORY_PYTHON = r"""#!/usr/bin/env bash
+out="${FAKE_OUT:?}"
+if [[ "${1:-}" == "-m" && "${2:-}" == "scripts.test_history" ]]; then
+  printf '%s\n' "$*" >> "$out/history.calls"
+  if [[ "${FAKE_HISTORY_FAIL:-}" == "1" ]]; then
+    echo "recorder blew up"
+    exit 3
+  fi
+  exec "${REAL_PYTHON:?}" "$@"
+fi
+printf '%s\n' "$@" > "$out/args.$$"
+printf 'lane=%s\nselect=%s\nwebkit=%s\nengines=%s\n' \
+  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" "${RUN_TESTS_SELECT_FILE-unset}" \
+  "${THE_ONE_REQUIRE_WEBKIT-unset}" "${THE_ONE_TEST_ENGINES-unset}" > "$out/env.$$"
+prev=""; junit=""
+for a in "$@"; do
+  case "$a" in --junitxml=*|--junit-xml=*) junit="${a#*=}" ;; esac
+  if [[ "$prev" == "--junitxml" || "$prev" == "--junit-xml" ]]; then junit="$a"; fi
+  prev="$a"
+done
+if [[ -n "$junit" && "${FAKE_NO_XML:-}" != "1" ]]; then
+  cp "${FAKE_JUNIT_FILE:?}" "$junit"
+fi
+if [[ -n "${FAKE_SLEEP:-}" ]]; then sleep "$FAKE_SLEEP"; fi
+exit "${FAKE_RC:-0}"
+"""
+HIST_PICKER = "tests/browser/test_flow_picker.py"
+PASS_XML = (
+    '<testsuites><testsuite><testcase classname="tests.browser.test_flow_picker" '
+    'name="test_a[chromium]" time="0.5"/></testsuite></testsuites>'
+)
+FAIL_XML = PASS_XML.replace(
+    'time="0.5"/>', 'time="0.5"><failure message="boom">trace</failure></testcase>'
+)
+
+
+def _history_env(tmp_path: Path, xml: str = PASS_XML, **env: str) -> dict[str, str]:
+    import sys
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    fake = tmp_path / "fake-python"
+    fake.write_text(FAKE_HISTORY_PYTHON)
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    (tmp_path / "out").mkdir(exist_ok=True)
+    (tmp_path / "junit.xml").write_text(xml)
+    base = {k: v for k, v in _clean_env().items() if k != "RUN_TESTS_SELECT_FILE"}
+    return {
+        **base,
+        "PYTHON": str(fake),
+        "REAL_PYTHON": sys.executable,
+        "FAKE_OUT": str(tmp_path / "out"),
+        "FAKE_JUNIT_FILE": str(tmp_path / "junit.xml"),
+        "TEST_TIMEOUT": _RUNNER_TIMEOUT,
+        "THE_ONE_TEST_HISTORY": "1",
+        "THE_ONE_TEST_HISTORY_DIR": str(tmp_path / "store"),
+        **env,
+    }
+
+
+def _text(data: str | bytes | None) -> str:
+    if isinstance(data, bytes):
+        return data.decode(errors="replace")
+    return data or ""
+
+
+def _history_run(tmp_path: Path, *args: str, xml: str = PASS_XML, **env: str):
+    try:
+        proc = subprocess.run(
+            ["bash", str(SCRIPT), *args],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=_SUBPROCESS_TIMEOUT,
+            env=_history_env(tmp_path, xml, **env),
+        )
+    except subprocess.TimeoutExpired as exc:
+        pytest.fail(
+            f"runner {args} still running after {_SUBPROCESS_TIMEOUT}s\n"
+            f"stdout: {_text(exc.stdout)}\nstderr: {_text(exc.stderr)}"
+        )
+    return proc, tmp_path / "out", tmp_path / "store"
+
+
+def _calls(out: Path) -> list[str]:
+    f = out / "history.calls"
+    return f.read_text().splitlines() if f.exists() else []
+
+
+def _store(store_dir: Path, kind: str) -> list[dict]:
+    from scripts.test_history import store
+
+    return [r for r in store.read_all(store_dir) if r["kind"] == kind]
+
+
+@_HISTORY_TIMEOUT
+def test_a_top_level_lane_run_records_a_run_and_its_failures(tmp_path: Path) -> None:
+    proc, out, store_dir = _history_run(tmp_path, "--lane", "chats-list", xml=FAIL_XML, FAKE_RC="1")
+    assert proc.returncode == 1  # pytest's own exit code stands
+    assert proc.stdout == ""  # the recorder writes nothing to stdout
+    (args_file,) = out.glob("args.*")
+    args = args_file.read_text().splitlines()
+    assert sum(a.startswith("--junitxml=") for a in args) == 1  # the hook added exactly one
+    (run,) = _store(store_dir, "run")
+    assert run["mode"] == "lane" and run["origin"] == "lane"
+    assert run["lanes"] == {"chats-list": {"rc": 1, "status": "failed"}}
+    (failure,) = _store(store_dir, "failure")
+    assert failure["node"] == f"{HIST_PICKER}::test_a[chromium]" and failure["origin"] == "lane"
+    assert len(_calls(out)) == 2  # one fingerprint, one record
+    assert not list(tmp_path.glob("**/fingerprint.json"))  # the temp dir is gone
+
+
+@pytest.mark.parametrize(
+    "form", ["--junitxml={p}", "--junit-xml={p}", "--junitxml {p}", "--junit-xml {p}"]
+)
+@_HISTORY_TIMEOUT
+def test_a_callers_junit_path_is_honored_in_every_form(tmp_path: Path, form: str) -> None:
+    target = tmp_path / "caller.xml"
+    flags = form.format(p=target).split(" ")
+    proc, out, store_dir = _history_run(
+        tmp_path, "--lane", "chats-list", *flags, xml=FAIL_XML, FAKE_RC="1"
+    )
+    assert proc.returncode == 1
+    (args_file,) = out.glob("args.*")
+    args = args_file.read_text().splitlines()
+    assert sum(a.startswith("--junit") for a in args) == 1  # no second flag was added
+    assert target.exists()
+    assert [f["node"] for f in _store(store_dir, "failure")] == [f"{HIST_PICKER}::test_a[chromium]"]
+
+
+@_HISTORY_TIMEOUT
+def test_a_parallel_child_neither_records_nor_adds_a_junit_flag(tmp_path: Path) -> None:
+    proc, out, store_dir = _history_run(
+        tmp_path, "--lane", "chats-list", RUN_TESTS_PARENT_PID=str(os.getpid())
+    )
+    assert proc.returncode == 0
+    (args_file,) = out.glob("args.*")
+    assert not any(a.startswith("--junit") for a in args_file.read_text().splitlines())
+    assert _calls(out) == [] and not store_dir.exists()
+
+
+@_HISTORY_TIMEOUT
+def test_plain_pytest_list_and_unknown_lane_never_record(tmp_path: Path) -> None:
+    for args in (("tests/test_x.py",), ("--lane", "chats-list", "--list"), ("--lane", "nope")):
+        _, out, store_dir = _history_run(tmp_path / "_".join(args).replace("/", "-"), *args)
+        assert _calls(out) == [] and not store_dir.exists(), args
+
+
+@_HISTORY_TIMEOUT
+def test_a_lane_run_with_an_exported_selection_records_as_mode_lane(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", f"{RAIL}")
+    proc, out, store_dir = _history_run(
+        tmp_path / "r", "--lane", "chats-list", RUN_TESTS_SELECT_FILE=str(sel)
+    )
+    assert proc.returncode == 0, proc.stderr
+    (run,) = _store(store_dir, "run")
+    assert run["mode"] == "lane" and run["origin"] == "lane"
+
+
+@pytest.mark.parametrize(
+    "env", [{"THE_ONE_TEST_HISTORY": "0"}, {"THE_ONE_TEST_MAP_RAW": "1"}], ids=["off", "map-raw"]
+)
+@_HISTORY_TIMEOUT
+def test_the_opt_outs_skip_the_recorder_before_python_is_called(tmp_path: Path, env) -> None:
+    proc, out, store_dir = _history_run(tmp_path / "lane", "--lane", "chats-list", **env)
+    assert proc.returncode == 0 and _calls(out) == [] and not store_dir.exists()
+    proc, out, store_dir = _history_run(tmp_path / "par", "--parallel", "3", **env)
+    assert proc.returncode == 0 and _calls(out) == [] and not store_dir.exists()
+    assert not list((tmp_path / "par").glob("**/run.json"))
+
+
+@_HISTORY_TIMEOUT
+def test_the_recorder_failing_never_changes_the_exit_code(tmp_path: Path) -> None:
+    for rc in ("0", "1"):
+        proc, out, _ = _history_run(
+            tmp_path / f"lane{rc}", "--lane", "chats-list", FAKE_RC=rc, FAKE_HISTORY_FAIL="1"
+        )
+        assert proc.returncode == int(rc), proc.stderr
+        assert proc.stdout == "" and "recorder blew up" in proc.stderr
+        proc, out, _ = _history_run(
+            tmp_path / f"par{rc}", "--parallel", "3", FAKE_RC=rc, FAKE_HISTORY_FAIL="1"
+        )
+        assert proc.returncode == int(rc), proc.stderr
+        assert f"PARALLEL_RESULT rc={rc}" in proc.stdout
+        assert "recorder blew up" not in proc.stdout
+        assert len(_calls(out)) == 1  # the fingerprint failed, so no record was attempted
+
+
+@_HISTORY_TIMEOUT
+def test_a_parallel_run_records_one_run_with_the_raw_lane_rcs(tmp_path: Path) -> None:
+    proc, out, store_dir = _history_run(tmp_path, "--parallel", "3", "--tb=short")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.count("PARALLEL_RESULT") == 1
+    (run,) = _store(store_dir, "run")  # the lane children recorded nothing of their own
+    assert run["mode"] == "full" and run["origin"] == "gate"
+    assert set(run["lanes"]) == set(LANES) and run["engines"] == ["chromium", "webkit"]
+    assert all(v == {"rc": 0, "status": "ok"} for v in run["lanes"].values())
+    assert [c.split()[2] for c in _calls(out)] == ["fingerprint", "record"]
+    for args_file in out.glob("args.*"):  # one junit flag per child, the parent's
+        assert sum(a.startswith("--junit") for a in args_file.read_text().splitlines()) == 1
+
+
+@_HISTORY_TIMEOUT
+def test_a_lane_with_rc_zero_and_no_junit_is_recorded_no_junit_with_its_raw_rc(
+    tmp_path: Path,
+) -> None:
+    proc, _, store_dir = _history_run(tmp_path, "--parallel", "3", FAKE_NO_XML="1")
+    assert proc.returncode == 1  # the summary rewrote every rc to 1
+    (run,) = _store(store_dir, "run")
+    assert all(v == {"rc": 0, "status": "no-junit"} for v in run["lanes"].values())
+
+
+@_HISTORY_TIMEOUT
+def test_a_killed_lane_in_a_finished_summary_is_recorded_killed(tmp_path: Path) -> None:
+    proc, _, store_dir = _history_run(tmp_path, "--parallel", "3", FAKE_RC="137")
+    assert proc.returncode == 137
+    (run,) = _store(store_dir, "run")
+    assert all(v == {"rc": 137, "status": "killed"} for v in run["lanes"].values())
+    assert run["mode"] == "full"
+
+
+@_HISTORY_TIMEOUT
+def test_a_select_run_is_mode_select_and_a_full_selection_is_mode_full(tmp_path: Path) -> None:
+    sel = _selection(tmp_path / "s", RAIL)
+    _, _, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
+    (run,) = _store(store_dir, "run")
+    assert run["mode"] == "select" and set(run["lanes"]) == {"chats-list"}
+    node_sel = _selection(tmp_path / "n", RAIL, f"{PICKER}::test_skip_link_first_tab")
+    _, _, store_dir = _history_run(tmp_path / "c", "--parallel", "3", "--select", str(node_sel))
+    (run,) = _store(store_dir, "run")  # the smoke child is a lane like any other
+    assert set(run["lanes"]) == {"chats-list", "selected-smoke"}
+    assert run["lanes"]["selected-smoke"]["status"] == "ok"
+    full = _selection(tmp_path / "f", "FULL because a test says so")
+    _, _, store_dir = _history_run(tmp_path / "b", "--parallel", "3", "--select", str(full))
+    (run,) = _store(store_dir, "run")
+    assert run["mode"] == "full" and set(run["lanes"]) == set(LANES)
+
+
+@_HISTORY_TIMEOUT
+def test_an_aborted_parallel_run_records_nothing(tmp_path: Path) -> None:
+    import signal
+    import time
+
+    env = _history_env(tmp_path, FAKE_SLEEP="30")
+    out = tmp_path / "out"
+    proc = subprocess.Popen(
+        ["bash", str(SCRIPT), "--parallel", "3"],
+        cwd=REPO,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.time() + 60
+        while time.time() < deadline and len(list(out.glob("args.*"))) < 1:
+            time.sleep(0.2)
+        assert list(out.glob("args.*")), "no lane child started"
+        proc.send_signal(signal.SIGTERM)
+        try:
+            stdout, _ = proc.communicate(timeout=_SUBPROCESS_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            pytest.fail(
+                f"aborted runner still running after {_SUBPROCESS_TIMEOUT}s\n"
+                f"stdout: {_text(exc.stdout)}\nstderr: {_text(exc.stderr)}"
+            )
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert proc.returncode == 143
+    assert "parallel run aborted" in stdout
+    assert [c.split()[2] for c in _calls(out)] == ["fingerprint"]  # no record
+    assert not (tmp_path / "store" / "failures.jsonl").exists()
+
+
+@_HISTORY_TIMEOUT
+def test_a_timed_out_lane_run_is_not_recorded(tmp_path: Path) -> None:
+    proc, out, store_dir = _history_run(
+        tmp_path, "--lane", "chats-list", TEST_TIMEOUT="2", FAKE_SLEEP="30"
+    )
+    assert proc.returncode == 137 and "TIMEOUT after 2s" in proc.stderr
+    assert [c.split()[2] for c in _calls(out)] == ["fingerprint"]
+    assert not store_dir.exists()
+
+
+def _script_text() -> str:
+    return SCRIPT.read_text()
+
+
+def test_summary_done_is_set_before_the_recorder_and_the_signals_are_ignored_for_it() -> None:
+    text = _script_text()
+    result = text.index('echo "PARALLEL_RESULT rc=$final')
+    done = text.index("summary_done=1\n", result)
+    ignore = text.index("trap '' TERM INT USR1", done)
+    recorder = text.index("history_py record --dir", done)
+    final = text.index('exit "$final"', done)
+    assert result < done < ignore < recorder < final
+    # the raw rcs come from lane_rc, not the summary loop's rewritten rc
+    assert '"$l=${lane_rc[$l]:-}"' in text
+
+
+def test_the_single_lane_recorder_runs_with_the_signals_ignored() -> None:
+    text = _script_text()
+    start = text.index('if [[ -n "$hist_tmp" ]]; then\n  if [[ "$timed_out"')
+    ignore = text.index("trap '' TERM INT USR1", start)
+    recorder = text.index("history_py record --mode lane", start)
+    assert start < ignore < recorder
+    # the exit traps that would turn a signal into 143/130 are set earlier and still active
+    assert text.index("trap 'exit 143' TERM", text.index("trap cleanup EXIT")) < start
+
+
+def test_the_recorder_gets_absolute_paths_because_it_runs_from_the_repo_root() -> None:
+    text = _script_text()
+    assert '( cd "$repo_root" && timeout -k 5 60 "$hist_python"' in text
+    assert 'hist_python="$PWD/$hist_python"' in text
+    assert 'lane_dir="$PWD/$lane_dir"' in text
+    assert 'hist_junit="$PWD/$hist_junit"' in text
+
+
+def test_the_history_hooks_sit_outside_the_lane_definition_region() -> None:
+    from scripts.test_map import shell_lanes
+
+    text = _script_text()
+    ranges = shell_lanes.regions(text)
+    assert ranges
+    for n, line in enumerate(text.splitlines(), 1):
+        if "history_" in line or "hist_" in line or "THE_ONE_TEST_HISTORY" in line:
+            assert not any(a <= n <= b for a, b in ranges), f"line {n} is inside a lane region"
+
+
+def test_history_is_opted_out_in_ci_and_documented_in_help() -> None:
+    assert "THE_ONE_TEST_HISTORY=0" in _browser_script()
+    proc = _list("--help")
+    assert "THE_ONE_TEST_HISTORY=0" in proc.stdout and "scripts.test_history report" in proc.stdout
+    assert _clean_env()["THE_ONE_TEST_HISTORY"] == "0"
