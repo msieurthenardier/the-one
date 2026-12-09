@@ -107,10 +107,15 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   - Each reading is reported against the 10-minute target. Missing the target on a loaded host
     is reported, not a failure. A single-area miss on a quiet host needs an explanation in the
     debrief.
-- [ ] **The full suite is faster.** The full local gate runs in at most 30 minutes on a quiet
-  host (today about 53), with the cap still at 3 lanes. Concourse's full browser run on `main`
-  is measurably shorter than today's. The 30-minute bar is provisional until Flight 3's
-  measurements.
+- [ ] **The full suite is faster.** The full local gate with both engines runs in at most
+  **35 minutes** on a quiet host (today about 53), with the cap still at 3 lanes. Concourse's
+  full browser run on `main` is measurably shorter than today's.
+  - Restated by the operator at Flight 4 planning (2026-12-08), from a provisional 30. The
+    quiet reading then was 34.8 min (2,090 s, pool on, both engines).
+  - The Chromium-only local `gate-full` (Flight 4) is reported too, but it is not the bar.
+  - The measured quantity is the browser half's `PARALLEL_RESULT total` in a quiet
+    `make gate-release`, the quantity the 34.8-min reading measured. The unit tier runs before
+    it and is reported beside it.
 - [ ] **No behavior loses its only check without the operator's say.**
   - Every browser test that is merged, moved to another tier or deleted is listed with the
     test that now covers its behavior, or marked as uncovered.
@@ -190,13 +195,14 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   and which tests really need a fresh process (restart, first boot, migration, seam environment
   variables). It needs an audit of server-side state first: the `lru_cache`s, module globals,
   background tasks, WebSocket connections and MCP runtimes. (Flight 3)
-- [ ] **Which engines does the standard gate run?** The default is that a selected lane runs
-  with the engines it runs today (WebKit too for the contracts lanes and `layout`). Flight 1
-  confirms or proposes otherwise.
-- [ ] **Should CI change shape?** For example, parallel lanes in Concourse, or Chromium and
-  WebKit split. CI is outside the local host policy, but the CI worker's capacity is not yet
-  measured. (Flight 3)
-- [ ] **Is 30 minutes the right full-gate bar?** It is set from today's numbers: setup is about
+- [x] **Which engines does the standard gate run?** Chromium only (operator, Flight 4
+  planning, 2026-12-08). The standard gate and the local `gate-full` run Chromium; CI on
+  `main`, the release gate and the mission-end gate run Chromium and WebKit. A WebKit-only
+  regression now surfaces in CI or at release, not before merge.
+- [x] **Should CI change shape?** Measure it, then run lanes in parallel if the worker has room
+  (operator, Flight 4 planning). CI's workers share this host, so the host policy applies.
+- [x] **Is 30 minutes the right full-gate bar?** No: 35 minutes for the both-engine full gate
+  (operator, Flight 4 planning, after a quiet 34.8-min reading). It is set from today's numbers: setup is about
   half of flow-lane time, and Flight 2 shrinks the suite. Flight 3 confirms or revises it with
   the operator.
   - Update, 2026-12-08: Flight 2 did not shrink the suite; merging measured at 2 to 3%. Boot
@@ -249,11 +255,14 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   - **Landed 2026-12-08.** The full pool-on run took 2,074 s against Flight 1's 2,879 s
     (-28%), at load 0.79, so it is reference-grade. 2,155 servers were taken, with 0
     fallbacks. `contracts-controls` (582 s) is now the longest lane, an input to Flight 4.
-- [ ] Flight 4: **A rebalanced suite.**
-  - Splitting or rebalancing the longest lanes as a lane-definition-only edit;
-  - CI's browser job;
+- [ ] ~~Flight 4: **A rebalanced suite.**~~ Re-framed at planning (2026-12-08) as **Leaner
+  full runs** (`flights/04-leaner-full-runs/`):
+  - the rebalance is retired, because the lanes already pack at 98% (Flight 3 debrief, and a
+    quiet reading at planning);
+  - WebKit moves to CI, the release gate and the mission-end gate (operator);
+  - the contract harness loads as one document;
+  - CI's browser job is measured, then parallelized;
+  - squawk 0482 is fixed;
   - quiet re-budgets of every lane (squawk 0470 included);
-  - the closing quiet gate, which measures the full-suite criterion.
-
-  The 30-minute bar is confirmed or restated with the operator at its planning, from Flight
-  3's measured saving.
+  - the closing quiet readings measure the full-suite criterion against the restated 35-min
+    bar.
