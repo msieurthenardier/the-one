@@ -1,6 +1,6 @@
 # Flight: Leaner Full Runs
 
-**Status**: landed
+**Status**: completed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 > **Landed 2026-12-08 by operator decision ("land flight 4")**:

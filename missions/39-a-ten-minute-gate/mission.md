@@ -1,6 +1,13 @@
 # Mission: A Ten-Minute Gate
 
-**Status**: active
+**Status**: completed
+
+> **Completed 2026-12-08.** See [mission-debrief.md](mission-debrief.md).
+> - Met: 5 of 8 criteria.
+> - Partly met: the ten-minute standard gate, and the test-health squawks (0470 and the lane
+>   budgets remain).
+> - Not shown: the 35-min full suite. The operator chose to record it as unproven; there is
+>   no quiet reading of the final code, and CI is down.
 
 ## Outcome
 
@@ -81,7 +88,7 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
 
 ## Success Criteria
 
-- [ ] **The standard gate picks its own tests.**
+- [x] **The standard gate picks its own tests.**
   - Given a change (a branch against `main`, or uncommitted work), the tooling chooses which
     tests run and prints why it chose each lane.
   - Nobody lists lanes by hand.
@@ -93,7 +100,7 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
     selects the full suite.
   - A file that no rule maps selects the full suite, so an unmapped file never selects too
     little.
-- [ ] **Selection is checked against history before it is trusted.**
+- [x] **Selection is checked against history before it is trusted.**
   - Replayed against recorded cross-lane failures, the selection includes every lane that
     failed at those changes' full gates. The cases are sortie 10 leg 3 part A's 12 pins and
     the cross-lane failures in Mission 36 to 38 flight logs and squawks. The flight that builds
@@ -116,14 +123,14 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   - The measured quantity is the browser half's `PARALLEL_RESULT total` in a quiet
     `make gate-release`, the quantity the 34.8-min reading measured. The unit tier runs before
     it and is reported beside it.
-- [ ] **No behavior loses its only check without the operator's say.**
+- [x] **No behavior loses its only check without the operator's say.**
   - Every browser test that is merged, moved to another tier or deleted is listed with the
     test that now covers its behavior, or marked as uncovered.
   - Every uncovered deletion is on a list the operator approved before it landed.
-- [ ] **Cheaper startup keeps tests independent.** Tests that share a server or browser still
+- [x] **Cheaper startup keeps tests independent.** Tests that share a server or browser still
   pass when run alone, in their lane and in the full suite. A test cannot see another test's
   data unless it is designed to share it.
-- [ ] **The gate tiers are written down where crews read them.** CLAUDE.md "Testing" and the
+- [x] **The gate tiers are written down where crews read them.** CLAUDE.md "Testing" and the
   crew files say which gate closes a leg, a flight, a HAT fix, a squawk, a mission and a
   release, and the automated selection replaces squawk 0334's manual grep rule.
 - [ ] **The open test-health squawks are closed.** Squawk 0467 (the `gleepglorp-kinds` fill
