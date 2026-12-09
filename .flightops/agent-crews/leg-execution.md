@@ -76,7 +76,7 @@ The Flight Director (Mission Control) orchestrates this phase using the
 2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
    unit" rule). The flight log records the gate's `standard gate: ...` selection line.
 3. `make gate-release` (both engines) runs only for a mission's last flight, a release and lane
-   budget readings. `make gate-full` is Chromium only. The standard gate runs both engines by
+   budget readings. `make gate-full` runs both engines for now (DD10, while CI's browser job is down; Chromium only once CI runs again). The standard gate runs both engines by
    itself when the selector names the engine harness or a dependency change (M39 F4).
 
 ### Outward steps (workflow dispatch, tag push, release)

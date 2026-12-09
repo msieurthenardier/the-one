@@ -177,6 +177,19 @@ gate.
 - **Operator, during Flight 4 (2026-12-08): a browser suite of at most 100 tests.** It is
   the next mission, after Mission 39; tests leave by deletion from an approved list; the goal
   is time. Recorded in `mission.md` "Next Mission".
+- **Operator, 2026-12-08: "land flight 4."** The flight lands with Legs 1 and 2. Leg 3 is
+  aborted; Leg 4 (`ci-parallel`) is not flown, because Concourse is down. DD10 is applied
+  (see Flight Director Notes): `make gate-full` runs both engines until CI's browser job runs
+  again.
+  - **Squawk 0483 logged** (routine, open). The DD10 pass's unit run failed once on the chat
+    search p95 timing test at load 23-27; the test passed alone on a rerun.
+  - **Carried to the mission debrief:**
+    - the full-suite criterion: no quiet reading of this flight's code;
+    - CI's before and after measurements;
+    - lane budgets and squawk 0470;
+    - the durable Chromium junit for `TEST_MAP_DURATIONS`;
+    - dropping DD10 once CI runs again;
+    - squawks 0480, 0481 and 0483.
 - **Operator, during Flight 4 (2026-12-08): "abort the readings."** Leg 3 (`closing-readings`)
   is `aborted` before any run started; nothing was running. Consequences:
   - no quiet reading of Flight 4's code exists. The mission's full-suite criterion keeps the
@@ -317,6 +330,17 @@ gate.
       then 2.0 to 2.0.
     - the three failing node ids plus their siblings in isolation: 38 passed, load 0.7.
     - `--lane contracts-controls`: 1392 passed, 4 skipped (268.99 s); load about 2.
+- **DD10 applied at landing**: `make gate-full` now calls `$(MAKE) test-browser
+  THE_ONE_TEST_ENGINES=chromium,webkit` (the `gate-release` mechanism) until CI's browser job
+  runs again; `THE_ONE_TEST_ENGINES ?= chromium` is unchanged, so `make gate` and a bare
+  `make test-browser` stay Chromium-only. The Makefile help and comment, CLAUDE.md, README.md,
+  CONTRIBUTING.md, `the_one/agents.md` and `.flightops/agent-crews/leg-execution.md` say so; no
+  test pinned gate-full's engines. Unit tier (`THE_ONE_TEST_NETNS=1 make test-unit`): 13268
+  passed, 15 skipped, 1 failed
+  (`test_search_p95_over_a_thousand_chats_is_under_300_ms`, a timing test, host load about 25
+  from other work); it passed alone on rerun (12.9 s). `tests/test_run_tests_lanes.py`,
+  `test_standard_gate.py`, `test_test_map_engines.py`: 60 passed. ruff check and format clean.
+  No browser lane was run (both-engine runs of this code passed in `make gate-release`).
 
 ## Reconnaissance Report
 

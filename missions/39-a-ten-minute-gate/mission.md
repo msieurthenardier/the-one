@@ -214,7 +214,9 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
 
 The operator set a target during Flight 4: **a browser suite of at most 100 tests.** "100
 tests should be plenty to make sure the app is working. Time is everything."
-- **Sequencing:** finish Mission 39 first, including Flight 4's quiet readings and its CI leg.
+- **Sequencing:** finish Mission 39 first. As planned, that included Flight 4's quiet readings
+  and its CI leg; the operator later aborted the readings and landed Flight 4 without the CI
+  leg.
   A new mission then plans the 100-test suite from that baseline.
 - **How:** the tests that leave the browser tier are **deleted from a list the operator
   approves**. They are not converted to a JS unit tier or the API tier, and not consolidated.
@@ -268,8 +270,14 @@ tests should be plenty to make sure the app is working. Time is everything."
   - **Landed 2026-12-08.** The full pool-on run took 2,074 s against Flight 1's 2,879 s
     (-28%), at load 0.79, so it is reference-grade. 2,155 servers were taken, with 0
     fallbacks. `contracts-controls` (582 s) is now the longest lane, an input to Flight 4.
-- [ ] ~~Flight 4: **A rebalanced suite.**~~ Re-framed at planning (2026-12-08) as **Leaner
-  full runs** (`flights/04-leaner-full-runs/`):
+- [x] ~~Flight 4: **A rebalanced suite.**~~ Re-framed at planning (2026-12-08) as **Leaner
+  full runs** (`flights/04-leaner-full-runs/`). **Landed 2026-12-08 (operator):**
+  - done: engine tiers (WebKit at CI and release; `gate-full` keeps both under DD10 while CI
+    is down), the one-document harness, and squawk 0482;
+  - not done: the closing readings (aborted by the operator) and the CI leg (Concourse is
+    down). Both carry to the mission debrief, with lane budgets and squawk 0470.
+
+  The plan as written at planning:
   - the rebalance is retired, because the lanes already pack at 98% (Flight 3 debrief, and a
     quiet reading at planning);
   - WebKit moves to CI, the release gate and the mission-end gate (operator);

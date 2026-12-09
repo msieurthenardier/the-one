@@ -1,7 +1,16 @@
 # Flight: Leaner Full Runs
 
-**Status**: in-flight
+**Status**: landed
 **Mission**: [A Ten-Minute Gate](../../mission.md)
+
+> **Landed 2026-12-08 by operator decision ("land flight 4")**:
+> - Legs 1 and 2 are completed.
+> - Leg 3 (`closing-readings`) was aborted by the operator before any run.
+> - Leg 4 (`ci-parallel`) was not flown, because Concourse is down.
+> - Under DD10, `make gate-full` runs both engines until CI's browser job runs again.
+>
+> The criteria below stay as planned. The full-suite criterion and CI's before and after
+> measurements are not met in this flight; they carry to the mission debrief.
 
 ## Contributing to Criteria
 
@@ -470,8 +479,9 @@ accurate.
 - [ ] ~~`closing-readings` - The quiet both-engine and Chromium-only readings, every budget,
   squawk 0470, and the criterion recorded.~~ **Aborted by the operator (2026-12-08)** before
   any run.
-- [ ] `ci-parallel` - After the operator revives Concourse: measure CI before, measure memory,
-  run `--parallel 2` (or more) in CI, and measure after.
+- [ ] ~~`ci-parallel` - After the operator revives Concourse: measure CI before, measure memory,
+  run `--parallel 2` (or more) in CI, and measure after.~~ **Not flown**: the flight landed
+  while Concourse was down (operator, 2026-12-08). Carried to the mission debrief.
 
 ---
 

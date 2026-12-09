@@ -52,7 +52,7 @@ Development and the required gate run on Linux or Windows WSL2. `scripts/run-tes
 pip install -e ".[all-llms,dev]"
 pre-commit install
 make gate            # standard gate: unit tests, then the browser tests your change touches (a fresh clone has no test map, so it runs every browser lane)
-make gate-full       # full gate, Chromium only: unit tests, then every browser lane
+make gate-full       # full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
 make gate-release    # release gate, both engines (a release): unit tests, then every lane in Chromium and WebKit
 # A harness change needs only `make gate`: the tooling picks the full suite and both engines itself.
 ```

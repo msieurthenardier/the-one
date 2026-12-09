@@ -229,7 +229,7 @@ UNIT_TEST_TIMEOUT ?= 120
 # Browser engines (M39 F4 DD1; see CLAUDE.md "Testing"). A plain Make variable, NOT exported:
 # only the browser recipes below hand it to their runner, so `make test-unit` never sees it
 # (tests/test_run_tests_lanes.py strips it anyway). The local gates run Chromium only; `make
-# gate-release` overrides it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES`
+# gate-release` (and, for now, `make gate-full`, DD10) overrides it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES`
 # in the shell beats this default (and `make gate` still runs both engines when the selector asks).
 THE_ONE_TEST_ENGINES ?= chromium
 # A pool-on, Chromium-only --parallel junit directory for `make test-map` to take per-file
@@ -268,9 +268,10 @@ gate: ## Standard gate, Chromium only unless the selector asks for both: unit te
 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" bash scripts/standard_gate.sh
 
 .PHONY: gate-full
-gate-full: ## Full gate, Chromium only: unit tests, then every browser lane, 3 at a time (a full local check; a release, a mission's last flight and budget readings use gate-release)
+gate-full: ## Full gate, both engines for now: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (Chromium only once CI's browser job runs again; a release, a mission's last flight and budget readings use gate-release)
 	$(MAKE) test-unit
-	$(MAKE) test-browser
+# DD10, Mission 39 Flight 4: until Concourse runs the browser job again; then drop this override so gate-full is Chromium-only.
+	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
 
 .PHONY: gate-release
 gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (a release, a mission's last flight, lane budget readings)
