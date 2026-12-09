@@ -63,7 +63,7 @@ task runs the browsers from a copy under `/opt/pw`. The task also forces apt to 
 (the workers have no IPv6 route; one build failed with "Network is unreachable").
 
 **Concurrency policy.** CI runs ONE browser task, whose lanes run one after another, so
-at most one browser lane runs at a time. A local gate (`make gate-full` runs three
+at most one browser lane runs at a time. A local gate (`make gate-full` and `make gate-release` run three
 lanes at once; the standard `make gate` runs fewer) and a CI build never run at the same time on this host. **There are no
 `container_limits` on any task, on purpose:** the local Concourse workers reject them
 (runc: `cannot enter cgroupv2 "/sys/fs/cgroup/garden" with domain controllers -- it is

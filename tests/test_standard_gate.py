@@ -25,7 +25,16 @@ def _exe(path: Path, text: str) -> Path:
     return path
 
 
-def _run(tmp_path: Path, select_exit: int, payload: dict | None = None):
+def _run(
+    tmp_path: Path,
+    select_exit: int,
+    payload: dict | None = None,
+    *,
+    engines_env: str | None = None,
+):
+    """Run the script with stubs. The runner records its argv and its THE_ONE_TEST_ENGINES
+    (``unset`` when absent) in ``runner-env.txt``; ``engines_env`` is the caller's value."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     payload_file = tmp_path / "payload.json"
     payload_file.write_text(json.dumps(payload or {}), encoding="utf-8")
     # `-m scripts.test_map select ...`: write the selection file, print JSON, exit as told.
@@ -47,18 +56,25 @@ exec {sys.executable} "$@"
     args_log = tmp_path / "runner-args.txt"
     runner = _exe(
         tmp_path / "fake-run-tests.sh",
-        f'#!/usr/bin/env bash\necho "$@" > {args_log}\nexit 0\n',
+        f'#!/usr/bin/env bash\necho "$@" > {args_log}\n'
+        f'echo "${{THE_ONE_TEST_ENGINES-unset}}" > {tmp_path / "runner-env.txt"}\nexit 0\n',
     )
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if k != "THE_ONE_TEST_ENGINES"},
         "PYTHON": str(fake_python),
         "RUN_TESTS": str(runner),
         "GATE_SELECT_ARGS": "",
     }
+    if engines_env is not None:
+        env["THE_ONE_TEST_ENGINES"] = engines_env
     done = subprocess.run(
         ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60, check=False
     )
     return done, args_log.read_text(encoding="utf-8").split()
+
+
+def _runner_engines(tmp_path: Path) -> str:
+    return (tmp_path / "runner-env.txt").read_text(encoding="utf-8").strip()
 
 
 def test_selector_crash_runs_the_full_browser_suite(tmp_path: Path) -> None:
@@ -84,6 +100,41 @@ def test_selector_success_passes_the_selection_file(tmp_path: Path) -> None:
     assert "standard gate: warning: map is stale" in done.stdout
     assert "--select" in args
     assert args[args.index("--select") + 1].endswith("selection.txt")
+
+
+_BASE = {"full": False, "reason": "", "files": {}, "smoke": [], "lanes": {}, "warnings": []}
+
+
+def test_a_selection_naming_both_engines_runs_both_whatever_the_caller_exported(
+    tmp_path: Path,
+) -> None:
+    payload = {
+        **_BASE,
+        "engines": ["chromium", "webkit"],
+        "engines_reason": "engine harness: tests/browser/_ui_engines.py",
+    }
+    done, args = _run(tmp_path, 0, payload, engines_env="chromium")
+    assert done.returncode == 0
+    assert (
+        "standard gate: both engines (engine harness: tests/browser/_ui_engines.py)" in done.stdout
+    )
+    assert "--select" in args
+    assert _runner_engines(tmp_path) == "chromium,webkit"
+
+
+def test_a_selection_without_engines_leaves_the_environment_as_inherited(tmp_path: Path) -> None:
+    done, _ = _run(tmp_path / "a", 0, _BASE, engines_env="chromium")  # no `engines` key at all
+    assert "both engines" not in done.stdout
+    assert _runner_engines(tmp_path / "a") == "chromium"
+    done, _ = _run(tmp_path / "b", 0, {**_BASE, "engines": None, "engines_reason": ""})
+    assert "both engines" not in done.stdout
+    assert _runner_engines(tmp_path / "b") == "unset"  # nothing set, nothing invented
+
+
+def test_a_crashing_selector_runs_both_engines(tmp_path: Path) -> None:
+    done, args = _run(tmp_path, select_exit=3, engines_env="chromium")
+    assert "--select" not in args
+    assert _runner_engines(tmp_path) == "chromium,webkit"
 
 
 def test_full_and_empty_selections_are_named(tmp_path: Path) -> None:

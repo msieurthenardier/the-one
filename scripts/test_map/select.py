@@ -33,6 +33,13 @@ class Selection:
     est_seconds: float = 0.0
     warnings: list[str] = field(default_factory=list)
     map_info: dict = field(default_factory=dict)
+    # Engines (M39 F4 DD9): None means the caller's default (THE_ONE_TEST_ENGINES); a list
+    # (both) means the change can break WebKit. Independent of `full`; set_full leaves them.
+    engines: list[str] | None = None
+    engines_reason: str = ""
+    # The unfiltered changed paths `_select` saw (before source_only / only); None when it
+    # returned before computing the change. Private: not in any output.
+    _changed: list[str] | None = field(default=None, repr=False)
     base: str | None = None
     smoke_empty_note: str = ""
     measured_lines: int = 0  # changed lines of modified measured files (backtest)
@@ -94,7 +101,34 @@ def select(
         _select(repo, range_spec, map_file, sel, (source_only, tests_rev, only, shared))
     except Exception as exc:  # the fail-safe: anything unexpected runs everything
         sel.set_full(f"selector error: {type(exc).__name__}: {exc}")
+    _engines(repo, range_spec, sel)
     return sel
+
+
+BOTH_ENGINES = ["chromium", "webkit"]
+
+
+def _engines(repo: Path, range_spec: str | None, sel: Selection) -> None:
+    """The path-only engines pass (DD9): both engines when any changed path is in the engine
+    harness, or when the change cannot be computed (fail safe); otherwise ``None``. Runs even
+    when ``_select`` returned early or raised, and reuses the change ``_select`` computed."""
+    try:
+        changed = sel._changed
+        if changed is None:
+            change = diff.compute_change(repo, range_spec)
+            if change.full_reason:
+                sel.engines = list(BOTH_ENGINES)
+                sel.engines_reason = f"change not computable: {change.full_reason}"
+                return
+            changed = [f.path for f in change.files]
+        hits = [p for p in changed if rules.engine_harness_match(p)]
+        if hits:
+            shown = ", ".join(hits[:3]) + (f" (+{len(hits) - 3} more)" if len(hits) > 3 else "")
+            sel.engines = list(BOTH_ENGINES)
+            sel.engines_reason = f"engine harness changed: {shown}"
+    except Exception as exc:  # fail safe: an error here means both engines
+        sel.engines = list(BOTH_ENGINES)
+        sel.engines_reason = f"engines pass failed: {type(exc).__name__}: {exc}"
 
 
 def _load_map(repo: Path, map_file: str | None, sel: Selection) -> dict | None:
@@ -244,6 +278,7 @@ def _select(
     if change.full_reason:
         sel.set_full(change.full_reason)
         return
+    sel._changed = [f.path for f in change.files]  # unfiltered, for the engines pass
     if source_only:
         change.files = [f for f in change.files if not f.path.startswith("tests/")]
     if only:

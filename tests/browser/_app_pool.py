@@ -136,7 +136,13 @@ class Pool:
             self.direct += 1
             result = self._spawn(tmp_path)
         self.demand = max(0, self.demand - 1)
-        self.fill()
+        try:
+            self.fill()
+        except BaseException:
+            # The fixture never yields, so release would never run: give the
+            # produced server back before re-raising (squawk 0482).
+            self.release(result[1], result[0])
+            raise
         return result
 
     def _claim(self, spare: AppHandle) -> AppTuple | None:

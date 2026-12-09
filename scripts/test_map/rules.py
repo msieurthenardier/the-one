@@ -93,6 +93,7 @@ HARNESS = (
     "tests/browser/conftest.py",
     "tests/conftest.py",
     "tests/browser/_ui_engines.py",
+    "tests/browser/_harness_doc.py",
     "tests/browser/_test_map_recording.py",
     "tests/browser/_test_map_coverage.rc",
     "tests/browser/_app_spawn.py",
@@ -103,6 +104,33 @@ HARNESS = (
     "pyproject.toml",
     "uv.lock",
 )
+
+# The engine harness (M39 F4 DD9): paths whose change can break WebKit with nothing in a
+# Chromium-only gate to see it, so the selector asks for both engines. Not a rule (the rule loop
+# returns early); `select()` makes a separate path-only pass over the unfiltered change. Most
+# entries are also in HARNESS (FULL); `scripts/setup-webkit-userland.sh` and the widget sink
+# (`tests/browser/_widget_sink.py`, `scripts/widget_sink.py`, which serve the combined harness
+# document the WebKit escape battery loads) are the exceptions, so they give both engines over
+# an ordinary selection. A Playwright bump (pyproject.toml, uv.lock) is
+# the likeliest WebKit breaker. Not `ci/tasks/browser.yml`: a local WebKit run does not
+# exercise it. Every non-glob entry must exist on disk (tests/test_test_map_engines.py).
+ENGINE_HARNESS = (
+    "tests/browser/_ui_engines.py",
+    "tests/browser/_harness_doc.py",
+    "tests/browser/_widget_sink.py",
+    "scripts/widget_sink.py",
+    "tests/browser/conftest.py",
+    "scripts/setup-webkit-userland.sh",
+    "scripts/run-tests.sh",
+    "Makefile",
+    "pyproject.toml",
+    "uv.lock",
+)
+
+
+def engine_harness_match(path: str) -> bool:
+    return any(glob_match(g, path) for g in ENGINE_HARNESS)
+
 
 RULES: tuple[Rule, ...] = (
     Rule("full-suite-harness", HARNESS, (("full",),)),

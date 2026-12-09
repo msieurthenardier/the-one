@@ -75,12 +75,14 @@ The Flight Director (Mission Control) orchestrates this phase using the
    itself when the selector says so (harness paths, no map).
 2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
    unit" rule). The flight log records the gate's `standard gate: ...` selection line.
-3. `make gate-full` runs only for a mission's last flight, a release and lane budget readings.
+3. `make gate-release` (both engines) runs only for a mission's last flight, a release and lane
+   budget readings. `make gate-full` is Chromium only. The standard gate runs both engines by
+   itself when the selector names the engine harness or a dependency change (M39 F4).
 
 ### Outward steps (workflow dispatch, tag push, release)
 Project rule (squawk 0268). This is project configuration, not a plugin file; if
 `/mission-control:init-project` ever resets this file, re-apply it.
-A release closes on `make gate-full` before the tag.
+A release closes on `make gate-release` before the tag.
 1. An outward step runs as its own command, never chained after a commit or a push
    with `;` or `&&` (a failed commit must not still dispatch on the old head).
 2. Before it runs, check the pushed head equals the intended commit
@@ -97,7 +99,7 @@ closes the flight.
    deleted selector, class, testid and moved path, and for exact pins of any response
    shape the batch changed, then run the owning lane of each hit.
 3. At each batch end, check every touched lane's wall time against its budget.
-4. Lane budget readings count only from a quiet-host `make gate-full` run (CLAUDE.md
+4. Lane budget readings count only from a quiet-host `make gate-release` run (CLAUDE.md
    "Quiet-host rule"), never from a standard gate, a solo `--lane` run or a loaded host.
 
 ## Template Variables

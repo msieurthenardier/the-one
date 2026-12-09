@@ -121,6 +121,8 @@ def test_filter_keystroke_cost_webkit_reported(
     """Reported, not gated: WebKit has no CPU throttling, so the unthrottled
     medians at 10 and 60 agents are recorded for the flight log. WebKit is
     launched under the shared skip/require policy (``_ui_engines``)."""
+    if "webkit" not in _ui_engines.ENGINES:
+        pytest.skip(f"WebKit is not among the engines ({_ui_engines.ENGINES_ENV})")
     launch_error = None
     browser = None
     try:

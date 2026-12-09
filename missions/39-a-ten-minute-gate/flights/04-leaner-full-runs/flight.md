@@ -1,6 +1,6 @@
 # Flight: Leaner Full Runs
 
-**Status**: ready
+**Status**: in-flight
 **Mission**: [A Ten-Minute Gate](../../mission.md)
 
 ## Contributing to Criteria
