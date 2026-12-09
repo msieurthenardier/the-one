@@ -70,6 +70,8 @@ run:
       # Both engines, explicitly: CI runs WebKit (M39 F4 DD1), the local gates do not.
       export PYTHON=.venv/bin/python TEST_TIMEOUT=5400 THE_ONE_REQUIRE_WEBKIT=1
       export THE_ONE_TEST_ENGINES=chromium,webkit
+      # No failure history in CI (M40 F1): the store is a local, per-clone artifact.
+      export THE_ONE_TEST_HISTORY=0
       # Per-lane logs go to a known dir so a failure's pytest output survives in
       # the build log (the container is torn down afterwards).
       export TEST_LANE_DIR="$PWD/lane-logs"

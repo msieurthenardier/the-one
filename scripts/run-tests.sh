@@ -127,6 +127,10 @@ THE_ONE_TEST_ENGINES (M39 F4) is a comma list of chromium and webkit; unset mean
 Chromium-only run collects no WebKit params, so the contracts lanes and layout run in
 Chromium alone. Anything else (set but empty, an empty element, another name) exits 2.
 Lane budgets are both-engine readings (make gate-release); a Chromium-only run is faster.
+Failure history (M40 F1): a top-level --parallel or --lane run records its failures, what later
+fixed them and a run summary in <git common dir>/the-one-test-history/ (never changes the exit
+code). THE_ONE_TEST_HISTORY=0 turns it off (as does THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY_DIR
+redirects the store. Report: python -m scripts.test_history report.
 In a --parallel run that includes WebKit the contracts-* lanes and layout start with
 THE_ONE_REQUIRE_WEBKIT=1 unless the caller's environment already sets it (any value,
 including empty, wins); with WebKit out of the engines nothing sets it. --plan and the
@@ -471,6 +475,29 @@ webkit_lane() {
   case "$1" in contracts-*|layout) return 0 ;; *) return 1 ;; esac
 }
 
+# --- Failure history recording (M40 F1 L2) ---
+# A top-level --parallel or --lane run appends its failures and a run summary to the local
+# failure store (python -m scripts.test_history; <git common dir>/the-one-test-history/).
+# Off with THE_ONE_TEST_HISTORY=0, and always off for the test-map recorders
+# (THE_ONE_TEST_MAP_RAW set). THE_ONE_TEST_HISTORY_DIR redirects the store. The recorder never
+# changes this script's exit code: every hook is guarded and runs from the repo root under a
+# time limit with all output on stderr. These helpers sit outside the lane-definition region
+# that scripts/test_map/shell_lanes.py scans.
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
+history_on() {
+  if [[ "${THE_ONE_TEST_HISTORY:-1}" == "0" ]]; then return 1; fi
+  if [[ -n "${THE_ONE_TEST_MAP_RAW:-}" ]]; then return 1; fi
+  return 0
+}
+# history_py <args...>: run the recorder from the repo root; never fails, never writes stdout.
+history_py() {
+  # The recorder runs from the repo root, so a relative PYTHON with a slash is made absolute
+  # against the caller's cwd first (callers do the same for the paths they pass).
+  local hist_python="${PYTHON:-python3}"
+  if [[ "$hist_python" == */* && "$hist_python" != /* ]]; then hist_python="$PWD/$hist_python"; fi
+  ( cd "$repo_root" && timeout -k 5 60 "$hist_python" -m scripts.test_history "$@" ) >&2 || true
+}
+
 # Selection file (M39 F1 L2 format): one entry per line, a test file path, a node id
 # (path::name) or a single `FULL <reason>` line; `#` comments and blank lines are ignored.
 # Fills sel_full (0/1), sel_files (assoc: path -> 1) and sel_nodes (array).
@@ -595,6 +622,21 @@ if [[ -n "$parallel" ]]; then
     lane_dir="$(mktemp -d)"
   else
     mkdir -p "$lane_dir"
+  fi
+  # Absolute, so the recorder (which runs from the repo root) resolves it as the caller meant.
+  if [[ "$lane_dir" != /* ]]; then lane_dir="$PWD/$lane_dir"; fi
+
+  # History (M40 F1 DD5): the fingerprint and run.json, before the first child. A reused
+  # TEST_LANE_DIR must not leave an old pair for the recorder.
+  history_run=0
+  if history_on; then
+    rm -f "${lane_dir:?}/fingerprint.json" "${lane_dir:?}/run.json" || true
+    hist_mode=full
+    if [[ "$sel_active" -eq 1 ]]; then hist_mode=select; fi
+    hist_lanes="$(IFS=,; echo "${sched[*]}")" || hist_lanes=""
+    history_py fingerprint --out "$lane_dir/fingerprint.json" --run-out "$lane_dir/run.json" \
+      --mode "$hist_mode" --engines "$engines_list" --lanes "$hist_lanes"
+    if [[ -s "$lane_dir/run.json" && -s "$lane_dir/fingerprint.json" ]]; then history_run=1; fi
   fi
 
   declare -A running=()     # pid -> lane
@@ -779,13 +821,24 @@ if [[ -n "$parallel" ]]; then
   if [[ ${#failed[@]} -gt 0 ]]; then failed_str="$(IFS=,; echo "${failed[*]}")"; fi
   echo "run-tests.sh: total wall ${SECONDS}s; logs in $lane_dir"
   echo "PARALLEL_RESULT rc=$final total=${SECONDS}s lanes=${#sched[@]} engines=$engines_list failed=$failed_str"
+  # History (M40 F1 DD5): the raw lane rcs (not the summary loop's rewritten rc). summary_done
+  # is set first, so a signal during the recorder cannot print a false "aborted" result; the
+  # signals are ignored for the recorder (bounded by its 60 s limit), so the exit code stands.
+  hist_rcs=()
+  for l in "${sched[@]}"; do hist_rcs+=("$l=${lane_rc[$l]:-}"); done
   summary_done=1
+  if [[ "$history_run" -eq 1 ]]; then
+    trap '' TERM INT USR1
+    history_py record --dir "$lane_dir" --rc "${hist_rcs[@]}"
+  fi
   exit "$final"
 fi
 
 # ---------------------------------------------------------------------------
 # Single run (plain pytest, or one lane)
 # ---------------------------------------------------------------------------
+hist_tmp=""
+hist_junit=""
 if [[ -n "$lane" ]]; then
   if ! resolve_lane "$lane"; then
     echo "run-tests.sh: unknown lane '$lane' (want: $LANE_LIST; aliases: chat|studio|system|contracts|gleepglorp)" >&2
@@ -820,6 +873,29 @@ if [[ -n "$lane" ]]; then
   fi
 
   echo "run-tests.sh: lane '$lane' — ${#lane_files[@]} browser test file(s)" >&2
+
+  # History (M40 F1 DD5): only a top-level lane run records (a --parallel child has
+  # RUN_TESTS_PARENT_PID set; the parent records for it and owns its junit path). The
+  # fingerprint is taken before pytest starts; a caller's own junit path is honored.
+  if [[ -z "${RUN_TESTS_PARENT_PID:-}" ]] && history_on; then
+    hist_tmp="$(mktemp -d)" || hist_tmp=""
+    if [[ -n "$hist_tmp" ]]; then
+      for ((hi = 0; hi < ${#pytest_args[@]}; hi++)); do
+        case "${pytest_args[$hi]}" in
+          --junitxml=*|--junit-xml=*) hist_junit="${pytest_args[$hi]#*=}" ;;
+          --junitxml|--junit-xml) hist_junit="${pytest_args[$((hi + 1))]:-}" ;;
+        esac
+      done
+      if [[ -z "$hist_junit" ]]; then
+        hist_junit="$hist_tmp/lane.xml"
+        pytest_args+=("--junitxml=$hist_junit")
+      elif [[ "$hist_junit" != /* ]]; then
+        hist_junit="$PWD/$hist_junit"  # the recorder runs from the repo root
+      fi
+      history_py fingerprint --out "$hist_tmp/fingerprint.json" --mode lane \
+        --engines "${THE_ONE_TEST_ENGINES:-}"
+    fi
+  fi
   set -- -m browser "${lane_files[@]}" "${pytest_args[@]}"
 else
   set -- "${pytest_args[@]}"
@@ -920,6 +996,18 @@ fi
 
 if [[ "$timed_out" -eq 1 ]]; then
   echo "run-tests.sh: TIMEOUT after ${TEST_TIMEOUT}s — killed process group" >&2
+fi
+
+# History (M40 F1 DD5): a top-level lane run records after pytest; a timed-out run is not
+# recorded (like an aborted parallel run). The temp dir is removed here, not by the EXIT trap.
+if [[ -n "$hist_tmp" ]]; then
+  if [[ "$timed_out" -eq 0 ]]; then
+    # Signals are ignored for the recorder (bounded by its 60 s limit), so the pytest rc stands.
+    trap '' TERM INT USR1
+    history_py record --mode lane --junit "$hist_junit" --fingerprint "$hist_tmp/fingerprint.json" \
+      --lane "$lane" --engines "${THE_ONE_TEST_ENGINES:-}" --rc "$rc"
+  fi
+  rm -rf "${hist_tmp:?}" || true
 fi
 
 # pgid already reaped by `wait`; clear it so the EXIT trap is a no-op on the

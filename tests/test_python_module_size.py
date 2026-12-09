@@ -90,6 +90,7 @@ REPO = PACKAGE.parent
 def _harness_sizes() -> dict[str, int]:
     """The test-usage-map harness (M39 F1): no allowance entries, ever."""
     paths = [*sorted((REPO / "scripts" / "test_map").glob("*.py"))]
+    paths += sorted((REPO / "scripts" / "test_history").glob("*.py"))  # M40 F1
     paths.append(REPO / "tests" / "browser" / "_test_map_recording.py")
     paths.append(REPO / "tests" / "browser" / "_app_spawn.py")  # M39 F3 L2
     paths.append(REPO / "tests" / "browser" / "_app_pool.py")
