@@ -121,7 +121,7 @@ everything. The full suite still runs before release and on GitHub.
 
 > **Note:** These are tentative suggestions, not commitments. Flights are planned and created one at a time as work progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] Flight 1: **Failure history.**
+- [x] Flight 1: **Failure history.**
       - The compact failure store, written by gate and lane runs, with run summaries.
       - The one-time transcript backfill: built, tested and run first, since transcripts expire
         daily, then removed.

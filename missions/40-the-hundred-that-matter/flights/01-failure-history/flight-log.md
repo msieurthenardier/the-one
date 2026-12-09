@@ -3,6 +3,10 @@
 **Flight**: [Failure history](flight.md)
 
 ## Summary
+**Landed (2026-12-09).** Both legs completed and committed in `545f0a62`; three review cycles,
+the last finding accepted as designed by the operator; standard gate FULL in both engines
+passed, the first recorded full run. Debrief next, on this branch.
+
 Planning (2026-12-09). Seeded from Sortie 25's approved DD2-DD5 as revised on 2026-12-09
 (operator direction via ATC: a compact failure store, a one-time transcript backfill). The
 operator approved the design outline: three record kinds, "full runs passed" counted from full
@@ -128,6 +132,10 @@ runs only, and two legs with the backfill first. No HAT (operator).
     (see Decisions). The module-wide `timeout(240)` is narrowed to the history tests in the
     commit pass, which runs the changed test file before committing; no further review cycle
     for a marker move.
+  - **Commit and landing:** a Sonnet Developer narrowed the marker (162 passed in the seven
+    files, ruff clean) and committed the flight as `545f0a62` (32 files; `env.sh` and `ev*ls/`
+    left untracked). Legs `completed`; flight `landed`; Flight 1 checked off in the mission.
+    Docs check: CLAUDE.md has the test-history bullet and `the_one/agents.md` its section.
 - Urgency: transcripts expire after 30 days (`cleanupPeriodDays` stays 30, operator), so Leg 1
   runs the backfill as soon as its tests pass.
 
