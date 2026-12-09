@@ -1,6 +1,10 @@
 # Leg: closing-readings
 
-**Status**: ready
+**Status**: aborted
+
+> **Aborted by the operator (2026-12-08), before any run started** ("abort the readings").
+> The host was loaded by another project at the time. No reading was taken, no budget changed,
+> and squawk 0470 stays open. The spec below is kept as written.
 **Flight**: [Leaner Full Runs](../flight.md)
 
 ## Objective

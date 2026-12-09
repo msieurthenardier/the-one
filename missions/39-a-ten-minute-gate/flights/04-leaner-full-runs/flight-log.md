@@ -174,6 +174,19 @@ gate.
   dependencies), `agents.md:3189`, the CONTRIBUTING and PR-template wording, the body and
   `<!--` wording in DD3, the always-true Verification line, and Leg 1's gate stated as an
   exception. That was the second and last review cycle.
+- **Operator, during Flight 4 (2026-12-08): a browser suite of at most 100 tests.** It is
+  the next mission, after Mission 39; tests leave by deletion from an approved list; the goal
+  is time. Recorded in `mission.md` "Next Mission".
+- **Operator, during Flight 4 (2026-12-08): "abort the readings."** Leg 3 (`closing-readings`)
+  is `aborted` before any run started; nothing was running. Consequences:
+  - no quiet reading of Flight 4's code exists. The mission's full-suite criterion keeps the
+    planning reading (2,090 s, both engines, before Legs 1 and 2) as its latest quiet number;
+  - lane budgets are unchanged. `contracts-controls` stays over its 540 s budget;
+  - squawk 0470 stays open;
+  - the selector's `TEST_MAP_DURATIONS` has no durable Chromium junit yet.
+
+  The likely reason is the coming 100-test mission, which makes budgets for today's 26 lanes
+  short-lived. The mission debrief carries these open items.
 - **Operator, after cycle 2 (2026-12-08):**
   - **The WebKit gap while CI is down** (the operator chose "WebKit in CI" before CI was found
     to be down): build the split, and if Concourse is not back by landing, `gate-full` keeps

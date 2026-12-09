@@ -467,8 +467,9 @@ accurate.
   duration source, and docs.
 - [x] `combined-harness` - `load_harness` builds one escaped, cached document. Its gate is a
   both-engine full run, which gates both code legs.
-- [ ] `closing-readings` - The quiet both-engine and Chromium-only readings, every budget,
-  squawk 0470, and the criterion recorded.
+- [ ] ~~`closing-readings` - The quiet both-engine and Chromium-only readings, every budget,
+  squawk 0470, and the criterion recorded.~~ **Aborted by the operator (2026-12-08)** before
+  any run.
 - [ ] `ci-parallel` - After the operator revives Concourse: measure CI before, measure memory,
   run `--parallel 2` (or more) in CI, and measure after.
 
