@@ -210,6 +210,19 @@ Facts that shape the design (survey at `73ee740a`; each flight re-verifies them)
   - The operator decided the bar is settled after Flight 3 measures the warm pool's saving,
     at Flight 4's planning.
 
+## Next Mission (operator decision, 2026-12-08)
+
+The operator set a target during Flight 4: **a browser suite of at most 100 tests.** "100
+tests should be plenty to make sure the app is working. Time is everything."
+- **Sequencing:** finish Mission 39 first, including Flight 4's quiet readings and its CI leg.
+  A new mission then plans the 100-test suite from that baseline.
+- **How:** the tests that leave the browser tier are **deleted from a list the operator
+  approves**. They are not converted to a JS unit tier or the API tier, and not consolidated.
+- **Goal:** wall time. The count of 100 serves it.
+- **Scale at the decision:** 5,468 browser tests (about 3,987 in a Chromium-only run), so
+  about 5,370 would go.
+- Mission 39's debrief carries this forward as the next mission's input.
+
 ## Known Issues
 
 *(none yet)*
