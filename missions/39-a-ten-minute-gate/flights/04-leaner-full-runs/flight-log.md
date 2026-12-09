@@ -198,8 +198,11 @@ gate.
   - squawk 0470 stays open;
   - the selector's `TEST_MAP_DURATIONS` has no durable Chromium junit yet.
 
-  The likely reason is the coming 100-test mission, which makes budgets for today's 26 lanes
-  short-lived. The mission debrief carries these open items.
+  The mission debrief carries these open items.
+  - **The reason** (operator, at the debrief): **host time.** The other project keeps the
+    host busy, and two quiet runs of about 35 minutes each were not worth holding it for. An
+    earlier version of this note guessed that the coming 100-test mission was the reason; the
+    operator corrected that.
 - **Operator, after cycle 2 (2026-12-08):**
   - **The WebKit gap while CI is down** (the operator chose "WebKit in CI" before CI was found
     to be down): build the split, and if Concourse is not back by landing, `gate-full` keeps
