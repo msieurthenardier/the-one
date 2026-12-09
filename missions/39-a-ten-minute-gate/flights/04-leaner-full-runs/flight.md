@@ -462,10 +462,10 @@ accurate.
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `engine-tiers` - The engine variable, `gate-release`, the run-tests.sh and CI wiring, the
+- [x] `engine-tiers` - The engine variable, `gate-release`, the run-tests.sh and CI wiring, the
   selector's both-engines mark for engine-harness changes, the squawk 0482 fix, the selector's
   duration source, and docs.
-- [ ] `combined-harness` - `load_harness` builds one escaped, cached document. Its gate is a
+- [x] `combined-harness` - `load_harness` builds one escaped, cached document. Its gate is a
   both-engine full run, which gates both code legs.
 - [ ] `closing-readings` - The quiet both-engine and Chromium-only readings, every budget,
   squawk 0470, and the criterion recorded.

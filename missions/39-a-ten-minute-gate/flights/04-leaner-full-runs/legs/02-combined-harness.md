@@ -1,6 +1,6 @@
 # Leg: combined-harness
 
-**Status**: landed
+**Status**: completed
 **Flight**: [Leaner Full Runs](../flight.md)
 
 ## Objective
