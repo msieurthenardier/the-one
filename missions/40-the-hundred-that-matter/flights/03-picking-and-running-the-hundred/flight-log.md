@@ -272,6 +272,25 @@ Planning (2026-12-09), on branch `flight/03-picking-and-running-the-hundred` fro
   - The flight is `landed` and checked off in the mission.
   - `[COMPLETE:flight]`. A debrief is recommended next, on this branch, before the merge.
 
+#### Debrief (flight-debrief, plugin 1.2.6, 2026-12-10)
+- **Crew:** an Architect (Sonnet; design review) and a Developer (Sonnet; interview and a fresh
+  `make gate-full`). No human interview: the log covers the flight.
+- **The merge-clearing `gate-full` (operator: the debrief's run) passed on `16a5714e`.**
+  - Unit: 13,809 passed, 16 skipped, 0 failed (181.5 s).
+  - Browser: `PARALLEL_RESULT rc=0 total=1988s lanes=26 engines=chromium,webkit failed=-`.
+  - No flakes. It ran 12:50-13:27 local and started on a quiet host.
+- **Hung waiters (ATC asked, about 70 minutes after the pass).**
+  - The gate itself finished on time. Two wait loops (`until ! pgrep -f "make gate-full"`)
+    matched their own command lines and never exited.
+  - The FD stopped both by PID (957908 and 1253266) and read the result from the log; the
+    Developer then reported.
+  - Logged as squawk 0493.
+- **Debrief written:** `flight-debrief.md`. Squawks 0493 (the debrief crew's wait rule) and 0494
+  (the nested-import guard) are logged.
+- **Flight `completed`** (an FD bookkeeping call).
+- **PR #429** is ready to merge once the operator marks it ready for review. The harness refused
+  the FD's `gh pr ready`, so that step is the operator's.
+
 ### Leg 1 api-and-resolver
 **Status**: landed
 

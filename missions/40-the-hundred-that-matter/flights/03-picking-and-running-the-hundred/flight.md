@@ -1,6 +1,6 @@
 # Flight: Picking and running the hundred
 
-**Status**: landed
+**Status**: completed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
