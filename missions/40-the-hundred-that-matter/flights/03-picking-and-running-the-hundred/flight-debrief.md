@@ -249,7 +249,7 @@ floor-import test, and the two crash tests merged into one. No other redundancy 
 | A FULL gate that picks zero items fails (exit 1) | A missing floor is not a pass | Yes |
 | The FULL message is the last line even after a failed run | So the instruction can't scroll away | Yes |
 | The FD ran DD15 itself on a scratch history copy | The host was loaded at H4; the leg forbade wait loops | Yes: a quiet reading is an FD step after the legs, not a leg step |
-| The fix pass deleted the static floor-import test | The Reviewer called it redundant with the behaviour test; it also covered nested imports | No; restore the nested-import check (squawk 0494) |
+| The fix pass deleted the static floor-import test | The Reviewer called it redundant with the behaviour test; it also covered nested imports | No; restore the nested-import check (squawk 0502, logged as 0494) |
 | A `search.strip_title` extension used only by the replay | It keeps Flight 2's frozen `search-check` result unchanged | Yes: a frozen measurement's inputs are never changed in place |
 
 ## Key Learnings
@@ -351,9 +351,11 @@ floor-import test, and the two crash tests merged into one. No other redundancy 
       item for the same flight, not a squawk)
 - [ ] Re-scope the replay bar to fix events when the CI-history sortie adds catches
       (Recommendation 3)
-- [ ] The crew files tell agents to wait on a recorded PID or the log, never `pgrep -f` on a
-      pattern their own shell holds: squawk 0493
-- [ ] Restore the nested-import check for `scripts/test_map/floor.py`: squawk 0494
+- [x] The crew files tell agents to wait on a recorded PID or the log, never `pgrep -f` on a
+      pattern their own shell holds: squawk 0501 (logged as 0493; renumbered after Sortie 26
+      took 0493-0500), completed 2026-12-10
+- [x] Restore the nested-import check for `scripts/test_map/floor.py`: squawk 0502 (logged as
+      0494), completed 2026-12-10
 - [ ] A sentence in `the_one/agents.md` "Capped gate (M40 F3)": on app-code changes step 2
       usually fills the cap, and the query steps run only on FULL (with Recommendation 1's flight)
 - [ ] Mark PR #429 ready for review: the operator (the harness refused the FD's `gh pr ready`)
