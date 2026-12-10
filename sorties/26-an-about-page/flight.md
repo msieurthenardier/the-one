@@ -1,6 +1,6 @@
 # Sortie: An About page
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -142,7 +142,7 @@ Verified against the working tree at `2383852d` (main).
 ### Prerequisites
 - [x] Branch `sortie/26-an-about-page` in its own worktree (`.claude/worktrees/sortie-26-an-about-page`) from main `2383852d`, apart from the Mission 40 flight 2 work in the main checkout.
 - [x] Mockup approved by the operator (2026-12-09); version 2 is the reference.
-- [ ] HAT: a scratch dev instance on port 8490 or higher with a scratch data folder under `$HOME`, started from the worktree's venv (re-checked at HAT time; CLAUDE.md "Behavior-test credential convention").
+- [x] HAT: a scratch dev instance on port 8490 or higher with a scratch data folder under `$HOME`, started from the worktree's venv (re-checked at HAT time; CLAUDE.md "Behavior-test credential convention").
 
 ### Design Review
 Cycle 1 (Architect, Opus, 2026-12-09): **approve with changes**, all incorporated:
@@ -172,9 +172,9 @@ A second cycle was skipped: the fixes are precise and leave the structure (one r
 One feature slice. Server first (`the_one/about.py`, `about_api.py`, the attach line in `api.py`, unit tests), then the client (page table row, `about-page.js`, the script tag, the admin registration), then the surrounding registrations (GleepGlorp labels, the guide, the test-id registry, `the_one/agents.md` "Settings nav and pages"), then the page-list pins and the browser flow. Gate: `make gate` (the unit tier plus the browser tests the change touches, which includes the `settings` lane files and the page-list pins).
 
 ### Checkpoints
-- [ ] `GET /api/about` returns every fact, with a credential only
-- [ ] `#settings/about` renders the four sections and Copy details
-- [ ] Nav, Jump to, router title, GleepGlorp label and guide name the page
+- [x] `GET /api/about` returns every fact, with a credential only
+- [x] `#settings/about` renders the four sections and Copy details
+- [x] Nav, Jump to, router title, GleepGlorp label and guide name the page
 - [ ] `make gate` green
 
 ### Adaptation Criteria
@@ -190,15 +190,15 @@ One feature slice. Server first (`the_one/about.py`, `about_api.py`, the attach 
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses.
 
-- [ ] `about-page` - `GET /api/about`, the About page, its registrations and every test that names the Settings pages
-- [ ] `hat` *(optional, operator opted in)* - Guided HAT on a scratch instance: the page in both themes and at a narrow width, the links, Copy details and the error state
+- [x] `about-page` - `GET /api/about`, the About page, its registrations and every test that names the Settings pages
+- [x] `hat` *(optional, operator opted in)* - Guided HAT on a scratch instance: the page in both themes and at a narrow width, the links, Copy details and the error state
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
 - [ ] Tests passing
 - [ ] Documentation updated (`the_one/agents.md`, the app guide, `docs/ui-testid-registry.md`)

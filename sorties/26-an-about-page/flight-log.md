@@ -5,6 +5,8 @@
 ## Summary
 Charter agreed 2026-12-09 (operator). Planning in its own worktree, apart from the Mission 40 flight 2 work in the main checkout. Mockup approved (version 2 is the reference: About under General). One Architect review cycle, approve with changes, all incorporated. Operator approved; status `ready`.
 
+Executed 2026-12-09/10. Leg 1 `about-page` was committed as `e99660dd` (draft PR #428) after one review fix pass. The standard gate is green. Leg 2 `hat` passed, with no fixes. Status `landed`; the debrief is next.
+
 ### Flight Director Notes
 - Qualification: one outcome (an About page), one design cluster (which facts, where they come from, how they show), one flight, no new subsystem. No overlap with open sorties 12 and 25 or Mission 40.
 - Operator rulings, 2026-12-09: charter agreed; no "Run diagnostics" button in this sortie; links to the release notes, the repository and the license; a HAT leg.
@@ -37,6 +39,13 @@ Charter agreed 2026-12-09 (operator). Planning in its own worktree, apart from t
 - The Flight Director stopped its own gate run (unit tier about 24%). The fix pass edits files that run reads, so its result would have described neither state. The fix Developer's `make gate` is the gate of record. Fix pass spawned (Developer, Sonnet) with all seven items.
 - Fix pass re-review. Both reviewers confirmed (`[HANDOFF:confirmed]`); the Reviewer was Sonnet. The Reviewer read the 405 assertion as still present, but the Flight Director checked: `tests/test_about.py` has no 405 assertion, so finding 2 is resolved. Focus kept on a time-zone change (item 7) has no test; the HAT covers it.
 - Review passed and the gate is green. Leg 1 is set to `completed`, and the commit is spawned (Developer, Sonnet). The HAT leg follows on the same branch.
+- Committed `e99660dd` (`sortie/26: An About page in Settings`, 36 files). Pushed; draft PR #428.
+- HAT leg designed (`legs/02-hat.md`, H1-H9). Apparatus:
+  - scratch instance on port 8490, data directory `~/the-one-s26-hat/data`, dev mode, scratch working directory, worktree `.venv`;
+  - PID 2516876, confirmed as the owner of the port;
+  - credential minted with `rotate-api-credential`;
+  - `/api/about` checked by curl (1.3.0, source, schema 61, the scratch folder, 127.0.0.1:8490);
+  - the handoff link written to a scratchpad file and not printed.
 
 ---
 
@@ -54,6 +63,17 @@ Charter agreed 2026-12-09 (operator). Planning in its own worktree, apart from t
 - Falsified: `test_release_link_carries_the_label_the_page_shows` (yes), the alert-region assertion in the failed-request test (yes), `test_the_page_is_busy_while_the_request_is_pending` (yes); the release-link label assertion in the links test and the extra `aria-busy` absence assertions (no); the key-set pin is unchanged.
 - Browser file: 5 passed. Gate: unit tier of `make gate` 13382 passed, 0 failed (first run failed `test_no_raw_goto_in_browser_tests` on my own raw `page.goto`, fixed with `_nav.goto`). `standard gate: 189 files in 27 lanes + 6 smoke`; the browser tier was still running (settings lane in flight, earlier lanes rc=0) when this entry was written.
 - Final gate result (Flight Director, from the gate log): `PARALLEL_RESULT rc=0 total=1781s lanes=23 engines=chromium failed=-`. Every lane and the smoke run were rc=0, with no flake. Unit tier: 13382 passed, 40 skipped. Run on Python 3.12.3.
+
+### Leg 2 `hat`: completed (operator with the Flight Director, 2026-12-10)
+- Scratch instance on port 8490, with its data directory under `$HOME`, in dev mode, run from the worktree `.venv`. It was stopped by its recorded PID afterwards, and its folder removed.
+- H1-H7 passed: the page and its facts, the three links, Copy details, the other theme, a narrow window, Jump to and the keyboard order, and the time-zone change.
+- H8 (the error state) was skipped by the operator and accepted on the automated failure-state browser test.
+- H9: the operator signed off with "all good". No inline fixes, so no further gate was needed.
+- Handoff links:
+  - The first link, written to a file, was not used.
+  - The operator asked for a link in chat. That one expired before it was opened, and the next one worked.
+  - This fits the documented few-minute lifetime.
+  - Worth a debrief note: give the HAT link only when the operator is ready to open it.
 
 ---
 
