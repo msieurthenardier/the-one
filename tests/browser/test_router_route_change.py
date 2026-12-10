@@ -42,7 +42,7 @@ def _calls(page: Page) -> list[dict]:
     return page.evaluate("() => window.__rc")
 
 
-@pytest.mark.smoke
+@pytest.mark.floor("area", "shell")
 def test_a_commit_notifies_once_after_the_area_mounted(
     app_with_agent: SeededApp, page: Page
 ) -> None:

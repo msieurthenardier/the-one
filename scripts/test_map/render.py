@@ -32,7 +32,6 @@ def selection_text(sel: Selection) -> str:
         lines.append(f"FULL {sel.reason}")
     else:
         lines.extend(sel.files)
-        lines.extend(sel.smoke)
     return "\n".join(lines) + "\n"
 
 
@@ -42,8 +41,8 @@ def as_json(sel: Selection) -> str:
             "full": sel.full,
             "reason": sel.reason,
             "files": sel.files,
-            "smoke": sel.smoke,
-            "smoke_reasons": sel.smoke_reasons,
+            "floor_reasons": sel.smoke_reasons,
+            "floor_trigger": sel.floor_trigger,
             "lanes": sel.lanes,
             "est_browser_seconds": None if sel.full else sel.est_seconds,
             "warnings": sel.warnings,
@@ -73,7 +72,7 @@ def explain(sel: Selection) -> str:
         " (map durations divided by the recording overhead)" if sel.map_info.get("inflated") else ""
     )
     out.append(
-        f"{len(sel.files)} test file(s), {len(sel.smoke)} smoke node id(s); estimated browser "
+        f"{len(sel.files)} test file(s); estimated browser "
         f"time {sel.est_seconds:.0f}s over {WORKERS} workers{inflated}"
     )
     for lane, e in sorted(sel.lanes.items()):
@@ -82,14 +81,7 @@ def explain(sel: Selection) -> str:
     for path, reasons in sel.files.items():
         out.append(f"  {path}")
         out.extend(f"      {r}" for r in reasons)
-    out.append("smoke:")
-    if sel.smoke:
-        out.extend(f"  {n}" for n in sel.smoke)
-    elif sel.smoke_empty_note:
-        out.append(f"  (none: {sel.smoke_empty_note})")
-    else:
-        out.append("  (not requested)")
     if sel.smoke_reasons:
-        out.append("smoke reasons:")
+        out.append("floor reasons:")
         out.extend(f"  {r}" for r in sel.smoke_reasons)
     return "\n".join(out) + "\n"

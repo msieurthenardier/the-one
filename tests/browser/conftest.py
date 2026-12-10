@@ -57,6 +57,7 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from browser import _app_pool as app_pool
+from browser import _floor as floor
 from browser import _test_map_recording as recording
 from browser._app_spawn import (  # noqa: F401 - re-exported for the test files
     OLLAMA_LIBRARY_TEST_CATALOG,
@@ -124,6 +125,17 @@ def pytest_configure(config: pytest.Config) -> None:
         os.environ["_PYTEST_SNAPSHOT_UPDATE"] = "1"
     recording.configure(config)
     app_pool.validate(config)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """With ``THE_ONE_FLOOR_CASES=1`` keep only the floor cases of a floor-marked function (the
+    crash fallback and the floor guard); off by default, so no other run changes."""
+    if os.environ.get("THE_ONE_FLOOR_CASES") != "1":
+        return
+    kept, removed = floor.filter_items(items)
+    if removed:
+        items[:] = kept
+        config.hook.pytest_deselected(items=removed)
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:

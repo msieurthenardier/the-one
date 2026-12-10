@@ -27,7 +27,7 @@ from playwright.sync_api import Page, expect
 
 
 @pytest.mark.browser
-@pytest.mark.smoke
+@pytest.mark.floor("area", "mcp")
 def test_mcp_created_toast_survives_the_remount(app_clean: str, page: Page) -> None:
     """DD5: the toast belongs to the page, so the create -> edit remount cannot take it."""
     _nav.goto_settled(page, app_clean, "library/mcp/~new")

@@ -62,6 +62,7 @@ def _laid_out(page: Page) -> None:
     expect(page.locator('[data-testid="c"] svg')).to_have_attribute("data-width", "614")
 
 
+@pytest.mark.floor("area", "chart-corpus")
 def test_parse_accepts_every_valid_corpus_file_and_refuses_with_the_exact_sentence(
     engine_page: Page,
 ) -> None:

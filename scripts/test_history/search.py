@@ -9,8 +9,9 @@ and reports where their tests rank; no result fails it (operator: no bar).
 from __future__ import annotations
 
 import json
+import re
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,6 @@ from scripts.test_history import (
     aliases,
     cases,
     catalog,
-    catalog_cli,
     classify,
     describe,
     freshness,
@@ -36,6 +36,7 @@ BACKTEST = Path("scripts/test_map/backtest_cases.json")
 BACKTEST_KINDS = ("recorded", "derived")
 TITLE_LABELS = ("Mission", "Sortie", "Flight")
 SMALL_N = 5
+_COMMIT_LABEL = re.compile(r"^flight/\d+(\s+leg \d+)?: ")
 
 
 def _default_backend() -> Any:
@@ -59,10 +60,13 @@ class Prepared:
     records: list[dict[str, Any]]  # the collected functions, sorted by id
 
 
-def prepare(repo: Path, directory: Path | None) -> Prepared:
-    """Sync (collecting) and annotate freshness."""
-    result = catalog.sync(repo, directory)
-    fresh = catalog_cli.annotate(repo, result, directory)
+def prepare(
+    repo: Path, directory: Path | None, *, result: catalog.SyncResult | None = None
+) -> Prepared:
+    """Sync (collecting) and annotate freshness; a caller's *result* is reused, not synced
+    again."""
+    result = result if result is not None else catalog.sync(repo, directory)
+    fresh = freshness.annotate(repo, result, directory)
     records = catalog.collected_records(result.catalog)
     if not records:
         raise SearchError(result.collect_error or "the catalog has no collected tests")
@@ -98,9 +102,62 @@ def embed_query(backend: Any, query: str) -> np.ndarray:
 
 def rank(prep: Prepared, vecs: np.ndarray, query_vec: np.ndarray) -> list[tuple[dict, float]]:
     """Every collected record with its cosine, best first (ties: test id ascending)."""
+    return _ranked(prep.records, vecs, query_vec)
+
+
+def _ranked(
+    records: list[dict[str, Any]], vecs: np.ndarray, query_vec: np.ndarray
+) -> list[tuple[dict, float]]:
     sims = vecs @ query_vec
-    pairs = [(rec, float(s)) for rec, s in zip(prep.records, sims)]
+    pairs = [(rec, float(s)) for rec, s in zip(records, sims)]
     return sorted(pairs, key=lambda p: (-round(p[1], 6), p[0]["test"]))
+
+
+class Session:
+    """One search session for a caller that ranks many queries (the cap stage, ``check``): the
+    sync, the model and the matrix are each built once, lazily, in today's error order (a sync
+    or empty-catalog error first, then a backend load error). Errors are ``SearchError``."""
+
+    def __init__(
+        self, repo: Path, directory: Path | None, *, prepared: Prepared | None = None
+    ) -> None:
+        self.repo = repo
+        self.directory = directory
+        self._prep = prepared
+        self._backend: Any = None
+        self._vecs: np.ndarray | None = None
+
+    @property
+    def prepared(self) -> Prepared:
+        if self._prep is None:
+            self._prep = prepare(self.repo, self.directory)
+        return self._prep
+
+    def ensure(self) -> Prepared:
+        """Sync, load the model and build the matrix now (each only once)."""
+        prep = self.prepared
+        if self._backend is None:
+            self._backend = load_backend()
+        if self._vecs is None:
+            self._vecs = matrix(prep, self._backend, self.repo)
+        return prep
+
+    def rank(self, query: str, candidates: Iterable[str] | None = None) -> list[tuple[dict, float]]:
+        """The records with their cosine to *query*, best first (the order and tie-break of
+        ``rank``): all collected records, or only those whose ``test`` id is in *candidates*."""
+        prep = self.ensure()
+        assert self._vecs is not None
+        query_vec = embed_query(self._backend, query)
+        if candidates is None:
+            return _ranked(prep.records, self._vecs, query_vec)
+        wanted = set(candidates)
+        rows = [i for i, rec in enumerate(prep.records) if rec["test"] in wanted]
+        return _ranked([prep.records[i] for i in rows], self._vecs[rows], query_vec)
+
+    def rank_files(
+        self, query: str, candidates: Iterable[str] | None = None
+    ) -> list[dict[str, Any]]:
+        return rank_files(self.rank(query, candidates))
 
 
 def rank_files(ranked: list[tuple[dict, float]]) -> list[dict[str, Any]]:
@@ -165,8 +222,12 @@ def _json(value: Any) -> str:
 
 
 def strip_title(title: str) -> str:
-    """A backtest title without its leading ``Mission|Sortie|Flight ...: `` label (up to the
-    first ``": "``, only when the title starts with one of those words)."""
+    """A title without its leading ``Mission|Sortie|Flight ...: `` label (up to the first
+    ``": "``, only when the title starts with one of those words) or its ``flight/N: `` /
+    ``flight/N leg M: `` commit-subject label (frozen for the replay, M40 F3 DD14)."""
+    commit_label = _COMMIT_LABEL.match(title)
+    if commit_label:
+        return title[commit_label.end() :].strip()
     words = title.split(None, 1)
     if words and words[0] in TITLE_LABELS and ": " in title:
         return title.split(": ", 1)[1].strip()
@@ -266,9 +327,8 @@ def summarize(scored: list[dict[str, Any]], skipped: list[str], *, functions: bo
 
 def check(repo: Path, directory: Path | None) -> dict[str, Any]:
     """Run both case sets; ``{"history": {...}, "backtest": {...}, "title_rule": str}``."""
-    prep = prepare(repo, directory)
-    backend = load_backend()
-    vecs = matrix(prep, backend, repo)
+    session = Session(repo, directory)
+    prep = session.ensure()
     universe = catalog.universe_of(prep.result.catalog)
     history_cases = cases.build(
         repo, prep.directory, universe=universe, aliases=prep.result.aliases
@@ -285,7 +345,7 @@ def check(repo: Path, directory: Path | None) -> dict[str, Any]:
             if not case["files"] or not case["query"].strip():
                 skipped.append(case["id"])
                 continue
-            ranked = rank(prep, vecs, embed_query(backend, case["query"]))
+            ranked = session.rank(case["query"])
             scored.append(score_case(case, ranked, rank_files(ranked), functions=with_functions))
         out[name] = {"cases": scored, **summarize(scored, skipped, functions=with_functions)}
     return out
@@ -382,14 +442,13 @@ def run_search(
     """``(exit code, stdout text, stderr text)`` of one ``search``."""
     if not query.strip():
         return 2, "", "search needs a non-empty query\n"
+    session = Session(repo, directory)
     try:
-        prep = prepare(repo, directory)
-        backend = load_backend()
-        vecs = matrix(prep, backend, repo)
+        prep = session.ensure()
     except SearchError as exc:
         return 1, "", f"search: {exc}\n"
     warning = f"{prep.fresh.warning}\n" if prep.fresh is not None and prep.fresh.warning else ""
-    ranked = rank(prep, vecs, embed_query(backend, query))
+    ranked = session.rank(query)
     if files:
         rows = rank_files(ranked)[:k]
         rows = [{**r, "similarity": round(r["similarity"], 4)} for r in rows]

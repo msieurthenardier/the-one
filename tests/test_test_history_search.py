@@ -151,6 +151,68 @@ def test_a_model_that_fails_to_load_exits_1_with_the_error(repo, hist, monkeypat
     assert code == 1 and out == "" and "weights corrupt" in err
 
 
+def test_search_does_not_import_catalog_cli():
+    import ast
+
+    tree = ast.parse(Path(search.__file__).read_text(encoding="utf-8"))
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names |= {node.module or ""} | {f"{node.module}.{a.name}" for a in node.names}
+    assert not [n for n in names if n.endswith("catalog_cli")]
+
+
+def test_session_ranks_like_rank_over_all_or_over_candidates(repo, hist, backend):
+    session = search.Session(repo, hist)
+    prep = session.ensure()
+    vecs = search.matrix(prep, backend, repo)
+    qvec = search.embed_query(backend, "composer sends a message")
+    expected = search.rank(prep, vecs, qvec)
+    got = session.rank("composer sends a message")
+    assert [(r["test"], s) for r, s in got] == [(r["test"], s) for r, s in expected]
+    wanted = {f"{SIDE}::test_sidebar_lists_the_agents", f"{CHAT}::test_composer_sends_a_message"}
+    some = session.rank("composer sends a message", wanted)
+    assert [r["test"] for r, _ in some] == [r["test"] for r, _ in expected if r["test"] in wanted]
+    assert (
+        len(some) == 2
+        and some[0][1] == dict((r["test"], s) for r, s in expected)[some[0][0]["test"]]
+    )
+    assert session.rank("anything", set()) == []
+    assert [r["file"] for r in session.rank_files("composer", wanted)] == [CHAT, SIDE]
+
+
+def test_session_loads_the_model_once_and_builds_one_matrix(repo, hist, backend):
+    loads = []
+    real = search.LOAD_BACKEND
+    search.LOAD_BACKEND = lambda: loads.append(1) or real()
+    try:
+        session = search.Session(repo, hist)
+        session.rank("one")
+        session.rank("two")
+    finally:
+        search.LOAD_BACKEND = real
+    assert loads == [1]
+
+
+def test_session_reuses_a_prepared_result_and_keeps_the_error_order(repo, hist, monkeypatch):
+    def boom():
+        raise RuntimeError("weights corrupt")
+
+    monkeypatch.setattr(search, "LOAD_BACKEND", boom)
+    prep = search.prepare(repo, hist)
+    reused = search.prepare(repo, hist, result=prep.result)
+    assert reused.result is prep.result
+    session = search.Session(repo, hist, prepared=prep)
+    with pytest.raises(search.SearchError, match="weights corrupt"):
+        session.rank("x")
+    # an empty catalog is reported before the model is even loaded
+    monkeypatch.setattr(catalog, "COLLECT", lambda repo, timeout=300: ([], set(), "no pytest"))
+    with pytest.raises(search.SearchError, match="no collected tests"):
+        search.Session(repo, hist.parent / "hist2").rank("x")
+
+
 def test_the_warning_goes_to_stderr_and_the_vectors_are_cached_next_to_the_catalog(
     repo, hist, backend, monkeypatch
 ):
@@ -159,7 +221,7 @@ def test_the_warning_goes_to_stderr_and_the_vectors_are_cached_next_to_the_catal
     class Fresh:
         warning = "per-test store: stale"
 
-    monkeypatch.setattr(search.catalog_cli, "annotate", lambda *a, **k: Fresh())
+    monkeypatch.setattr(search.freshness, "annotate", lambda *a, **k: Fresh())
     code, out, err = _run(repo, hist, "composer")
     assert code == 0 and err == "per-test store: stale\n" and out
     assert vectors.vectors_path(hist).is_file()
@@ -249,6 +311,9 @@ def test_strip_title_rule():
     assert search.strip_title("Mission 38 Flight 2 leg 3: the note: changed") == "the note: changed"
     assert search.strip_title("Sortie 10 leg 3 part A: a fifth group") == "a fifth group"
     assert search.strip_title("Flight 2: x") == "x"
+    assert search.strip_title("flight/3: batch A — chat factory") == "batch A — chat factory"
+    assert search.strip_title("flight/12 leg 4: the drawer: kept") == "the drawer: kept"
+    assert search.strip_title("flight/x: not a label") == "flight/x: not a label"
     assert search.strip_title("Plain title: kept whole") == "Plain title: kept whole"
     assert search.strip_title("Mission without a colon") == "Mission without a colon"
 

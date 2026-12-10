@@ -84,7 +84,6 @@ def _expect_count(page: Page, n: int) -> None:
     expect(page.get_by_role("link", name=f"Chats, {n} unread", exact=True)).to_have_count(1)
 
 
-@pytest.mark.smoke
 def test_a_reply_while_away_raises_the_rail_count_everywhere_and_reading_clears_it(
     app_with_agent: SeededApp, page: Page
 ) -> None:

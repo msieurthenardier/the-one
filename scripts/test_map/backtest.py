@@ -11,7 +11,7 @@ cases and history:
     file-level lines. Existing browser tests edited by a change are also checked against what
     its source alone selects.
 
-Replays read the test universe, helper imports, smoke tags and lane membership from the working
+Replays read the test universe, helper imports, floor marks and lane membership from the working
 tree (what a gate would run today); the usage map and its commit give the recorded usage.
 """
 
@@ -282,9 +282,9 @@ def _table_a(results: list[dict]) -> list[str]:
 
 def _table_b(rows: list[dict]) -> list[str]:
     out = [
-        "| commit | subject | FULL | files | lanes | smoke | browser (s) | gate before (min) "
+        "| commit | subject | FULL | files | lanes | browser (s) | gate before (min) "
         "| gate (min) | fallback | pins edited / missed |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         s = r["sel"]
@@ -294,7 +294,7 @@ def _table_b(rows: list[dict]) -> list[str]:
         out.append(
             f"| {r['sha']} | {r['subject'][:60].replace('|', '/')} | {full} "
             f"| {'-' if s.full else len(s.files)} | {'-' if s.full else _fmt_lanes(s)} "
-            f"| {'-' if s.full else len(s.smoke)} | {browser} | {_minutes(r['before_gate'])} "
+            f"| {browser} | {_minutes(r['before_gate'])} "
             f"| {_minutes(r['gate'])} | {fb} | {len(r['edited'])} / {len(r['edited_missed'])} |"
         )
     return out

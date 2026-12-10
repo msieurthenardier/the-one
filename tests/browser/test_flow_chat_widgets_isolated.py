@@ -109,7 +109,6 @@ def _state(page: Page) -> dict:
     )
 
 
-@pytest.mark.smoke
 def test_canvas_sized_from_offsetwidth_paints_and_survives_restart(
     app_clean: str, page: Page
 ) -> None:

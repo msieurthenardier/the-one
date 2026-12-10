@@ -83,6 +83,9 @@ RUN_FIELDS = frozenset(
         "failed",
         "errors",
         "skipped_nodes",
+        # a capped run only (M40 F3 DD11): the sanitized query and the picked item ids
+        "query",
+        "items",
     }
 )
 ALIAS_FIELDS = frozenset(

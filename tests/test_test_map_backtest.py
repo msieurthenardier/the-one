@@ -247,7 +247,7 @@ def _junit(directory, seconds: dict[str, float]):
 
 def _browser_seconds(text: str, sha: str) -> float:
     (row,) = [ln for ln in text.splitlines() if ln.startswith(f"| {sha[:7]} ")]
-    return float(row.split("|")[7])
+    return float(row.split("|")[6])
 
 
 def test_durations_from_changes_the_replay_b_estimate_without_rewriting_the_map(

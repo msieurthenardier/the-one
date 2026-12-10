@@ -24,7 +24,6 @@ _MOUNT = """(opts) => {
 }"""
 
 
-@pytest.mark.smoke
 def test_icon_is_a_hidden_svg_node(engine_page: Page) -> None:
     load_harness(engine_page)
     out = engine_page.evaluate(_MOUNT, None)

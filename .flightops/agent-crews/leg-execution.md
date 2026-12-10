@@ -70,11 +70,16 @@ The Flight Director (Mission Control) orchestrates this phase using the
 
 ### Gate tiers (M39; squawk 0478)
 1. A leg, a fix pass (review fix, HAT fix, post-gate change), a flight (before its commit)
-   and a squawk close on the standard gate, `THE_ONE_TEST_NETNS=1 make gate`: the unit tier
-   in full, then the browser tests the change touches plus smoke. It runs the full suite by
-   itself when the selector says so (harness paths, no map).
+   and a squawk close on the standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`:
+   the unit tier in full, then at most 100 browser tests (the floors, the code the change
+   touches, then the query). It never runs the full suite by itself: on a FULL change (harness
+   paths, no map) it runs a capped set and its last line says to run `make gate-full` before
+   merge. The query is one plain sentence the author writes first: what the leg or fix
+   changed and what could break (the Flight Director's flight gate writes it from the legs'
+   objectives).
 2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
-   unit" rule). The flight log records the gate's `standard gate: ...` selection line.
+   unit" rule). The flight log records the gate's query and its `standard gate: capped: ...`
+   line.
 3. `make gate-release` (both engines) runs only for a mission's last flight, a release and lane
    budget readings. `make gate-full` runs both engines for now (DD10, while CI's browser job is down; Chromium only once CI runs again). The standard gate runs both engines by
    itself when the selector names the engine harness or a dependency change (M39 F4).
@@ -93,7 +98,7 @@ A release closes on `make gate-release` before the tag.
 The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
 run in planned batches with a checkpoint commit at each batch end, and one HAT
 closes the flight.
-1. Each leg runs `THE_ONE_TEST_NETNS=1 make gate` (standard) before signalling; `make
+1. Each leg runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
    test-unit` plus a hand-picked lane is allowed only for quick iteration before it.
 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
    deleted selector, class, testid and moved path, and for exact pins of any response
@@ -240,9 +245,18 @@ new test whether it was falsified (yes or no).
 If a test hangs, isolate and fix it — do not paper over with `xfail` or skips
 unless the leg artifact explicitly authorizes that. Update flight log with
 outcomes. Propagate changes to artifacts (flight, mission, leg), CLAUDE.md,
-README, and other project documentation as needed. When done, update leg status
-to landed and report what you implemented and how you verified it. Do not commit.
-Signal [LAND:leg].
+README, and other project documentation as needed.
+
+Before the leg's gate, write one plain-language query that says what the leg changed and
+what could break (for example, "the chat composer's send button and its disabled state; a
+reply no longer appearing in the transcript"). Run `THE_ONE_TEST_NETNS=1 make gate
+QUERY='...'` with the query in single quotes (the gate runs at most 100 browser tests: the
+floors, the code the change touches, then the query). Copy the query and the gate's
+`standard gate: capped: ...` line into your flight log entry. On a FULL change the gate's
+last line says to run `make gate-full` before merge: state that in your report.
+
+When done, update leg status to landed and report what you implemented and how you
+verified it. Do not commit. Signal [LAND:leg].
 ```
 
 ### Reviewer: Review
@@ -274,6 +288,10 @@ shell command and never ends. Logs go only in the session scratchpad (squawk 041
 Never add CPU, memory or I/O load to the host on purpose (stress tools, CPU burners,
 parallel load generators); the host is shared with other projects' sessions and tests
 (squawk 0427). If a load test seems necessary, report that instead of running it.
+
+Check each query recorded in the flight log (one per leg and fix pass) against the diff it
+describes, and report a query that names nothing the diff touches (a vague or unrelated
+query makes the capped gate pick the wrong tests).
 
 Signal [HANDOFF:confirmed] if all changes are satisfactory.
 If issues found, list them with severity (blocking/non-blocking) and specific
@@ -353,9 +371,12 @@ or removes fields in a response shape, grep the tests (every lane, plus `scripts
 and `tests/behavior/`) for its pins, including exact-dict assertions on that shape,
 and update them in the same fix (Mission 36 Flight 1: a HAT fix added `cleared` to
 the provider delete response and the stale `{"status": "ok"}` pin reached the gate).
-Before signalling, run `THE_ONE_TEST_NETNS=1 make gate` (the standard gate;
-`make test-unit` plus a hand-picked lane is for quick iteration only), and report its
-selection line and result. This
+Before signalling, write one plain-language query that says what the fix changed and
+what could break, and run `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (the standard
+gate, the query in single quotes; `make test-unit` plus a hand-picked lane is for quick
+iteration only). Copy the query and the gate's `standard gate: capped: ...` line into
+your flight log entry and report them with the result; on a FULL change, state that
+`make gate-full` is needed before merge. This
 applies to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31:
 in Flights 4, 5 and 6 an untested late change failed the next gate). Signal
 [HANDOFF:review-needed] when fixes are complete.

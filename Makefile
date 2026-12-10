@@ -262,10 +262,14 @@ test-map-per-test: ## Record per-test usage of every test that can spawn a serve
 
 .PHONY: gate
 GATE_SELECT_ARGS ?=
-gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then only the browser tests the change touches plus smoke (full suite with no test map; GATE_SELECT_ARGS="--range A..B" gates a range)
+# QUERY='...' reaches the gate byte for byte: make expands a command-line QUERY in its own
+# export, so the raw text is copied to GATE_QUERY and the recipe sets QUERY from it inline.
+GATE_QUERY := $(value QUERY)
+export GATE_QUERY
+gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the code the change touches, then the query); QUERY='...' describes the change; a FULL change says to run gate-full before merge
 	$(MAKE) test-unit
 	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" bash scripts/standard_gate.sh
+	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" QUERY="$$GATE_QUERY" bash scripts/standard_gate.sh
 
 .PHONY: gate-full
 gate-full: ## Full gate, both engines for now: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (Chromium only once CI's browser job runs again; a release, a mission's last flight and budget readings use gate-release)

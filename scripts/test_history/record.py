@@ -86,21 +86,43 @@ def fingerprint(
     mode: str = "lane",
     engines: list[str] | None = None,
     lanes: list[str] | None = None,
+    capped: Path | None = None,
 ) -> dict[str, Any]:
     fp = take_fingerprint(repo)
     write_json_atomic(out, fp)
     if run_out is not None:
-        write_json_atomic(
-            run_out,
-            {
-                "started": fp["started"],
-                "mode": mode,
-                "engines": engines or [],
-                "lanes": lanes or [],
-                "lane_rc": {},
-            },
-        )
+        run: dict[str, Any] = {
+            "started": fp["started"],
+            "mode": mode,
+            "engines": engines or [],
+            "lanes": lanes or [],
+            "lane_rc": {},
+        }
+        if capped is not None:
+            run.update(read_capped(capped))
+        write_json_atomic(run_out, run)
     return fp
+
+
+QUERY_MAX = 500  # the most characters of a query kept (cap.sanitize_query shares it)
+
+
+def read_capped(path: Path) -> dict[str, Any]:
+    """``query`` (at most 500 characters) and ``items`` (every non-comment line) of a capped
+    selection file; nothing but these two reach a run record (DD11). An unreadable file gives
+    neither."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    query = ""
+    items: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("# query:"):
+            query = line[len("# query:") :].strip()[:QUERY_MAX]
+        elif line.strip() and not line.startswith("#"):
+            items.append(line.strip())
+    return {"query": query, "items": items}
 
 
 # -- reading junit ---------------------------------------------------------------------------
@@ -352,8 +374,11 @@ def record(
     origin: str | None = None,
     directory: Path | None = None,
     usage: classify.Usage | None = None,
+    query: str | None = None,
+    items: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Append the run's records; *lanes* is ``[(lane, junit path, raw rc)]``. Returns a summary."""
+    """Append the run's records; *lanes* is ``[(lane, junit path, raw rc)]``. Returns a summary.
+    *query* and *items* (a capped run) are stored on the run record only when given."""
     origin = origin or ORIGIN_OF_MODE.get(mode, "gate")
     fp = json.loads(fingerprint_path.read_text(encoding="utf-8"))
     results = [(lane, read_junit(lane, path, repo), rc) for lane, path, rc in lanes]
@@ -402,6 +427,10 @@ def record(
         **counts,
         "skipped_nodes": sorted(skipped),
     }
+    if query is not None:
+        run_record["query"] = query
+    if items is not None:
+        run_record["items"] = items
     # The run's own facts go down first: the catalog sync below can be slow and the shell's cap
     # can kill it, which then costs this run's pass-resolutions only.
     for rec in (*new_failures, *new_resolutions, run_record):
@@ -500,6 +529,8 @@ def record_parallel(
         origin=origin,
         directory=store_directory,
         usage=usage,
+        query=run.get("query"),
+        items=run.get("items"),
     )
 
 

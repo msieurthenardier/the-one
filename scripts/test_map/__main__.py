@@ -134,9 +134,17 @@ def cmd_select(args: argparse.Namespace) -> int:
     """Pick the browser tests a change touches (always exits 0; trouble becomes FULL)."""
     from scripts.test_map import render, select
 
+    if args.query is not None and args.cap is None:
+        print("test-map: --query needs --cap", file=sys.stderr)
+        return 2
+    if args.cap is not None and args.cap < 1:
+        print("test-map: --cap must be at least 1", file=sys.stderr)
+        return 2
     sel = select.select(
         REPO, args.range, args.map, source_only=args.source_only, only=tuple(args.only)
     )
+    if args.cap is not None:
+        return _select_capped(args, sel)
     if args.output:
         Path(args.output).write_text(render.selection_text(sel), encoding="utf-8")
     if args.json:
@@ -145,6 +153,51 @@ def cmd_select(args: argparse.Namespace) -> int:
         print(render.explain(sel), end="")
     elif not args.output:
         print(render.selection_text(sel), end="")
+    return 0
+
+
+def _select_capped(args: argparse.Namespace, sel) -> int:
+    """``select --cap N``: the capped selection (the cap stage is imported only here, so a broken
+    history package cannot break a plain ``select`` or ``floor``). Exit 1 when the stage raises."""
+    import json
+
+    from scripts.test_map import render
+
+    try:
+        from scripts.test_history import cap, cap_render
+
+        change, files = cap.change_and_files(
+            REPO, args.range, source_only=args.source_only, only=tuple(args.only)
+        )
+        capped = cap.run(REPO, sel, change, cap=args.cap, query=args.query or "", files=files)
+        # Render before writing or printing anything, so a failure here is the same clean exit.
+        text = cap_render.capped_text(capped)
+        out = ""
+        if args.json:
+            out = cap_render.as_json(capped, json.loads(render.as_json(sel))) + "\n"
+        elif args.explain:
+            out = cap_render.explain(render.explain(sel), capped)
+        elif not args.output:
+            out = text
+        if args.output:
+            Path(args.output).write_text(text, encoding="utf-8")
+    except Exception as exc:  # the gate runs the floor fallback on a non-zero exit (DD12)
+        print(f"test-map: the cap stage failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(out, end="")
+    return 0
+
+
+def cmd_floor(args: argparse.Namespace) -> int:
+    """Write the floor alone as a capped selection (the crash fallback; imports nothing from
+    ``scripts.test_history``)."""
+    from scripts.test_map import floor
+
+    text = floor.capped_text(REPO)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    else:
+        print(text, end="")
     return 0
 
 
@@ -228,7 +281,24 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument(
         "--only", action="append", default=[], help="keep only changed paths matching this glob"
     )
+    sel.add_argument(
+        "--cap",
+        type=int,
+        help="write a capped selection of at most N items (floors, measured hits, in-file "
+        "picks; see scripts/test_history/cap.py) instead of files",
+    )
+    sel.add_argument(
+        "--query",
+        help="--cap only: what the change is about (written as --query=TEXT, so a leading - "
+        "is not an option); it orders step 2 (with the query order), the in-file picks and "
+        "the query picks, and a failed search falls back to the no-query order",
+    )
     sel.set_defaults(func=cmd_select)
+    flr = sub.add_parser(
+        "floor", help="write the floor alone as a capped selection (the gate's crash fallback)"
+    )
+    flr.add_argument("--output", help="write the capped file here instead of stdout")
+    flr.set_defaults(func=cmd_floor)
     bt = sub.add_parser(
         "backtest", help="replay the selector against recorded failures and merged changes"
     )

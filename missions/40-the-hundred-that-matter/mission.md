@@ -134,7 +134,7 @@ everything. The full suite still runs before release and on GitHub.
       - Descriptions and embeddings, and a search command.
       - Freshness of the record of what code each test runs.
       - The description ranking is checked against the recorded catches.
-- [ ] Flight 3: **Picking and running the hundred.**
+- [x] Flight 3: **Picking and running the hundred.**
       - The floor marker, the per-test code match and the agent's query.
       - The cap of 100 with reasons, and the runner taking the set in three balanced batches.
       - `make gate` wiring and its fallback, and the crew's query step.

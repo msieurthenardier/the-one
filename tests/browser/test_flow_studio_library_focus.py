@@ -50,7 +50,7 @@ def _seed_mcp(base: str, name: str = "focus-mcp") -> str:
 # ── MCP server ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.smoke
+@pytest.mark.floor("area", "library")
 def test_mcp_save_cancel_and_test(app_clean: str, page: Page) -> None:
     sid = _seed_mcp(app_clean)
     page.route(

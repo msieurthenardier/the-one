@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# The browser half of the standard gate (`make gate`, M39 F1 L6): ask the selector which browser
-# tests the change touches, say which tier is running, then run only those (plus smoke).
+# The browser half of the standard gate (`make gate`; M39 F1 L6, capped by M40 F3 L4): ask the
+# selector for a capped selection (at most 100 items: the floor, the code the change touches,
+# then the query), say what it picked, then run only those, 3 children at a time.
 #
-# Fails safe: the decision keys off the selector's EXIT CODE, never the selection file. `select`
-# turns ordinary trouble (no map, bad range, harness paths) into a `FULL <reason>` selection and
-# exits 0; a non-zero exit is a hard crash (import error, traceback), and the gate then runs the
-# full browser suite instead of reading an empty file as "nothing to run".
+# Fails safe: when `select --cap` exits non-zero or its JSON cannot be read, the gate runs the
+# floor alone (`python -m scripts.test_map floor`, both engines, one case each), never the full
+# suite and never an empty file read as "nothing to run". A FULL change (a harness or
+# dependency edit, an unmapped path) still runs a capped set; the gate then says, last, that
+# `make gate-full` is needed before merge.
 #
-# Engines: the runner inherits THE_ONE_TEST_ENGINES (`make gate` passes chromium); a selection
-# that names both engines (engine harness or dependency changes) and the crash fallback below
-# run `chromium,webkit` whatever the caller exported.
+# Engines: the capped file's `# engines:` line wins over the environment, so the gate exports
+# THE_ONE_TEST_ENGINES equal to the selection's engines (the cap stage reads the same variable
+# from `make gate`, which passes chromium; a harness change asks for both).
 #
 # Env: PYTHON (interpreter), GATE_SELECT_ARGS (passed to `select`, e.g. "--range A..B"),
-# RUN_TESTS (path of the runner; overridable so a test can stub it), TEST_TIMEOUT,
-# THE_ONE_TEST_NETNS (read by the runner).
+# QUERY (what the change is about; passed as one argument, never interpolated), RUN_TESTS
+# (path of the runner; overridable so a test can stub it), TEST_TIMEOUT, THE_ONE_TEST_NETNS
+# (read by the runner).
 set -u
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
@@ -25,50 +28,85 @@ trap 'rm -rf "$work"' EXIT
 sel="$work/selection.txt"
 json="$work/selection.json"
 
+select_args=(--cap 100 --output "$sel" --json)
+if [[ -n "${QUERY:-}" ]]; then
+  select_args+=("--query=$QUERY")
+fi
 # shellcheck disable=SC2086  # GATE_SELECT_ARGS is a word list on purpose
-"$PYTHON" -m scripts.test_map select --output "$sel" --json ${GATE_SELECT_ARGS:-} >"$json"
+"$PYTHON" -m scripts.test_map select "${select_args[@]}" ${GATE_SELECT_ARGS:-} >"$json"
 rc=$?
 
-if [[ $rc -ne 0 ]]; then
-  echo "standard gate: selector failed (exit $rc); running the full suite"
-  # A crash is not a Chromium-only change: the fallback runs both engines (M39 F4 DD9).
-  PYTHON="$PYTHON" THE_ONE_TEST_ENGINES=chromium,webkit bash "$RUN_TESTS" --parallel 3 --tb=short
-  exit $?
-fi
-
-"$PYTHON" -c '
+# One block reads the JSON: it prints the gate's lines and writes the values the shell needs
+# (item count, engines, FULL flag and reason) to files; the shell never evals them.
+if [[ $rc -eq 0 ]]; then
+  "$PYTHON" -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
+work = sys.argv[2]
+picks, counts = d["picks"], d["counts"]
+engines = d["engines"]
 for w in d.get("warnings", []):
     print(f"standard gate: warning: {w}")
-files, lanes, smoke, reason = d["files"], d["lanes"], d["smoke"], d["reason"]
-if d["full"]:
-    print("standard gate: FULL (" + reason + ")")
-elif not files and not smoke:
-    print("standard gate: no browser tests selected")
+parts = ", ".join(f"{s} {counts.get(s, 0)}" for s in ("floor", "change", "in-file", "query", "score"))
+cap, query, joined = d["cap"], d.get("query"), ",".join(engines)
+print(f"standard gate: capped: {len(picks)} item(s) of at most {cap} ({parts})")
+if len(engines) > 1:
+    why = (d.get("selection") or {}).get("engines_reason") or "the selection asked for both"
+    print(f"standard gate: engines: {joined} ({why})")
 else:
-    print("standard gate: %d files in %d lanes + %d smoke" % (len(files), len(lanes), len(smoke)))
-' "$json"
-
-# Engines (M39 F4 DD9): the selector sets `engines` only when the change can break WebKit (the
-# engine-harness set); absent or null means the caller's THE_ONE_TEST_ENGINES stands (Chromium
-# only from `make gate`). `.get`, so a payload without the key works. A payload this step
-# cannot read runs both engines (fail safe).
-engines_out="$("$PYTHON" -c '
-import json, sys
-d = json.load(open(sys.argv[1]))
-e = d.get("engines")
-print(",".join(e) if e else "")
-print(d.get("engines_reason") or "")
-' "$json")" || engines_out="chromium,webkit
-selection unreadable"
-engines="${engines_out%%$'\n'*}"
-engines_reason="${engines_out#*$'\n'}"
-
-if [[ -n "$engines" ]]; then
-  echo "standard gate: both engines ($engines_reason)"
-  PYTHON="$PYTHON" THE_ONE_TEST_ENGINES="$engines" bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
-else
-  PYTHON="$PYTHON" bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+    print(f"standard gate: engines: {joined}")
+if query:
+    print(f"standard gate: query: {query}")
+for name, value in (
+    ("count", str(len(picks))),
+    ("engines", joined),
+    ("full", "1" if d["full"] else "0"),
+    ("full_reason", d.get("full_reason") or ""),
+):
+    with open(work + "/" + name, "w", encoding="utf-8") as fh:
+        fh.write(value)
+' "$json" "$work" || rc=$?
 fi
-exit $?
+
+if [[ $rc -ne 0 ]]; then
+  echo "standard gate: the selector failed (exit $rc); running the floor alone"
+  "$PYTHON" -m scripts.test_map floor --output "$sel"
+  frc=$?
+  if [[ $frc -ne 0 ]]; then
+    echo "standard gate: the floor fallback failed (exit $frc)"
+    exit "$frc"
+  fi
+  PYTHON="$PYTHON" THE_ONE_FLOOR_CASES=1 THE_ONE_TEST_ENGINES=chromium,webkit \
+    bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+  floor_rc=$?
+  # The gate cannot know whether this change was FULL, so it says what the floor alone proves.
+  echo "standard gate: the selector failed, so this gate ran the floor alone; run \`make gate-full\` before merge"
+  exit "$floor_rc"
+fi
+
+count="$(<"$work/count")"
+engines="$(<"$work/engines")"
+full="$(<"$work/full")"
+full_reason="$(<"$work/full_reason")"
+full_line="standard gate: FULL change ($full_reason): this gate ran a capped set; run \`make gate-full\` before merge"
+
+if [[ "$full" == 1 ]]; then
+  echo "$full_line"
+fi
+if [[ "$count" -eq 0 ]]; then
+  if [[ "$full" == 1 ]]; then
+    echo "standard gate: a FULL change selected no browser tests (the floor is missing)"
+    echo "$full_line"
+    exit 1
+  fi
+  echo "standard gate: no browser tests selected"
+  exit 0
+fi
+
+PYTHON="$PYTHON" THE_ONE_TEST_ENGINES="$engines" \
+  bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+runner_rc=$?
+if [[ "$full" == 1 ]]; then
+  echo "$full_line"
+fi
+exit "$runner_rc"

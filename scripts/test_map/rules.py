@@ -8,7 +8,7 @@ which selects the full suite.
 Actions:
   ("full",)                  the whole suite
   ("none",)                  no browser test (the change cannot move one)
-  ("smoke",)                 the smoke set
+  ("smoke",)                 the floor trigger (the capped gate runs the floor; no test is picked)
   ("lanes", [names])         every file of these lanes (a name may be a glob: ``contracts-*``)
   ("js-users", [globs])      test files that ran any function of the matching static scripts
   ("py-users", [globs])      test files that ran any line of the matching measured python files
@@ -99,6 +99,7 @@ HARNESS = (
     "tests/browser/_app_spawn.py",
     "tests/browser/_app_pool.py",
     "scripts/run-tests.sh",
+    "scripts/standard_gate.sh",
     "scripts/test_map/**",
     "Makefile",
     "pyproject.toml",
@@ -202,6 +203,9 @@ RULES: tuple[Rule, ...] = (
         ),
         (("none",),),
     ),
+    # The history tooling (M40): no browser test runs it, and the gate imports none of it (the
+    # selector's map code under ``scripts/test_map`` stays HARNESS).
+    Rule("test-history", ("scripts/test_history/**",), (("none",),)),
     Rule(
         "dev-scripts",
         ("scripts/*.py", "scripts/*.sh", "scripts/probe/**"),

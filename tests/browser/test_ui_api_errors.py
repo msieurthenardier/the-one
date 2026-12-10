@@ -66,6 +66,7 @@ _CATCH = (
         (500, "", "text/plain", "Server error 500 ", "__undef__"),
     ],
 )
+@pytest.mark.floor("area", "api-errors")
 def test_fetch_json_error_properties(
     engine_page: Page, status, body, ctype, message, detail
 ) -> None:  # noqa: ANN001
@@ -97,6 +98,7 @@ def _fe(page: Page, err: str, names: list[str]) -> dict:
     )
 
 
+@pytest.mark.floor("area", "api-errors")
 def test_field_errors_tools_shape(engine_page: Page) -> None:
     _setup(engine_page, 200, "{}")
     out = _fe(

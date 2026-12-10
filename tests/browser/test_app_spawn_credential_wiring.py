@@ -57,6 +57,7 @@ def two_apps(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[str, st
 
 
 @pytest.mark.browser
+@pytest.mark.floor("security", "credential-wiring")
 def test_page_authorization_header_matches_the_app_navigated_to(
     two_apps: tuple[str, str],
     page: Page,

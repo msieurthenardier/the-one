@@ -110,7 +110,6 @@ _REGISTRY_JS = """() => {
 }"""
 
 
-@pytest.mark.smoke
 def test_the_agent_kinds_register_during_script_load_before_any_socket_frame(
     app_with_data_dir: tuple[str, Any], page: Page
 ) -> None:

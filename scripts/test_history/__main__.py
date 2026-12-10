@@ -3,7 +3,7 @@
 fingerprint       take a run's fingerprint (and ``run.json`` for a --parallel run)
 record            record a finished run (called by ``scripts/run-tests.sh``)
 report            scores, full runs passed and deletion candidates
-cases             export the real catches as replay cases
+cases             export the real catches as replay cases (--snapshot [--force]: freeze them)
 import-squawks    label the tests flaky squawks name
 seed-durations    seed ``durations.json`` once from Mission 39's baseline
 catalog           the per-worktree test catalog (Flight 2):
@@ -14,6 +14,8 @@ search            rank the collected tests by meaning, offline:
                     search "<change>" [-k 25] [--files] [--json]
 search-check      replay recorded catches as queries and report where their tests rank
                   (history catches and Mission 39's backtest cases; reported, no bar)
+replay            the frozen real catches through the gate's cap stage, scored against the
+                  bar (7 of 10) under both step-2 orders: replay [--json] [--write-capped DIR]
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ def _fingerprint(args: argparse.Namespace) -> int:
         mode=args.mode,
         engines=_csv(args.engines) or BOTH_ENGINES,
         lanes=_csv(args.lanes),
+        capped=Path(args.capped) if args.capped else None,
     )
     return 0
 
@@ -93,6 +96,12 @@ def _report(args: argparse.Namespace) -> int:
 def _cases(args: argparse.Namespace) -> int:
     from scripts.test_history import cases
 
+    if args.force and not args.snapshot:
+        print("cases: --force needs --snapshot", file=sys.stderr)
+        return 2
+    if args.snapshot:
+        sys.stdout.write(cases.run_snapshot(store.REPO, None, force=args.force))
+        return 0
     sys.stdout.write(
         cases.run_cases(store.REPO, None, as_json=args.json, browser_only=not args.all)
     )
@@ -149,6 +158,18 @@ def _search_check(args: argparse.Namespace) -> int:
     return _emit(*search.run_check(store.REPO, None, as_json=args.json))
 
 
+def _replay(args: argparse.Namespace) -> int:
+    from scripts.test_history import replay_render
+
+    return _emit(
+        *replay_render.run_command(
+            store.REPO,
+            as_json=args.json,
+            write_capped=Path(args.write_capped) if args.write_capped else None,
+        )
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.test_history")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -159,6 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     fp.add_argument("--mode", default="lane")
     fp.add_argument("--engines", default="")
     fp.add_argument("--lanes", default="")
+    fp.add_argument("--capped", help="a capped selection file: its query and items go to run.json")
     fp.set_defaults(func=_fingerprint)
 
     rec = sub.add_parser("record", help="record a finished run")
@@ -179,6 +201,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     cas = sub.add_parser("cases", help="export real catches as replay cases")
     cas.add_argument("--json", action="store_true")
     cas.add_argument("--all", action="store_true", help="include the unit tier")
+    cas.add_argument(
+        "--snapshot", action="store_true", help="freeze the cases (replay-cases.json) and keep refs"
+    )
+    cas.add_argument("--force", action="store_true", help="--snapshot: rewrite a frozen snapshot")
     cas.set_defaults(func=_cases)
 
     cat = sub.add_parser("catalog", help="the test catalog: sync, summary, show <id>")
@@ -197,6 +223,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     chk = sub.add_parser("search-check", help="report where recorded catches rank")
     chk.add_argument("--json", action="store_true")
     chk.set_defaults(func=_search_check)
+
+    rpl = sub.add_parser("replay", help="replay the frozen catches through the cap stage")
+    rpl.add_argument("--json", action="store_true")
+    rpl.add_argument("--write-capped", metavar="DIR", help="write each replay's capped file here")
+    rpl.set_defaults(func=_replay)
 
     sub.add_parser("import-squawks", help="label squawk-named flaky tests").set_defaults(
         func=_import_squawks

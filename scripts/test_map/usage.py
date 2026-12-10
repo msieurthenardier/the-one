@@ -281,7 +281,7 @@ class Resolver:
             if imports.import_only(path, old, new, h):
                 res.smoke_reasons.append(
                     f"{path}:{h.new_start if h.new_count else h.old_start} -> "
-                    "module-level import bindings only (smoke)"
+                    "module-level import bindings only (floor)"
                 )
             else:
                 rest.append(h)
