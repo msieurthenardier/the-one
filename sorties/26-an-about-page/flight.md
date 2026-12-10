@@ -1,6 +1,6 @@
 # Sortie: An About page
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
