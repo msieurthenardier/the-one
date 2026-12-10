@@ -267,6 +267,10 @@ Planning (2026-12-09), on branch `flight/03-picking-and-running-the-hundred` fro
     script, the cap and replay tooling, and unit tests. Whether it must be re-run before merge
     is the operator's call.
   - All four legs are `completed`. Squawk 0491 is signed off. One commit and a draft PR follow.
+- **Landed (2026-12-10).**
+  - Commit `71c07aa8`; draft PR #429.
+  - The flight is `landed` and checked off in the mission.
+  - `[COMPLETE:flight]`. A debrief is recommended next, on this branch, before the merge.
 
 ### Leg 1 api-and-resolver
 **Status**: landed
