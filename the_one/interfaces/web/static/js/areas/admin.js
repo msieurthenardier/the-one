@@ -7,7 +7,7 @@ App.registerArea({
   // three, each with its own route (#settings/appearance|prompts|encryption).
   // Their area subs equal their route sections. The legacy `general` and
   // `system` subs map to the first of them.
-  GENERAL_SUBS: ['appearance', 'date-and-time', 'prompts', 'encryption'],
+  GENERAL_SUBS: ['appearance', 'date-and-time', 'prompts', 'encryption', 'about'],
 
 
   serializeState: function () {
@@ -206,7 +206,8 @@ App.registerArea({
       appearance: 'renderAppearancePage',
       'date-and-time': 'renderDateTimePage',
       prompts: 'renderPromptsPage',
-      encryption: 'renderEncryptionPage'
+      encryption: 'renderEncryptionPage',
+      about: 'renderAboutPage'
     };
 
     // A General page may return {destroy()} (Appearance: its theme listener).

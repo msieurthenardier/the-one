@@ -27,8 +27,8 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
 
 # path relative to the_one/ -> ceiling (the line count when the guard landed).
 ALLOWANCE: dict[str, int] = {
-    # The route table. 5126 -> 5040 (Sortie 22); raised to 5048 (M38 F2 L5: partial-delete evict).
-    "interfaces/web/api.py": 5048,
+    # Route table. 5126 -> 5040 (S22); 5048 (M38 F2 L5); 5053 (sortie 26: About router attach).
+    "interfaces/web/api.py": 5053,
     # App factory. 4171 -> 4057 (M38 F1); raised to 4067 (M38 F2 L2: the chat search backfill task).
     "interfaces/web/app.py": 4067,
     # Every repository in one module. 4121 -> 4170 (Sortie 20); lowered to 4098 (M38 F2 L5: chunks).

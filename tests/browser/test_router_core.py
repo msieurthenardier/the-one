@@ -104,6 +104,7 @@ ROUND_TRIP_SPECS = [
     {"destination": "settings", "section": "date-and-time"},
     {"destination": "settings", "section": "prompts"},
     {"destination": "settings", "section": "encryption"},
+    {"destination": "settings", "section": "about"},
     {"destination": "settings", "section": "tools", "id": "web search"},
     {"destination": "settings", "section": "knowledge-indexing"},
 ]
@@ -417,6 +418,7 @@ PARITY_CORPUS = [h for h, _ in REDIRECT_ROWS if "/mcps" not in h] + [
     "#settings/date-and-time",
     "#settings/prompts",
     "#settings/encryption",
+    "#settings/about",
     "#library/providers/~new",
     "#studio/providers/new",
     "#settings/knowledge-indexing",

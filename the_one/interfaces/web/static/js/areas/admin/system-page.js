@@ -3,8 +3,9 @@
   window.App = window.App || {};
   window.App.admin = window.App.admin || {};
 
-  // The three General pages (M25 F3 L5a, DD6): Appearance (theme toggle),
-  // Prompts (the read-only platform prompt sections) and Encryption (the rotate flow).
+  // The General pages (M25 F3 L5a, DD6): Appearance (theme toggle),
+  // Prompts (the read-only platform prompt sections) and Encryption (the rotate flow);
+  // Date and time and About (sortie 26) have their own files but share renderPage.
   // Until L5a they were one "General" page with three blocks; each block now
   // has its own route and renders under the page's own header, so the block's
   // former section title is the page's h1 and nothing repeats it. The blocks
@@ -18,10 +19,17 @@
 
   // The page header (reference spec section 4): one h1 per page, no
   // breadcrumb, built by App.ui.pageHeader (M31 F4 L08a). `headingId` names
-  // the h1 for anything labelled by it. Returns nothing.
-  function renderPage(container, title, headingId, sectionChildren) {
+  // the h1 for anything labelled by it. The optional `opts` ({intro, actions}) is
+  // passed to the header (About uses both). Returns nothing.
+  function renderPage(container, title, headingId, sectionChildren, opts) {
+    opts = opts || {};
     container.textContent = '';
-    container.appendChild(window.App.ui.pageHeader({ title: title, headingId: headingId || null }).el);
+    container.appendChild(window.App.ui.pageHeader({
+      title: title,
+      headingId: headingId || null,
+      intro: opts.intro,
+      actions: opts.actions
+    }).el);
     container.appendChild(el('div', { className: 'admin-form' }, [
       el('div', { className: 'admin-system-section' }, sectionChildren)
     ]));

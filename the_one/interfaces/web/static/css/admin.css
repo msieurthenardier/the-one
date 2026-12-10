@@ -39,6 +39,8 @@
      echo beside it. */
   .area-admin .knowledge-interval-row { display: flex; align-items: center; gap: var(--space-3); }
   .area-admin .knowledge-interval-echo { font-size: var(--font-size-body-sm); color: var(--fg-secondary); }
+  /* About page (sortie 26): the four fact sections stacked with a gap. */
+  .area-admin .about-page { display: flex; flex-direction: column; gap: var(--space-4); }
   /* GleepGlorp page (M36 F1 L03): the retention field's short input with its "days" unit. */
   .area-admin .gleepglorp-retention-row { display: flex; align-items: center; gap: var(--space-3); }
   .area-admin .gleepglorp-days { font-size: var(--font-size-body-sm); color: var(--fg-secondary); }

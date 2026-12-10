@@ -204,6 +204,7 @@ _SETTINGS_NAV_ORDER = (
     "date-and-time",
     "prompts",
     "encryption",
+    "about",
     "tools",
     "knowledge-indexing",
 )

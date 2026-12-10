@@ -662,6 +662,26 @@ factory test id option.
 | `encryption-last-rotated` | admin | The facts value for when the key was last rotated: "Never", or the date and time with the ISO value in `title` and `data-rotated-at` (M31 F4 L08b) |
 | `encryption-credential-count` | admin | The facts value for how many stored items hold a secret (M31 F4 L08b) |
 | `encryption-facts-error` | admin | The status shown instead of the facts when `GET /api/encryption/status` fails (M31 F4 L08b) |
+| `about-page` | admin | The About page's body (`#settings/about`; the four fact sections inside it; sortie 26) |
+| `about-copy` | admin | The About page's Copy details button (in the page header's actions; disabled until the facts load, hidden when they fail; its text reads "Copied" after a press) |
+| `about-error` | admin | The status shown (with the version alone) when `GET /api/about` fails: "The app details are unavailable." |
+| `about-section-version` | admin | The About page's Version section |
+| `about-section-runtime` | admin | The About page's Runtime section |
+| `about-section-data` | admin | The About page's Data section |
+| `about-section-project` | admin | The About page's Project section |
+| `about-version` | admin | The About facts value for the running version (also the lone value in the failure state) |
+| `about-build` | admin | The About facts value for the build ("Packaged" or "From source") |
+| `about-started` | admin | The About facts value for when the app started, in the operator's zone with the zone name after it |
+| `about-address` | admin | The About facts value for the host and port the page was reached on |
+| `about-dev-mode` | admin | The About facts value for dev mode ("On" or "Off") |
+| `about-python` | admin | The About facts value for the Python version |
+| `about-os` | admin | The About facts value for the operating system |
+| `about-sqlite` | admin | The About facts value for the SQLite version |
+| `about-data-dir` | admin | The About facts value for the data folder |
+| `about-schema-version` | admin | The About facts value for the database schema version ("Unavailable" when unread) |
+| `about-link-release-notes` | admin | The About release notes link (`target=_blank`, `rel` noopener noreferrer) |
+| `about-link-repository` | admin | The About repository link |
+| `about-link-license` | admin | The About license link |
 | `prompts-load-error` | admin | The Prompts page's load-error host (an error status when `GET /api/info` fails) (M31 F4 L08b) |
 | `rotate-key-btn` | admin | The Encryption page's rotate control (`#settings/encryption`; on the single General page until M25 F3 L5a) |
 | `route-announcer` | shell | Visually-hidden polite live region (`role=status`) written by `js/router.js` on a commit that changes destination/section/item (flight 02 review, WCAG 4.1.3) |
@@ -842,7 +862,7 @@ too-large or cut-off source.
 | `mcp-tools-checkbox-group-` | studio | |
 | `mcp-tools-error-` | studio | |
 | `rail-` | shell | Workbench rail destination links, suffixed with the destination id (`rail-chats`, `rail-agents`, `rail-library`, `rail-settings`) — set by `js/app.js` through `App.ui.rail`'s per-item test id option (M25 F2 L6) |
-| `settings-nav-` | admin | Settings nav links, suffixed with the page's route section (`settings-nav-gleepglorp`, `settings-nav-appearance`, `-prompts`, `-encryption`, `-tools`, `-knowledge-indexing`); plain `<a href="#settings/{section}">`, the selected one `aria-current="page"` (M25 F3 L5a, DD6) |
+| `settings-nav-` | admin | Settings nav links, suffixed with the page's route section (`settings-nav-gleepglorp`, `settings-nav-appearance`, `-prompts`, `-encryption`, `-about`, `-tools`, `-knowledge-indexing`); plain `<a href="#settings/{section}">`, the selected one `aria-current="page"` (M25 F3 L5a, DD6) |
 | `tab-` | admin, studio | `tab-{id}` from `App.ui.tabs` items (ids `tools-tab-{id}` / `tools-panel-{id}` on the Built-in tools page, `idPrefix: 'tools'`, M31 F4 L06): the Built-in tools page's tabs and (M31 F2 L06a, now built from the item id) the agent editor's six: `tab-general`, `tab-rules-and-notes` (label "Rules and notes", route `#agents/{name}/rules-and-notes`, M27 F1 L2), `tab-knowledge`, `tab-tools` (label "Tools"), `tab-routines` (label "Routines", route `#agents/{name}/routines`, M33 F1 L8), `tab-self-configuration` |
 
 ## Manual exceptions (variable-carried literals)

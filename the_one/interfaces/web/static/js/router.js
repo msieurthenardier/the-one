@@ -17,6 +17,7 @@
 //                          settings/appearance           appearance
 //                          settings/prompts             prompts
 //                          settings/encryption           encryption
+//                          settings/about                about  (sortie 26)
 //                          settings/tools[/{name}]       tools[/{name}]
 //                          settings/knowledge-indexing   knowledge
 //
@@ -99,6 +100,7 @@
     { dest: 'settings', area: 'admin', route: 'date-and-time', sub: 'date-and-time', create: false },
     { dest: 'settings', area: 'admin', route: 'prompts', sub: 'prompts', create: false },
     { dest: 'settings', area: 'admin', route: 'encryption', sub: 'encryption', create: false },
+    { dest: 'settings', area: 'admin', route: 'about', sub: 'about', create: false },
     { dest: 'settings', area: 'admin', route: 'tools', sub: 'tools', create: false },
     { dest: 'settings', area: 'admin', route: 'knowledge-indexing', sub: 'knowledge', create: false }
   ];

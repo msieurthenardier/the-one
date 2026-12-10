@@ -39,6 +39,7 @@ Route table (new scheme -> legacy hash)::
     settings/date-and-time         -> #admin/date-and-time
     settings/prompts               -> #admin/prompts
     settings/encryption            -> #admin/encryption
+    settings/about                 -> #admin/about
     settings/tools[/{name}]        -> #admin/tools[/...]
     settings/knowledge-indexing    -> #admin/knowledge
 
@@ -216,7 +217,7 @@ def legacy_hash(route: str) -> str:
         if not rest:
             return "#admin"
         sec, tail = rest[0], rest[1:]
-        if sec in ("appearance", "date-and-time", "prompts", "encryption"):
+        if sec in ("appearance", "date-and-time", "prompts", "encryption", "about"):
             return "#" + _join(["admin", sec, *tail])
         if sec == "tools":
             return "#" + _join(["admin", "tools", *tail])
