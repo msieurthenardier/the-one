@@ -7,6 +7,12 @@ Charter agreed 2026-12-09 (operator). Planning in its own worktree, apart from t
 
 Executed 2026-12-09/10. Leg 1 `about-page` was committed as `e99660dd` (draft PR #428) after one review fix pass. The standard gate is green. Leg 2 `hat` passed, with no fixes. Status `landed`; the debrief is next.
 
+Debriefed 2026-12-10 ([flight-debrief.md](flight-debrief.md)):
+- PR #428 merged before the debrief, so the debrief rides branch `debrief/sortie-26-an-about-page`; the operator says a separate debrief PR is fine.
+- Fresh run on merged main `3b405ade`: unit 13,634 passed, 41 skipped; browser `PARALLEL_RESULT rc=0 total=2237s lanes=26`.
+- Squawks 0493-0500 logged.
+- Status `completed` (a Flight Director call under the operator's standing rule on debrief bookkeeping).
+
 ### Flight Director Notes
 - Qualification: one outcome (an About page), one design cluster (which facts, where they come from, how they show), one flight, no new subsystem. No overlap with open sorties 12 and 25 or Mission 40.
 - Operator rulings, 2026-12-09: charter agreed; no "Run diagnostics" button in this sortie; links to the release notes, the repository and the license; a HAT leg.
