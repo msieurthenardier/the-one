@@ -12,15 +12,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
-from scripts.test_history import changes, classify, common, reflog, store
+from scripts.test_history import aliases, changes, classify, common, reflog, store
 from scripts.test_map.baseline import node_id
 
 DURATIONS_NAME = "durations.json"
 KILLED_RCS = (137, 143)
+SYNC_BUDGET = 10  # seconds of parsing the recorder's catalog sync may spend
 ORIGIN_OF_MODE = {"full": "gate", "select": "gate", "capped": "gate", "lane": "lane"}
 
 
@@ -220,12 +222,19 @@ def resolve_passes(
     usage: classify.Usage | None,
     origin: str,
     ts: str,
+    universe: set[str] | frozenset[str] | None = None,
+    index: aliases.Index | None = None,
 ) -> list[dict[str, Any]]:
     """The ``resolution`` records this run's passes write.
 
     Only ``gate`` and ``lane`` failures of the same worktree that started before this run are
     closed (backfill failures never are); one pass closes every such failure of the node, all
     classified on the earliest.
+
+    With a *universe* (function ids) and an alias *index*, a pass of ``P`` closes the failures of
+    every pending node ``O`` with the same canonical node (``O == P`` included), each once:
+    ``node`` stays ``O`` and ``passed_as`` names the sorted-first passing ``P`` when ``O`` itself
+    did not pass. The classification uses ``O`` and its earlier names.
     """
     resolved = store.first_resolutions(records)
     pending = {
@@ -235,9 +244,23 @@ def resolve_passes(
         and r.get("origin") in ("gate", "lane")
         and r.get("id") not in resolved
     }
+    follow = bool(universe) and index is not None and bool(index)
+    memo: dict[str, str] = {}
+
+    def canon(node: str) -> str:
+        if not follow:
+            return node
+        if node not in memo:
+            memo[node] = aliases.canonical_node(node, universe, index)
+        return memo[node]
+
+    passing: dict[str, list[str]] = {}
+    for p in sorted(passed):
+        passing.setdefault(canon(p), []).append(p)
     out: list[dict[str, Any]] = []
     delta_cache: dict[tuple, set[str] | None] = {}
-    for node in sorted(passed & pending):
+    for node in sorted(n for n in pending if canon(n) in passing):
+        passed_as = None if node in passed else passing[canon(node)][0]
         open_failures = [
             f
             for f in store.unresolved(node, fp["worktree"], records=records)
@@ -260,18 +283,21 @@ def resolve_passes(
         delta = delta_cache[key]
         if usage is None:  # loaded only when a pass closes a failure
             usage = common.usage_for(repo)
-        verdict = classify.classify_changes(usage, node, delta or set())
+        earlier = aliases.predecessors(classify.base_of(node), universe, index) if follow else []
+        verdict = classify.classify_changes(usage, node, delta or set(), earlier)
         failed_at = common.epoch(first.get("ts")) or 0
         if delta is None:
             cls = "unknown"
-        elif classify.is_authoring(repo, node, failed_at):
+        elif classify.is_authoring(repo, node, failed_at, earlier):
             cls = "authoring"
         else:
             cls = verdict.cls
         fix_paths = sorted(p for p in (delta or ()) if p.startswith(common.KEEP_PREFIXES))
         for failure in open_failures:
+            extra = {"passed_as": passed_as} if passed_as else {}
             out.append(
                 {
+                    **extra,
                     "kind": "resolution",
                     "failure": failure["id"],
                     "node": node,
@@ -360,16 +386,6 @@ def record(
                 new_failures.append(fail)
                 if infra:  # an environment blow-up: closed at once, never a flake
                     new_resolutions.append(_infra_resolution(fail, fp, origin, ts))
-    new_resolutions += resolve_passes(
-        repo,
-        records=records,
-        passed=passed,
-        run=run,
-        fp=fp,
-        usage=usage,
-        origin=origin,
-        ts=ts,
-    )
     run_record = {
         "kind": "run",
         "id": store.new_id(),
@@ -386,16 +402,55 @@ def record(
         **counts,
         "skipped_nodes": sorted(skipped),
     }
+    # The run's own facts go down first: the catalog sync below can be slow and the shell's cap
+    # can kill it, which then costs this run's pass-resolutions only.
     for rec in (*new_failures, *new_resolutions, run_record):
         store.append(rec, directory=folder)
     seconds = {n: s for _, res, _ in results for n, s in res.seconds.items()}
     if seconds:
         update_durations(seconds, folder)
+    universe, index = _aliases_for(repo, folder, fp, records)
+    passes = resolve_passes(
+        repo,
+        records=records,
+        passed=passed,
+        run=run,
+        fp=fp,
+        usage=usage,
+        origin=origin,
+        ts=ts,
+        universe=universe,
+        index=index,
+    )
+    for rec in passes:
+        store.append(rec, directory=folder)
     return {
         "run": run_record["id"],
         "failures": len(new_failures),
-        "resolutions": len(new_resolutions),
+        "resolutions": len(new_resolutions) + len(passes),
     }
+
+
+def _aliases_for(
+    repo: Path, folder: Path, fp: dict[str, Any], records: list[dict[str, Any]]
+) -> tuple[set[str] | None, aliases.Index | None]:
+    """The recorder's universe (every catalog record id) and alias index, from a collect-free
+    catalog sync (10 s of parsing). It never builds a catalog: with this worktree's catalog file
+    absent it returns at once without importing ``catalog`` (numpy); any failure prints one line
+    and returns no universe, so ids map to themselves."""
+    worktree = fp.get("worktree") or str(repo)
+    if not common.catalog_file(folder, worktree).is_file():
+        return None, None
+    try:
+        from scripts.test_history import catalog
+
+        result = catalog.sync(repo, folder, collect=False, budget=SYNC_BUDGET)
+        universe = set(result.catalog.records)
+        index = aliases.build_index([*aliases.store_aliases(records), *result.aliases])
+        return (universe or None), index
+    except Exception as exc:
+        print(f"test history: catalog sync skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return None, None
 
 
 def _infra_resolution(fail: dict, fp: dict, origin: str, ts: str) -> dict[str, Any]:

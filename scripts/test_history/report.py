@@ -12,9 +12,11 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from scripts.test_history import aliases as alias_index
 from scripts.test_history import classify, common, episodes, lanes, record, store
 
 BROWSER = "tests/browser/"
@@ -22,8 +24,20 @@ _DEF = re.compile(r"^\+\s*(?:async\s+)?def (test_\w+)\s*\(")
 CHURN_DAYS = 90
 
 
+_ERROR_LINE = re.compile(r"^ERROR (tests/browser/\S+)", re.M)
+
+
 def collect_universe(repo: Path, timeout: int = 300) -> tuple[list[str] | None, str | None]:
     """The browser test ids of ``pytest --collect-only`` (both engines), or ``(None, why)``."""
+    ids, _errored, why = collect_items(repo, timeout)
+    return ids, why
+
+
+def collect_items(repo: Path, timeout: int = 300) -> tuple[list[str] | None, set[str], str | None]:
+    """``(ids, errored files, why)`` of ``pytest --collect-only`` (both engines).
+
+    A file that fails to import is named on an ``ERROR <path>`` line; the other files' items are
+    still listed (the exit code is ignored). ``ids`` is ``None`` when nothing was collected."""
     env = {
         **os.environ,
         "THE_ONE_TEST_ENGINES": "chromium,webkit",
@@ -50,11 +64,12 @@ def collect_universe(repo: Path, timeout: int = 300) -> tuple[list[str] | None, 
             env=env,
         )
     except (subprocess.TimeoutExpired, OSError) as exc:
-        return None, f"collect-only failed: {type(exc).__name__}"
+        return None, set(), f"collect-only failed: {type(exc).__name__}"
     ids = [ln.strip() for ln in done.stdout.splitlines() if ln.startswith(BROWSER) and "::" in ln]
+    errored = set(_ERROR_LINE.findall(done.stdout))
     if not ids:
-        return None, f"collect-only found no tests (exit {done.returncode})"
-    return ids, None
+        return None, errored, f"collect-only found no tests (exit {done.returncode})"
+    return ids, errored, None
 
 
 def first_def_times(repo: Path) -> dict[tuple[str, str], int]:
@@ -170,9 +185,20 @@ def build(
     note: str | None = None,
     usage: classify.Usage | None = None,
     use_git_history: bool = True,
+    aliases: Iterable[dict[str, Any]] = (),
 ) -> dict[str, Any]:
-    """The report data: per-function rows, deletion candidates, retired tests and totals."""
+    """The report data: per-function rows, deletion candidates, retired tests and totals.
+
+    The store's alias records plus *aliases* (a sync's in-memory ones) carry a renamed test's
+    history to its current id: the records are canonicalized against the universe's functions
+    before episodes, runs and ``failed_in`` are built (no universe: no change)."""
     records = store.read_all(directory)
+    functions: dict[str, list[str]] = {}
+    for item in universe or []:
+        functions.setdefault(_function_of(item), []).append(item)
+    fset = set(functions)
+    alias_idx = alias_index.build_index([*alias_index.store_aliases(records), *aliases])
+    records = alias_index.canonicalize(records, fset, alias_idx)
     cutoff = None
     if since_days is not None:
         cutoff = common.iso(time.time() - since_days * 86400)
@@ -186,9 +212,6 @@ def build(
         for r in records
         if r.get("kind") == "run" and (cutoff is None or (r.get("ts") or "") >= cutoff)
     ]
-    functions: dict[str, list[str]] = {}
-    for item in universe or []:
-        functions.setdefault(_function_of(item), []).append(item)
     rows: dict[str, dict[str, Any]] = {}
 
     def row(func: str) -> dict[str, Any]:
@@ -242,7 +265,8 @@ def build(
     usage = usage if usage is not None else common.usage_for(repo)
     for func, r in rows.items():
         r["full_runs"] = full.get(func, 0)
-        files = usage.exercised(func)
+        earlier = alias_index.predecessors(func, fset, alias_idx)
+        files = usage.exercised(func, earlier)
         commits: set[int] = set()
         for f in files or ():
             commits |= index.get(f, set())
@@ -322,9 +346,32 @@ def render(data: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def catalog_universe(
+    repo: Path, directory: Path | None
+) -> tuple[list[str] | None, str | None, list[dict[str, Any]]]:
+    """``(items, note, aliases)`` from a collecting catalog sync (its notes go to stderr).
+
+    When the sync's collect failed, or no function is collected, there is no universe: the
+    items are ``None`` and the note says why, as a failed ``collect_universe`` did."""
+    from scripts.test_history import catalog  # catalog imports report: no module-level cycle
+
+    try:
+        result = catalog.sync(repo, directory)
+    except Exception as exc:
+        return None, f"catalog sync failed: {type(exc).__name__}", []
+    for line in result.notes:
+        print(f"note: {line}", file=sys.stderr)
+    items = catalog.universe_of(result.catalog)
+    if result.collect_error or not items:
+        return None, result.collect_error or "catalog has no collected tests", []
+    return items, None, result.aliases
+
+
 def run_report(repo: Path, directory: Path | None, *, since_days: int | None, as_json: bool) -> str:
-    universe, note = collect_universe(repo)
-    data = build(repo, directory, since_days=since_days, universe=universe, note=note)
+    universe, note, found = catalog_universe(repo, directory)
+    data = build(
+        repo, directory, since_days=since_days, universe=universe, note=note, aliases=found
+    )
     if as_json:
         return json.dumps(data, indent=1) + "\n"
     return render(data)

@@ -37,6 +37,50 @@ def run_rec(rid: str = "r1") -> dict:
     return {"kind": "run", "id": rid, "started": "s", "mode": "full", "skipped_nodes": ["a"] * 3}
 
 
+def alias_rec(**kw) -> dict:
+    rec = {
+        "kind": "alias",
+        "id": "a1",
+        "ts": "2026-12-01T10:00:00Z",
+        "gone": "2026-12-01T10:00:00Z",
+        "old": "tests/browser/test_a.py::test_x",
+        "new": "tests/browser/test_b.py::test_x",
+        "how": "same-body",
+        "similarity": 1.0,
+        "worktree": "/w",
+        "branch": None,
+        "commit": "abc",
+    }
+    return {**rec, **kw}
+
+
+def test_the_alias_kind_is_written_and_read_back(tmp_path):
+    store.append(alias_rec(), directory=tmp_path)
+    store.append(alias_rec(id="a2", how="similar", similarity=0.84), directory=tmp_path)
+    got = store.read_all(tmp_path)
+    assert [r["kind"] for r in got] == ["alias", "alias"]
+    assert got[0]["branch"] is None and got[1]["similarity"] == 0.84
+    assert store.FIELDS["alias"] == store.ALIAS_FIELDS
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"how": "guess"},
+        {"how": None},
+        {"new": "tests/browser/test_a.py::test_x"},
+        {"old": "tests/browser/test_a.py::test_x[chromium]"},
+        {"new": "tests/browser/test_b.py::test_x[webkit]"},
+        {"extra": 1},
+    ],
+    ids=["how", "no how", "old is new", "old is an item", "new is an item", "extra field"],
+)
+def test_an_invalid_alias_is_refused(tmp_path, kw):
+    with pytest.raises(ValueError):
+        store.append(alias_rec(**kw), directory=tmp_path)
+    assert not (tmp_path / store.FAILURES_NAME).exists()
+
+
 def test_each_kind_appends_a_whole_json_line(tmp_path):
     for rec in (failure("f1"), resolution("f1"), run_rec()):
         store.append(rec, directory=tmp_path)

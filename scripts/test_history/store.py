@@ -1,4 +1,4 @@
-"""The failure store: three record kinds in JSON lines (DD1).
+"""The failure store: four record kinds in JSON lines (DD1; ``alias`` since M40 F2).
 
 ``failures.jsonl`` takes live appends (``failure``, ``resolution``, ``run``); ``backfill.jsonl``
 holds the one-time transcript backfill and is only read here (nothing in this module writes it,
@@ -59,6 +59,9 @@ RESOLUTION_FIELDS = frozenset(
         # the classification inputs (DD1), so a classifier change can rescore without transcripts
         "exercised_changed",
         "tests_changed",
+        # the item that passed when it was not the failed one (a renamed test); history, never
+        # rewritten by a later alias
+        "passed_as",
     }
 )
 RUN_FIELDS = frozenset(
@@ -82,7 +85,28 @@ RUN_FIELDS = frozenset(
         "skipped_nodes",
     }
 )
-FIELDS = {"failure": FAILURE_FIELDS, "resolution": RESOLUTION_FIELDS, "run": RUN_FIELDS}
+ALIAS_FIELDS = frozenset(
+    {
+        "kind",
+        "id",
+        "ts",
+        "gone",
+        "old",
+        "new",
+        "how",
+        "similarity",
+        "worktree",
+        "branch",
+        "commit",
+    }
+)
+FIELDS = {
+    "failure": FAILURE_FIELDS,
+    "resolution": RESOLUTION_FIELDS,
+    "run": RUN_FIELDS,
+    "alias": ALIAS_FIELDS,
+}
+HOWS = frozenset({"same-body", "similar"})
 ORIGINS = frozenset({"gate", "lane", "ci", "backfill", "squawk"})
 OUTCOMES = frozenset({"failed", "error"})
 
@@ -121,6 +145,14 @@ def validate(record: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"failure outcome must be failed or error: {record.get('outcome')!r}")
         if record.get("origin") not in ORIGINS:
             raise ValueError(f"unknown origin: {record.get('origin')!r}")
+    if kind == "alias":
+        if record.get("how") not in HOWS:
+            raise ValueError(f"alias how must be same-body or similar: {record.get('how')!r}")
+        old, new = record.get("old"), record.get("new")
+        if not isinstance(old, str) or not isinstance(new, str) or old == new:
+            raise ValueError("alias old and new must be two different function ids")
+        if "[" in old or "[" in new:
+            raise ValueError("alias ids are function ids, not items")
     return record
 
 

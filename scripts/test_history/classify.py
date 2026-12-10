@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import bisect
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -103,12 +104,24 @@ class Usage:
     per_test: dict[str, frozenset[str]] = field(default_factory=dict)  # base node id -> files
     by_file: dict[str, frozenset[str]] = field(default_factory=dict)  # test file -> files
 
-    def exercised(self, node: str) -> frozenset[str] | None:
-        """The files *node*'s test function exercises, or ``None`` when no store knows it."""
+    def exercised(self, node: str, earlier: Sequence[str] = ()) -> frozenset[str] | None:
+        """The files *node*'s test function exercises, or ``None`` when no store knows it.
+
+        *earlier* are the function ids it was called before (nearest first): the node's own
+        per-test entry, else the first predecessor's, else the file-level map of the node's
+        file, else of a predecessor's file."""
         base = base_of(node)
         if base in self.per_test:
             return self.per_test[base]
-        return self.by_file.get(file_of(node))
+        for old in earlier:
+            if old in self.per_test:
+                return self.per_test[old]
+        if file_of(node) in self.by_file:
+            return self.by_file[file_of(node)]
+        for old in earlier:
+            if file_of(old) in self.by_file:
+                return self.by_file[file_of(old)]
+        return None
 
     @classmethod
     def load(cls, per_test_path: Path | None, map_path: Path | None) -> Usage:
@@ -159,9 +172,14 @@ class Verdict:
     tests_changed: bool
 
 
-def classify_changes(usage: Usage, node: str, changed: set[str] | frozenset[str]) -> Verdict:
-    """The class of a failure of *node* given the paths changed up to its covering pass."""
-    exercised = usage.exercised(node)
+def classify_changes(
+    usage: Usage, node: str, changed: set[str] | frozenset[str], earlier: Sequence[str] = ()
+) -> Verdict:
+    """The class of a failure of *node* given the paths changed up to its covering pass.
+
+    *earlier* are *node*'s earlier names; "tests changed" still uses the node's own file (a fix
+    across a rename scores ``change``)."""
+    exercised = usage.exercised(node, earlier)
     touched = tuple(sorted(set(changed) & exercised)) if exercised is not None else ()
     code = None if exercised is None else bool(touched)
     was = tests_changed(file_of(node), changed)
@@ -198,7 +216,11 @@ def first_commit_ts(repo: Path, test_file: str, name: str) -> int | None:
     return _first_commit[key]
 
 
-def is_authoring(repo: Path, node: str, failure_ts: int) -> bool:
-    """A failure before T's function was first committed (or when it never was)."""
-    first = first_commit_ts(repo, file_of(node), function_name(node))
-    return first is None or failure_ts < first
+def is_authoring(repo: Path, node: str, failure_ts: int, earlier: Sequence[str] = ()) -> bool:
+    """A failure before T's function was first committed (or when it never was).
+
+    *earlier* are T's earlier function ids; the first commit is the earliest over T and each of
+    them, each in its own file (a move changes the file)."""
+    times = [first_commit_ts(repo, file_of(f), function_name(f)) for f in (node, *earlier)]
+    known = [t for t in times if t is not None]
+    return not known or failure_ts < min(known)

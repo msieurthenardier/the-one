@@ -1,20 +1,20 @@
 # Flight: The test catalog and search
 
-**Status**: ready
+**Status**: landed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
-- [ ] Every browser test has a record: what it is, a plain-language description of what it
+- [x] Every browser test has a record: what it is, a plain-language description of what it
       checks, how long it takes, its run and failure record, and its score. The records stay in
       step with the suite on their own when tests are added, changed, removed or renamed. A test
       that is moved, renamed or lightly edited keeps its history: its body is unchanged, or it
       passes a similarity threshold stated in the design (DD4: estimated Jaccard ≥ 0.80 over
       5-token shingles). Anything else counts as a new test.
-- [ ] An agent can describe a change in plain words and get back the tests that check it,
+- [x] An agent can describe a change in plain words and get back the tests that check it,
       ranked by relevance, working offline.
-- [ ] *(supports)* Every local gate and lane run records its failures and what later fixed
+- [x] *(supports)* Every local gate and lane run records its failures and what later fixed
       them (Flight 1): a renamed test's failures follow it into its new id (DD5).
-- [ ] *(supports)* Flight 3's per-test code match: each test's code record is marked fresh,
+- [x] *(supports)* Flight 3's per-test code match: each test's code record is marked fresh,
       stale, missing, shared or unknown against the change's base (DD6), so a stale record
       counts as unknown, not a miss.
 
@@ -577,16 +577,16 @@ Verified against the working tree at `2383852d` (main after Flight 1):
   - **Leg 5:** records the first `search-check` numbers.
 
 ### Checkpoints
-- [ ] Leg 1: the real catalog matches the collect. A cold sync is under 15 s; a no-change sync
+- [x] Leg 1: the real catalog matches the collect. A cold sync is under 15 s; a no-change sync
       is under 1 s and does not rewrite the file; a body-only edit sync needs no collect.
-- [ ] Leg 2: the scratch rename, move, light edit and split move each mint the right alias; a
+- [x] Leg 2: the scratch rename, move, light edit and split move each mint the right alias; a
       branch switch and back mints none.
-- [ ] Leg 3: every scratch case carries history; `report` is unchanged with no aliases; the hook
+- [x] Leg 3: every scratch case carries history; `report` is unchanged with no aliases; the hook
       tests are no slower than a few seconds in all.
-- [ ] Leg 4: today's freshness counts reported. Expected: 1 stale record
+- [x] Leg 4: today's freshness counts reported. Expected: 1 stale record
       (`test_flow_agents_scale.py::test_filter_keystroke_cost_webkit_reported` gained 2 lines
       after `3daba587`) and no app-code staleness; re-verified at the leg.
-- [ ] Leg 5: `search` answers offline; the `search-check` baseline is in the flight log.
+- [x] Leg 5: `search` answers offline; the `search-check` baseline is in the flight log.
 
 ### Adaptation Criteria
 
@@ -607,16 +607,16 @@ Verified against the working tree at `2383852d` (main after Flight 1):
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `catalog` - catalog records and incremental sync, fingerprints and their version
+- [x] `catalog` - catalog records and incremental sync, fingerprints and their version
       guard, the test isolation default, `catalog` commands
-- [ ] `matching` - matching, tombstones, the bootstrap from the merge-base, minting `alias`
+- [x] `matching` - matching, tombstones, the bootstrap from the merge-base, minting `alias`
       records
-- [ ] `history-follows` - canonical ids and predecessors in `report`, `resolve_passes` (with
+- [x] `history-follows` - canonical ids and predecessors in `report`, `resolve_passes` (with
       the collect-free sync), `is_authoring`, `Usage`, durations and `cases` (high risk: Flight
       1 interfaces and the recorder path)
-- [ ] `code-freshness` - per-function code-record status against the change's base, the
+- [x] `code-freshness` - per-function code-record status against the change's base, the
       warning and the rebuild rule
-- [ ] `descriptions-and-search` - descriptions, the shared vector cache, `search`,
+- [x] `descriptions-and-search` - descriptions, the shared vector cache, `search`,
       `search-check` with the baseline, docs
 
 ---
@@ -624,10 +624,10 @@ Verified against the working tree at `2383852d` (main after Flight 1):
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated
+- [x] Tests passing
+- [x] Documentation updated
 
 ### Verification
 - The unit tier passes (`make test-unit`).

@@ -6,6 +6,14 @@ report            scores, full runs passed and deletion candidates
 cases             export the real catches as replay cases
 import-squawks    label the tests flaky squawks name
 seed-durations    seed ``durations.json`` once from Mission 39's baseline
+catalog           the per-worktree test catalog (Flight 2):
+                    catalog [summary]        sync, then totals, lanes, engines, cost, notes
+                    catalog sync [--collect] sync (``--collect`` forces a collect), print the cost
+                    catalog show <id>        one record with its seconds and report row
+search            rank the collected tests by meaning, offline:
+                    search "<change>" [-k 25] [--files] [--json]
+search-check      replay recorded catches as queries and report where their tests rank
+                  (history catches and Mission 39's backtest cases; reported, no bar)
 """
 
 from __future__ import annotations
@@ -111,6 +119,36 @@ def _seed_durations(args: argparse.Namespace) -> int:
     return 0
 
 
+def _catalog(args: argparse.Namespace) -> int:
+    from scripts.test_history import catalog_cli
+
+    code, text = catalog_cli.run(store.REPO, None, args.action, args.id, force=args.collect)
+    (sys.stdout if code == 0 else sys.stderr).write(text)
+    return code
+
+
+def _emit(code: int, out: str, err: str) -> int:
+    sys.stderr.write(err)
+    sys.stdout.write(out)
+    return code
+
+
+def _search(args: argparse.Namespace) -> int:
+    from scripts.test_history import search
+
+    return _emit(
+        *search.run_search(
+            store.REPO, None, args.query, k=args.k, files=args.files, as_json=args.json
+        )
+    )
+
+
+def _search_check(args: argparse.Namespace) -> int:
+    from scripts.test_history import search
+
+    return _emit(*search.run_check(store.REPO, None, as_json=args.json))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.test_history")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -142,6 +180,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     cas.add_argument("--json", action="store_true")
     cas.add_argument("--all", action="store_true", help="include the unit tier")
     cas.set_defaults(func=_cases)
+
+    cat = sub.add_parser("catalog", help="the test catalog: sync, summary, show <id>")
+    cat.add_argument("action", nargs="?", default="summary", choices=["sync", "summary", "show"])
+    cat.add_argument("id", nargs="?", help="a test id (show)")
+    cat.add_argument("--collect", action="store_true", help="sync: force a collect")
+    cat.set_defaults(func=_catalog)
+
+    sea = sub.add_parser("search", help="rank the collected tests by meaning (offline)")
+    sea.add_argument("query", help="a description of the change")
+    sea.add_argument("-k", type=int, default=25, help="rows to print (default 25)")
+    sea.add_argument("--files", action="store_true", help="roll up to test files")
+    sea.add_argument("--json", action="store_true")
+    sea.set_defaults(func=_search)
+
+    chk = sub.add_parser("search-check", help="report where recorded catches rank")
+    chk.add_argument("--json", action="store_true")
+    chk.set_defaults(func=_search_check)
 
     sub.add_parser("import-squawks", help="label squawk-named flaky tests").set_defaults(
         func=_import_squawks

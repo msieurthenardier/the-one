@@ -128,7 +128,7 @@ everything. The full suite still runs before release and on GitHub.
       - Squawk flake labels, the durations file, scores, and the report.
       - Small on purpose, so history starts being saved soon.
       - Input: Sortie 25's DD2-DD5 as revised on 2026-12-09.
-- [ ] Flight 2: **The test catalog and search.**
+- [x] Flight 2: **The test catalog and search.**
       - A record for every test, built from the code and kept in step with adds, edits,
         removals and renames, with history following moves and light edits.
       - Descriptions and embeddings, and a search command.
