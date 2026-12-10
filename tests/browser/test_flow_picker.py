@@ -9,7 +9,6 @@ from playwright.sync_api import Page
 
 
 @pytest.mark.browser
-@pytest.mark.smoke
 def test_skip_link_first_tab(app_clean: str, page: Page) -> None:
     _nav.goto_root(page, app_clean)
     page.keyboard.press("Tab")

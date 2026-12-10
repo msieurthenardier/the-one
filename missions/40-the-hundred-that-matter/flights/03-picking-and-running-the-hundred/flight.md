@@ -1,20 +1,21 @@
 # Flight: Picking and running the hundred
 
-**Status**: ready
+**Status**: in-flight
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
-- [ ] A local gate runs at most 100 browser tests, each engine's run counted. In order, they are
+- [x] A local gate runs at most 100 browser tests, each engine's run counted. In order, they are
       the area and security floors, the tests whose recorded code the change touches, then the
       agent's query results. Each pick carries its reason, and the query and the set are logged
       with the run.
 - [ ] Replayed over the real catches in the failure history, the capped selection includes the
       failing test in at least two thirds of the cases (DD14: the bar, its frozen rules and the
-      breadth flag).
-- [ ] The browser part of a local gate takes under 5 minutes on a quiet host (DD15).
-- [ ] The full and release gates still run the whole suite, unchanged, and a test pins it
+      breadth flag). *Unmet: the replay caught 2 of 10 under `hits` (operator accepted,
+      2026-12-10, `floor.md`).*
+- [x] The browser part of a local gate takes under 5 minutes on a quiet host (DD15).
+- [x] The full and release gates still run the whole suite, unchanged, and a test pins it
       (DD12).
-- [ ] *(supports)* "An agent can describe a change in plain words and get back the tests that
+- [x] *(supports)* "An agent can describe a change in plain words and get back the tests that
       check it": the query now reaches the gate (DD7, DD13).
 
 ---
@@ -546,16 +547,16 @@ Verified against main at `8d2555d2` (Architect spot-checked, cycle 1):
       `8203c985`).
 - [x] `durations.json` present (5,474 items).
 - [x] Operator approval for a local ref protecting `0163769d` and a case snapshot.
-- [ ] **Leg 1, first step:** `0163769d` still resolves (`git cat-file -e`), then the ref and the
+- [x] **Leg 1, first step:** `0163769d` still resolves (`git cat-file -e`), then the ref and the
       snapshot are created. Every later leg re-verifies both.
-- [ ] Re-verify at Leg 1: both stores' commits and the catalog sync on main.
-- [ ] Re-verify at Leg 4: a quiet window for DD15 (`uptime`, `ps`).
+- [x] Re-verify at Leg 1: both stores' commits and the catalog sync on main.
+- [x] Re-verify at Leg 4: a quiet window for DD15 (`uptime`, `ps`).
 
 ### Pre-Flight Checklist
 - [x] All open questions resolved
 - [x] Design decisions documented
 - [x] Citation Audit complete
-- [ ] Prerequisites verified (the Leg 1 and Leg 4 re-checks)
+- [x] Prerequisites verified (the Leg 1 and Leg 4 re-checks)
 - [x] Validation approach defined
 - [x] Legs defined
 
@@ -609,26 +610,27 @@ The leg ends at the operator's approval.
 - Squawk 0491 completed.
 
 ### Checkpoints
-- [ ] **Leg 1:**
+- [x] **Leg 1:**
   - the ref and the snapshot exist;
   - `catalog`, `search` and `search-check` output is byte-identical after the refactor;
   - the resolver's per-test hits for the replay range are listed with their freshness.
-- [ ] **Leg 2:** `select --cap 100 --explain` on a FULL-class range:
+- [x] **Leg 2:** `select --cap 100 --explain` on a FULL-class range:
   - lists at most 100 items with reasons and three balanced child groups;
   - the floor guard passes on the proposed floor;
   - the fallback works with the history package unimportable;
   - the runner pins pass, and a capped file runs through `run-tests.sh` in three children.
-- [ ] **Leg 3:**
+- [x] **Leg 3:**
   - the replay prints the real-catch result against the 7-of-10 bar with breadth, contributions,
     floor-target flags and sensitivity rows, plus the backtest column;
   - one capped run's time is recorded.
-- [ ] **Operator approves the floor list, the code-match ordering, the query constants and step
+- [x] **Operator approves the floor list, the code-match ordering, the query constants and step
       4's scope** (`floor.md`).
-- [ ] **Leg 4:**
+- [x] **Leg 4:**
   - `make gate QUERY='...'` runs at most 100 items in three children and logs the query and
     the set;
   - `make test-unit` and `make gate-full` pass.
-- [ ] Quiet reading under 300 s (DD15).
+- [x] Quiet reading under 300 s (DD15): the broad range took 80 s of browser time for 100
+  items; see the flight log.
 
 ### Adaptation Criteria
 
@@ -650,17 +652,17 @@ The leg ends at the operator's approval.
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `api-and-resolver` - the replay ref and snapshot, the non-CLI catalog, freshness and search
+- [x] `api-and-resolver` - the replay ref and snapshot, the non-CLI catalog, freshness and search
       API with output proofs, the per-test resolver and adapter with freshness precedence,
       `floor_trigger`, the selector rules (squawk 0491)
-- [ ] `cap-stage-and-floor` - the cap stage (items from the catalog, floors, measured hits in
+- [x] `cap-stage-and-floor` - the cap stage (items from the catalog, floors, measured hits in
       the `hits` order, weak picks, score, reasons, child groups), the `floor` marker, filter
       and guard alongside `smoke`, the floor fallback command, the `# capped` runner mode and
       pins, the run record's query and items
-- [ ] `query-and-replay` - the `query` order for step 2, query ordering for weak picks, query
+- [x] `query-and-replay` - the `query` order for step 2, query ordering for weak picks, query
       picks, the replay and backtest column under both orders, a capped run's time,
       `floor.md`; ends at the operator's approval
-- [ ] `capped-gate` - approved floor markers, `smoke` retired, gate wiring with `QUERY`, the FULL
+- [x] `capped-gate` - approved floor markers, `smoke` retired, gate wiring with `QUERY`, the FULL
       message and the fallback, test inversions, engines and full-suite pins, the crew's query
       step, docs, gates, the quiet reading
 
@@ -669,10 +671,10 @@ The leg ends at the operator's approval.
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated
+- [x] Tests passing
+- [x] Documentation updated
 
 ### Verification
 - `python -m scripts.test_map select --cap 100 --explain --query "..."` on a FULL-class range

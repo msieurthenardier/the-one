@@ -916,6 +916,7 @@ XSS_BODY_PAYLOADS: list[str] = [
 
 
 @pytest.mark.browser
+@pytest.mark.floor("security", "markdown-sanitization")
 @pytest.mark.parametrize("payload", XSS_BODY_PAYLOADS)
 def test_markdown_xss_body_is_inert_text(page_with_app: Page, payload: str) -> None:
     """Active-content markup in the markdown BODY renders as inert text — no
@@ -1107,6 +1108,7 @@ def test_markdown_safehref_rejects_backslash_and_controls(
         "[x](&#106;avascript:alert(1))",
     ],
 )
+@pytest.mark.floor("security", "markdown-sanitization")
 def test_markdown_href_injection_and_encoded_schemes_regression(
     page_with_app: Page, source: str
 ) -> None:

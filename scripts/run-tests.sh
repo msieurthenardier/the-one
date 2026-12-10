@@ -110,6 +110,9 @@ usage: run-tests.sh [--lane LANE [--list]] [--parallel N [--plan]] [pytest args.
                       file, each restricted to those files, then one selected-smoke child
                       for the node ids. A FULL line runs everything; no entries runs nothing.
                       Budget warnings are skipped (the lanes are partial).
+                      A file whose first line is \`# capped\` (\`select --cap\`, \`test_map
+                      floor\`) is run as up to three capped-N children of explicit item ids
+                      under the engines its \`# engines:\` line names.
   --help              this text
 
 Lane budgets (seconds of wall time in a --parallel 3 run; over budget warns):
@@ -523,6 +526,65 @@ parse_selection() {
   done < "$1"
 }
 
+# Capped selection file (M40 F3 DD11): the first non-blank line is `# capped`, then `# engines:`
+# (a comma list), `# query:`, optionally `# floor-cases`, and `# child 1..3` groups of item ids,
+# one per line, verbatim. Any other `#` line is a comment. Fills cap_engines, cap_floor and the
+# arrays cap_items_1..3 (never a joined string: an id may hold a space). Exit 2 on a malformed
+# file: no `# engines:` line, a child other than 1-3, an id before its child line, a FULL line.
+is_capped_file() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" ]] && continue
+    [[ "$line" == "# capped"* ]] && return 0
+    return 1
+  done < "$1"
+  return 1
+}
+cap_engines=""
+cap_floor=0
+cap_items_1=()
+cap_items_2=()
+cap_items_3=()
+parse_capped() {
+  local line cur=0
+  cap_engines=""; cap_floor=0; cap_items_1=(); cap_items_2=(); cap_items_3=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == \#* ]]; then
+      case "$line" in
+        "# engines:"*) cap_engines="${line#"# engines:"}"
+          cap_engines="${cap_engines#"${cap_engines%%[![:space:]]*}"}" ;;
+        "# floor-cases") cap_floor=1 ;;
+        "# child "*)
+          cur="${line#"# child "}"
+          if [[ ! "$cur" =~ ^[1-3]$ ]]; then
+            echo "run-tests.sh: capped file '$1': '$line' (only child 1, 2 and 3 exist)" >&2
+            exit 2
+          fi ;;
+      esac
+      continue
+    fi
+    if [[ "$line" == FULL || "$line" == "FULL "* ]]; then
+      echo "run-tests.sh: capped file '$1' holds a FULL line (a capped file never does)" >&2
+      exit 2
+    fi
+    if [[ "$cur" -eq 0 ]]; then
+      echo "run-tests.sh: capped file '$1': item '$line' comes before any '# child N' line" >&2
+      exit 2
+    fi
+    local -n bucket="cap_items_$cur"
+    bucket+=("$line")
+    unset -n bucket
+  done < "$1"
+  if [[ -z "$cap_engines" ]]; then
+    echo "run-tests.sh: capped file '$1' has no '# engines:' line" >&2
+    exit 2
+  fi
+}
+
 # Restrict the global lane_files to the selection's whole-file entries.
 intersect_selection() {
   local kept=() f
@@ -544,7 +606,37 @@ if [[ -n "$parallel" ]]; then
   sel_active=0
   declare -A sel_count=()
   smoke_webkit=0
-  if [[ -n "$select_file" ]]; then
+  capped=0
+  if [[ -n "$select_file" ]] && is_capped_file "$select_file"; then
+    # Capped mode (M40 F3 DD11): the file's items run as up to three capped-N children. Its
+    # `# engines:` header is authoritative for what the ids were picked under, so it replaces
+    # the caller's engines (same rules, exit 2 on a bad value) before the plan and the record.
+    capped=1
+    parse_capped "$select_file"
+    caller_engines_set=0
+    if [[ -n ${THE_ONE_TEST_ENGINES+x} ]]; then caller_engines_set=1; fi
+    caller_engines="${THE_ONE_TEST_ENGINES-}"
+    THE_ONE_TEST_ENGINES="$cap_engines"
+    parse_engines
+    if [[ "$caller_engines_set" -eq 1 ]]; then
+      THE_ONE_TEST_ENGINES="$caller_engines"
+      if [[ "$caller_engines" != "$engines_list" ]]; then
+        echo "run-tests.sh: warning: THE_ONE_TEST_ENGINES='$caller_engines' differs from the capped file's engines ($engines_list); the file wins" >&2
+      fi
+    else
+      unset THE_ONE_TEST_ENGINES
+    fi
+    sched=()
+    for n in 1 2 3; do
+      declare -n group="cap_items_$n"
+      if [[ ${#group[@]} -gt 0 ]]; then sched+=("capped-$n"); fi
+      unset -n group
+    done
+    if [[ ${#sched[@]} -eq 0 ]]; then
+      echo "run-tests.sh: no browser tests selected"
+      exit 0
+    fi
+  elif [[ -n "$select_file" ]]; then
     parse_selection "$select_file"
     if [[ "$sel_full" -eq 1 ]]; then
       echo "run-tests.sh: selection is FULL ($(grep -m1 -E '^FULL( |$)' "$select_file")): running every lane"
@@ -587,6 +679,21 @@ if [[ -n "$parallel" ]]; then
   fi
 
   if [[ "$plan" -eq 1 ]]; then
+    if [[ "$capped" -eq 1 ]]; then
+      echo "run-tests.sh: parallel plan (capped) — up to $parallel child(ren) at a time"
+      echo "  effective TEST_TIMEOUT=${TEST_TIMEOUT}s"
+      echo "  engines: ${engines_list}"
+      n=1
+      for l in "${sched[@]}"; do
+        declare -n group="cap_items_${l#capped-}"
+        wk=""
+        if [[ "$engines_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
+        printf '  %d. %-10s items=%d%s\n' "$n" "$l" "${#group[@]}" "$wk"
+        unset -n group
+        n=$((n + 1))
+      done
+      exit 0
+    fi
     if [[ "$sel_active" -eq 1 ]]; then
       echo "run-tests.sh: parallel plan (selection) — up to $parallel lane(s) at a time, longest budget first, selected-smoke last"
     else
@@ -632,10 +739,14 @@ if [[ -n "$parallel" ]]; then
   if history_on; then
     rm -f "${lane_dir:?}/fingerprint.json" "${lane_dir:?}/run.json" || true
     hist_mode=full
+    hist_capped=()
     if [[ "$sel_active" -eq 1 ]]; then hist_mode=select; fi
+    # A capped run hands the file's path (never its text) to the recorder, which reads the query
+    # and the items from it.
+    if [[ "$capped" -eq 1 ]]; then hist_mode=capped; hist_capped=(--capped "$select_file"); fi
     hist_lanes="$(IFS=,; echo "${sched[*]}")" || hist_lanes=""
     history_py fingerprint --out "$lane_dir/fingerprint.json" --run-out "$lane_dir/run.json" \
-      --mode "$hist_mode" --engines "$engines_list" --lanes "$hist_lanes"
+      --mode "$hist_mode" --engines "$engines_list" --lanes "$hist_lanes" "${hist_capped[@]}"
     if [[ -s "$lane_dir/run.json" && -s "$lane_dir/fingerprint.json" ]]; then history_run=1; fi
   fi
 
@@ -732,7 +843,16 @@ if [[ -n "$parallel" ]]; then
     # and only when WebKit is among the engines (M39 F4 DD1).
     local envs=(RUN_TESTS_PARENT_PID="$$" RUN_TESTS_PGID_FILE="$lane_dir/$l.pgids")
     local cmd=() want_webkit=0
-    if [[ "$l" == selected-smoke ]]; then
+    if [[ "$l" == capped-* ]]; then
+      # A capped child (DD11): explicit item ids (a bash array, so an id with a space stays one
+      # argument), the file's engines set explicitly (the header is authoritative), the case
+      # filter when the file is the floor fallback's.
+      local -n group="cap_items_${l#capped-}"
+      cmd=(-m browser "${group[@]}" -p no:cacheprovider "${pytest_args[@]}")
+      envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}" THE_ONE_TEST_ENGINES="$cap_engines")
+      if [[ "$engines_webkit" -eq 1 ]]; then want_webkit=1; fi
+      if [[ "$cap_floor" -eq 1 ]]; then envs+=(THE_ONE_FLOOR_CASES=1); fi
+    elif [[ "$l" == selected-smoke ]]; then
       cmd=(-m browser "${sel_nodes[@]}" -p no:cacheprovider "${pytest_args[@]}")
       want_webkit="$smoke_webkit"
       envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
@@ -807,8 +927,8 @@ if [[ -n "$parallel" ]]; then
       if [[ "$final" -eq 0 ]]; then final="$rc"; fi
     fi
     over=""
-    if [[ "$l" == selected-smoke || "$sel_active" -eq 1 ]]; then
-      # Partial lanes (and the smoke child) have no budget: no over-budget warning.
+    if [[ "$l" == selected-smoke || "$l" == capped-* || "$sel_active" -eq 1 ]]; then
+      # Partial lanes (and the smoke and capped children) have no budget: no over-budget warning.
       printf '  %-10s rc=%-3s wall=%4ss%s\n' "$l" "$rc" "${lane_wall[$l]}" "$note"
       continue
     fi

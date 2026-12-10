@@ -442,6 +442,23 @@ def test_store_newer_than_the_base_is_unknown_and_says_so(world):
     res = freshness.status(repo, records_of(repo), base=sha)
     assert set(res.statuses.values()) == {"unknown"}
     assert res.warning and "newer than the base" in res.warning
+    assert res.store_newer is True and freshness.STORE_NEWER in res.notes
+    assert freshness.Result.cached(
+        res.block(), {i: {"code": "unknown"} for i in res.statuses}
+    ).store_newer
+    other = freshness.status(repo, records_of(repo), base=None)
+    assert other.store_newer is False  # no base is unknown for another reason
+
+
+def test_status_constants_build_the_tuple():
+    assert freshness.STATUSES == (
+        freshness.FRESH,
+        freshness.STALE,
+        freshness.SHARED,
+        freshness.MISSING,
+        freshness.UNKNOWN,
+    )
+    assert freshness.FRESHNESS_VERSION >= 2
 
 
 def test_no_base_is_unknown_with_a_note_and_no_warning(world):
@@ -547,6 +564,7 @@ def test_annotate_writes_code_and_the_header_block(synced):
         "added",
         "harness_changed",
         "warning",
+        "store_newer",
     }
     assert block["counts"]["shared"] == 2 and block["behind"] == 0
 
@@ -603,6 +621,26 @@ def test_sync_drops_the_cache_so_every_record_is_recomputed(synced):
     assert all(freshness.CODE_FIELD in r for r in disk.records.values())
     assert disk.records[fid("a")][freshness.CODE_FIELD] == "stale"
     assert disk.header[freshness.HEADER_FIELD]["counts"]["stale"] == 1
+
+
+def test_annotate_with_another_base_computes_in_memory_and_writes_nothing(synced):
+    repo, sha, directory = synced
+    result = catalog.sync(repo, directory)
+    path = catalog.catalog_path(directory, catalog.worktree_of(repo))
+    before = path.read_bytes()
+    edit(repo, MOD, lambda t: t.replace("return 1", "return 11"))  # a's record is stale at HEAD
+    res = freshness.annotate(repo, result, directory, base=sha)
+    assert res is not None and res.base == sha and res.counts["fresh"] == 3
+    assert all(freshness.CODE_FIELD not in r for r in result.catalog.records.values())
+    assert freshness.HEADER_FIELD not in result.catalog.header
+    assert path.read_bytes() == before
+    later = freshness.annotate(repo, result, directory, base="HEAD")
+    assert later is not None and later.counts["stale"] == 1
+    assert path.read_bytes() == before  # an explicit HEAD is still not the default base
+
+
+def test_catalog_cli_reexports_annotate():
+    assert catalog_cli.annotate is freshness.annotate
 
 
 def test_annotate_does_not_save_over_a_concurrent_sync(synced, monkeypatch):

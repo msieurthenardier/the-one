@@ -121,7 +121,7 @@ def _report(record_property, result: dict) -> None:
     print(f"[modal-rule] {result}")
 
 
-@pytest.mark.smoke
+@pytest.mark.floor("area", "ui-contracts")
 def test_a_stacked_escape_peels_one_layer_each(dialog_page: Page, record_property) -> None:
     _report(record_property, check_stacked_escape(dialog_page, MODAL))
 

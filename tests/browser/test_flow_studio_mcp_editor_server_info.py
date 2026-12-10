@@ -37,7 +37,6 @@ def _open_with_cache(page: Page, base: str, cache: dict, name: str = "info-src")
 
 
 @pytest.mark.browser
-@pytest.mark.smoke
 def test_server_info_website_and_icon_reject_unsafe_schemes(app_clean: str, page: Page) -> None:
     """serverInfo.websiteUrl and icons[0].src come straight from the MCP
     server's initialize() response — an untrusted third party. A hostile

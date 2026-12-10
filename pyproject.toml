@@ -232,7 +232,7 @@ markers = [
     "live: marks tests that call real LLM APIs (deselect with '-m \"not live\"')",
     "browser: marks tests that require a browser via Playwright (deselect with '-m \"not browser\"')",
     "pixel: marks visual-regression snapshot tests (local-only; baselines are gitignored). Run with '-m pixel'; regenerate with '-m pixel --snapshot-update'. Excluded from CI.",
-    "smoke: one or two short, broad browser tests per canonical lane (M39 F1 DD5); a change to the_one/ code or static assets always runs them. Guarded by tests/test_smoke_set.py",
+    "floor(kind, name, cases=None): a browser test of the capped gate's floor (M40 F3 DD9): kind is 'area' or 'security', name an entry of tests/browser/_floor.py, cases the parametrize cases to keep (default: the first per engine). Guarded by tests/test_floor_set.py",
     "requires_bwrap: marks tests that need a real bwrap binary in $PATH (deselect with '-m \"not requires_bwrap\"')",
 ]
 norecursedirs = ["workspace", ".worktrees", "node_modules", ".git"]

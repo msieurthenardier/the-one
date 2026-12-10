@@ -26,7 +26,7 @@ def _mount(page: Page, opts: str) -> None:
     )
 
 
-@pytest.mark.smoke
+@pytest.mark.floor("area", "ui-contracts")
 def test_muted_is_the_default_and_text_is_set_as_text(engine_page: Page) -> None:
     _mount(engine_page, '{"body": "<b>not html</b>"}')
     node = engine_page.get_by_test_id("n-root")

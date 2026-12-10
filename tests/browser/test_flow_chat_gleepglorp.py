@@ -157,7 +157,6 @@ def _wait_state(page: Page, state: str) -> None:
 # ── The picker ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.smoke
 def test_the_picker_has_a_built_in_group_that_follows_the_settings(
     app_with_agent: SeededApp, page: Page
 ) -> None:
@@ -302,6 +301,7 @@ def test_a_direct_pending_route_with_gleepglorp_off_shows_the_off_block(
 # ── A started chat ─────────────────────────────────────────────────────────
 
 
+@pytest.mark.floor("area", "gleepglorp")
 def test_a_gleepglorp_chat_starts_replies_and_shows_its_row_header_and_drawer(
     app_with_agent: SeededApp, page: Page
 ) -> None:

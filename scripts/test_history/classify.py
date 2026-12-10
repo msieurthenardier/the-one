@@ -27,6 +27,7 @@ from typing import Any
 from scripts.test_map.per_test import iter_tests, read_header
 from scripts.test_map.store import read_map
 
+VERSION = 1  # bump when a classification rule changes (it is written into the replay snapshot)
 SCORES = {"catch": 1, "flake": -1, "test-fix": -1}
 HARNESS_DIR = "tests/browser/"
 

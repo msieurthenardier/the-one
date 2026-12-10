@@ -481,6 +481,7 @@ def test_the_page_carries_the_frame_policy_header(app_clean: str, page: Page) ->
     assert csp == "frame-src 'none'; child-src 'none'"
 
 
+@pytest.mark.floor("security", "oauth-callback")
 def test_a_widgets_forged_oauth_message_arrives_with_origin_null(
     app_clean: str, page: Page
 ) -> None:

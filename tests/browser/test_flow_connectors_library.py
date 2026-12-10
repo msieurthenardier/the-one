@@ -43,7 +43,7 @@ def _delete_confirmed(button) -> None:  # noqa: ANN001
 # ── AC1: the page ───────────────────────────────────────────────────────
 
 
-@pytest.mark.smoke
+@pytest.mark.floor("area", "connectors")
 def test_sections_are_in_the_designed_order_and_create_mode_has_no_lists(
     app_with_connector_world: ConnectorWorld, page: Page
 ) -> None:

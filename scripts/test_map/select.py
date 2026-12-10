@@ -27,8 +27,7 @@ class Selection:
     full: bool = False
     reason: str = ""
     files: dict[str, list[str]] = field(default_factory=dict)
-    smoke: list[str] = field(default_factory=list)
-    smoke_reasons: list[str] = field(default_factory=list)
+    smoke_reasons: list[str] = field(default_factory=list)  # the floor trigger's reasons
     lanes: dict[str, dict] = field(default_factory=dict)
     est_seconds: float = 0.0
     warnings: list[str] = field(default_factory=list)
@@ -41,13 +40,18 @@ class Selection:
     # returned before computing the change. Private: not in any output.
     _changed: list[str] | None = field(default=None, repr=False)
     base: str | None = None
-    smoke_empty_note: str = ""
     measured_lines: int = 0  # changed lines of modified measured files (backtest)
     fallback_lines: int = 0  # of those, the lines selected at file level for want of a function
+    # True when the change makes the gate run the floor (a measured change, a floor rule,
+    # an unmeasured path or a new file), even if no test file is picked. Always False on a FULL
+    # selection: every FULL return comes before it is set and ``set_full`` clears it (the cap
+    # stage of Flight 3 runs the floors on FULL anyway).
+    floor_trigger: bool = False
 
     def set_full(self, reason: str) -> None:
         self.full, self.reason = True, reason
-        self.files, self.smoke, self.smoke_reasons = {}, [], []
+        self.files, self.smoke_reasons = {}, []
+        self.floor_trigger = False
 
 
 class _Collector:
@@ -355,8 +359,7 @@ def _select(
     sel.files = dict(sorted(col.files.items()))
     sel.measured_lines, sel.fallback_lines = resolver.measured_lines, resolver.fallback_lines
     sel.smoke_reasons = col.smoke_reasons
-    if col.smoke:
-        _smoke(sel, sources, col)
+    sel.floor_trigger = col.smoke
     _estimate(sel, data, sources, col)
 
 
@@ -381,9 +384,9 @@ def _new_file(col: _Collector, fc: diff.FileChange) -> None:
     path, why = fc.path, f"{fc.path} is a new file"
     col.relevant = col.smoke = True
     if rules.is_python_source(path):
-        col.smoke_reasons.append(f"{why} (smoke; the code that wires it in is in the diff)")
+        col.smoke_reasons.append(f"{why} (floor; the code that wires it in is in the diff)")
         return
-    col.smoke_reasons.append(f"{why} (smoke)")
+    col.smoke_reasons.append(f"{why} (floor)")
     usage, static = col.usage, f"{rules.STATIC}/js/"
     rel = path.removeprefix(static)
     area = rel.split("/")[1] if rel.startswith("areas/") and rel.count("/") >= 2 else None
@@ -418,16 +421,6 @@ def _always(col: _Collector, data: dict, sources: testfiles.Sources) -> None:
         col.ids("not instrumented (its JavaScript use is unknown)", data["not_instrumented"])
 
 
-def _smoke(sel: Selection, sources: testfiles.Sources, col: _Collector) -> None:
-    ids: list[str] = []
-    for p in sorted(col.universe):
-        if p not in col.files:
-            ids.extend(testfiles.smoke_ids(p, sources.read(p)))
-    sel.smoke = ids
-    if not ids:
-        sel.smoke_empty_note = "no tests carry @pytest.mark.smoke yet, so the smoke set is empty"
-
-
 def _durations(data: dict) -> tuple[dict[str, float], float]:
     ratio = INFLATION if data["durations"]["inflated"] else 1.0
     secs = data["durations"]["seconds"]
@@ -444,27 +437,19 @@ def makespan(loads: list[float], workers: int = WORKERS) -> float:
     return max(bins) if loads else 0.0
 
 
-def estimate(files: list[str], smoke: list[str], data: dict, sources, lanes) -> dict:
+def estimate(files: list[str], data: dict, lanes) -> dict:
     per, default = _durations(data)
     lane_of = lanes.lane_of()
-    shares: dict[str, float] = {}
-    for node in smoke:
-        path = node.split("::", 1)[0]
-        n = max(len(testfiles.tests_in_file(sources.read(path))), 1)
-        shares[path] = shares.get(path, 0.0) + 1.0 / n
     out: dict[str, dict] = {}
     for path in files:
         e = out.setdefault(lane_of.get(path, UNLANED), {"files": 0, "est_seconds": 0.0})
         e["files"] += 1
         e["est_seconds"] += per.get(path, default)
-    for path, share in shares.items():
-        e = out.setdefault(lane_of.get(path, UNLANED), {"files": 0, "est_seconds": 0.0})
-        e["est_seconds"] += per.get(path, default) * min(share, 1.0)
     for e in out.values():
         e["est_seconds"] = round(e["est_seconds"], 1)
     return out
 
 
 def _estimate(sel: Selection, data: dict, sources, col: _Collector) -> None:
-    sel.lanes = estimate(list(sel.files), sel.smoke, data, sources, col.lanes)
+    sel.lanes = estimate(list(sel.files), data, col.lanes)
     sel.est_seconds = round(makespan([e["est_seconds"] for e in sel.lanes.values()]), 1)

@@ -1,4 +1,4 @@
-"""Test-file facts the selector needs: the file universe, lanes, helper imports, smoke tags.
+"""Test-file facts the selector needs: the file universe, lanes, helper imports, floor marks.
 
 Sources are read from the working tree, or from ``git show <rev>:<path>`` in range mode.
 """
@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.test_map import diff
@@ -197,34 +198,8 @@ def references(sources: Sources, terms: list[str], label: str) -> dict[str, str]
     return {p: why for p, why in out.items() if p in set(sources.browser_tests())}
 
 
-def _is_smoke_mark(node: ast.AST) -> bool:
-    if isinstance(node, ast.Call):
-        node = node.func
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "smoke"
-        and isinstance(node.value, ast.Attribute)
-        and node.value.attr == "mark"
-    )
-
-
-def _marks_smoke(value: ast.AST) -> bool:
-    items = value.elts if isinstance(value, ast.List | ast.Tuple) else [value]
-    return any(_is_smoke_mark(i) for i in items)
-
-
 def _is_test(node: ast.AST) -> bool:
     return isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test")
-
-
-def _pytestmark_smoke(body: list[ast.stmt]) -> bool:
-    for st in body:
-        if isinstance(st, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "pytestmark" for t in st.targets
-        ):
-            if _marks_smoke(st.value):
-                return True
-    return False
 
 
 def tests_in_file(src: str) -> list[str]:
@@ -242,25 +217,169 @@ def tests_in_file(src: str) -> list[str]:
     return out
 
 
-def smoke_ids(path: str, src: str) -> list[str]:
-    """Node ids (no parametrize brackets) of the tests carrying ``@pytest.mark.smoke``."""
+@dataclass(frozen=True)
+class FloorMark:
+    """One ``@pytest.mark.floor(kind, name, cases=None)`` read from the AST."""
+
+    id: str  # ``path::name`` or ``path::Class::name``, no parametrize brackets
+    kind: str | None = None
+    name: str | None = None
+    cases: tuple[str, ...] | None = None  # case ids without the engine prefix; None: the default
+    error: str | None = None  # set when the mark is not literal: nothing is guessed
+
+
+_ENGINE_ITEM = re.compile(r"\[[^\]]*(chromium|webkit)")
+_ENGINE_PREFIX = re.compile(r"^(?:chromium|webkit)(?:-|$)")
+
+
+def function_of(item: str) -> str:
+    """The function id of an item id: everything before its first ``[``."""
+    return item.partition("[")[0]
+
+
+def item_engine(item: str) -> str | None:
+    """The engine an item id names (same rule as ``scripts.test_history.common.engine_of``,
+    copied so the floor fallback imports nothing from that package)."""
+    m = _ENGINE_ITEM.search(item)
+    return m.group(1) if m else None
+
+
+def case_of(item: str) -> str:
+    """The bracket contents of an item id with a leading ``chromium-`` or ``webkit-`` (or the
+    bare engine) removed; ``""`` for no brackets or an engine-only case."""
+    head, bracket, rest = item.partition("[")
+    if not bracket:
+        return ""
+    inner = rest[:-1] if rest.endswith("]") else rest
+    return _ENGINE_PREFIX.sub("", inner, count=1)
+
+
+def floor_items(items: list[str], cases: tuple[str, ...] | None) -> list[str]:
+    """The items of one function a floor mark selects: those whose case is in *cases*, or with
+    ``cases=None`` the sorted-first item under each engine (a function with no engine
+    parameter has one engine, ``None``)."""
+    if cases is not None:
+        wanted = set(cases)
+        return sorted(i for i in items if case_of(i) in wanted)
+    first: dict[str | None, str] = {}
+    for item in sorted(items):
+        first.setdefault(item_engine(item), item)
+    return sorted(first.values())
+
+
+def _floor_call(node: ast.AST) -> ast.Call | None:
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "floor"
+        and isinstance(node.func.value, ast.Attribute)
+        and node.func.value.attr == "mark"
+    ):
+        return node
+    return None
+
+
+def _literal(node: ast.AST) -> object:
+    return ast.literal_eval(node)
+
+
+def _read_floor(ident: str, call: ast.Call) -> FloorMark:
+    try:
+        args = [_literal(a) for a in call.args]
+        kwargs = {k.arg: _literal(k.value) for k in call.keywords if k.arg}
+        if len(args) > 3 or any(k.arg is None for k in call.keywords):
+            raise ValueError("unexpected arguments")
+        for key, value in zip(("kind", "name", "cases"), args, strict=False):
+            if key in kwargs:
+                raise ValueError(f"{key} given twice")
+            kwargs[key] = value
+        if set(kwargs) - {"kind", "name", "cases"}:
+            raise ValueError("unknown keyword")
+        kind, name, cases = kwargs.get("kind"), kwargs.get("name"), kwargs.get("cases")
+        if not isinstance(kind, str) or not isinstance(name, str):
+            raise ValueError("kind and name must be string literals")
+        if cases is not None:
+            if isinstance(cases, str) or not isinstance(cases, list | tuple):
+                raise ValueError("cases must be a tuple or list of strings")
+            if not all(isinstance(c, str) for c in cases):
+                raise ValueError("cases must be strings")
+            cases = tuple(cases)
+    except (ValueError, TypeError, SyntaxError) as exc:
+        return FloorMark(ident, error=f"not a literal floor mark ({exc})")
+    return FloorMark(ident, kind, name, cases)
+
+
+def _floor_in(value: ast.AST) -> list[ast.Call]:
+    items = value.elts if isinstance(value, ast.List | ast.Tuple) else [value]
+    return [c for c in map(_floor_call, items) if c is not None]
+
+
+def _pytestmark_floor(body: list[ast.stmt]) -> list[ast.Call]:
+    out: list[ast.Call] = []
+    for st in body:
+        if isinstance(st, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "pytestmark" for t in st.targets
+        ):
+            out.extend(_floor_in(st.value))
+    return out
+
+
+FLOOR_ENTRIES_PATH = "tests/browser/_floor.py"
+
+
+def floor_entries(src: str) -> dict[str, tuple[str, ...]]:
+    """``{"area": AREAS, "security": SECURITY}`` read by AST from ``tests/browser/_floor.py``
+    (the order is the floor's order); a missing or non-literal tuple reads as empty."""
+    out: dict[str, tuple[str, ...]] = {"area": (), "security": ()}
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return out
+    wanted = {"AREAS": "area", "SECURITY": "security"}
+    for node in tree.body:
+        if isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets = [node.target]
+        elif isinstance(node, ast.Assign):
+            targets = node.targets
+        else:
+            continue
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id in wanted:
+                try:
+                    value = ast.literal_eval(node.value)  # type: ignore[arg-type]
+                except (ValueError, SyntaxError):
+                    continue
+                if isinstance(value, tuple | list) and all(isinstance(v, str) for v in value):
+                    out[wanted[t.id]] = tuple(value)
+    return out
+
+
+def floor_marks(path: str, src: str) -> list[FloorMark]:
+    """Every floor mark in a test file (module ``pytestmark``, class and function decorators),
+    one entry per mark per test function, in source order. AST only. A mark whose arguments are
+    not literals comes back with ``error`` set and no kind or name."""
     try:
         tree = ast.parse(src)
     except SyntaxError:
         return []
-    module_all = _pytestmark_smoke(tree.body)
-    out: list[str] = []
+    module = _pytestmark_floor(tree.body)
+    out: list[FloorMark] = []
+
+    def add(ident: str, calls: list[ast.Call]) -> None:
+        out.extend(_read_floor(ident, c) for c in calls)
+
     for node in tree.body:
         if _is_test(node):
-            if module_all or any(_is_smoke_mark(d) for d in node.decorator_list):
-                out.append(f"{path}::{node.name}")
+            deco = [c for c in map(_floor_call, node.decorator_list) if c is not None]
+            add(f"{path}::{node.name}", [*module, *deco])
         elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
-            class_all = (
-                module_all
-                or _pytestmark_smoke(node.body)
-                or any(_is_smoke_mark(d) for d in node.decorator_list)
-            )
+            klass = [
+                *module,
+                *_pytestmark_floor(node.body),
+                *(c for c in map(_floor_call, node.decorator_list) if c is not None),
+            ]
             for n in node.body:
-                if _is_test(n) and (class_all or any(_is_smoke_mark(d) for d in n.decorator_list)):
-                    out.append(f"{path}::{node.name}::{n.name}")
+                if _is_test(n):
+                    deco = [c for c in map(_floor_call, n.decorator_list) if c is not None]
+                    add(f"{path}::{node.name}::{n.name}", [*klass, *deco])
     return out

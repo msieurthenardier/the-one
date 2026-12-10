@@ -73,7 +73,6 @@ def _info(page: Page) -> dict:
 # ── admin mode: hooks and every field kind ──────────────────────────────
 
 
-@pytest.mark.smoke
 def test_admin_boolean_is_an_inline_labelled_checkbox_with_the_hooks(engine_page: Page) -> None:
     _setup(engine_page)
     _admin(

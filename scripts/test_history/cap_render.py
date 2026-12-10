@@ -1,0 +1,91 @@
+"""Output of a capped selection: the capped file, ``--explain`` and ``--json`` (M40 F3 DD11, DD12).
+
+The capped file (UTF-8, ``run-tests.sh --parallel N --select FILE`` reads it; its first line is
+``# capped``)::
+
+    # capped
+    # engines: chromium            (the gate engines, a comma list)
+    # query: <the sanitized query, or empty>
+    # full: <reason>               (only when the selector said FULL)
+    # child 1
+    <item id>                      (one per line, verbatim: brackets and spaces included)
+    # child 2
+    ...
+    # child 3
+
+It never holds a ``FULL`` line: a FULL selection is capped and its reason is a ``#`` line.
+"""
+
+from __future__ import annotations
+
+import json
+
+from scripts.test_history.cap import CHILDREN, STEPS, Capped
+
+
+def capped_text(capped: Capped) -> str:
+    lines = [
+        "# capped",
+        f"# engines: {','.join(capped.engines)}",
+        f"# query: {capped.query}",
+    ]
+    if capped.full:
+        lines.append(f"# full: {capped.full_reason}")
+    for n in range(CHILDREN):
+        lines.append(f"# child {n + 1}")
+        lines.extend(capped.children[n] if n < len(capped.children) else [])
+    return "\n".join(lines) + "\n"
+
+
+def summary(capped: Capped) -> list[str]:
+    """The lines ``--explain`` prints after the selection's own header."""
+    counts = ", ".join(f"{step} {capped.counts.get(step, 0)}" for step in STEPS)
+    out = [
+        f"cap: {len(capped.picks)} item(s) of at most {capped.cap}  ({counts})",
+        f"gate engines: {','.join(capped.engines)}",
+        f"query: {capped.query}" if capped.query else "query: (none)",
+        f"measured hits: {capped.step2_functions} function-level, {capped.step2_files} "
+        f"file-level; resolver fallback lines {capped.fallback_lines}, "
+        f"added files {len(capped.added)}",
+        f"cap stage time: {capped.seconds:.1f}s",
+    ]
+    out.extend(f"warning: {w}" for w in capped.warnings)
+    return out
+
+
+def explain(selection_explain: str, capped: Capped) -> str:
+    out = [selection_explain.rstrip("\n"), *summary(capped)]
+    by_item = {p.item: p for p in capped.picks}
+    for n, group in enumerate(capped.children):
+        seconds = capped.child_seconds[n] if n < len(capped.child_seconds) else 0.0
+        out.append(f"child {n + 1}: {len(group)} item(s), ~{seconds:.0f}s")
+        out.extend(f"  {by_item[i].step} {by_item[i].reason} {i}" for i in group)
+    return "\n".join(out) + "\n"
+
+
+def as_json(capped: Capped, selection: dict) -> str:
+    return json.dumps(
+        {
+            "selection": selection,
+            "cap": capped.cap,
+            "engines": capped.engines,
+            "query": capped.query,
+            "full": capped.full,
+            "full_reason": capped.full_reason,
+            "counts": capped.counts,
+            "warnings": capped.warnings,
+            "seconds": capped.seconds,
+            "step2": [{"item": i, "level": m, "hits": n} for i, m, n in capped.step2],
+            "step2_functions": capped.step2_functions,
+            "step2_files": capped.step2_files,
+            "fallback_lines": capped.fallback_lines,
+            "fallback_paths": capped.fallback_paths,
+            "added": capped.added,
+            "picks": [{"item": p.item, "step": p.step, "reason": p.reason} for p in capped.picks],
+            "children": [
+                {"items": g, "est_seconds": capped.child_seconds[n]}
+                for n, g in enumerate(capped.children)
+            ],
+        },
+        indent=2,
+    )

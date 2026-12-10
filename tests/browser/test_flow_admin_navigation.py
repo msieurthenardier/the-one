@@ -22,7 +22,7 @@ from playwright.sync_api import Page, expect
 
 
 @pytest.mark.browser
-@pytest.mark.smoke
+@pytest.mark.floor("area", "settings")
 def test_admin_picker_click_from_tools_redirects_to_appearance(app_clean: str, page: Page) -> None:
     """Going to bare ``#settings`` while already in Settings (from /tools)
     must land on the root page, ``#settings/appearance``, not strand the URL.

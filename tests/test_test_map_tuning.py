@@ -129,7 +129,7 @@ def init_over() -> dict:
 def test_a_version_only_change_selects_nothing(repo, tmp_path) -> None:  # noqa: F811
     repo.base = repo.commit({INIT: INIT_SRC})
     sel = pick(repo, {INIT: INIT_SRC.replace('"1"', '"2"')}, tmp_path, **init_over())
-    assert sel.files == {} and sel.smoke == [] and sel.smoke_reasons == [] and not sel.full
+    assert sel.files == {} and sel.smoke_reasons == [] and not sel.floor_trigger and not sel.full
 
 
 def test_a_version_change_beside_other_files_only_ignores_the_version(repo, tmp_path) -> None:  # noqa: F811
@@ -295,12 +295,12 @@ def lane_pick(repo, tmp_path, new_script: str, base_script: str | None = None): 
 
 def test_a_glob_added_to_a_lane_selects_the_file_that_moved(repo, tmp_path) -> None:  # noqa: F811
     sel = lane_pick(repo, tmp_path, rt_script(beta="'test_b*' 'test_c.py'"))
-    assert names(sel) == {"test_c"} and not sel.full and sel.smoke == []
+    assert names(sel) == {"test_c"} and not sel.full and not sel.floor_trigger
 
 
 def test_a_budget_only_change_selects_nothing(repo, tmp_path) -> None:  # noqa: F811
     sel = lane_pick(repo, tmp_path, rt_script(alpha_budget=150))
-    assert sel.files == {} and sel.smoke == [] and not sel.full
+    assert sel.files == {} and not sel.floor_trigger and not sel.full
 
 
 def test_a_comment_only_change_selects_nothing(repo, tmp_path) -> None:  # noqa: F811

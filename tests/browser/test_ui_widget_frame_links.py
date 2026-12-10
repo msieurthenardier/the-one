@@ -72,6 +72,7 @@ def _assert_zero(counts: dict) -> None:
     assert counts["tcp"] == 0, counts
 
 
+@pytest.mark.floor("security", "widget-links")
 @pytest.mark.parametrize("route", FIXTURE_ROUTES)
 def test_link_route_opens_no_connection(engine_page: Page, sink: WidgetSink, route: str) -> None:
     load(engine_page, sink)
@@ -164,6 +165,7 @@ def test_the_inert_element_names_are_what_the_prelude_promises(
     assert r["g"] == "", r
 
 
+@pytest.mark.floor("security", "widget-links")
 def test_hostile_replacements_cannot_lift_the_link_wrappers(
     engine_page: Page, sink: WidgetSink
 ) -> None:

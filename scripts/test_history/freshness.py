@@ -16,18 +16,25 @@ from __future__ import annotations
 import hashlib
 from bisect import bisect_left
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.test_history import aliases, catalog, common
+from scripts.test_history import aliases, catalog, common, store
 from scripts.test_map import diff, per_test, select, usage
 from scripts.test_map import store as map_store
 
 CODE_FIELD = "code"  # the per-record field in the catalog
 HEADER_FIELD = "freshness"  # the catalog header block
-FRESHNESS_VERSION = 1  # bump whenever a rule in this module changes (it is in the cache key)
-STATUSES = ("fresh", "stale", "shared", "missing", "unknown")
+FRESHNESS_VERSION = 2  # bump whenever a rule in this module changes (it is in the cache key)
+FRESH = "fresh"
+STALE = "stale"
+SHARED = "shared"
+MISSING = "missing"
+UNKNOWN = "unknown"
+STATUSES = (FRESH, STALE, SHARED, MISSING, UNKNOWN)
+STORE_NEWER = "the per-test store is newer than the base"
 WARN_PERCENT = 10
 STALE_COMMITS = select.STALE_COMMITS
 REBUILD = "make test-map-per-test"
@@ -46,6 +53,7 @@ class Result:
     warning: str | None = None
     notes: list[str] = field(default_factory=list)
     key: str = ""
+    store_newer: bool = False  # every status is ``unknown`` only because the store is newer
 
     def block(self) -> dict[str, Any]:
         """The header block the catalog caches."""
@@ -58,6 +66,7 @@ class Result:
             "added": self.added,
             "harness_changed": self.harness_changed,
             "warning": self.warning,
+            "store_newer": self.store_newer,
         }
 
     @classmethod
@@ -72,6 +81,7 @@ class Result:
             list(block.get("harness_changed") or []),
             block.get("warning"),
             key=block["key"],
+            store_newer=bool(block.get("store_newer")),
         )
 
 
@@ -354,7 +364,8 @@ def status(
         return res
     rel = _relation(repo, commit, sha)
     if rel != "ok":
-        res = _all(ids, "unknown", [rel], base=sha, store_commit=commit)
+        res = _all(ids, UNKNOWN, [rel], base=sha, store_commit=commit)
+        res.store_newer = rel == STORE_NEWER
         res.warning = warning_line({}, None, rel)
         res.key = key
         return res
@@ -427,5 +438,61 @@ def _relation(repo: Path, commit: str, base: str) -> str:
     if commit == base or common.git(repo, "merge-base", "--is-ancestor", commit, base) is not None:
         return "ok"
     if common.git(repo, "merge-base", "--is-ancestor", base, commit) is not None:
-        return "the per-test store is newer than the base"
+        return STORE_NEWER
     return "the store's commit is not an ancestor of the base"
+
+
+# ── annotating a sync result ─────────────────────────────────────────────────
+
+
+def alias_index(directory: Path | None, found: Iterable[dict[str, Any]] = ()) -> aliases.Index:
+    """The alias index over the history store's aliases and the *found* ones of a sync; the one
+    index ``annotate`` and the code match both use."""
+    return aliases.build_index([*aliases.store_aliases(store.read_all(directory)), *found])
+
+
+def annotate(
+    repo: Path,
+    result: catalog.SyncResult,
+    directory: Path | None,
+    *,
+    base: Any = _DEFAULT,
+) -> Result | None:
+    """Put each record's ``code`` status and the header's ``freshness`` block on *result*'s
+    catalog, reusing the cached block when its key still matches (no git diff, no parse), else
+    recomputing and saving the patch onto a re-loaded catalog (skipped when its record ids differ
+    from the ones computed for: a concurrent sync wrote in between).
+
+    With an explicit *base* other than the default (the merge-base with main) the statuses are
+    computed in memory and returned: the records, the cached block and the file are untouched."""
+    cat = result.catalog
+    if not cat.records:
+        return None
+    directory = (directory or store.store_dir(repo=repo)) if catalog.history_on() else None
+    index = alias_index(directory, result.aliases)
+    if base is not _DEFAULT:
+        return status(repo, cat.records, base=base, index=index)
+    key = cache_key(repo, cat.records, index)
+    block = cat.header.get(HEADER_FIELD)
+    if (
+        isinstance(block, dict)
+        and block.get("key") == key
+        and all(CODE_FIELD in r for r in cat.records.values())
+    ):
+        return Result.cached(block, cat.records)
+    res = status(repo, cat.records, index=index)
+    for ident, rec in cat.records.items():
+        rec[CODE_FIELD] = res.statuses[ident]
+    cat.header[HEADER_FIELD] = res.block()
+    if directory is not None:
+        path = catalog.catalog_path(directory, catalog.worktree_of(repo))
+        disk = catalog.load(path)
+        if disk is not None and set(disk.records) == set(cat.records):
+            for ident, rec in disk.records.items():
+                rec[CODE_FIELD] = res.statuses[ident]
+            disk.header[HEADER_FIELD] = res.block()
+            try:
+                catalog.save(path, disk)
+            except OSError:
+                pass
+    return res

@@ -111,15 +111,26 @@ def first_def_times(repo: Path) -> dict[tuple[str, str], int]:
     return out
 
 
-def churn_index(repo: Path, days: int = CHURN_DAYS) -> dict[str, set[int]]:
-    """``{file: {commit index}}`` for commits of the last *days* days (one ``git log`` call)."""
+def churn_index(
+    repo: Path, days: int = CHURN_DAYS, until: str | None = None
+) -> dict[str, set[int]]:
+    """``{file: {commit index}}`` for commits of the last *days* days (one ``git log`` call).
+
+    *until* (an ISO time; the replay seam) ends the window there, and the window is the *days*
+    before it, so a replay at an old cutoff sees that time's churn. Unset: as it always was."""
+    window = [f"--since={days}.days"]
+    if until:
+        at = common.epoch(until)
+        window = [f"--until={until}"]
+        if at is not None:
+            window.append(f"--since={common.iso(at - days * 86400)}")
     done = subprocess.run(
         [
             "git",
             "-C",
             str(repo),
             "log",
-            f"--since={days}.days",
+            *window,
             "--no-merges",
             "--name-only",
             "--format=%x00",
@@ -176,6 +187,57 @@ def _full_runs(
     return counts
 
 
+def _until(records: list[dict[str, Any]], until: str | None) -> list[dict[str, Any]]:
+    """The *records* of every kind stamped no later than *until* (a record with no ``ts`` stays).
+    Applied before canonicalization and ``episodes()``: a failure before the cutoff whose catch or
+    flake resolution came after it then reads as open, so its class cannot leak into a replay."""
+    if until is None:
+        return records
+    return [r for r in records if not r.get("ts") or r["ts"] <= until]
+
+
+def scores(
+    repo: Path,
+    directory: Path | None,
+    *,
+    universe: list[str],
+    aliases: Iterable[dict[str, Any]] = (),
+    until: str | None = None,
+    usage: classify.Usage | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Per function of *universe*: ``score``, ``churn`` and ``catch_items`` (the failed items of
+    its catch episodes), nothing else. The cap stage's lean path: no ``first_def_times`` (a
+    whole-history ``git log -p``) and no ``_full_runs``. *until* is the replay seam of ``build``."""
+    records = _until(store.read_all(directory), until)
+    functions: dict[str, list[str]] = {}
+    for item in universe:
+        functions.setdefault(_function_of(item), []).append(item)
+    fset = set(functions)
+    alias_idx = alias_index.build_index([*alias_index.store_aliases(records), *aliases])
+    records = alias_index.canonicalize(records, fset, alias_idx)
+    rows: dict[str, dict[str, Any]] = {
+        f: {"score": 0, "churn": 0, "catch_items": []} for f in functions
+    }
+    for ep in episodes.episodes(records):
+        func = _function_of(ep.node)
+        if not ep.node.startswith(BROWSER) or func not in rows:
+            continue
+        if ep.cls == "catch":
+            rows[func]["score"] += 1
+            rows[func]["catch_items"].append(ep.node)
+        elif ep.cls in ("flake", "test-fix"):
+            rows[func]["score"] -= 1
+    index = churn_index(repo, until=until)
+    usage = usage if usage is not None else common.usage_for(repo)
+    for func, row in rows.items():
+        earlier = alias_index.predecessors(func, fset, alias_idx)
+        commits: set[int] = set()
+        for f in usage.exercised(func, earlier) or ():
+            commits |= index.get(f, set())
+        row["churn"] = len(commits)
+    return rows
+
+
 def build(
     repo: Path,
     directory: Path | None = None,
@@ -186,13 +248,15 @@ def build(
     usage: classify.Usage | None = None,
     use_git_history: bool = True,
     aliases: Iterable[dict[str, Any]] = (),
+    until: str | None = None,
 ) -> dict[str, Any]:
     """The report data: per-function rows, deletion candidates, retired tests and totals.
 
     The store's alias records plus *aliases* (a sync's in-memory ones) carry a renamed test's
     history to its current id: the records are canonicalized against the universe's functions
-    before episodes, runs and ``failed_in`` are built (no universe: no change)."""
-    records = store.read_all(directory)
+    before episodes, runs and ``failed_in`` are built (no universe: no change). *until* drops
+    every record stamped after it first (the replay seam)."""
+    records = _until(store.read_all(directory), until)
     functions: dict[str, list[str]] = {}
     for item in universe or []:
         functions.setdefault(_function_of(item), []).append(item)
@@ -261,7 +325,9 @@ def build(
     full: dict[str, int] = {}
     if functions and use_git_history and any(r.get("mode") == "full" for r in runs):
         full = _full_runs(runs, failed_in, functions, lanes.file_lanes(repo), first_def_times(repo))
-    index = churn_index(repo) if use_git_history else {}
+    index = {}
+    if use_git_history:  # unset: the call is exactly what it always was
+        index = churn_index(repo) if until is None else churn_index(repo, until=until)
     usage = usage if usage is not None else common.usage_for(repo)
     for func, r in rows.items():
         r["full_runs"] = full.get(func, 0)

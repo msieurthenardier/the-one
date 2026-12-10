@@ -79,6 +79,7 @@ def test_frame_attributes_and_single_load(engine_page: Page, sink: WidgetSink) -
     assert _frame(engine_page).evaluate("() => document.getElementById('x').textContent") == "hello"
 
 
+@pytest.mark.floor("security", "widget-sandbox")
 def test_the_frame_is_inserted_sandboxed_then_srcdoc_is_assigned(
     engine_page: Page, sink: WidgetSink
 ) -> None:
@@ -225,6 +226,7 @@ def test_heartbeat_survives_a_widget_clearing_every_timer(
     engine_page.wait_for_function(f"() => __beats >= {before + 2}", timeout=6000)
 
 
+@pytest.mark.floor("security", "widget-sandbox")
 def test_forged_and_malformed_messages_are_ignored(engine_page: Page, sink: WidgetSink) -> None:
     """The page matches by event.source against live frames only: a message from the page itself,
     from a second unrelated frame, of the wrong shape, or with a non-finite h changes nothing."""
@@ -455,6 +457,7 @@ def test_escape_battery_self_navigation_is_a_second_load(
 # ── Edge cases ─────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.floor("security", "widget-sandbox")
 def test_a_full_document_source_cannot_loosen_the_policy(
     engine_page: Page, sink: WidgetSink
 ) -> None:

@@ -57,6 +57,7 @@ def app_clean(tmp_path: Path) -> Iterator[str]:
 
 
 @pytest.mark.browser
+@pytest.mark.floor("security", "oauth-callback")
 def test_oauth_callback_reachable_cross_site_with_no_cookie(
     app_clean: str, browser: Browser
 ) -> None:

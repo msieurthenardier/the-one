@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from scripts.test_map import __main__ as cli
-from scripts.test_map import diff, render, rules, select, store, testfiles
+from scripts.test_map import diff, render, rules, select, store
 from scripts.test_map.usage import Usage, py_spans
 
 STATIC = "the_one/interfaces/web/static"
@@ -290,9 +290,9 @@ def test_a_module_level_line_selects_every_test_that_ran_the_file(repo, tmp_path
     assert "module level" in sel.files["tests/browser/test_a.py"][0]
 
 
-def test_a_function_no_test_ran_selects_smoke_only(repo, tmp_path) -> None:
+def test_a_function_no_test_ran_triggers_the_floor_only(repo, tmp_path) -> None:
     sel = pick(repo, {MOD: replace_line(MOD_SRC, 19, "    return 1")}, tmp_path)
-    assert sel.files == {}
+    assert sel.files == {} and sel.floor_trigger
     assert any("f_unused" in r and "0 tests" in r for r in sel.smoke_reasons)
     assert not sel.full
 
@@ -302,10 +302,12 @@ def test_insertion_inside_a_function_resolves_to_it(repo, tmp_path) -> None:
     assert names(sel) == {"test_a"}
 
 
-def test_insertion_of_only_definitions_at_a_boundary_selects_smoke_only(repo, tmp_path) -> None:
+def test_insertion_of_only_definitions_at_a_boundary_triggers_the_floor_only(
+    repo, tmp_path
+) -> None:
     new = insert_after(MOD_SRC, 7, "\ndef added():\n    return 1\n")  # case (ii)
     sel = pick(repo, {MOD: new}, tmp_path)
-    assert sel.files == {}
+    assert sel.files == {} and sel.floor_trigger
     assert any("adds only new definitions" in r for r in sel.smoke_reasons)
 
 
@@ -340,9 +342,9 @@ def test_deleting_a_measured_file_selects_every_test_that_ran_it(repo, tmp_path)
     assert "deleted file" in sel.files["tests/browser/test_a.py"][0]
 
 
-def test_a_new_python_file_not_in_the_map_selects_smoke(repo, tmp_path) -> None:
+def test_a_new_python_file_not_in_the_map_triggers_the_floor(repo, tmp_path) -> None:
     sel = pick(repo, {"the_one/new_mod.py": "x = 1\n"}, tmp_path)
-    assert sel.files == {} and not sel.full
+    assert sel.files == {} and not sel.full and sel.floor_trigger
     assert any("new_mod.py" in r for r in sel.smoke_reasons)
 
 
@@ -435,9 +437,9 @@ def test_js_top_level_line_selects_the_top_entrys_users(repo, tmp_path) -> None:
     assert names(sel) == {"test_js1", "test_js2"}
 
 
-def test_js_function_no_test_ran_selects_smoke_only(repo, tmp_path) -> None:
+def test_js_function_no_test_ran_triggers_the_floor_only(repo, tmp_path) -> None:
     sel = pick(repo, {AJS: replace_line(AJS_SRC, 6, "    return 22;")}, tmp_path)
-    assert sel.files == {}
+    assert sel.files == {} and sel.floor_trigger
     assert any("0 tests" in r for r in sel.smoke_reasons)
 
 
@@ -446,9 +448,11 @@ def test_js_insertion_inside_a_function_resolves_to_it(repo, tmp_path) -> None:
     assert names(sel) == {"test_js1"}
 
 
-def test_js_boundary_insertion_of_a_function_declaration_is_smoke_only(repo, tmp_path) -> None:
+def test_js_boundary_insertion_of_a_function_declaration_triggers_the_floor_only(
+    repo, tmp_path
+) -> None:
     sel = pick(repo, {AJS: insert_after(AJS_SRC, 4, "  function three() { return 3; }")}, tmp_path)
-    assert sel.files == {}
+    assert sel.files == {} and sel.floor_trigger
     assert any("adds only new definitions" in r for r in sel.smoke_reasons)
 
 
@@ -462,7 +466,7 @@ def test_js_boundary_insertion_that_does_not_parse_is_module_level(repo, tmp_pat
     assert names(sel) == {"test_js1", "test_js2"}
 
 
-def test_js_new_script_not_in_the_map_selects_smoke(repo, tmp_path) -> None:
+def test_js_new_script_not_in_the_map_triggers_the_floor(repo, tmp_path) -> None:
     # (a new ui/ script has its own rule since M39 F1 L5; a directory no script ran has no users)
     sel = pick(repo, {f"{STATIC}/js/lib/new.js": "var a;\n"}, tmp_path)
     assert sel.files == {} and not sel.full
@@ -485,6 +489,7 @@ RULE_PATHS = {
     "data-embeddings": ["the_one/embeddings/data/potion/m.bin"],
     "data-model-catalog": ["the_one/llm/data/model_catalog.json"],
     "no-browser-docs": ["the_one/agents.md", "docs/x.md", "README.md", "evals/a.py", "ci/x.yml"],
+    "test-history": ["scripts/test_history/x.py"],
     "test-file": ["tests/browser/test_x.py"],
     "helper-browser": ["tests/browser/_nav.py", "tests/browser/seeders.py"],
     "helper-browser-asset": ["tests/browser/_probe.js"],
@@ -512,13 +517,54 @@ def test_glob_semantics() -> None:
     assert not rules.glob_match("*.md", "docs/R.md")
 
 
+def test_a_test_history_only_change_runs_no_browser_test(repo, tmp_path) -> None:
+    sel = pick(repo, {"scripts/test_history/x.py": "x = 1\n"}, tmp_path)
+    assert not sel.full and sel.files == {} and not sel.floor_trigger
+    assert sel.smoke_reasons == []
+
+
+def test_a_test_history_change_with_a_harness_file_is_still_full(repo, tmp_path) -> None:
+    edits = {"scripts/test_history/x.py": "x = 1\n", "tests/conftest.py": "y = 1\n"}
+    assert pick(repo, edits, tmp_path).full
+
+
+@pytest.mark.parametrize(
+    "path", ["scripts/standard_gate.sh", "scripts/run-tests.sh", "scripts/test_map/x.py"]
+)
+def test_the_gate_and_runner_scripts_are_harness(repo, tmp_path, path) -> None:
+    sel = pick(repo, {path: "# edit\n"}, tmp_path)
+    assert sel.full and path in sel.reason
+
+
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ({MOD: replace_line(MOD_SRC, 5, "    y = x + 2")}, True),  # a measured change
+        ({f"{STATIC}/brand/logo.svg": "<svg/>\n"}, True),  # a static-asset rule (floor)
+        ({"docs/a.md": "changed\n"}, False),  # docs only
+    ],
+)
+def test_floor_trigger_follows_the_floor_decision(repo, tmp_path, edits, expected) -> None:
+    sel = pick(repo, edits, tmp_path)
+    assert not sel.full and sel.floor_trigger is expected
+    assert json.loads(render.as_json(sel))["floor_trigger"] is expected
+
+
+def test_a_full_selection_never_has_floor_trigger(repo, tmp_path) -> None:
+    sel = pick(repo, {"tests/browser/conftest.py": "x = 1\n", MOD: MOD_SRC + "# e\n"}, tmp_path)
+    assert sel.full and sel.floor_trigger is False
+    sel = select.Selection(floor_trigger=True)
+    sel.set_full("because")
+    assert sel.floor_trigger is False
+
+
 def test_harness_change_selects_the_full_suite(repo, tmp_path) -> None:
     sel = pick(repo, {"tests/browser/conftest.py": "x = 1\n"}, tmp_path)
     assert sel.full and "conftest.py" in sel.reason
     assert render.selection_text(sel).splitlines()[-1].startswith("FULL ")
 
 
-def test_css_global_selects_contracts_and_layout_and_smoke(repo, tmp_path) -> None:
+def test_css_global_selects_contracts_and_layout_and_triggers_the_floor(repo, tmp_path) -> None:
     sel = pick(repo, {f"{STATIC}/css/components.css": "a {}\n"}, tmp_path)
     assert names(sel) == {"test_ctr1", "test_ctr2", "test_drawer", "test_wc", "test_wl", "test_lay"}
     assert sel.smoke_reasons
@@ -552,7 +598,7 @@ def test_widget_frame_selects_users_plus_the_widget_lanes(repo, tmp_path) -> Non
     assert names(sel) == {"test_wf", "test_wc", "test_wl"}
 
 
-def test_guides_select_smoke_only(repo, tmp_path) -> None:
+def test_guides_trigger_the_floor_only(repo, tmp_path) -> None:
     sel = pick(repo, {"the_one/gleepglorp/guide/x.md": "g\n"}, tmp_path)
     assert sel.files == {} and sel.smoke_reasons and not sel.full
 
@@ -576,7 +622,7 @@ def test_docs_only_change_selects_nothing(repo, tmp_path) -> None:
     sel = pick(
         repo, {"docs/a.md": "new\n", "the_one/agents.md": "x\n", "tests/test_x.py": ""}, tmp_path
     )
-    assert sel.files == {} and sel.smoke == [] and sel.smoke_reasons == [] and not sel.full
+    assert sel.files == {} and sel.smoke_reasons == [] and not sel.floor_trigger and not sel.full
 
 
 def test_a_changed_test_file_selects_itself_and_a_deleted_one_does_not(repo, tmp_path) -> None:
@@ -786,85 +832,11 @@ def test_a_bad_range_is_full(repo, tmp_path) -> None:
     assert select.select(repo.root, "a...b", mp).full
 
 
-# -- smoke ids --------------------------------------------------------------------------
-
-SMOKE_SRC = """import pytest
-
-pytestmark = []
-
-
-@pytest.mark.smoke
-def test_one():
-    pass
-
-
-@pytest.mark.parametrize("v", [1, 2])
-@pytest.mark.smoke
-def test_param(v):
-    pass
-
-
-def test_plain():
-    pass
-
-
-class TestK:
-    @pytest.mark.smoke()
-    def test_in_class(self):
-        pass
-
-    def test_other(self):
-        pass
-
-
-@pytest.mark.smoke
-class TestAll:
-    async def test_x(self):
-        pass
-"""
-
-
-def test_smoke_scan_finds_decorators_and_class_marks() -> None:
-    ids = testfiles.smoke_ids("t.py", SMOKE_SRC)
-    assert ids == [
-        "t.py::test_one",
-        "t.py::test_param",
-        "t.py::TestK::test_in_class",
-        "t.py::TestAll::test_x",
-    ]
-
-
-def test_smoke_scan_module_pytestmark_marks_every_test() -> None:
-    src = (
-        "import pytest\npytestmark = [pytest.mark.smoke]\n\ndef test_a(): pass\n\n"
-        "class TestB:\n    def test_c(self): pass\n"
-    )
-    assert testfiles.smoke_ids("m.py", src) == ["m.py::test_a", "m.py::TestB::test_c"]
-    assert testfiles.smoke_ids("m.py", "def (") == []
-    assert testfiles.tests_in_file(SMOKE_SRC)[:2] == ["test_one", "test_param"]
-
-
-def test_smoke_ids_are_emitted_and_skip_files_already_selected(repo, tmp_path) -> None:
-    smoke_a = "import pytest\n\n\n@pytest.mark.smoke\ndef test_a():\n    pass\n"
-    smoke_ctr = "import pytest\n\n\n@pytest.mark.smoke\ndef test_ctr2():\n    pass\n"
-    repo.base = repo.commit(
-        {"tests/browser/test_a.py": smoke_a, "tests/browser/test_ctr2.py": smoke_ctr}
-    )
-    sel = pick(repo, {MOD: replace_line(MOD_SRC, 10, "    return x * 4")}, tmp_path)
-    assert sel.smoke == [
-        "tests/browser/test_a.py::test_a",
-        "tests/browser/test_ctr2.py::test_ctr2",
-    ]
-    run(repo.root, "checkout", "-q", "--detach", repo.base)
-    sel = pick(repo, {f"{STATIC}/css/components.css": "a {}\n"}, tmp_path)
-    assert "tests/browser/test_ctr2.py" in sel.files
-    assert sel.smoke == ["tests/browser/test_a.py::test_a"]
-
-
-def test_an_empty_smoke_set_is_explained(repo, tmp_path) -> None:
-    sel = pick(repo, {MOD: replace_line(MOD_SRC, 10, "    return x * 4")}, tmp_path)
-    assert sel.smoke == []
-    assert "no tests carry @pytest.mark.smoke" in render.explain(sel)
+def test_the_explain_output_names_the_floor_reasons(repo, tmp_path) -> None:
+    sel = pick(repo, {MOD: replace_line(MOD_SRC, 19, "    return 1")}, tmp_path)
+    text = render.explain(sel)
+    assert sel.floor_trigger and "smoke:" not in text and "smoke reasons" not in text
+    assert "floor reasons:" in text
 
 
 # -- output formats and estimates -------------------------------------------------------
@@ -898,12 +870,14 @@ def test_json_shape_and_estimates(repo, tmp_path) -> None:
         "full",
         "reason",
         "files",
-        "smoke",
+        "floor_reasons",
+        "floor_trigger",
         "lanes",
         "est_browser_seconds",
         "warnings",
         "map",
     }
+    assert not {"smoke", "smoke_reasons"} & set(j)  # renamed: floor_reasons, floor_trigger
     assert j["map"] == {"commit": repo.base, "inflated": True}
     assert j["lanes"]["contracts-one"] == {"files": 2, "est_seconds": 20.0}  # 2 * 11.3 / 1.13
     assert j["lanes"]["layout"]["files"] == 1
@@ -938,6 +912,44 @@ def test_cli_select_writes_the_file_and_prints_json(repo, tmp_path, monkeypatch,
     assert rc == 0
     assert json.loads(capsys.readouterr().out)["files"]
     assert "tests/browser/test_a.py" in out.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize("flag", ["--json", "--explain"])
+def test_a_rendering_failure_in_the_cap_stage_is_a_clean_exit_one(
+    repo, tmp_path, monkeypatch, capsys, flag
+) -> None:
+    from scripts.test_history import cap, cap_render
+
+    mp = build_map(repo, tmp_path)
+    new = repo.commit({MOD: replace_line(MOD_SRC, 5, "    y = x + 2")})
+    monkeypatch.setattr(cli, "REPO", repo.root)
+    monkeypatch.setattr(cap, "change_and_files", lambda *a, **k: (None, []))
+    monkeypatch.setattr(cap, "run", lambda *a, **k: object())
+
+    def boom(*args, **kwargs):
+        raise ValueError("renderer broke")
+
+    for name in ("capped_text", "as_json", "explain"):
+        monkeypatch.setattr(cap_render, name, boom)
+    out = tmp_path / "sel.txt"
+    rc = cli.main(
+        [
+            "select",
+            "--range",
+            f"{repo.base}..{new}",
+            "--map",
+            mp,
+            "--cap",
+            "100",
+            "--output",
+            str(out),
+            flag,
+        ]
+    )
+    captured = capsys.readouterr()
+    assert rc == 1 and captured.out == ""
+    assert "test-map: the cap stage failed: ValueError: renderer broke" in captured.err
+    assert not out.exists()  # nothing half-written
 
 
 def test_usage_index_basics(repo, tmp_path) -> None:

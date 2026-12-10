@@ -62,7 +62,6 @@ def jump(page: Page, ms: int) -> None:
 # ---- the crash record --------------------------------------------------------------------------
 
 
-@pytest.mark.smoke
 def test_a_fresh_foreign_record_is_ignored(engine_page: Page, sink: WidgetSink) -> None:
     p = engine_page
     seed(p, 5000, False, ["k0"])

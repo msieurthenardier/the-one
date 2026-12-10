@@ -598,6 +598,7 @@ def test_a_tile_save_keeps_an_unsaved_attach_and_tool_check_and_the_main_save_se
 
 
 @pytest.mark.browser
+@pytest.mark.floor("security", "credential-wiring")
 def test_the_main_save_of_a_credentialed_agent_keeps_its_credentials(
     app_clean: str, page: Page
 ) -> None:

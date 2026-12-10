@@ -6,7 +6,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from scripts.test_history import aliases, catalog, common, freshness, record, report, store
+from scripts.test_history import catalog, common, freshness, record, report
 
 MAX_LINES = 20
 
@@ -44,43 +44,7 @@ def render_summary(result: catalog.SyncResult, fresh: freshness.Result | None = 
     return "\n".join(lines) + "\n"
 
 
-def annotate(
-    repo: Path, result: catalog.SyncResult, directory: Path | None
-) -> freshness.Result | None:
-    """Put each record's ``code`` status and the header's ``freshness`` block on *result*'s
-    catalog, reusing the cached block when its key still matches (no git diff, no parse), else
-    recomputing and saving the patch onto a re-loaded catalog (skipped when its record ids differ
-    from the ones computed for: a concurrent sync wrote in between)."""
-    cat = result.catalog
-    if not cat.records:
-        return None
-    directory = (directory or store.store_dir(repo=repo)) if catalog.history_on() else None
-    stored = aliases.store_aliases(store.read_all(directory))
-    index = aliases.build_index([*stored, *result.aliases])
-    key = freshness.cache_key(repo, cat.records, index)
-    block = cat.header.get(freshness.HEADER_FIELD)
-    if (
-        isinstance(block, dict)
-        and block.get("key") == key
-        and all(freshness.CODE_FIELD in r for r in cat.records.values())
-    ):
-        return freshness.Result.cached(block, cat.records)
-    res = freshness.status(repo, cat.records, index=index)
-    for ident, rec in cat.records.items():
-        rec[freshness.CODE_FIELD] = res.statuses[ident]
-    cat.header[freshness.HEADER_FIELD] = res.block()
-    if directory is not None:
-        path = catalog.catalog_path(directory, catalog.worktree_of(repo))
-        disk = catalog.load(path)
-        if disk is not None and set(disk.records) == set(cat.records):
-            for ident, rec in disk.records.items():
-                rec[freshness.CODE_FIELD] = res.statuses[ident]
-            disk.header[freshness.HEADER_FIELD] = res.block()
-            try:
-                catalog.save(path, disk)
-            except OSError:
-                pass
-    return res
+annotate = freshness.annotate  # canonical import: freshness (convenience re-export)
 
 
 def freshness_lines(res: freshness.Result | None) -> list[str]:
@@ -133,8 +97,7 @@ def run(
     rec = result.catalog.records.get(ident or "")
     if rec is None:
         return 2, f"unknown test id: {ident}\n"
-    stored = aliases.store_aliases(store.read_all(directory))
-    index = aliases.build_index([*stored, *result.aliases])
+    index = freshness.alias_index(directory, result.aliases)
     live = {r["test"] for r in result.catalog.records.values() if r["collected"]}
     seconds = catalog.durations_by_engine(rec, record.read_durations(directory), index, live)
     data = report.build(

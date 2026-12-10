@@ -102,7 +102,6 @@ def _ring(page: Page) -> dict[str, str]:
 # ── The box, the textarea and the toolbar (AC1, AC2, AC5) ───────────────────
 
 
-@pytest.mark.smoke
 def test_composer_box_textarea_and_toolbar_match_the_board(
     app_with_agent: SeededApp, page: Page
 ) -> None:
