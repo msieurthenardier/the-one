@@ -271,6 +271,12 @@ Planning (2026-12-09), on branch `flight/02-test-catalog-and-search` from main `
 - **Flight landed.** All five legs `completed`; flight `landed`; Flight 2 ticked in the
   mission. Committed as one flight commit; draft PR opened. Next: the flight debrief, on this
   branch before merging.
+- **Flight debrief** (requested by ATC, on this branch for PR #427): Developer and Architect
+  interviews (Sonnet); test metrics reused from the fix-pass gate (Chromium, loaded: reference
+  only); no human interview (the log is complete and ATC holds the operator's authority). Two
+  Developer claims corrected against the code (`report` no longer collects; the skip count was
+  already explained and fixed). Squawks 0490-0492 logged (FD call: debrief bookkeeping).
+  Flight marked `completed`.
 
 ---
 

@@ -1,6 +1,6 @@
 # Flight: The test catalog and search
 
-**Status**: landed
+**Status**: completed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
