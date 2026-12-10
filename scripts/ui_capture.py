@@ -1114,6 +1114,12 @@ SURFACES += [
         prepare=_encryption_staged,
     ),
     _settings(
+        "settings-about",
+        "#settings/about",
+        '[data-testid="about-copy"]',
+        "Settings > About, the loaded facts",
+    ),
+    _settings(
         "settings-tools-filesystem",
         "#settings/tools",
         '[data-testid="tab-filesystem"]',

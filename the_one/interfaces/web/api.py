@@ -5046,3 +5046,8 @@ router.include_router(_chat_read_router)
 from the_one.interfaces.web.chat_search_api import router as _chat_search_router  # noqa: E402
 
 router.include_router(_chat_search_router)
+
+# ── About route (sortie 26) lives in ``about_api.py``. ──
+from the_one.interfaces.web.about_api import router as _about_router  # noqa: E402
+
+router.include_router(_about_router)

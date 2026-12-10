@@ -26,6 +26,7 @@
     { section: 'date-and-time', label: 'Date and time', group: 'General' },
     { section: 'prompts', label: 'Prompts', group: 'General' },
     { section: 'encryption', label: 'Encryption', group: 'General' },
+    { section: 'about', label: 'About', group: 'General' },
     { section: 'tools', label: 'Built-in tools', group: 'Defaults for agents' },
     { section: 'knowledge-indexing', label: 'Knowledge indexing', group: 'Defaults for agents' }
   ];

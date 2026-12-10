@@ -100,7 +100,9 @@ SCORING_DIGESTS = {
     # M36 F5 L5 (FD re-pin 2026-11-23, operator ruling 2026-11-20): harness.py seeds and removes
     # [app] knowledge bases ("kb" row kind) and asserts no eval approves a knowledge_base,
     # secret, tool_config or app_settings proposal. Additive: no check or score changes.
-    "checks.py": "f441ba82b9a05dd900f255fdeeba76e131d94ff49764c4ae093912f3f34846e6",
+    # Sortie 26 (leg-directed): `about` added to _SETTINGS_SECTIONS so a reply linking
+    # #settings/about is not scored as a bad route. A route allow-list entry only.
+    "checks.py": "d013ff9972f165dfb0202600f110ee8c66be1116ea1b4e03c108b30c4e914f87",
     "outcomes.py": "237504b33206c31673cbfc30b20c7ee8c99ddcfe8962ba45e96475a9d1b90ffd",
     "judge.py": "2d341a249779c75a3e2e6ffd880953312b04841b82471909e3c3fae880543916",
     # Sortie 23 leg 1 (the leg's own scope, DD8/DD9): harness.py imports `agent_names_in_use`

@@ -56,6 +56,7 @@ DD2_ROWS = [
     ("settings/date-and-time", "#admin/date-and-time"),
     ("settings/prompts", "#admin/prompts"),
     ("settings/encryption", "#admin/encryption"),
+    ("settings/about", "#admin/about"),
     ("settings/tools", "#admin/tools"),
     ("settings/tools/web_search", "#admin/tools/web_search"),
     ("settings/knowledge-indexing", "#admin/knowledge"),

@@ -40,7 +40,7 @@ DIALOG = '[data-testid="confirm-dialog-overlay"]'
 # Reference spec section 8.1, in order.
 GROUPS = [
     ("Assistant", ["gleepglorp"]),
-    ("General", ["appearance", "date-and-time", "prompts", "encryption"]),
+    ("General", ["appearance", "date-and-time", "prompts", "encryption", "about"]),
     ("Defaults for agents", ["tools", "knowledge-indexing"]),
 ]
 

@@ -249,6 +249,7 @@ SETTINGS_PAGE_TITLES: dict[str, str] = {
     "date-and-time": "Date and time",
     "prompts": "Prompts",
     "encryption": "Encryption",
+    "about": "About",
     "tools": "Built-in tools",
     "knowledge-indexing": "Knowledge indexing",
 }

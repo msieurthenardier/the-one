@@ -213,6 +213,7 @@ SETTINGS_PAGES = (
     "date-and-time",
     "prompts",
     "encryption",
+    "about",
     "tools",
     "knowledge-indexing",
 )

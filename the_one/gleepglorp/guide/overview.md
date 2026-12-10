@@ -30,7 +30,7 @@ Use **Add** at the top of the list to add any of them.
 Settings covers the whole app rather than one agent:
 
 - **GleepGlorp**: the built-in assistant's model and switches.
-- **Appearance**, **Date and time**, **Prompts** and **Encryption**.
+- **Appearance**, **Date and time**, **Prompts**, **Encryption** and **About**.
 - **Built-in tools** and **Knowledge indexing**, which set defaults for every agent.
 
 ## Getting started

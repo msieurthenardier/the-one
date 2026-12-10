@@ -371,6 +371,7 @@ _SETTINGS_SECTIONS = (
     "date-and-time",
     "prompts",
     "encryption",
+    "about",
     "tools",
     "knowledge-indexing",
 )

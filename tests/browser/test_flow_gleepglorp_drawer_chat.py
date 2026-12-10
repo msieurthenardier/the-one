@@ -805,6 +805,7 @@ def test_every_route_the_drawer_can_be_on_gives_a_descriptor_the_server_accepts(
         "date-and-time",
         "prompts",
         "encryption",
+        "about",
         "tools",
         "knowledge-indexing",
     ]:
