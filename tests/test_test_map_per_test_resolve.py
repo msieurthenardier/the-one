@@ -324,3 +324,22 @@ def test_no_test_map_module_imports_test_history_at_module_level() -> None:
                 f"{path.name}: {n}" for n in names if n.startswith("scripts.test_history")
             ]
     assert offenders == []
+
+
+def test_crash_fallback_modules_import_nothing_from_test_history_anywhere() -> None:
+    """DD12: floor.py and testfiles.py must not import ``scripts.test_history``, even lazily."""
+    root = Path(per_test_resolve.__file__).parent
+    offenders = []
+    for name in ("floor.py", "testfiles.py"):
+        for node in ast.walk(ast.parse((root / name).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                names = [base] + [f"{base}.{a.name}" for a in node.names]
+                if node.level:  # a relative import: resolve against the package
+                    names = [f"scripts.test_map.{n}".rstrip(".") for n in names]
+            else:
+                continue
+            offenders += [f"{name}: {n}" for n in names if "test_history" in n.split(".")]
+    assert offenders == []

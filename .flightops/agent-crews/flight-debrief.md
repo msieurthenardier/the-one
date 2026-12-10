@@ -75,6 +75,12 @@ briefing the Developer, the Flight Director decides:
 - **Lane budgets:** compare them only against a `make gate-release` (both-engine) reading on a quiet host.
   When the flight had no full gate, report budgets as "not measured this flight".
 - **Either way,** say which run each number came from.
+- **Waiting on a fresh run (squawk 0501):** start it in the background and wait for its
+  completion notification, or on a PID recorded at launch with `kill -0`. Never a
+  `pgrep -f <pattern>` wait loop: it matches the waiting shell's own command line and
+  never ends (it held a debrief report about 70 minutes). Every background task the
+  Developer started must have ended before it reports; scratch logs go in the session
+  scratchpad the Flight Director names.
 
 ## Template Variables
 
@@ -122,6 +128,10 @@ Provide structured input for the debrief:
   your own fresh run when told to run one): gate commit, `PARALLEL_RESULT` line,
   per-lane times, unit counts. Compare them with prior debriefs and name the
   source of each number.
+- Waiting on a long run (squawk 0501): run it in the background and wait for its
+  completion notification (or on a PID recorded at launch with `kill -0`). Do not use
+  `pgrep -f <pattern>` wait loops: the pattern matches your own shell command, so the
+  loop never ends. End every background task you started before you report.
 
 **Recommendations**:
 - What should future flights in this area account for?

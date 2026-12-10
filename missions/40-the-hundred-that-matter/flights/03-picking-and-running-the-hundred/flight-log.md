@@ -284,9 +284,12 @@ Planning (2026-12-09), on branch `flight/03-picking-and-running-the-hundred` fro
     matched their own command lines and never exited.
   - The FD stopped both by PID (957908 and 1253266) and read the result from the log; the
     Developer then reported.
-  - Logged as squawk 0493.
+  - Logged as squawk 0493 (renumbered 0501, below).
 - **Debrief written:** `flight-debrief.md`. Squawks 0493 (the debrief crew's wait rule) and 0494
   (the nested-import guard) are logged.
+- **Squawks renumbered and completed (2026-12-10, after the merge).** Sortie 26's debrief also
+  logged squawks 0493-0500 at the same time. To leave its eight in place, this flight's pair
+  became 0501 and 0502. Both were completed in the `squawk/turnaround-2026-12-10` batch.
 - **Flight `completed`** (an FD bookkeeping call).
 - **PR #429** is ready to merge once the operator marks it ready for review. The harness refused
   the FD's `gh pr ready`, so that step is the operator's.
