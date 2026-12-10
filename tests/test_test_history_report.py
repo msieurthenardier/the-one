@@ -11,6 +11,7 @@ import pytest
 
 from scripts.test_history import (
     cases,
+    catalog,
     classify,
     common,
     episodes,
@@ -286,7 +287,9 @@ def test_a_collect_only_failure_is_reported_and_does_not_crash_the_report(scratc
     monkeypatch.setattr(report.subprocess, "run", boom)
     assert report.collect_universe(repo, timeout=1) == (None, "collect-only failed: TimeoutExpired")
     monkeypatch.undo()
-    monkeypatch.setattr(report, "collect_universe", lambda repo: (None, "collect-only broke"))
+    monkeypatch.setattr(
+        catalog, "COLLECT", lambda repo, timeout=300: (None, set(), "collect-only broke")
+    )
     monkeypatch.setattr(common, "usage_for", lambda repo: classify.Usage())
     data = json.loads(report.run_report(repo, d, since_days=None, as_json=True))
     assert data["universe_note"] == "collect-only broke"
@@ -335,7 +338,8 @@ def test_a_dirty_pass_reads_its_fixing_commit_from_the_reflog_in_report_and_case
 # -- cases (DD9) -----------------------------------------------------------------------------
 
 
-def test_cases_export_catches_with_both_commits_and_copy_the_message(scratch):
+def test_cases_export_catches_with_both_commits_and_copy_the_message(scratch, monkeypatch):
+    monkeypatch.setattr(catalog, "COLLECT", lambda repo, timeout=300: (None, set(), "no collect"))
     repo, d = scratch
     (repo / CODE_FILE).write_text("X = 9\n")
     fix = commit(repo, "Fix subject\n\nFix body line.")

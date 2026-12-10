@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 from scripts.test_history import classify
 
 KEEP_PREFIXES = ("the_one/", "tests/", "scripts/", "evals/")
+CATALOG_DIRNAME = "catalog"
 _ENGINE = re.compile(r"\[[^\]]*(chromium|webkit)")
+
+
+def worktree_key(worktree: str) -> str:
+    return hashlib.blake2b(worktree.encode(), digest_size=16).hexdigest()[:12]
+
+
+def catalog_file(directory: Path, worktree: str) -> Path:
+    """Where a worktree's catalog lives (here, not in ``catalog``, so the recorder can check for
+    it without importing numpy)."""
+    return directory / CATALOG_DIRNAME / f"{worktree_key(worktree)}.json.gz"
 
 
 def iso(ts: float) -> str:
@@ -41,6 +54,40 @@ def git(repo: Path, *args: str) -> str | None:
     """Stdout of a git command in *repo*, stripped; ``None`` when it fails."""
     done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
     return done.stdout.strip() if done.returncode == 0 else None
+
+
+def blob_sha(data: bytes) -> str:
+    """The sha1 ``git hash-object`` gives *data* (``blob <len>\\0`` + bytes), in process."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def cat_files(repo: Path, rev: str, paths: Iterable[str]) -> dict[str, bytes | None]:
+    """The content of each ``rev:path`` through one ``git cat-file --batch``; ``None`` when a
+    path is missing at *rev* (or git fails)."""
+    wanted = list(paths)
+    out: dict[str, bytes | None] = dict.fromkeys(wanted)
+    if not wanted:
+        return out
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "--batch"],
+            input="".join(f"{rev}:{p}\n" for p in wanted).encode(),
+            capture_output=True,
+        )
+    except OSError:
+        return out
+    data, pos = done.stdout, 0
+    for path in wanted:
+        end = data.find(b"\n", pos)
+        if end < 0:
+            break
+        header = data[pos:end].split()
+        pos = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            out[path] = data[pos : pos + size]
+            pos += size + 1
+    return out
 
 
 def common_dir(repo: Path) -> Path:

@@ -59,6 +59,22 @@ elif _worker and os.environ.get("_THE_ONE_PYTEST_OWN_DATA_DIR") == "1":
     os.environ["THE_ONE_DATA_DIR"] = _minted_data_dir
 if _minted_data_dir is not None:
     atexit.register(shutil.rmtree, _minted_data_dir, ignore_errors=True)
+
+# THE_ONE_TEST_HISTORY_DIR (M40 F2 DD1): the failure-history store and the test catalog default
+# to `<git common dir>/the-one-test-history`, the operator's real store. A unit test must never
+# reach it, so the same mint/marker/atexit pattern as `THE_ONE_DATA_DIR` above gives every
+# process (and every xdist worker) a scratch directory unless one was set explicitly (CI, a
+# browser-test override, a test that points it at its own `tmp_path`).
+_minted_history_dir: str | None = None
+if "THE_ONE_TEST_HISTORY_DIR" not in os.environ:
+    _minted_history_dir = tempfile.mkdtemp(prefix="the-one-pytest-history-")
+    os.environ["THE_ONE_TEST_HISTORY_DIR"] = _minted_history_dir
+    os.environ["_THE_ONE_PYTEST_OWN_HISTORY_DIR"] = "1"
+elif _worker and os.environ.get("_THE_ONE_PYTEST_OWN_HISTORY_DIR") == "1":
+    _minted_history_dir = tempfile.mkdtemp(prefix=f"the-one-pytest-history-{_worker}-")
+    os.environ["THE_ONE_TEST_HISTORY_DIR"] = _minted_history_dir
+if _minted_history_dir is not None:
+    atexit.register(shutil.rmtree, _minted_history_dir, ignore_errors=True)
 os.environ.setdefault("THE_ONE_TEST_MODE", "1")
 
 from the_one.llm.base import LLMProvider, Message  # noqa: E402
@@ -482,6 +498,7 @@ _EMBEDDING_REAL_LOAD_MODULES = frozenset(
         "tests.test_evals_kb",
         "tests.test_evals_scenarios",
         "tests.test_evals_tokens",
+        "tests.test_test_history_search_model",
     }
 )
 
