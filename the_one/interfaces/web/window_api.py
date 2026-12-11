@@ -8,8 +8,8 @@ import logging
 import os
 from typing import Any, Literal
 
-from fastapi import APIRouter
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,85 @@ def window_chrome_post(body: WindowChromeBody) -> dict[str, Any]:
     from the_one.interfaces.desktop.window_control import set_window_theme
 
     return set_window_theme(body.theme)
+
+
+class WindowAutostartBody(BaseModel):
+    """Body of ``PUT /api/window/autostart``: strict, so ``"true"`` and ``1`` are 422."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    enabled: bool
+
+
+def _autostart_state() -> dict[str, Any]:
+    """The start-at-sign-in state (sortie 27 DD7). ``no_desktop`` is checked first."""
+    from the_one.platform import autostart
+
+    tray: bool | None = None
+    try:
+        from the_one.interfaces.desktop import window_control
+        from the_one.interfaces.desktop.session_state import state
+
+        no_desktop = window_control._mode() == "serve"
+        tray = state.tray_running
+    except Exception:
+        logger.warning("autostart: desktop state unreadable", exc_info=True)
+        no_desktop = True
+    platform = autostart.platform_name()
+    if no_desktop:
+        return {
+            "supported": False,
+            "enabled": False,
+            "reason": "no_desktop",
+            "platform": platform,
+            "tray": tray,
+        }
+    st = autostart.status()
+    return {
+        "supported": st.supported,
+        "enabled": st.enabled,
+        "reason": st.reason,
+        "platform": platform,
+        "tray": tray,
+    }
+
+
+@router.get("/api/window/autostart")
+def window_autostart_get() -> dict[str, Any]:
+    """Whether the app starts at sign-in, and whether this session can change it."""
+    from the_one.platform.autostart import AutostartError
+
+    try:
+        return _autostart_state()
+    except AutostartError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.put("/api/window/autostart")
+def window_autostart_put(body: WindowAutostartBody) -> dict[str, Any]:
+    """Switch the app's own start-at-sign-in entry on or off (plain ``def``: threadpool).
+
+    409 whenever unsupported (a packaged ``serve`` included), 500 with the OS message on a
+    write failure. The command is fixed by the app; nothing in the request reaches it.
+    """
+    from the_one.platform import autostart
+
+    current = _autostart_state()
+    if not current["supported"]:
+        raise HTTPException(status_code=409, detail=f"unsupported ({current['reason']})")
+    try:
+        if body.enabled:
+            autostart.enable()
+        else:
+            autostart.disable()
+    except autostart.AutostartUnsupported as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except autostart.AutostartError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    try:
+        return _autostart_state()
+    except autostart.AutostartError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/api/window/chrome")

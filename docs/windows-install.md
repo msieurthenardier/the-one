@@ -37,7 +37,14 @@ The installer will launch the setup wizard.
 - **Install location**: the app installs to `C:\Program Files\GleepGlorp AI\`.
 - **Desktop shortcut** (optional): the wizard offers a "Create a Desktop shortcut"
   checkbox. Tick it if you want a shortcut on your desktop in addition to the
-  Start-menu entry.
+  Start-menu entry. It is ticked by default.
+- **Start when I sign in** (optional): on a first install the wizard also offers
+  "Start GleepGlorp AI when I sign in", ticked by default, in the same
+  **Additional tasks** group. Left ticked, GleepGlorp starts quietly in the system tray each time
+  you sign in to Windows, for the account that ran the installer. An upgrade does not show the
+  box and never changes your choice; you can change it later in the app or in
+  **Settings → Apps → Startup**, or run `the-one.exe autostart on` / `off` / `status` from the
+  install folder.
 - Click through the wizard and then **Finish**. You can optionally tick "Launch
   GleepGlorp AI" on the final screen to open the app immediately.
 
@@ -173,3 +180,8 @@ removes the files. You do not need to quit the app or the tray icon first. Your 
 The clean quit reaches the app only when the account that approves the administrator prompt is the
 same account that runs the app; if a different administrator account approves it, the app is
 closed by force instead (the files are still removed and your data folder is kept).
+
+The uninstaller also removes the start-at-sign-in entry, under the same condition: it does so for
+the account that runs the uninstaller. If a different administrator account approves the prompt,
+your own entry stays behind and points at a program that no longer exists; Windows skips it
+silently at sign-in, and you can delete it in **Settings → Apps → Startup**.

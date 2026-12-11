@@ -108,6 +108,7 @@ VALID = [
     "settings/tools",
     "settings/appearance",
     "settings/gleepglorp",
+    "settings/startup",
     "settings/date-and-time",
     "settings/tools/shell",
 ]

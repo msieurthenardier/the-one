@@ -123,6 +123,7 @@ def test_the_parsers_read_the_real_tables() -> None:
         "#library/providers/~new",
         "#library/secrets/~new",
         "#settings/gleepglorp",
+        "#settings/startup",
         "#settings/date-and-time",
         "#settings/tools",
         "#settings/tools/web_search",

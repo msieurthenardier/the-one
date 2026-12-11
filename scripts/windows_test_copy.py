@@ -13,6 +13,12 @@ gated input (``keys``, ``click``, ``drag``, ``show-window``), captures (``captur
 tree's or one of the helper's own, and every gesture waits for the operator to be idle.
 It paints nothing (no DWM colours: those are throwaway spike scripts).
 
+Sortie 27 leg 2 adds ``launch --hidden`` (the only launch argument allowed), ``launch
+--second-instance`` (joins our own live copy's port), ``autostart on|off|status`` (the copy's
+console exe) and ``autostart-snapshot`` / ``autostart-restore``, which record and put back the
+operator's two ``GleepGlorp AI`` start-at-sign-in registry values (the only registry the helper
+ever writes). A snapshot is a prerequisite of every frozen launch and of ``autostart on|off``.
+
 Shape: one file, two halves.
 
 * The WSL-side CLI (``main``) parses arguments, validates, copies files through
@@ -692,6 +698,119 @@ OWN_IDS = ("a", "b")
 # The technique `front` and `focus-restore` use when none is named (premise 13).
 DECIDED_TECHNIQUE = "own"
 TECHNIQUES = ("own", "switch", "topmost", "minrestore", "sfw-helper")
+
+
+# ---------------------------------------------------------------------------
+# Pure core (sortie 27 leg 2): launch arguments, the autostart snapshot
+# ---------------------------------------------------------------------------
+# A frozen test copy runs the launch-time autostart refresh, and its console exe can write the
+# operator's own ``GleepGlorp AI`` start-at-sign-in values. So a snapshot of those two values
+# (and nothing else in the registry) is a prerequisite of every frozen launch and of a test copy's
+# ``autostart on|off``; ``autostart-restore`` puts them back exactly.
+
+LAUNCH_ARG_ALLOWLIST = ("--hidden",)
+AUTOSTART_ACTIONS = ("on", "off", "status")
+AUTOSTART_VALUE = "GleepGlorp AI"
+AUTOSTART_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+AUTOSTART_SNAPSHOT_FILE = "autostart-snapshot.json"
+AUTOSTART_CLI_TIMEOUT_S = 30
+_REG_SZ, _REG_EXPAND_SZ, _REG_BINARY, _REG_DWORD = 1, 2, 3, 4
+_REG_TYPES = (_REG_SZ, _REG_EXPAND_SZ, _REG_BINARY, _REG_DWORD)
+
+
+def validate_launch_args(args) -> list[str]:
+    """The extra arguments a test copy may be launched with: only ``--hidden``."""
+    out: list[str] = []
+    for arg in args or ():
+        if arg not in LAUNCH_ARG_ALLOWLIST:
+            raise HelperError(
+                f"refusing launch argument {arg!r}: only {', '.join(LAUNCH_ARG_ALLOWLIST)} "
+                "may be passed to the test copy (rule: launch arguments)"
+            )
+        if arg not in out:
+            out.append(arg)
+    return out
+
+
+def autostart_snapshot_path(root: str) -> str:
+    return root + "\\" + AUTOSTART_SNAPSHOT_FILE
+
+
+def require_autostart_snapshot(exists: bool, what: str) -> None:
+    """Refuse (exit 2, naming the rule) ``what`` unless an autostart snapshot exists."""
+    if not exists:
+        raise HelperError(
+            f"refusing {what}: no autostart snapshot exists. Run `autostart-snapshot` first, "
+            "and `autostart-restore` after the last launch of the session (rule: autostart "
+            "snapshot is a prerequisite of anything that could write the operator's entry)"
+        )
+
+
+def encode_reg_value(found) -> dict:
+    """A registry value as the snapshot records it: ``(data, type)`` or None for absent."""
+    if found is None:
+        return {"present": False}
+    data, typ = found
+    if typ not in _REG_TYPES:
+        raise HelperError(
+            f"refusing to snapshot a registry value of type {typ}: only SZ, EXPAND_SZ, "
+            "BINARY and DWORD can be restored exactly (rule: autostart snapshot)"
+        )
+    if typ == _REG_BINARY:
+        data = base64.b64encode(bytes(data)).decode("ascii")
+    return {"present": True, "type": typ, "data": data}
+
+
+def decode_reg_value(rec: dict):
+    """The inverse of ``encode_reg_value``: ``(data, type)`` or None."""
+    if not rec.get("present"):
+        return None
+    typ, data = rec["type"], rec["data"]
+    if typ not in _REG_TYPES:
+        raise HelperError(f"the snapshot holds a registry value of unknown type {typ!r}")
+    return (base64.b64decode(data), typ) if typ == _REG_BINARY else (data, typ)
+
+
+def reg_values_equal(found, rec: dict) -> bool:
+    """Whether a live ``(data, type)``/None reading equals a snapshot record."""
+    want = decode_reg_value(rec)
+    if found is None or want is None:
+        return found is None and want is None
+    return found[1] == want[1] and (
+        bytes(found[0]) == want[0] if want[1] == _REG_BINARY else found[0] == want[0]
+    )
+
+
+def build_autostart_snapshot(run, approved, taken: str) -> dict:
+    return {
+        "taken": taken,
+        "name": AUTOSTART_VALUE,
+        "run": encode_reg_value(run),
+        "approved": encode_reg_value(approved),
+    }
+
+
+def parse_autostart_snapshot(text: str | None) -> dict:
+    if not text:
+        raise HelperError("no autostart snapshot to restore: run `autostart-snapshot` first")
+    try:
+        rec = json.loads(text)
+        decode_reg_value(rec["run"])
+        decode_reg_value(rec["approved"])
+    except (ValueError, KeyError, TypeError) as e:
+        raise HelperError(f"the autostart snapshot is unreadable ({e}); not restoring") from e
+    if rec.get("name") != AUTOSTART_VALUE:
+        raise HelperError("the autostart snapshot is for another value name; not restoring")
+    return rec
+
+
+def sibling_matches(rec: dict | None, port: int, data_dir: str) -> bool:
+    """Whether a recorded tree is a frozen copy on ``port`` with ``data_dir`` (a second
+    instance may share its port)."""
+    if not rec or not rec.get("frozen") or rec.get("port") != port:
+        return False
+    return to_win_path(rec.get("data_dir", "")).lower() == to_win_path(data_dir).lower()
 
 
 def select_gate_pids(trees: dict[str, list[int]], target_id: str | None) -> tuple[str, set[int]]:
@@ -1824,7 +1943,27 @@ def _require_ok_root(root: str) -> None:
         )
 
 
-def _validate_dirs_and_ports(a: dict, need_ports: bool) -> dict:
+def _require_running_sibling(root: str, a: dict) -> None:
+    """``--second-instance`` is allowed only while a live recorded frozen copy of this helper
+    already owns the same port and data dir (the busy-port refusal then does not apply to it)."""
+    for tid in _tree_ids(root):
+        if tid in RESERVED_TREE_IDS or tid == a["tree_id"]:
+            continue
+        if sibling_matches(_load_tree(root, tid), a["port"], a["data_dir"]):
+            _, live = _refresh(root, tid)
+            if any(m.get("role") == "app" for m in live):
+                return
+    raise HelperError(
+        f"refusing --second-instance: no live recorded frozen tree of this helper owns port "
+        f"{a['port']} with this data dir (rule: a second instance only joins our own copy)"
+    )
+
+
+def _validate_dirs_and_ports(
+    a: dict, need_ports: bool, allow_busy: frozenset = frozenset()
+) -> dict:
+    """The data-dir and port refusals. ``allow_busy`` names ports whose listener was verified to
+    be our own live copy (``_require_running_sibling``); every other busy port stays refused."""
     root = a["root"]
     op = operator_forms(root)
     root_forms = resolve_forms(root)
@@ -1833,6 +1972,7 @@ def _validate_dirs_and_ports(a: dict, need_ports: bool) -> dict:
     if need_ports:
         excl = excluded_ranges()
         busy = {lst["port"] for lst in listeners()} | set(a.get("ss_busy", []))
+        busy -= set(allow_busy)
         check_port(a["port"], "app", excl, busy)
         if a.get("cdp_port") is not None:
             check_port(a["cdp_port"], "cdp", excl, busy)
@@ -1871,7 +2011,21 @@ def op_launch(a: dict) -> dict:
         raise HelperError(f"refusing tree id {tree_id!r}: reserved for the own windows")
     if a.get("frozen") and a.get("script"):
         raise HelperError("--frozen and --script are exclusive")
-    op = _validate_dirs_and_ports(a, need_ports=True)
+    extra_args = validate_launch_args(a.get("launch_args"))
+    if extra_args and a.get("script"):
+        raise HelperError("launch arguments cannot be passed to a --script run")
+    if a.get("frozen"):
+        # A frozen copy runs the launch-time refresh and its settings route could write the
+        # operator's start-at-sign-in entry: the snapshot comes first.
+        require_autostart_snapshot(
+            os.path.isfile(local_path(autostart_snapshot_path(root))), "a frozen launch"
+        )
+    second = bool(a.get("second_instance"))
+    if second:
+        _require_running_sibling(root, a)
+        op = _validate_dirs_and_ports(a, need_ports=True, allow_busy=frozenset({a["port"]}))
+    else:
+        op = _validate_dirs_and_ports(a, need_ports=True)
     _env_file_refusal(a, op)
     # A live recorded tree blocks a launch (run stop first).
     table = proc_table()
@@ -1897,7 +2051,7 @@ def op_launch(a: dict) -> dict:
         exe = frozen_dir(root) + "\\the-one-app.exe"
         if not os.path.isfile(local_path(exe)):
             raise HelperError(f"{exe} missing: run `freeze` (or `setup`) first")
-        cmd = [exe]
+        cmd = [exe, *extra_args]
     else:
         if not os.path.isfile(vpyw):
             raise HelperError(f"{vpyw} missing: run `setup` first")
@@ -1910,7 +2064,7 @@ def op_launch(a: dict) -> dict:
                 raise HelperError(f"{sp} missing: copy the spike script there first")
             cmd = [vpyw, sp]
         else:
-            cmd = [vpyw, "-m", "the_one", "app"]
+            cmd = [vpyw, "-m", "the_one", "app", *extra_args]
     data_dir = to_win_path(a["data_dir"])
     g_mkdirs(root, data_dir)
     env = scrub_env(
@@ -1957,7 +2111,7 @@ def op_launch(a: dict) -> dict:
     live_ok = False
     while time.time() < deadline:
         _refresh(root, tree_id)
-        if proc.poll() is not None and not live_ok:
+        if proc.poll() is not None and not live_ok and not second:
             tail = ""
             try:
                 with open(
@@ -4391,7 +4545,123 @@ def op_front_trial(a: dict) -> dict:
     return {"technique": technique, "start": start, "wins": wins, "count": count, "trials": trials}
 
 
+# >>> autostart-registry: the only registry writes in this file (tests/test_windows_test_copy.py
+# pins that they touch only the two keys above and only the GleepGlorp AI value)
+_AUTOSTART_KEYS = (("run", AUTOSTART_RUN_KEY), ("approved", AUTOSTART_APPROVED_KEY))
+
+
+def _autostart_read() -> dict:
+    """The operator's two ``GleepGlorp AI`` values as ``(data, type)`` or None."""
+    import winreg  # lazy: Windows only
+
+    out: dict = {}
+    for label, key in _AUTOSTART_KEYS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ) as k:
+                out[label] = winreg.QueryValueEx(k, AUTOSTART_VALUE)
+        except FileNotFoundError:
+            out[label] = None
+    return out
+
+
+def _autostart_put(label: str, rec: dict) -> None:
+    """Put one value back as recorded: recreate it, or delete it when it was absent."""
+    import winreg  # lazy: Windows only
+
+    key = dict(_AUTOSTART_KEYS)[label]
+    want = decode_reg_value(rec)
+    if want is None:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+                winreg.DeleteValue(k, AUTOSTART_VALUE)
+        except FileNotFoundError:
+            pass
+        return
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE) as k:
+        winreg.SetValueEx(k, AUTOSTART_VALUE, 0, want[1], want[0])
+
+
+# <<< autostart-registry
+
+
+def _autostart_view(read: dict) -> dict:
+    return {label: encode_reg_value(found) for label, found in read.items()}
+
+
+def op_autostart_snapshot(a: dict) -> dict:
+    root = a["root"]
+    _require_ok_root(root)
+    path = autostart_snapshot_path(root)
+    if os.path.isfile(local_path(path)):
+        raise HelperError(
+            "refusing to overwrite an existing autostart snapshot: it holds the operator's "
+            "values from before the session. Run `autostart-restore` first (rule: snapshot "
+            "once per session)"
+        )
+    read = _autostart_read()
+    snap = build_autostart_snapshot(read["run"], read["approved"], utc_now())
+    g_write(root, path, json.dumps(snap, indent=1))
+    return {"snapshot": path, **snap}
+
+
+def op_autostart_restore(a: dict) -> dict:
+    root = a["root"]
+    _require_ok_root(root)
+    path = autostart_snapshot_path(root)
+    snap = parse_autostart_snapshot(g_read(root, path))
+    for label, _key in _AUTOSTART_KEYS:
+        _autostart_put(label, snap[label])
+    after = _autostart_read()
+    same = {label: reg_values_equal(after[label], snap[label]) for label, _ in _AUTOSTART_KEYS}
+    if not all(same.values()):
+        raise HelperError(
+            f"the operator's values do not equal the snapshot after the restore: {same}; "
+            "the snapshot is kept",
+            code=4,
+        )
+    g_remove(root, path)
+    return {"restored": True, "equal": same, "values": _autostart_view(after)}
+
+
+def op_autostart(a: dict) -> dict:
+    """Run the test copy's console exe with ``autostart on|off|status`` (bounded)."""
+    root, action = a["root"], a["action"]
+    _require_ok_root(root)
+    if action not in AUTOSTART_ACTIONS:
+        raise HelperError(f"refusing autostart action {action!r}: one of {AUTOSTART_ACTIONS}")
+    op = _validate_dirs_and_ports(a, need_ports=False)
+    _env_file_refusal(a, op)
+    if action in ("on", "off"):
+        require_autostart_snapshot(
+            os.path.isfile(local_path(autostart_snapshot_path(root))), f"autostart {action}"
+        )
+    exe = frozen_dir(root) + "\\the-one.exe"
+    if not os.path.isfile(local_path(exe)):
+        raise HelperError(f"{exe} missing: run `freeze` (or `setup`) first")
+    data_dir = to_win_path(a["data_dir"])
+    g_mkdirs(root, data_dir)
+    env = scrub_env(dict(os.environ), 0, data_dir, None)
+    del env["THE_ONE_PORT"]
+    proc = subprocess.run(  # noqa: S603
+        [exe, "autostart", action],
+        cwd=root,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=AUTOSTART_CLI_TIMEOUT_S,
+    )
+    return {
+        "exit_code": proc.returncode,
+        "stdout": proc.stdout.decode("utf-8", "replace").strip(),
+        "stderr": proc.stderr.decode("utf-8", "replace").strip()[-500:],
+        "values": _autostart_view(_autostart_read()),
+    }
+
+
 _OPS = {
+    "autostart_snapshot": op_autostart_snapshot,
+    "autostart_restore": op_autostart_restore,
+    "autostart": op_autostart,
     "host_paths": op_host_paths,
     "operator_forms": op_operator_forms,
     "doctor_host": op_doctor_host,
@@ -4673,11 +4943,16 @@ def cmd_launch(args) -> int:
     common = _launch_common(args, root)
     # The Windows half refuses (ports, data dir, .env) and then waits hands-off.
     tree_id = args.tree_id or "main"
+    launch_args = validate_launch_args(["--hidden"] if args.hidden else [])
+    if args.second_instance and not (args.tree_id and args.frozen):
+        raise HelperError("--second-instance needs --frozen and its own --tree-id")
     res = win_call(
         "launch",
         timeout=400,
         tree_id=tree_id,
         tree_id_given=bool(args.tree_id),
+        launch_args=launch_args,
+        second_instance=bool(args.second_instance),
         script=args.script,
         max_minutes=args.max_minutes,
         dev_mode=bool(args.dev_mode),
@@ -4686,6 +4961,32 @@ def cmd_launch(args) -> int:
     )
     _pretty(res)
     return 0
+
+
+def cmd_autostart_snapshot(args) -> int:
+    res = win_call("autostart_snapshot", root=_need_root(args))
+    _pretty(res)
+    return 0
+
+
+def cmd_autostart_restore(args) -> int:
+    res = win_call("autostart_restore", root=_need_root(args))
+    _pretty(res)
+    return 0
+
+
+def cmd_autostart(args) -> int:
+    root = _need_root(args)
+    res = win_call(
+        "autostart",
+        timeout=AUTOSTART_CLI_TIMEOUT_S + 30,
+        root=root,
+        data_dir=_data_dir_arg(root, args.data_dir),
+        action=args.action,
+        frozen=True,
+    )
+    _pretty(res)
+    return res["exit_code"]
 
 
 def cmd_doctor(args) -> int:
@@ -4981,10 +5282,26 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max-minutes", type=int, default=30)
     sp.add_argument("--tree-id")
     sp.add_argument(
+        "--hidden",
+        action="store_true",
+        help="pass --hidden to the copy (the only launch argument allowed)",
+    )
+    sp.add_argument(
+        "--second-instance",
+        action="store_true",
+        help="a frozen launch that joins our own live copy's port and data dir (needs "
+        "--tree-id); the busy-port refusal is lifted for that one port",
+    )
+    sp.add_argument(
         "--dev-mode",
         action="store_true",
         help="set THE_ONE_DEV_MODE=true for the test copy (enables the mock provider)",
     )
+    add("autostart-snapshot", cmd_autostart_snapshot)
+    add("autostart-restore", cmd_autostart_restore)
+    sp = add("autostart", cmd_autostart)
+    sp.add_argument("action", choices=list(AUTOSTART_ACTIONS))
+    sp.add_argument("--data-dir", required=True)
     for name, fn in (
         ("tree", cmd_tree),
         ("windows", cmd_windows),

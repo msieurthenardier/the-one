@@ -21,6 +21,8 @@ _SPEC.loader.exec_module(entry)
         (["doctor"], ["doctor"]),
         (["-psn_0_1", "serve", "--x"], ["serve", "--x"]),
         (["quit"], ["quit"]),
+        (["app", "--hidden"], ["app", "--hidden"]),  # the start-at-sign-in entry's flag
+        (["-psn_0_1", "app", "--hidden"], ["app", "--hidden"]),
     ],
 )
 def test_launch_args(argv: list[str], expected: list[str]) -> None:

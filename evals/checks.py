@@ -368,6 +368,7 @@ _LIBRARY_SECTIONS = ("providers", "knowledge", "mcp", "connectors", "secrets")
 _SETTINGS_SECTIONS = (
     "gleepglorp",
     "appearance",
+    "startup",
     "date-and-time",
     "prompts",
     "encryption",

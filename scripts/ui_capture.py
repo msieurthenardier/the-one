@@ -1120,6 +1120,12 @@ SURFACES += [
         "Settings > About, the loaded facts",
     ),
     _settings(
+        "settings-startup",
+        "#settings/startup",
+        "#admin-startup-heading",
+        "Settings > Startup (the dev server answers no_desktop, so no switch)",
+    ),
+    _settings(
         "settings-tools-filesystem",
         "#settings/tools",
         '[data-testid="tab-filesystem"]',

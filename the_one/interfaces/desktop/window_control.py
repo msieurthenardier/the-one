@@ -45,6 +45,7 @@ def _on_wayland(window) -> bool:
 
 def _mark_visible() -> None:
     state.tracked_visible = True
+    state.window_never_shown = False
 
 
 def _mark_hidden() -> None:

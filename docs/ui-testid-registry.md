@@ -662,6 +662,13 @@ factory test id option.
 | `encryption-last-rotated` | admin | The facts value for when the key was last rotated: "Never", or the date and time with the ISO value in `title` and `data-rotated-at` (M31 F4 L08b) |
 | `encryption-credential-count` | admin | The facts value for how many stored items hold a secret (M31 F4 L08b) |
 | `encryption-facts-error` | admin | The status shown instead of the facts when `GET /api/encryption/status` fails (M31 F4 L08b) |
+| `startup-page` | admin | The Startup page's body; `aria-busy` until `GET /api/window/autostart` answers |
+| `startup-toggle` | admin | The "Start GleepGlorp when I sign in" switch (an `App.ui.toggle` input; disabled until the GET answers and while a save is pending; saves on choice) |
+| `startup-help` | admin | The platform help line under the switch (tray, Dock or no-tray wording) |
+| `startup-foot` | admin | The foot line ("Saves as soon as you choose.", with the Windows Settings hint on Windows) |
+| `startup-error` | admin | The `role=alert` region for a failed save: the sentence and, under a collapsed "Technical details" (`startup-error-details`), the server's detail; empty otherwise |
+| `startup-error-details` | admin | The collapsed "Technical details" disclosure inside `startup-error` |
+| `startup-unavailable` | admin | The sentence shown in place of the switch when start at sign-in is unsupported (by reason) or the GET failed |
 | `about-page` | admin | The About page's body (`#settings/about`; the four fact sections inside it; sortie 26) |
 | `about-copy` | admin | The About page's Copy details button (in the page header's actions; disabled until the facts load, hidden when they fail; its text reads "Copied" after a press) |
 | `about-error` | admin | The status shown (with the version alone) when `GET /api/about` fails: "The app details are unavailable." |
@@ -862,7 +869,7 @@ too-large or cut-off source.
 | `mcp-tools-checkbox-group-` | studio | |
 | `mcp-tools-error-` | studio | |
 | `rail-` | shell | Workbench rail destination links, suffixed with the destination id (`rail-chats`, `rail-agents`, `rail-library`, `rail-settings`) — set by `js/app.js` through `App.ui.rail`'s per-item test id option (M25 F2 L6) |
-| `settings-nav-` | admin | Settings nav links, suffixed with the page's route section (`settings-nav-gleepglorp`, `settings-nav-appearance`, `-prompts`, `-encryption`, `-about`, `-tools`, `-knowledge-indexing`); plain `<a href="#settings/{section}">`, the selected one `aria-current="page"` (M25 F3 L5a, DD6) |
+| `settings-nav-` | admin | Settings nav links, suffixed with the page's route section (`settings-nav-gleepglorp`, `settings-nav-appearance`, `-startup`, `-prompts`, `-encryption`, `-about`, `-tools`, `-knowledge-indexing`); plain `<a href="#settings/{section}">`, the selected one `aria-current="page"` (M25 F3 L5a, DD6) |
 | `tab-` | admin, studio | `tab-{id}` from `App.ui.tabs` items (ids `tools-tab-{id}` / `tools-panel-{id}` on the Built-in tools page, `idPrefix: 'tools'`, M31 F4 L06): the Built-in tools page's tabs and (M31 F2 L06a, now built from the item id) the agent editor's six: `tab-general`, `tab-rules-and-notes` (label "Rules and notes", route `#agents/{name}/rules-and-notes`, M27 F1 L2), `tab-knowledge`, `tab-tools` (label "Tools"), `tab-routines` (label "Routines", route `#agents/{name}/routines`, M33 F1 L8), `tab-self-configuration` |
 
 ## Manual exceptions (variable-carried literals)

@@ -1,6 +1,6 @@
 # Sortie: Start at sign-in
 
-**Status**: ready
+**Status**: in-flight
 
 ## Charter
 
@@ -234,9 +234,9 @@ Gate per leg: `make gate`; leg 2 touches desktop-harness-adjacent code, so `make
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses.
 
-- [ ] `autostart-entry` - the autostart module and backends, `the-one autostart`, the `GET`/`PUT /api/window/autostart` routes, the installer task and uninstall cleanup, the CI lifecycle rows, docs and unit tests
-- [ ] `hidden-start` - `app --hidden` (hidden splash, tray before show, Linux tray retry), the quiet second launch, refresh at launch, the `windows_test_copy.py` extension; verified on the real Windows desktop with the registry snapshot and restore
-- [ ] `startup-page` - the Settings → General → Startup page, its registrations and every Settings-page pin, the guide, browser tests
+- [x] `autostart-entry` - the autostart module and backends, `the-one autostart`, the `GET`/`PUT /api/window/autostart` routes, the installer task and uninstall cleanup, the CI lifecycle rows, docs and unit tests
+- [x] `hidden-start` - `app --hidden` (hidden splash, tray before show, Linux tray retry), the quiet second launch, refresh at launch, the `windows_test_copy.py` extension; verified on the real Windows desktop with the registry snapshot and restore
+- [x] `startup-page` - the Settings → General → Startup page, its registrations and every Settings-page pin, the guide, browser tests
 - [ ] `hat` *(optional, operator opted in)* - before it, the crew runs the Linux VM check and dispatches the Windows and macOS package builds. Then, on the operator's Windows PC with the CI-built installer: install with both boxes checked, restart, the app is in the tray with no window; Settings → Startup shows on; turn it off, restart, it does not start; turn it on, switch it off in Windows Settings → Apps → Startup, the page shows off; upgrade-install over it, the choice is kept; uninstall, the Run value is gone
 
 ---

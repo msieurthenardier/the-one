@@ -1519,6 +1519,15 @@ GleepGlorp's `fill_form` records one fill and sends it to the operator's drawer;
 - **Warnings tell the operator what Approve does.** Turning a tool off removes it from every agent; turning an execution, web or file-writing tool on lets every agent that allows it use it; a private or `localhost` SearXNG address cannot be reached until the operator adds the host themselves; a number lowered below an agent's own override names the agents it narrows (computed only when a number is lowered, so an open card does not load every agent's encrypted overrides).
 - **App settings.** It may set the time zone mode and zone (validated as an IANA name) and the Knowledge indexing chunk size, overlap, folder watching and re-check interval. The embedding model and vector store are fixed and refused. Date and time saves as soon as the operator chooses, so GleepGlorp proposes it and never fills it. Post-commit effects (the scheduler poke, the folder watcher update) run after the commit and can never turn an applied proposal into a failed one.
 
+## Start at sign-in (sortie 27)
+
+The packaged desktop app can register itself to start when the person signs in (`the_one/platform/autostart.py`; `the-one autostart on|off|status`; `GET`/`PUT /api/window/autostart`).
+
+- **What a credentialed local caller can do:** switch the app's own start-at-sign-in entry on or off, and read whether it is on. Nothing else: the route takes one boolean, and no request field reaches the entry's path or arguments. The command is fixed by the app (the installed executable with `--hidden`; the AppImage path from `$APPIMAGE`; the `.app` bundle path derived from the running executable).
+- **Gates:** the route sits behind the local-API credential and the origin allowlist like every route but `/api/live`. It is refused (409) from source, in a browser on `the-one serve` and where the app is not installed, so a checkout's path is never registered.
+- **No elevation, no cross-account write:** the entry is per user (`HKCU` Run value, `~/.config/autostart`, `~/Library/LaunchAgents`). The elevated Windows installer never writes it itself: it runs `autostart on` as the original user.
+- **GleepGlorp** has no tool, fill or proposal kind for it; the setting is the operator's alone.
+
 ## What This Model Excludes
 
 The following are explicitly out of scope. A future flight extending into

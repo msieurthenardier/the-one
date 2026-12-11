@@ -23,6 +23,7 @@ import uvicorn
 from the_one.config import settings
 from the_one.interfaces.desktop import (
     chrome,
+    hidden_start,
     macos_dock,
     native_bridge,
     notice,
@@ -322,10 +323,6 @@ def _webview_available() -> bool:
     return False
 
 
-class _NoTrayError(Exception):
-    """Internal control flow: the tray decision was "no tray"."""
-
-
 # Short on purpose: GNOME's banner truncates long text (title and body each <= 60).
 _NO_WEBVIEW_TITLE = "GleepGlorp AI opened in your browser"
 _NO_WEBVIEW_BODIES = {
@@ -349,7 +346,10 @@ class DesktopSession:
     sets ``session_state.state`` directly) share one copy — see M32 F3 DD1.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, start_hidden: bool = False) -> None:
+        # ``--hidden`` (sortie 27): start without showing the window when a tray or the Dock
+        # can bring it back (``hidden_start``). Ignored on the browser-fallback path.
+        self.start_hidden = start_hidden
         self._icon = None  # pystray icon reference (only this session owns it)
         self._window = None  # pywebview Window — set in run() after create_window
         # run()'s idempotent splash teardown, bound once the splash exists. A quit
@@ -373,7 +373,7 @@ class DesktopSession:
         Elsewhere: skip until ``shown`` has fired (reading before blocks up to
         15 s), and read ``window.width/height/x/y`` in a broad try/except.
         """
-        if window is None or not window.events.shown.is_set():
+        if window is None or state.window_never_shown or not window.events.shown.is_set():
             return
         if window_control._is_gtk_backend():
             if threading.current_thread() is not threading.main_thread():
@@ -604,7 +604,7 @@ class DesktopSession:
             # it, or, when it is an older version, replace it (DD13). Header-less
             # loopback POSTs (no Origin) clear the OriginAllowlistMiddleware; the
             # Authorization header carries the credential the gate requires.
-            sel_port, is_ours = takeover._takeover(host, sel_port)
+            sel_port, is_ours = takeover._takeover(host, sel_port, quiet=self.start_hidden)
         if is_ours:
             state.session = None  # a window-only client owns nothing: not a desktop session
             return
@@ -739,7 +739,7 @@ class DesktopSession:
                     width=400,
                     height=300,
                     background_color=launch_bg,
-                    hidden=policy.splash_hidden_until_loaded,
+                    hidden=policy.splash_hidden_until_loaded or self.start_hidden,
                 )
 
                 if policy.splash_border:
@@ -760,6 +760,10 @@ class DesktopSession:
                 # Set once the main window is visible: the splash stays until then
                 # (a hidden window can finish loading before show()).
                 _main_shown = threading.Event()
+                if self.start_hidden:
+                    # Never shown: set up front so the main window's `loaded` handler destroys
+                    # the (hidden) splash, and the splash's own `_show_splash` returns early.
+                    _main_shown.set()
 
                 # macOS: destroying the splash while a terminate drains (or after the loop
                 # stopped, or after a failed boot) would run its windowWillClose_, which
@@ -825,7 +829,7 @@ class DesktopSession:
                     if not _splash_closed.wait(SPLASH_LOADED_BOUND):
                         _show_splash()
 
-                if policy.splash_hidden_until_loaded:
+                if policy.splash_hidden_until_loaded and not self.start_hidden:
                     splash.events.loaded += lambda: _show_splash(SPLASH_SETTLE)
                     if splash.events.loaded.is_set():  # backstop; cannot normally fire yet
                         _show_splash(SPLASH_SETTLE)
@@ -881,15 +885,17 @@ class DesktopSession:
                         return True
 
                     try:
-                        if policy.splash_hidden_until_loaded:
+                        if policy.splash_hidden_until_loaded and not self.start_hidden:
                             try:
                                 _start_daemon(_splash_bound)
                             except Exception:
                                 # Nothing here may raise into _boot: show the splash now.
                                 log.warning("splash bound thread did not start", exc_info=True)
                                 _show_splash()
-                        # Step 1 — ensure splash is shown before any teardown attempt.
-                        splash.events.shown.wait(15)
+                        # Step 1 — ensure splash is shown before any teardown attempt
+                        # (a hidden start never shows it, so there is nothing to wait for).
+                        if not self.start_hidden:
+                            splash.events.shown.wait(15)
                         if _abort_if_quit():
                             return
 
@@ -951,7 +957,10 @@ class DesktopSession:
                         if _abort_if_quit():
                             return
                         chrome.register(main_win, launch_theme)
-                        if policy.wait_for_page_before_show:
+                        # A hidden start decides first (tray before the show): True keeps the
+                        # window never shown, and there is then no page wait and no show.
+                        stay_hidden = self.start_hidden and hidden_start.keep_hidden(self, policy)
+                        if policy.wait_for_page_before_show and not stay_hidden:
                             # An unpainted main window ordered in front of the splash shows
                             # a dark empty body (HAT P1): keep it hidden until its page has
                             # loaded, so the splash stays visible meanwhile. Bounded.
@@ -980,7 +989,8 @@ class DesktopSession:
                                     MAIN_LOADED_BOUND,
                                 )
                         try:
-                            window_control._show_window(main_win)
+                            if not stay_hidden:
+                                window_control._show_window(main_win)
                         except Exception:
                             if not policy.native_show_fallback:
                                 log.exception("main window show() raised")
@@ -1000,49 +1010,11 @@ class DesktopSession:
                         if main_win.events.loaded.is_set():
                             _destroy_splash()
 
-                        # Step 5 — tray wiring.
-                        # Degrades gracefully: if tray can't start, skip _on_closing
-                        # registration (F4 fallback — X destroys the window directly).
-                        # On Linux the tray is decided first (M32 F2 L02): with no
-                        # StatusNotifier host / X11 tray, pystray is never imported
-                        # and the tray is not started (close keeps the F4 exit
-                        # behaviour until the no-tray hide lands, leg 5).
-                        try:
-                            tray_backend = None
-                            if policy.tray.skip:
-                                raise _NoTrayError  # dock mode: no tray, pystray not imported
-                            if policy.tray.detect:
-                                tray_backend = desktop_host.choose_pystray_backend()
-                                mode, reason = desktop_host.detect_tray(tray_backend)
-                                if mode in ("none", "unavailable"):
-                                    state.tray_mode = "none"
-                                    log.info(
-                                        "No system tray (%s: %s); tray not started", mode, reason
-                                    )
-                                    raise _NoTrayError
-                            if tray_backend is not None:
-                                self._icon = tray.build_tray(
-                                    on_show=self._on_show,
-                                    on_quit=self._on_quit,
-                                    backend=tray_backend,
-                                )
-                            else:
-                                self._icon = tray.build_tray(
-                                    on_show=self._on_show, on_quit=self._on_quit
-                                )
-                            self._icon.run_detached()
-                            if policy.tray.records_tray_mode:
-                                state.tray_mode = mode
-                        except _NoTrayError:
-                            pass
-                        except Exception:
-                            if policy.tray.records_tray_mode:
-                                state.tray_mode = "failed"
-                            log.warning(
-                                "System tray unavailable — close button will exit the app"
-                                " (F4 fallback)",
-                                exc_info=True,
-                            )
+                        # Step 5 — tray wiring (hidden_start.wire_tray): degrades gracefully,
+                        # F4 fallback when the tray cannot start. A hidden start ran it
+                        # before the show step.
+                        if not self.start_hidden:
+                            hidden_start.wire_tray(self, policy)
 
                         # Step 6 — publish the window, clear ``booting`` and read
                         # ``quit_requested`` in ONE critical section, so a quit
@@ -1050,6 +1022,7 @@ class DesktopSession:
                         # published window. ``_on_quit`` runs after the lock is released.
                         quit_now = state.publish_window(main_win)
                         self._window = main_win
+                        hidden_start.start_refresh()  # a packaged build repairs a stale entry
                         if quit_now and policy.publish_quit_left_to_terminate:
                             _main_shown.set()  # the terminate path owns the exit
                         elif quit_now:
@@ -1151,7 +1124,7 @@ class DesktopSession:
             self._path_s_exit()
 
 
-def run_desktop() -> None:
+def run_desktop(start_hidden: bool = False) -> None:
     # M15 F6 review-fix: defensive second call (idempotent).  Covers any entry
     # path that doesn't go through frozen_entry_gui.py (e.g. a future launcher
     # script or test harness that calls run_desktop() directly).  The primary
@@ -1159,4 +1132,4 @@ def run_desktop() -> None:
     from the_one.platform.env import ensure_stdio_streams  # noqa: PLC0415
 
     ensure_stdio_streams()
-    DesktopSession().run()
+    DesktopSession(start_hidden=start_hidden).run()
