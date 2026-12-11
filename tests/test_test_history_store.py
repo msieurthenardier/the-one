@@ -130,10 +130,18 @@ def test_the_writer_rejects_unknown_fields_and_kinds(tmp_path):
     assert not (tmp_path / store.FAILURES_NAME).exists()
 
 
-def test_the_writer_accepts_a_capped_runs_query_and_items_only(tmp_path):
-    ok = {**run_rec("r2"), "mode": "capped", "query": "chat composer", "items": ["a::b[x y]"]}
+def test_the_writer_accepts_a_capped_runs_query_items_and_candidates_only(tmp_path):
+    cands = {"change": 5, "in-file": 1, "edited": 2, "area": 3, "area_total": 4}
+    ok = {
+        **run_rec("r2"),
+        "mode": "capped",
+        "query": "chat composer",
+        "items": ["a::b[x y]"],
+        "candidates": cands,
+    }
     store.append(ok, directory=tmp_path)
     assert store.read_all(tmp_path)[0]["items"] == ["a::b[x y]"]
+    assert store.read_all(tmp_path)[0]["candidates"] == cands
     with pytest.raises(ValueError, match="outside the store schema"):
         store.append({**run_rec("r3"), "prompt": "leaked"}, directory=tmp_path)
     assert len(store.read_all(tmp_path)) == 1

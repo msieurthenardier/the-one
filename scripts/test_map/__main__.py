@@ -290,8 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument(
         "--query",
         help="--cap only: what the change is about (written as --query=TEXT, so a leading - "
-        "is not an option); it orders step 2 (with the query order), the in-file picks and "
-        "the query picks, and a failed search falls back to the no-query order",
+        "is not an option); it orders the in-file picks and gets reserved query slots (step "
+        "2 has no query order), and a failed search falls back to the no-query order",
     )
     sel.set_defaults(func=cmd_select)
     flr = sub.add_parser(

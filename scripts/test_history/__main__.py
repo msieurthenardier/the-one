@@ -15,7 +15,10 @@ search            rank the collected tests by meaning, offline:
 search-check      replay recorded catches as queries and report where their tests rank
                   (history catches and Mission 39's backtest cases; reported, no bar)
 replay            the frozen real catches through the gate's cap stage, scored against the
-                  bar (7 of 10) under both step-2 orders: replay [--json] [--write-capped DIR]
+                  bar (7 of 10): replay [--json] [--write-capped DIR]
+survey            step 2 across past changes under the candidate rule parameters (the Flight 4
+                  checkpoint): survey --history-dir DIR [--expect-store SHA256] [--output FILE]
+                  survey --checks --history-dir DIR: the blind checks on the survey ranges
 """
 
 from __future__ import annotations
@@ -170,6 +173,12 @@ def _replay(args: argparse.Namespace) -> int:
     )
 
 
+def _survey(args: argparse.Namespace) -> int:
+    from scripts.test_history import survey
+
+    return survey.run_command(args)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.test_history")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -228,6 +237,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     rpl.add_argument("--json", action="store_true")
     rpl.add_argument("--write-capped", metavar="DIR", help="write each replay's capped file here")
     rpl.set_defaults(func=_replay)
+
+    sur = sub.add_parser(
+        "survey", help="survey step 2 across past changes (the parameter checkpoint)"
+    )
+    sur.add_argument("--history-dir", required=True, help="a scratch copy of the history snapshot")
+    sur.add_argument("--engines", default="chromium")
+    sur.add_argument("--expect-store", metavar="SHA256", help="the per-test store's sha256")
+    sur.add_argument("--top", default="835178a6", help="the newest merge (default 835178a6)")
+    sur.add_argument("--params", metavar="E,R,L,C", help="the sample picks' parameters")
+    sur.add_argument(
+        "--checks", action="store_true", help="run the blind checks (DD9) instead of the report"
+    )
+    sur.add_argument("--json", action="store_true")
+    sur.add_argument("--output", metavar="FILE", help="write here (outside the repo)")
+    sur.set_defaults(func=_survey)
 
     sub.add_parser("import-squawks", help="label squawk-named flaky tests").set_defaults(
         func=_import_squawks

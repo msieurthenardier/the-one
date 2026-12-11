@@ -182,17 +182,26 @@ def test_the_selector_is_asked_for_the_cap_and_the_file_goes_to_the_runner(
     assert "--select" in args and args[args.index("--select") + 1].endswith("selection.txt")
 
 
-def test_the_per_step_line_the_engines_and_the_query_are_printed(tmp_path: Path) -> None:
+def test_the_per_step_line_names_edited_second_and_prints_the_engines_and_the_query(
+    tmp_path: Path,
+) -> None:
     payload = {**CAPPED, "query": "the chat composer", "warnings": ["map is stale"]}
     done = _run(tmp_path, payload, query="the chat composer")
+    # COUNTS is the older JSON form (no "edited" key): it prints "edited 0"
     assert (
         "standard gate: capped: 35 item(s) of at most 100 "
-        "(floor 30, change 5, in-file 0, query 0, score 0)" in done.stdout
+        "(floor 30, edited 0, change 5, in-file 0, query 0, score 0)" in done.stdout
     )
     assert "standard gate: warning: map is stale" in done.stdout
     assert "standard gate: engines: chromium\n" in done.stdout
     assert "standard gate: query: the chat composer" in done.stdout
     assert "FULL" not in done.stdout
+
+
+def test_the_per_step_line_carries_the_edited_count_of_the_new_json_form(tmp_path: Path) -> None:
+    counts = {"floor": 26, "edited": 7, "change": 30, "in-file": 0, "query": 30, "score": 0}
+    done = _run(tmp_path, {**CAPPED, "counts": counts})
+    assert "(floor 26, edited 7, change 30, in-file 0, query 30, score 0)" in done.stdout
 
 
 def test_no_query_prints_no_query_line(tmp_path: Path) -> None:
@@ -228,6 +237,31 @@ def test_a_full_change_says_so_before_and_last_after_a_failing_runner(tmp_path: 
     assert lines[-1] == message
     assert lines.index(message) < lines.index("runner output")  # also printed before the run
     assert lines.count(message) == 2
+
+
+LEFT_OUT = "left out: change 2,170 of 2,244, query short: 12 of reserve 30"
+
+
+def test_left_out_prints_right_after_capped_and_full_stays_last(tmp_path: Path) -> None:
+    payload = {
+        **CAPPED,
+        "query": "q",
+        "left_out": LEFT_OUT,
+        "full": True,
+        "full_reason": "harness: scripts/run-tests.sh",
+    }
+    done = _run(tmp_path, payload, query="q")
+    lines = done.stdout.splitlines()
+    at = next(n for n, ln in enumerate(lines) if ln.startswith("standard gate: capped:"))
+    assert lines[at + 1] == f"standard gate: {LEFT_OUT}"
+    assert lines[at + 2].startswith("standard gate: engines:")
+    assert lines[-1].startswith("standard gate: FULL change (")
+    assert lines.index(f"standard gate: {LEFT_OUT}") < lines.index("runner output")
+
+
+def test_no_left_out_line_when_the_json_has_none(tmp_path: Path) -> None:
+    for payload in (CAPPED, {**CAPPED, "left_out": None}):
+        assert "left out:" not in _run(tmp_path, payload).stdout
 
 
 def test_zero_picks_calls_no_runner_and_exits_zero(tmp_path: Path) -> None:

@@ -47,11 +47,16 @@ class Selection:
     # selection: every FULL return comes before it is set and ``set_full`` clears it (the cap
     # stage of Flight 3 runs the floors on FULL anyway).
     floor_trigger: bool = False
+    # True when the floor trigger is not just a measured change: a rule's ("smoke",) action, a
+    # path the map never measured, or a new file. Never set by a measured change's resolution.
+    # Private to the cap stage (the conditional area floor): in no output.
+    unmeasured_trigger: bool = False
 
     def set_full(self, reason: str) -> None:
         self.full, self.reason = True, reason
         self.files, self.smoke_reasons = {}, []
         self.floor_trigger = False
+        self.unmeasured_trigger = False
 
 
 class _Collector:
@@ -59,6 +64,7 @@ class _Collector:
         self.usage, self.universe, self.lanes = usage, universe, lanes
         self.files: dict[str, list[str]] = {}
         self.smoke = False
+        self.unmeasured_trigger = False  # smoke from a rule, an unmeasured path or a new file
         self.smoke_reasons: list[str] = []
         self.relevant = False
         self.js_changed = False
@@ -234,7 +240,7 @@ def _apply_rule(rule, fc, col, sources, resolve) -> str | None:
             if fc.status != "D":
                 col.file(fc.path, f"changed test file ({fc.path})")
         elif kind == "smoke":
-            col.smoke = True
+            col.smoke = col.unmeasured_trigger = True
             col.smoke_reasons.append(reason)
         elif kind == "lanes":
             col.lane_specs(action[1], reason)
@@ -315,7 +321,7 @@ def _select(
         elif not usage.measured(fc.path):
             if fc.status != "A":
                 col.unmeasured_edited.append(fc.path)
-            col.relevant = col.smoke = True
+            col.relevant = col.smoke = col.unmeasured_trigger = True
             col.smoke_reasons.append(f"{fc.path} is not in the map's measured set (new file)")
         elif fc.status == "D":
             col.resolution(resolver.deleted(fc.path))
@@ -360,6 +366,7 @@ def _select(
     sel.measured_lines, sel.fallback_lines = resolver.measured_lines, resolver.fallback_lines
     sel.smoke_reasons = col.smoke_reasons
     sel.floor_trigger = col.smoke
+    sel.unmeasured_trigger = col.unmeasured_trigger
     _estimate(sel, data, sources, col)
 
 
@@ -382,7 +389,7 @@ def _new_file(col: _Collector, fc: diff.FileChange) -> None:
     """A path the change adds, handled the same with or without the map knowing it (the map
     describes the code as recorded, so it cannot say who runs a file that did not exist)."""
     path, why = fc.path, f"{fc.path} is a new file"
-    col.relevant = col.smoke = True
+    col.relevant = col.smoke = col.unmeasured_trigger = True
     if rules.is_python_source(path):
         col.smoke_reasons.append(f"{why} (floor; the code that wires it in is in the diff)")
         return

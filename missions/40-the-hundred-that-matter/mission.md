@@ -1,6 +1,6 @@
 # Mission: The hundred that matter
 
-**Status**: active
+**Status**: completed
 
 ## Outcome
 Locally, an agent says in plain words what it changed and what needs checking, and the gate
@@ -29,21 +29,21 @@ everything. The full suite still runs before release and on GitHub.
   be fast and good enough before merge.
 
 ## Success Criteria
-- [ ] Every browser test has a record: what it is, a plain-language description of what it
+- [x] Every browser test has a record: what it is, a plain-language description of what it
       checks, how long it takes, its run and failure record, and its score. The records stay in
       step with the suite on their own when tests are added, changed, removed or renamed. A test
       that is moved, renamed or lightly edited keeps its history: its body is unchanged, or it
       passes a similarity threshold stated in the design. Anything else counts as a new test.
-- [ ] Every local gate and lane run records its failures and what later fixed them, with the
+- [x] Every local gate and lane run records its failures and what later fixed them, with the
       fixing commit and whether it was a real catch, a flake, a test fix or an intended change.
       The past month of history is backfilled once from session transcripts; after that,
       nothing reads transcripts.
-- [ ] A test's score counts real catches, and flakes and test fixes count against it; a test
+- [x] A test's score counts real catches, and flakes and test fixes count against it; a test
       that never fails scores zero. A report lists the tests with no real catch, with how many
       full runs each has passed, as candidates for a later deletion decision.
-- [ ] An agent can describe a change in plain words and get back the tests that check it,
+- [x] An agent can describe a change in plain words and get back the tests that check it,
       ranked by relevance, working offline.
-- [ ] A local gate runs at most 100 browser tests, each engine's run counted. In order, they are
+- [x] A local gate runs at most 100 browser tests, each engine's run counted. In order, they are
       the area and security floors, the tests whose recorded code the change touches, then the
       agent's query results. Each pick carries its reason, and the query and the set are logged
       with the run.
@@ -54,8 +54,10 @@ everything. The full suite still runs before release and on GitHub.
         before the replay.
       - Each case is scored only on history from before it.
       - The results report what the floors, the code match and the query each contribute.
-- [ ] The browser part of a local gate takes under 5 minutes on a quiet host.
-- [ ] The full and release gates still run the whole suite, unchanged, and a test pins it.
+      - **Not met, accepted by the operator:** 2 of 10 in Flights 3 and 4. See the
+        [mission debrief](mission-debrief.md).
+- [x] The browser part of a local gate takes under 5 minutes on a quiet host.
+- [x] The full and release gates still run the whole suite, unchanged, and a test pins it.
 
 ## Stakeholders
 - **The operator:** wall time per gate, and a fast, trusted signal that the app works.
@@ -140,5 +142,13 @@ everything. The full suite still runs before release and on GitHub.
       - `make gate` wiring and its fallback, and the crew's query step.
       - The replay over the history's catches, and the timing.
       - Input: Sortie 25's DD1 and DD6-DD13.
-- [ ] Flight 4 *(optional)*: Alignment: the operator and the Flight Director try real queries
-      on real changes and tune the ranking and floors by hand.
+- [x] Flight 4: **Room for the query** (planned 2026-12-10; landed 2026-12-11).
+      - First, from the Flight 3 debrief: step 2 is ordered by specificity inside a budget that
+        reserves slots for the query.
+      - A change's own edited tests come right after the floors.
+      - The area floor becomes conditional, and every capped gate gets a truncation line.
+      - The rule's parameters are frozen from a survey of past changes, then the frozen replay
+        is re-run, labelled not blind.
+      - Then the planned alignment: the operator and the Flight Director try real queries on
+        real changes and tune the ranking and floors by hand.
+      - It closes the mission on `make gate-release`.

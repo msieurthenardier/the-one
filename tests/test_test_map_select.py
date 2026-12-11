@@ -550,6 +550,38 @@ def test_floor_trigger_follows_the_floor_decision(repo, tmp_path, edits, expecte
     assert json.loads(render.as_json(sel))["floor_trigger"] is expected
 
 
+@pytest.mark.parametrize(
+    ("edits", "expected"),
+    [
+        ({MOD: replace_line(MOD_SRC, 5, "    y = x + 2")}, False),  # a measured change
+        ({MOD: replace_line(MOD_SRC, 20, "    return 1")}, False),  # measured, no test ran it
+        ({f"{STATIC}/brand/logo.svg": "<svg/>\n"}, True),  # a rule's ("smoke",) action
+        ({"the_one/brand_new.py": "x = 1\n"}, True),  # a new file
+        ({"docs/a.md": "changed\n"}, False),  # nothing triggers
+    ],
+)
+def test_unmeasured_trigger_is_set_by_smoke_rules_and_new_files_only(
+    repo, tmp_path, edits, expected
+) -> None:
+    sel = pick(repo, edits, tmp_path)
+    assert not sel.full and sel.unmeasured_trigger is expected
+    assert "unmeasured_trigger" not in json.loads(render.as_json(sel))  # in no output
+    assert "unmeasured_trigger" not in render.explain(sel)
+
+
+def test_an_edited_file_the_map_never_measured_sets_the_unmeasured_trigger(repo, tmp_path) -> None:
+    late = "the_one/late.py"
+    mp, c1, c2 = _map_then_two_commits(repo, tmp_path, {late: "x = 1\n"}, {late: "x = 2\n"})
+    sel = select.select(repo.root, f"{c1}..{c2}", mp)
+    assert sel.floor_trigger and sel.unmeasured_trigger
+
+
+def test_set_full_clears_the_unmeasured_trigger() -> None:
+    sel = select.Selection(floor_trigger=True, unmeasured_trigger=True)
+    sel.set_full("because")
+    assert sel.unmeasured_trigger is False
+
+
 def test_a_full_selection_never_has_floor_trigger(repo, tmp_path) -> None:
     sel = pick(repo, {"tests/browser/conftest.py": "x = 1\n", MOD: MOD_SRC + "# e\n"}, tmp_path)
     assert sel.full and sel.floor_trigger is False

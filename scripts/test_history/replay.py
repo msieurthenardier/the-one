@@ -17,15 +17,27 @@ import datetime as dt
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from scripts.test_history import cap, cases, catalog, classify, common, freshness, search, store
-from scripts.test_map import select
+from scripts.test_map import per_test_resolve, select
+from scripts.test_map import store as map_store
 
 BAR = 7  # two thirds of 10, rounded up (DD14)
-ORDERS = ("hits", "query")
+# Flight 3 DD14's frozen rules, printed with every result (the rules existed only in prose).
+REPLAY_RULES = (
+    "bar: 7 of 10 cases",
+    "range: <commit>..<fixing commit>, source-only",
+    "cutoff: scores and churn see only history before the failure (the case's cutoff)",
+    "base: freshness against today's merge-base; the resolver's new_rev is the fixing commit",
+    "added files get no per-test hit",
+    "query: the fixing commit's subject with its label stripped (strip_title)",
+    "engines: chromium unless the selector sets them; cap 100; candidates are today's catalog",
+    "missing evidence (target not in the catalog, change not computable, replay error) is a miss",
+)
+NOT_BLIND = "NOT BLIND: Flight 3 published every target's rank"
 BACKTEST = Path("scripts/test_map/backtest_cases.json")
 BACKTEST_KINDS = ("recorded", "derived")
 EXPECTED_WARNING = "is not an ancestor of the base"
@@ -49,7 +61,7 @@ VARIANTS = (MAIN, NO_FLOOR, NON_SOURCE, LEAK)
 
 @dataclass(frozen=True)
 class Unit:
-    """The inputs a cap run shares between cases (one run per order and variant)."""
+    """The inputs a cap run shares between cases (one run per variant)."""
 
     range_spec: str
     new_rev: str
@@ -59,8 +71,8 @@ class Unit:
 
 
 class Replayer:
-    """Runs ``cap.run`` for units, once per (unit, order, variant); an error is kept, not
-    raised. ``capped`` is the seam the tests replace."""
+    """Runs ``cap.run`` for units, once per (unit, variant); an error is kept, not raised.
+    ``capped`` is the seam the tests replace."""
 
     def __init__(self, repo: Path, directory: Path | None, base: str | None):
         self.repo, self.directory, self.base = repo, directory, base
@@ -77,8 +89,8 @@ class Replayer:
             self._selected[key] = (change, files, sel)
         return self._selected[key]
 
-    def capped(self, unit: Unit, order: str, variant: Variant) -> cap.Capped | str:
-        key = (unit, order, variant)
+    def capped(self, unit: Unit, variant: Variant) -> cap.Capped | str:
+        key = (unit, variant)
         if key not in self._runs:
             try:
                 change, files, sel = self._select(unit, variant.source_only)
@@ -94,9 +106,9 @@ class Replayer:
                     new_rev=unit.new_rev,
                     cutoff=unit.cutoff,
                     files=files,
-                    step2_order=order,
                     floors=variant.floors,
                     leak_added=variant.leak_added,
+                    params=cap.PARAMS,
                 )
             except Exception as exc:  # a replay that raises is a miss with its reason
                 self._runs[key] = f"{type(exc).__name__}: {exc}"
@@ -106,7 +118,7 @@ class Replayer:
         """Each warning of the *variant*'s finished runs, with how many runs raised it."""
         out: dict[str, int] = {}
         for key, capped in self._runs.items():
-            if not isinstance(capped, str) and key[2] == variant:
+            if not isinstance(capped, str) and key[1] == variant:
                 for w in capped.warnings:
                     out[w] = out.get(w, 0) + 1
         return out
@@ -122,9 +134,16 @@ def _matching(target: str, item: str) -> bool:
 
 
 def judge(target: str, capped: cap.Capped | str, known: set[str] | None) -> dict[str, Any]:
-    """One case under one run: caught, the step that picked it, step 2's size and the target's
-    rank in it, the resolver diagnostics and the per-step counts. Missing evidence is a miss."""
-    row: dict[str, Any] = {"caught": False, "step": None, "floor_target": False, "rank": None}
+    """One case under one run: caught, the step that picked it and its 1-based position among
+    the picks, step 2's size and the target's rank in it, the resolver diagnostics and the
+    per-step counts. Missing evidence is a miss."""
+    row: dict[str, Any] = {
+        "caught": False,
+        "step": None,
+        "floor_target": False,
+        "rank": None,
+        "position": None,
+    }
     if isinstance(capped, str):
         return {**row, "error": f"replay failed: {capped}"}
     base = classify.base_of(target)
@@ -143,9 +162,10 @@ def judge(target: str, capped: cap.Capped | str, known: set[str] | None) -> dict
             break
     if known is not None and base not in known:
         return {**row, "error": "target is not in the catalog"}
-    hits = [p for p in capped.picks if _matching(target, p.item)]
-    if hits:
-        row.update(caught=True, step=hits[0].step, floor_target=hits[0].step == cap.STEP_FLOOR)
+    first = next((n for n, p in enumerate(capped.picks, 1) if _matching(target, p.item)), None)
+    if first is not None:
+        step = capped.picks[first - 1].step
+        row.update(caught=True, step=step, floor_target=step == cap.STEP_FLOOR, position=first)
     return row
 
 
@@ -210,18 +230,32 @@ def _backtest_row(
         target = failing.get("now") or failing.get("into")
         entry: dict[str, Any] = {"file": target or failing.get("file")}
         if target is None or target not in files:
-            entry["state"] = {order: "test gone" for order in ORDERS}
+            entry["state"] = "test gone"
         else:
-            entry["state"] = {}
-            for order in ORDERS:
-                capped = replayer.capped(unit, order, MAIN)
-                if isinstance(capped, str):
-                    entry["state"][order] = f"error: {capped}"
-                else:
-                    picked = any(classify.file_of(i) == target for i in capped.items)
-                    entry["state"][order] = "hit" if picked else "MISS"
+            capped = replayer.capped(unit, MAIN)
+            if isinstance(capped, str):
+                entry["state"] = f"error: {capped}"
+            else:
+                picked = any(classify.file_of(i) == target for i in capped.items)
+                entry["state"] = "hit" if picked else "MISS"
         row["files"].append(entry)
     return row
+
+
+def store_pin(repo: Path) -> dict[str, Any]:
+    """The per-test store the replay ran on: its header's commit, the file's sha256 and the
+    passed records, or the same keys as ``None`` with an ``error`` (the replay still runs)."""
+    try:
+        path = map_store.per_test_path(common.common_dir(repo))
+        usage, header = per_test_resolve.store_usage(path)
+        return {
+            "commit": header.get("commit"),
+            "sha256": common.sha256_file(path),
+            "passed": len(usage.tests),
+        }
+    except Exception as exc:  # no store, an unreadable one, no git: said, never fatal
+        reason = f"{type(exc).__name__}: {exc}"
+        return {"commit": None, "sha256": None, "passed": None, "error": reason}
 
 
 def run_replay(repo: Path, *, write_capped: Path | None = None) -> dict[str, Any] | str:
@@ -267,17 +301,20 @@ def run_replay(repo: Path, *, write_capped: Path | None = None) -> dict[str, Any
             "areas": cases.case_areas(repo, found),
         },
         "base": base,
-        "orders": {},
+        "rules": list(REPLAY_RULES),
+        "params": asdict(cap.PARAMS),
+        "blind": False,
+        "store": store_pin(repo),
+        "result": {},
         "groups": len(groups),
     }
-    for order in ORDERS:
-        out["orders"][order] = {
-            v.name: [
-                judge(target_of(c), replayer.capped(u, order, v), known)
-                for c, u in zip(found, units, strict=True)
-            ]
-            for v in VARIANTS
-        }
+    out["result"] = {
+        v.name: [
+            judge(target_of(c), replayer.capped(u, v), known)
+            for c, u in zip(found, units, strict=True)
+        ]
+        for v in VARIANTS
+    }
     warnings = replayer.warnings(MAIN)
     out["warnings"] = warnings
     out["search_unavailable"] = any(w.startswith(SEARCH_DOWN) for w in warnings)
@@ -290,19 +327,18 @@ def run_replay(repo: Path, *, write_capped: Path | None = None) -> dict[str, Any
 
 
 def _write_capped(directory: Path, replayer: Replayer, units: list[Unit]) -> list[str]:
-    """Each distinct main-variant replay's capped file, per order, so a hand run executes
-    exactly what the replay selected."""
+    """Each distinct main-variant replay's capped file, so a hand run executes exactly what the
+    replay selected."""
     from scripts.test_history import cap_render
 
     directory.mkdir(parents=True, exist_ok=True)
     written = []
     for unit in dict.fromkeys(units):
-        for order in ORDERS:
-            capped = replayer.capped(unit, order, MAIN)
-            if isinstance(capped, str):
-                continue
-            stamp = "".join(ch for ch in (unit.cutoff or "none") if ch.isdigit())
-            path = directory / f"{unit.new_rev[:8]}-{stamp}-{order}.capped"
-            path.write_text(cap_render.capped_text(capped), encoding="utf-8")
-            written.append(str(path))
+        capped = replayer.capped(unit, MAIN)
+        if isinstance(capped, str):
+            continue
+        stamp = "".join(ch for ch in (unit.cutoff or "none") if ch.isdigit())
+        path = directory / f"{unit.new_rev[:8]}-{stamp}.capped"
+        path.write_text(cap_render.capped_text(capped), encoding="utf-8")
+        written.append(str(path))
     return written
