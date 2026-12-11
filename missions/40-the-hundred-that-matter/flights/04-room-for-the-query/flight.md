@@ -1,6 +1,6 @@
 # Flight: Room for the query
 
-**Status**: landed
+**Status**: completed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
