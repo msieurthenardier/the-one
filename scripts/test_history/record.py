@@ -108,21 +108,57 @@ QUERY_MAX = 500  # the most characters of a query kept (cap.sanitize_query share
 
 
 def read_capped(path: Path) -> dict[str, Any]:
-    """``query`` (at most 500 characters) and ``items`` (every non-comment line) of a capped
-    selection file; nothing but these two reach a run record (DD11). An unreadable file gives
-    neither."""
+    """``query`` (at most 500 characters), ``items`` (every non-comment line) and, when the file
+    has a usable ``# candidates:`` line, ``candidates`` of a capped selection file; nothing
+    else reaches a run record (DD11 amended). An unreadable file gives none of them."""
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return {}
     query = ""
     items: list[str] = []
+    candidates: dict[str, int] = {}
     for line in text.splitlines():
         if line.startswith("# query:"):
             query = line[len("# query:") :].strip()[:QUERY_MAX]
+        elif line.startswith("# candidates:"):
+            candidates = _candidates(line[len("# candidates:") :])
         elif line.strip() and not line.startswith("#"):
             items.append(line.strip())
-    return {"query": query, "items": items}
+    out: dict[str, Any] = {"query": query, "items": items}
+    if candidates:
+        out["candidates"] = candidates
+    return out
+
+
+_CANDIDATE_KEYS = ("change", "in-file", "edited")
+
+
+def _candidates(text: str) -> dict[str, int]:
+    """``change=M in-file=M edited=M area=N/T`` as a flat dict of non-negative ints (``area``
+    and ``area_total``); a token that is unknown, has no ``=``, is not a non-negative integer
+    or (for ``area``) is not ``N/T`` is skipped."""
+    out: dict[str, int] = {}
+    for token in text.split():
+        key, eq, value = token.partition("=")
+        if not eq:
+            continue
+        try:
+            if key in _CANDIDATE_KEYS:
+                out[key] = _count(value)
+            elif key == "area":
+                done, slash, total = value.partition("/")
+                if slash:
+                    out["area"], out["area_total"] = _count(done), _count(total)
+        except ValueError:
+            continue
+    return out
+
+
+def _count(text: str) -> int:
+    if not text.isascii() or not text.isdigit():
+        raise ValueError(text)
+    return int(text)
 
 
 # -- reading junit ---------------------------------------------------------------------------
@@ -376,9 +412,11 @@ def record(
     usage: classify.Usage | None = None,
     query: str | None = None,
     items: list[str] | None = None,
+    candidates: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Append the run's records; *lanes* is ``[(lane, junit path, raw rc)]``. Returns a summary.
-    *query* and *items* (a capped run) are stored on the run record only when given."""
+    *query*, *items* and *candidates* (a capped run) are stored on the run record only when
+    given."""
     origin = origin or ORIGIN_OF_MODE.get(mode, "gate")
     fp = json.loads(fingerprint_path.read_text(encoding="utf-8"))
     results = [(lane, read_junit(lane, path, repo), rc) for lane, path, rc in lanes]
@@ -431,6 +469,8 @@ def record(
         run_record["query"] = query
     if items is not None:
         run_record["items"] = items
+    if candidates is not None:
+        run_record["candidates"] = candidates
     # The run's own facts go down first: the catalog sync below can be slow and the shell's cap
     # can kill it, which then costs this run's pass-resolutions only.
     for rec in (*new_failures, *new_resolutions, run_record):
@@ -531,6 +571,7 @@ def record_parallel(
         usage=usage,
         query=run.get("query"),
         items=run.get("items"),
+        candidates=run.get("candidates"),
     )
 
 

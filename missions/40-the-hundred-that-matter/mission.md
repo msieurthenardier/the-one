@@ -140,7 +140,7 @@ everything. The full suite still runs before release and on GitHub.
       - `make gate` wiring and its fallback, and the crew's query step.
       - The replay over the history's catches, and the timing.
       - Input: Sortie 25's DD1 and DD6-DD13.
-- [ ] Flight 4: **Room for the query** (planned 2026-12-10).
+- [x] Flight 4: **Room for the query** (planned 2026-12-10; landed 2026-12-11).
       - First, from the Flight 3 debrief: step 2 is ordered by specificity inside a budget that
         reserves slots for the query.
       - A change's own edited tests come right after the floors.

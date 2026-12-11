@@ -101,6 +101,15 @@ def common_dir(repo: Path) -> Path:
     return (path if path.is_absolute() else repo / path).resolve()
 
 
+def sha256_file(path: Path) -> str:
+    """The hex sha256 of the file at *path*, read in blocks."""
+    h = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def usage_for(repo: Path) -> classify.Usage:
     """The per-test and file-level usage stores of Mission 39, loaded once."""
     from scripts.test_map import store as map_store

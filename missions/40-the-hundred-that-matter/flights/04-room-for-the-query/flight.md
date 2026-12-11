@@ -1,6 +1,6 @@
 # Flight: Room for the query
 
-**Status**: planning
+**Status**: landed
 **Mission**: [The hundred that matter](../../mission.md)
 
 ## Contributing to Criteria
@@ -9,14 +9,17 @@
       parameters are frozen before the replay. It is labelled **not blind**, since Flight 3
       published every target's rank. Whether a pass meets the criterion's "fixed before any
       result is seen" is the operator's call at the mission debrief (DD8).
-- [ ] *(supports)* A local gate runs at most 100 browser tests in floor, code, query order, each
+      **Not met:** the replay caught 2 of 10, and the operator accepted the miss at Leg 3. The
+      agent-shaped redesign is routed to a follow-up.
+- [x] *(supports)* A local gate runs at most 100 browser tests in floor, code, query order, each
       with its reason (Flight 3, met). Now the query gets slots on ordinary changes, a change's
       own edited tests run, and every capped gate says what it left out (DD4-DD6).
-- [ ] *(supports)* The browser part of a local gate takes under 5 minutes on a quiet host (Flight
-      3, met): re-read under the new rule (DD10).
-- [ ] *(supports)* "An agent can describe a change in plain words and get back the tests that
+- [x] *(supports)* The browser part of a local gate takes under 5 minutes on a quiet host (Flight
+      3, met): re-read under the new rule (DD10). The quiet readings are 64 s and 68 s.
+- [x] *(supports)* "An agent can describe a change in plain words and get back the tests that
       check it": the query decides real picks on app-code changes. The operator checks this on
-      real changes in the alignment session (DD9).
+      real changes in the alignment session (DD9). The operator stated it met (3 of 4 real
+      changes; Leg 3, Step 6).
 
 ---
 
@@ -94,8 +97,8 @@ The re-record (DD1) fixes this for the flight.
 - [x] A change's edited tests → bounded slots right after the floors (operator).
 - [x] Hit levels → tier first, then level (operator).
 - [x] What reaches an area → narrow hits only (operator).
-- [ ] The parameter values (`BROAD_LINE`, `CHANGE_PER_FILE`, `EDITED_MAX`, `QUERY_RESERVE`) → set
-      at the Leg 1b checkpoint from the survey, under DD6's rules.
+- [x] The parameter values → approved at the Leg 1b checkpoint (operator, 2026-12-10):
+      `EDITED_MAX` 20, `QUERY_RESERVE` 30, `BROAD_LINE` 50, `CHANGE_PER_FILE` 1 (`survey.md`).
 
 ### Design Decisions
 
@@ -397,13 +400,14 @@ Verified against main at `835178a6` (FD; spot-checked by the Architect, cycle 1)
 ### Prerequisites
 - [x] Flight 3 merged (`8ec3df76`); squawks 0501 and 0502 merged (`835178a6`).
 - [x] The replay ref and snapshot exist. Re-verified at each leg.
-- [ ] **Leg 1a, first step (FD):** back up the old store; find a quiet window; run `make
+- [x] **Leg 1a, first step (FD):** back up the old store; find a quiet window; run `make
       test-map-per-test` from a detached worktree at `origin/main`; assert the store's commit
       is an ancestor of `origin/main`; record the pin; freeze and hash the history snapshot
       (DD1).
-- [ ] Leg 2a: the store and snapshot hashes are unchanged before the replay.
-- [ ] Leg 2b: a quiet window for DD10.
-- [ ] Mission close: a quiet window for `make gate-release`.
+- [x] Leg 2a: the store and snapshot hashes are unchanged before the replay.
+- [x] Leg 2b: a quiet window for DD10.
+- [x] Mission close: `make gate-release`. The host was never quiet, so it ran under load at the
+  operator's call.
 
 ### Pre-Flight Checklist
 - [x] Open questions resolved (the parameter values are set at the Leg 1b checkpoint, by DD6's
@@ -455,16 +459,22 @@ Verified against main at `835178a6` (FD; spot-checked by the Architect, cycle 1)
 **Close:** the flight review, then `make gate-release` on a quiet host (DD10).
 
 ### Checkpoints
-- [ ] Leg 1a: the store is re-recorded and pinned (its commit an ancestor of `origin/main`); the
+- [x] Leg 1a: the store is re-recorded and pinned (its commit an ancestor of `origin/main`); the
   snapshot is frozen; the byte-identical proof passes.
-- [ ] Leg 1b: the survey table is written. **The operator approves `EDITED_MAX`,
+- [x] Leg 1b: the survey table is written. **The operator approves `EDITED_MAX`,
   `QUERY_RESERVE`, `BROAD_LINE` and `CHANGE_PER_FILE`**, with the sample picks and output lines.
-- [ ] Leg 2a:
+- [x] Leg 2a (the replay caught 2 of 10 against a bar of 7: FAIL, carried to Leg 3 per DD9;
+  the blind checks pass):
   - the replay against 7 of 10 (not blind), with contributions and the old-rule baseline;
   - the blind survey checks.
-- [ ] Leg 2b: the `left out:` line on a real gate; the quiet reading under 300 s.
-- [ ] Leg 3: the operator's alignment session is recorded.
-- [ ] `make gate-release` passes (both engines, quiet).
+- [x] Leg 2b: the `left out:` line on a real gate; the quiet reading under 300 s (64 s and
+      68 s).
+- [x] Leg 3: the operator's alignment session is recorded. The operator accepted the 2-of-10
+  replay, kept all four readings and the wording, and stated the criterion met for this
+  mission. The agent-shaped gate input is routed to a follow-up.
+- [x] `make gate-release` passes (both engines). It ran under load, at the operator's call. Its
+  one `settings-tools` flake (`ECONNREFUSED` on the handoff) passed on a lane re-run; see the
+  flight log.
 
 ### Adaptation Criteria
 
@@ -490,30 +500,30 @@ Verified against main at `835178a6` (FD; spot-checked by the Architect, cycle 1)
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
-- [ ] `store-and-split`: the store re-recorded and pinned, the history snapshot, `rank()` split,
+- [x] `store-and-split`: the store re-recorded and pinned, the history snapshot, `rank()` split,
   and the byte-identical proof with the held-back baseline replay.
-- [ ] `rule-and-survey`:
+- [x] `rule-and-survey`:
   - `Hits.breadths` and `Measured.reached`;
   - the pure `rank(Params)` (tiers and order, edited picks, budget, conditional area floor),
     switched off at the gate;
   - the survey and `survey.md`.
 
   Ends at the operator's parameter approval.
-- [ ] `switch-on-and-replay`: the approved constants wired in, the `query` order retired,
+- [x] `switch-on-and-replay`: the approved constants wired in, the `query` order retired,
   `REPLAY_RULES`, the replay and the blind checks.
-- [ ] `truncation-and-reading`: the `left out:` line and `# candidates:`, the run record, docs,
+- [x] `truncation-and-reading`: the `left out:` line and `# candidates:`, the run record, docs,
   and the quiet reading.
-- [ ] `alignment` *(HAT)*: the operator's real changes and queries, tuning inside DD11's limits.
+- [x] `alignment` *(HAT)*: the operator's real changes and queries, tuning inside DD11's limits.
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing (`make gate-release`)
-- [ ] Documentation updated
+- [x] Tests passing (`make gate-release`)
+- [x] Documentation updated
 
 ### Verification
 - The store pin, the byte-identical proof and the held-back baseline replay are in the flight

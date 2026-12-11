@@ -266,7 +266,7 @@ GATE_SELECT_ARGS ?=
 # export, so the raw text is copied to GATE_QUERY and the recipe sets QUERY from it inline.
 GATE_QUERY := $(value QUERY)
 export GATE_QUERY
-gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the code the change touches, then the query); QUERY='...' describes the change; a FULL change says to run gate-full before merge
+gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change says to run gate-full before merge
 	$(MAKE) test-unit
 	@$(MAKE) --no-print-directory _ensure-playwright
 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" QUERY="$$GATE_QUERY" bash scripts/standard_gate.sh

@@ -200,35 +200,18 @@ def test_by_score_runs_on_full_only_and_adds_the_other_engine_twin() -> None:
 # --- the query orders (L3 A2-A6) ------------------------------------------------------------
 
 
-def test_step2_query_order_ranks_by_similarity_then_the_hits_keys_with_the_sim_in_the_reason():
+def test_step2_hits_order_ignores_similarity():
     a, b, c = (fn(F, n) for n in "abc")
     kw = {"function_hits": {a: 5, b: 1, c: 1}, "similarity": {a: 0.2, b: 0.9, c: 0.9}}
-    got = cap.rank(inputs(**kw, step2_order="query", scores={c: 3}))
-    assert picked(got) == [
-        (c, "change:3/1f/0.90"),  # equal similarity: score breaks the tie
-        (b, "change:0/1f/0.90"),
-        (a, "change:0/5f/0.20"),  # most hits, but the least similar
-    ]
-    hits = cap.rank(inputs(**kw, step2_order="hits"))
-    assert [i for i, _ in picked(hits)][0] == a and "/0.20" not in picked(hits)[0][1]
+    got = cap.rank(inputs(**kw, scores={c: 3}))
+    assert picked(got)[0] == (a, "change:0/5f")  # most hits first, though the least similar
+    assert "/0.20" not in picked(got)[0][1]
 
 
-def test_step2_query_order_keeps_function_level_before_file_level_hits() -> None:
+def test_step2_hits_order_keeps_function_level_before_file_level_hits() -> None:
     a, b = fn(F, "a"), fn(F, "b")
-    got = cap.rank(
-        inputs(
-            function_hits={a: 1},
-            file_hits={b: 9},
-            similarity={a: 0.1, b: 0.9},
-            step2_order="query",
-        )
-    )
-    assert [i for i, _ in picked(got)][:2] == [a, b]  # (the query step then adds c)
-
-
-def test_step2_query_order_without_similarities_is_exactly_the_hits_order() -> None:
-    kw = {"function_hits": {fn(F, "a"): 1, fn(F, "b"): 4}, "scores": {fn(F, "a"): 1}}
-    assert cap.rank(inputs(**kw, step2_order="query")) == cap.rank(inputs(**kw))
+    got = cap.rank(inputs(function_hits={a: 1}, file_hits={b: 9}))
+    assert [i for i, _ in picked(got)][:2] == [a, b]
 
 
 def test_step2_items_gives_the_whole_order_with_levels_for_the_diagnostics() -> None:
@@ -310,7 +293,7 @@ def test_no_similarities_means_no_query_picks_and_the_no_query_in_file_order() -
 
 def test_a_query_alone_picks_nothing_when_the_change_triggers_nothing() -> None:
     sim = {fn(F, n): 0.9 for n in "abc"}
-    inp = inputs(similarity=sim, step2_order="query")
+    inp = inputs(similarity=sim)
     assert inp.triggered is False and cap.rank(inp)[0] == []
     assert inputs(similarity=sim, files=["tests/browser/none.py"]).triggered is True
     for trigger in ({"run_floors": True}, {"by_score": True}, {"function_hits": {"x": 1}}):
@@ -319,7 +302,7 @@ def test_a_query_alone_picks_nothing_when_the_change_triggers_nothing() -> None:
 
 def test_a_zero_vector_query_ranks_by_the_tie_breaks_without_a_crash() -> None:
     sim = {fn(F, n): 0.0 for n in "abc"}
-    got = cap.rank(inputs(similarity=sim, files=[F], step2_order="query"))
+    got = cap.rank(inputs(similarity=sim, files=[F]))
     assert [i for i, _ in picked(got)] == [fn(F, n) for n in "abc"]
 
 
@@ -402,6 +385,33 @@ def test_edited_functions_map_hunks_to_the_enclosing_test_span(
     assert cap.edited_functions(tmp_path, change, []) == []  # a file the selector did not pick
 
 
+def test_edited_functions_honour_the_paths_restriction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tests/browser").mkdir(parents=True)
+    (tmp_path / F).write_text(TEST_SRC)
+    (tmp_path / G).write_text(TEST_SRC)
+    change = diff.Change(base="b", files=[diff.FileChange(F, "A"), diff.FileChange(G, "A")])
+    monkeypatch.setattr(diff, "file_hunks", lambda repo, c, p: [])
+    every = cap.edited_functions(tmp_path, change, [F, G])
+    assert cap.edited_functions(tmp_path, change, [F, G], {F, G}) == every
+    assert cap.edited_functions(tmp_path, change, [F, G], {G}) == [
+        x for x in every if x.startswith(G)
+    ]
+    assert cap.edited_functions(tmp_path, change, [F, G], set()) == []  # source-only: no tests
+
+
+def test_the_stage_passes_the_gates_files_as_the_edited_paths(
+    stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list = []
+    monkeypatch.setattr(cap, "edited_functions", lambda *a, **k: seen.append(a[3:]) or [])
+    sel = Selection(files={F: ["changed"]}, base="b" * 40)
+    cap.run(Path("."), sel, stage.change, directory=Path("."))
+    cap.run(Path("."), sel, stage.change, directory=Path("."), files=[diff.FileChange("a.py", "M")])
+    assert seen == [(None,), ({"a.py"},)]
+
+
 def test_change_and_files_applies_source_only_and_only(monkeypatch: pytest.MonkeyPatch) -> None:
     change = diff.Change(
         base="b",
@@ -476,7 +486,11 @@ def stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         cap.code_match,
         "measured",
         lambda hits, fresh, universe, index: SimpleNamespace(
-            function_hits={b: 2, c: 1}, file_hits={}, warnings=["measured warning"]
+            function_hits={b: 2, c: 1},
+            file_hits={},
+            warnings=["measured warning"],
+            breadths={b: [1], c: [1]},  # the rule's inputs: unit breadths per item,
+            reached={a: 1},  # and the least breadth that reaches each floor function
         ),
     )
     monkeypatch.setattr(
@@ -499,6 +513,18 @@ def stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     state.a, state.b, state.c = a, b, c
     state.change = diff.Change(base="b" * 40, new_rev=None, files=[diff.FileChange(F, "M")])
     return state
+
+
+def test_the_stage_ranks_with_the_rule_under_the_given_params_and_keeps_its_result(stage) -> None:
+    sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
+    got = cap.run(Path("."), sel, stage.change, directory=Path("."))
+    assert got.ranked is not None and got.ranked.picks == got.picks
+    assert set(got.counts) == set(cap.STEPS) and got.counts["edited"] == 0
+    assert got.step2 == [(s.item, s.level, s.hits) for s in got.ranked.step2]
+    # a's floor test is reached at breadth 1: a line of 0 leaves the area entry out
+    tight = cap.Params(broad_line=0, change_per_file=1, edited_max=20, query_reserve=30)
+    none = cap.run(Path("."), sel, stage.change, directory=Path("."), params=tight)
+    assert none.counts["floor"] == 0 and got.counts["floor"] == 1
 
 
 def test_the_stage_picks_floors_then_hits_under_the_gate_engines(stage) -> None:
@@ -614,7 +640,6 @@ def test_a_query_ranks_once_from_the_stage_s_own_prepared_state(stage, fake_sess
         sel,
         stage.change,
         query="the\ncomposer",
-        step2_order="query",
         directory=Path("/d"),
     )
     (session,) = fake_session.made
@@ -622,7 +647,8 @@ def test_a_query_ranks_once_from_the_stage_s_own_prepared_state(stage, fake_sess
     assert directory == Path("/d") and prepared.directory == Path("/d")
     assert prepared.result is stage.result and prepared.records  # no second sync or annotate
     assert fake_session.queries == ["the composer"]
-    assert [p.reason for p in got.picks if p.step == "change"] == ["change:0/2f/0.70"]
+    # the rule's reason: score/hits, level and the narrow tier with its narrowest breadth
+    assert [p.reason for p in got.picks if p.step == "change"] == ["change:0/2f/n1"]
     assert got.step2 == [(stage.b, "f", 2)] and got.step2_functions == 1 and got.step2_files == 0
 
 
@@ -640,11 +666,11 @@ def test_the_vectors_directory_is_the_history_store_when_history_is_on(
 
 def test_a_failing_search_degrades_to_the_no_query_order_with_a_warning(stage) -> None:
     sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
-    got = cap.run(Path("."), sel, stage.change, query="q", step2_order="query", directory=Path("."))
+    got = cap.run(Path("."), sel, stage.change, query="q", directory=Path("."))
     warning = next(w for w in got.warnings if w.startswith("query ranking unavailable:"))
     assert "no model in unit tests" in warning and warning.endswith("using the no-query order")
     assert [(p.item, p.reason) for p in got.picks if p.step == "change"] == [
-        (stage.b, "change:0/2f")
+        (stage.b, "change:0/2f/n1")
     ]
 
 

@@ -86,6 +86,8 @@ RUN_FIELDS = frozenset(
         # a capped run only (M40 F3 DD11): the sanitized query and the picked item ids
         "query",
         "items",
+        # and, when its capped file had the line (M40 F4 DD8): what each step could have taken
+        "candidates",
     }
 )
 ALIAS_FIELDS = frozenset(

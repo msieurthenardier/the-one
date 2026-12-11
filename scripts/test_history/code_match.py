@@ -30,6 +30,12 @@ class Measured:
 
     function_hits: dict[str, int] = field(default_factory=dict)
     file_hits: dict[str, int] = field(default_factory=dict)
+    # catalog item -> the breadths (users per unit) of the kept hits: the store items' lists,
+    # concatenated where several store items map to one catalog item. Keys: the kept hit items.
+    breadths: dict[str, list[int]] = field(default_factory=dict)
+    # canonical function id -> the least breadth over its store items, taken before the
+    # freshness filter (every status counts; only functions in the universe)
+    reached: dict[str, int] = field(default_factory=dict)
     dropped: dict[str, int] = field(default_factory=dict)  # status -> functions set aside
     dropped_unmapped: int = 0  # store items whose function maps to no current function
     warnings: list[str] = field(default_factory=list)
@@ -75,6 +81,7 @@ def measured(
     canon: dict[str, str] = {}
     unmapped: set[str] = set()
     set_aside: dict[str, set[str]] = {}
+    paired: set[tuple[str, str]] = set()  # (store item, catalog item) whose breadths are in
     for source, target in ((hits.function, out.function_hits), (hits.file, out.file_hits)):
         for store_item, n in source.items():
             base = per_test.base_id(store_item)
@@ -84,6 +91,9 @@ def measured(
             if func not in functions:
                 unmapped.add(store_item)
                 continue
+            narrow = min(hits.breadths.get(store_item) or (), default=None)
+            if narrow is not None:
+                out.reached[func] = min(out.reached.get(func, narrow), narrow)
             status = statuses.get(func, freshness.UNKNOWN)
             if not ignore and status != freshness.FRESH:
                 set_aside.setdefault(status, set()).add(func)
@@ -92,6 +102,9 @@ def measured(
             if item is None:
                 continue
             target[item] = target.get(item, 0) + n
+            if (store_item, item) not in paired:
+                paired.add((store_item, item))
+                out.breadths.setdefault(item, []).extend(hits.breadths.get(store_item, ()))
     out.dropped_unmapped = len(unmapped)
     out.dropped = {s: len(f) for s, f in sorted(set_aside.items())}
     return out
