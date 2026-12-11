@@ -246,6 +246,7 @@ def close_item(page: Page, timeout: float = 8000) -> None:
 SETTINGS_PAGE_TITLES: dict[str, str] = {
     "gleepglorp": "GleepGlorp",
     "appearance": "Appearance",
+    "startup": "Startup",
     "date-and-time": "Date and time",
     "prompts": "Prompts",
     "encryption": "Encryption",

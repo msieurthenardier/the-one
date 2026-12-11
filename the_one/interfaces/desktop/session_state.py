@@ -44,6 +44,13 @@ class SessionState:
         # How the tray was decided this launch: "indicator" | "xembed" | "none" |
         # "failed" | "dock" (macOS) | None (Windows, or not decided yet).
         self.tray_mode: str | None = None
+        # Whether a tray icon is running this launch; None until known. Set by the
+        # hidden-start work (sortie 27 leg 2); GET /api/window/autostart reports it.
+        self.tray_running: bool | None = None
+        # True while a hidden start keeps the window never shown: its geometry is not saved
+        # (``_save_current_geometry``); ``window_control._mark_visible`` clears it. The default
+        # means "shown", so a direct geometry save in a test still saves.
+        self.window_never_shown: bool = False
         # The running DesktopSession (set at the top of run(), cleared when it
         # returns); quit_desktop() uses it from the HTTP route.
         self.session = None

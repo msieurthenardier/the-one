@@ -83,7 +83,10 @@ SetupLogging=yes
 ; Left commented so the current unsigned build is unaffected.
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional icons:"
+; Both are checked by default (no unchecked flag). autostart shows on a first install only:
+; an upgrade never changes the person's choice (IsUpgrade, in [Code]). Sortie 27 DD9.
+Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional tasks:"
+Name: "autostart"; Description: "&Start {#AppName} when I sign in"; GroupDescription: "Additional tasks:"; Check: not IsUpgrade
 
 [Files]
 ; The entire one-dir (the-one.exe + _internal/ payload) from the PyInstaller distpath that
@@ -239,15 +242,86 @@ begin
   CheckThenKill('uninstall', Present);
 end;
 
+// --- Sortie 27 (DD9): start at sign-in ------------------------------------------------------
+// True when this AppId already has an uninstall entry, in either registry view (the entry is
+// written in the 64-bit view under ArchitecturesInstallIn64BitMode=x64compatible). The key is
+// the AppId in [Setup] plus Inno's _is1 suffix, written as a plain string. The shipped AppId
+// line has one escaped opening brace and two closing ones, so the effective key ends in }}_is1
+// (the frozen identity; lifecycle.ps1 reads the same key).
+function IsUpgrade: Boolean;
+var
+  Key: String;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{CAEEFB46-2698-4048-AD9F-0120D0B7174A}}_is1';
+  Result := RegValueExists(HKLM64, Key, 'UninstallString')
+         or RegValueExists(HKLM32, Key, 'UninstallString');
+end;
+
+// Setup only: ExecAsOriginalUser makes `autostart on` write the HKCU Run value of the account
+// that ran the installer, never the elevated one's. A failure is logged and never fails the
+// install.
+procedure AutostartOnSetup;
+var
+  RC: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\the-one.exe');
+  if not FileExists(Exe) then
+  begin
+    Log('setup autostart: ' + Exe + ' does not exist, nothing to run');
+    Exit;
+  end;
+  Log('setup autostart: ExecAsOriginalUser ' + Exe + ' autostart on');
+  if not ExecAsOriginalUser(Exe, 'autostart on', '', SW_HIDE, ewWaitUntilTerminated, RC) then
+    Log('setup autostart: ExecAsOriginalUser returned False, RC=' + IntToStr(RC))
+  else
+    Log('setup autostart: returned, RC=' + IntToStr(RC));
+end;
+
+// Uninstall: plain Exec (ExecAsOriginalUser is setup-only), so `autostart off` runs as the
+// uninstaller's own user. Same limitation as the quit call above: when the elevating account is
+// not the person who installed, their own entry stays behind and points at a missing exe, which
+// Windows skips silently (docs/windows-install.md).
+procedure AutostartOffUninstall;
+var
+  RC: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\the-one.exe');
+  if not FileExists(Exe) then
+  begin
+    Log('uninstall autostart: ' + Exe + ' does not exist, nothing to run');
+    Exit;
+  end;
+  Log('uninstall autostart: Exec ' + Exe + ' autostart off');
+  if not Exec(Exe, 'autostart off', '', SW_HIDE, ewWaitUntilTerminated, RC) then
+    Log('uninstall autostart: Exec returned False, RC=' + IntToStr(RC))
+  else
+    Log('uninstall autostart: returned, RC=' + IntToStr(RC));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   QuitThenKillSetup;
   Result := '';
 end;
 
+// After the files are in place, so {app}\the-one.exe exists.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsTaskSelected('autostart') then
+      AutostartOnSetup;
+  end;
+end;
+
 // Before the uninstaller removes any file ({app} still holds the exes here).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     QuitThenKillUninstall;
+    AutostartOffUninstall;
+  end;
 end;

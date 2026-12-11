@@ -802,6 +802,7 @@ def test_every_route_the_drawer_can_be_on_gives_a_descriptor_the_server_accepts(
     for section in [
         "gleepglorp",
         "appearance",
+        "startup",
         "date-and-time",
         "prompts",
         "encryption",

@@ -96,7 +96,7 @@ def test_job_bound_arithmetic_is_consistent():
     lib = (ROOT / "packaging" / "windows" / "lib.ps1").read_text(encoding="utf-8")
     bound = int(re.search(r"\$script:JobBoundSeconds = (\d+)", lib).group(1))
     assert job["timeout-minutes"] * 60 - bound >= 11 * 60
-    lifecycle_step = _steps()["Installer lifecycle (L1-L9)"]
+    lifecycle_step = _steps()["Installer lifecycle (L1-L12)"]
     assert lifecycle_step["timeout-minutes"] * 60 > bound - 30 * 60
     assert lifecycle_step["timeout-minutes"] < job["timeout-minutes"]
 
@@ -155,7 +155,7 @@ def test_self_tests_run_before_the_build():
 
 def test_lifecycle_step_and_verdict():
     steps = _steps()
-    life = steps["Installer lifecycle (L1-L9)"]
+    life = steps["Installer lifecycle (L1-L12)"]
     assert life["if"] == "${{ inputs.mode == 'lifecycle' }}"
     assert "packaging/windows/lifecycle.ps1" in life["run"]
     for arg in ("-InstallerN $env:M32_SETUP_N", "-InstallerNext $env:M32_SETUP_NEXT"):

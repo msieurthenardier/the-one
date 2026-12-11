@@ -7,6 +7,7 @@ helper imports on Linux (every ctypes.windll / winreg use is lazy).
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 from pathlib import Path
 
@@ -527,10 +528,39 @@ FORBIDDEN_SOURCE_PATTERNS = [
 ]
 
 
+_AUTOSTART_BEGIN = "# >>> autostart-registry"
+_AUTOSTART_END = "# <<< autostart-registry"
+
+
+def _source_without_autostart_region() -> tuple[str, str]:
+    src = _PATH.read_text(encoding="utf-8")
+    start, end = src.index(_AUTOSTART_BEGIN), src.index(_AUTOSTART_END)
+    assert src.count(_AUTOSTART_BEGIN) == src.count(_AUTOSTART_END) == 1
+    return src[:start] + src[end:], src[start:end]
+
+
 @pytest.mark.parametrize("pattern", FORBIDDEN_SOURCE_PATTERNS)
 def test_helper_source_never_writes_environment_or_kills_by_name(pattern: str) -> None:
-    src = _PATH.read_text(encoding="utf-8")
-    assert not re.search(pattern, src, re.IGNORECASE), pattern
+    # The one allowed registry writer is the autostart region (sortie 27 leg 2), pinned below.
+    outside, _ = _source_without_autostart_region()
+    assert not re.search(pattern, outside, re.IGNORECASE), pattern
+
+
+def test_the_registry_writes_touch_only_the_two_autostart_values() -> None:
+    _, region = _source_without_autostart_region()
+    assert "HKEY_LOCAL_MACHINE" not in region and "HKEY_CLASSES_ROOT" not in region
+    assert region.count("HKEY_CURRENT_USER") == 3  # read, delete, create
+    # every key it opens is one of the two constants, never a literal path
+    assert re.findall(r"HKEY_CURRENT_USER, (\w+)", region) == ["key", "key", "key"]
+    assert (
+        re.findall(r"(?:SetValueEx|DeleteValue|QueryValueEx)\(k, (\w+)", region)
+        == ["AUTOSTART_VALUE"] * 3
+    )
+    assert dict(h._AUTOSTART_KEYS) == {
+        "run": r"Software\Microsoft\Windows\CurrentVersion\Run",
+        "approved": r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+    }
+    assert h.AUTOSTART_VALUE == "GleepGlorp AI"
 
 
 def test_helper_imports_on_linux_without_windows_apis() -> None:
@@ -1168,3 +1198,304 @@ def test_op_freeze_runs_stage_before_pyinstaller_with_the_env() -> None:
     body = src[src.index("def op_freeze") : src.index("def op_doctor(")]
     assert body.index('plan["stage_cmd"]') < body.index('plan["freeze_cmd"]')
     assert 'freeze_env.update(plan["env"])' in body
+
+
+# ---------------------------------------------------------------- sortie 27 leg 2: hidden launch,
+# second instance and the autostart snapshot
+
+
+def test_launch_arguments_allowlist_is_only_hidden() -> None:
+    assert h.LAUNCH_ARG_ALLOWLIST == ("--hidden",)
+    assert h.validate_launch_args(None) == []
+    assert h.validate_launch_args(["--hidden", "--hidden"]) == ["--hidden"]
+    for bad in (["--hidden", "--data-dir"], ["app"], ["--HIDDEN"], [""], ["--hidden=1"]):
+        with pytest.raises(h.HelperError) as e:
+            h.validate_launch_args(bad)
+        assert e.value.code == 2 and "launch argument" in str(e.value)
+
+
+def _cli_fakes(monkeypatch, calls):
+    monkeypatch.setattr(h, "_HOST", {})
+    monkeypatch.setattr(h, "ss_busy_ports", lambda: [])
+
+    def fake(op, timeout=None, **kw):
+        calls.append((op, kw))
+        if op == "operator_forms":
+            return {"forms": [OPERATOR]}
+        if op == "host_paths":
+            return {"localappdata": LOCAL}
+        return {"exit_code": 0}
+
+    monkeypatch.setattr(h, "win_call", fake)
+
+
+def test_cli_launch_hidden_passes_only_the_allowlisted_argument(monkeypatch) -> None:
+    calls: list = []
+    _cli_fakes(monkeypatch, calls)
+    base = ["launch", "--port", "8490", "--data-dir", "d", "--frozen"]
+    assert h.main([*base, "--hidden"]) == 0
+    assert dict(calls)["launch"]["launch_args"] == ["--hidden"]
+    calls.clear()
+    assert h.main(base) == 0
+    assert dict(calls)["launch"]["launch_args"] == []
+
+
+def test_cli_second_instance_needs_frozen_and_its_own_tree_id(monkeypatch, capsys) -> None:
+    calls: list = []
+    _cli_fakes(monkeypatch, calls)
+    base = ["launch", "--port", "8490", "--data-dir", "d", "--second-instance"]
+    assert h.main(base) == 2
+    assert h.main([*base, "--frozen"]) == 2
+    assert h.main([*base, "--tree-id", "second"]) == 2
+    assert "launch" not in dict(calls)
+    assert h.main([*base, "--frozen", "--tree-id", "second", "--hidden"]) == 0
+    assert dict(calls)["launch"]["second_instance"] is True
+
+
+def test_op_launch_refuses_launch_arguments_that_are_not_allowlisted(monkeypatch) -> None:
+    _patch_launch(monkeypatch, [], [])
+    with pytest.raises(h.HelperError, match="launch argument"):
+        h.op_launch({**_launch_args(), "launch_args": ["--data-dir=x"]})
+    with pytest.raises(h.HelperError, match="--script"):
+        h.op_launch({**_launch_args(), "launch_args": ["--hidden"], "script": "s.py"})
+
+
+def _snapshot_file(monkeypatch, tmp_path, exists: bool):
+    marker = tmp_path / "autostart-snapshot.json"
+    if exists:
+        marker.write_text("{}")
+    monkeypatch.setattr(h, "local_path", lambda win: str(marker))
+    return marker
+
+
+@pytest.mark.parametrize("hidden", [True, False])
+def test_every_frozen_launch_needs_an_autostart_snapshot(monkeypatch, tmp_path, hidden) -> None:
+    _patch_launch(monkeypatch, [], [])
+    _snapshot_file(monkeypatch, tmp_path, exists=False)
+    args = {**_launch_args(), "frozen": True, "launch_args": ["--hidden"] if hidden else []}
+    with pytest.raises(h.HelperError) as e:
+        h.op_launch(args)
+    assert e.value.code == 2 and "autostart snapshot" in str(e.value)
+
+
+def test_a_frozen_launch_goes_on_once_the_snapshot_exists(monkeypatch, tmp_path) -> None:
+    _patch_launch(monkeypatch, [], [])
+    _snapshot_file(monkeypatch, tmp_path, exists=True)
+    with pytest.raises(_ReachedError):  # past the prerequisite: the hands-off wait
+        h.op_launch({**_launch_args(), "frozen": True})
+
+
+def test_a_source_launch_needs_no_snapshot(monkeypatch, tmp_path) -> None:
+    _patch_launch(monkeypatch, [], [])
+    _snapshot_file(monkeypatch, tmp_path, exists=False)
+    with pytest.raises(_ReachedError):
+        h.op_launch(_launch_args())
+
+
+def test_require_autostart_snapshot_names_the_rule() -> None:
+    h.require_autostart_snapshot(True, "x")
+    with pytest.raises(h.HelperError, match="autostart-snapshot") as e:
+        h.require_autostart_snapshot(False, "a frozen launch")
+    assert e.value.code == 2 and "rule" in str(e.value)
+
+
+def test_autostart_on_off_need_a_snapshot_status_does_not(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(h, "_require_ok_root", lambda root: None)
+    monkeypatch.setattr(h, "_validate_dirs_and_ports", lambda a, need_ports: {})
+    monkeypatch.setattr(h, "_env_file_refusal", lambda a, op: None)
+    _snapshot_file(monkeypatch, tmp_path, exists=False)
+    base = {"root": "C:\\r", "data_dir": DATA}
+    for action in ("on", "off"):
+        with pytest.raises(h.HelperError, match="autostart snapshot") as e:
+            h.op_autostart({**base, "action": action})
+        assert e.value.code == 2
+    with pytest.raises(h.HelperError, match="missing"):  # status gets as far as the exe
+        h.op_autostart({**base, "action": "status"})
+    with pytest.raises(h.HelperError, match="autostart action"):
+        h.op_autostart({**base, "action": "boot"})
+
+
+def test_op_autostart_runs_the_console_exe_bounded(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(h, "_require_ok_root", lambda root: None)
+    monkeypatch.setattr(h, "_validate_dirs_and_ports", lambda a, need_ports: {})
+    monkeypatch.setattr(h, "_env_file_refusal", lambda a, op: None)
+    monkeypatch.setattr(h, "g_mkdirs", lambda root, target: None)
+    monkeypatch.setattr(h, "_autostart_read", lambda: {"run": None, "approved": None})
+    _snapshot_file(monkeypatch, tmp_path, exists=True)
+    seen: dict = {}
+
+    class Done:
+        returncode, stdout, stderr = 0, b"on\n", b""
+
+    def run(cmd, **kw):
+        seen.update(cmd=cmd, **kw)
+        return Done()
+
+    monkeypatch.setattr(h.subprocess, "run", run)
+    monkeypatch.setenv("THE_ONE_DATA_DIR", "C:\\operator-data")
+    out = h.op_autostart({"root": ROOT, "data_dir": DATA, "action": "on"})
+    assert seen["cmd"] == [h.frozen_dir(ROOT) + "\\the-one.exe", "autostart", "on"]
+    assert seen["timeout"] == h.AUTOSTART_CLI_TIMEOUT_S
+    assert seen["env"]["THE_ONE_DATA_DIR"] == DATA and "THE_ONE_PORT" not in seen["env"]
+    assert out["stdout"] == "on" and out["exit_code"] == 0
+    assert out["values"] == {"run": {"present": False}, "approved": {"present": False}}
+
+
+# -- the snapshot record and the in-memory registry the ops are driven against
+
+
+APPROVED_BYTES = bytes([2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8])
+RUN_VALUE = ('"C:\\Program Files\\GleepGlorp AI\\the-one-app.exe" --hidden', 1)
+
+
+@pytest.mark.parametrize(
+    "found",
+    [None, RUN_VALUE, (APPROVED_BYTES, 3), (b"", 3), ("%APPDATA%\\x", 2), (7, 4)],
+)
+def test_snapshot_values_round_trip_exactly(found) -> None:
+    rec = h.encode_reg_value(found)
+    assert h.reg_values_equal(found, rec)
+    assert h.decode_reg_value(json.loads(json.dumps(rec))) == found
+    if found is not None:
+        other = (found[0] + (b"x" if found[1] == 3 else "x" if found[1] != 4 else 1), found[1])
+        assert not h.reg_values_equal(other, rec)
+        assert not h.reg_values_equal(None, rec)
+    else:
+        assert not h.reg_values_equal(RUN_VALUE, rec)
+
+
+def test_a_value_type_that_cannot_be_restored_is_refused() -> None:
+    with pytest.raises(h.HelperError, match="type 11"):
+        h.encode_reg_value((1, 11))
+
+
+def test_parse_snapshot_refuses_garbage() -> None:
+    for bad in (None, "", "not json", "{}", '{"name": "Other", "run": {}, "approved": {}}'):
+        with pytest.raises(h.HelperError):
+            h.parse_autostart_snapshot(bad)
+
+
+class _Registry:
+    """The operator's two values, in memory; ``_autostart_read`` / ``_autostart_put`` fakes."""
+
+    def __init__(self, run, approved) -> None:
+        self.v = {"run": run, "approved": approved}
+
+    def read(self):
+        return dict(self.v)
+
+    def put(self, label, rec) -> None:
+        self.v[label] = h.decode_reg_value(rec)
+
+
+def _ops(monkeypatch, tmp_path, registry):
+    files: dict = {}
+    monkeypatch.setattr(h, "_require_ok_root", lambda root: None)
+    monkeypatch.setattr(h, "_autostart_read", registry.read)
+    monkeypatch.setattr(h, "_autostart_put", registry.put)
+    monkeypatch.setattr(h, "local_path", lambda win: str(tmp_path / "snap.json"))
+    monkeypatch.setattr(h, "g_write", lambda root, target, data, append=False: files.update(s=data))
+    monkeypatch.setattr(h, "g_read", lambda root, target: files.get("s"))
+    monkeypatch.setattr(h, "g_remove", lambda root, target: files.pop("s", None))
+    return files
+
+
+def test_snapshot_then_restore_puts_both_values_back_exactly(monkeypatch, tmp_path) -> None:
+    reg = _Registry(RUN_VALUE, (APPROVED_BYTES, 3))
+    files = _ops(monkeypatch, tmp_path, reg)
+    out = h.op_autostart_snapshot({"root": ROOT})
+    assert out["run"]["present"] and out["approved"]["type"] == 3
+    reg.v = {"run": ("C:\\test-copy\\the-one-app.exe --hidden", 1), "approved": None}  # the session
+    (tmp_path / "snap.json").write_text("x")  # the file now exists for the restore check
+    res = h.op_autostart_restore({"root": ROOT})
+    assert res["restored"] and reg.v == {"run": RUN_VALUE, "approved": (APPROVED_BYTES, 3)}
+    assert "s" not in files  # the snapshot is deleted after a verified restore
+
+
+def test_restore_deletes_values_that_were_absent(monkeypatch, tmp_path) -> None:
+    reg = _Registry(None, None)
+    files = _ops(monkeypatch, tmp_path, reg)
+    h.op_autostart_snapshot({"root": ROOT})
+    reg.v = {"run": RUN_VALUE, "approved": (APPROVED_BYTES, 3)}
+    h.op_autostart_restore({"root": ROOT})
+    assert reg.v == {"run": None, "approved": None} and "s" not in files
+
+
+def test_snapshot_refuses_to_overwrite_one(monkeypatch, tmp_path) -> None:
+    reg = _Registry(RUN_VALUE, None)
+    files = _ops(monkeypatch, tmp_path, reg)
+    h.op_autostart_snapshot({"root": ROOT})
+    first = files["s"]
+    (tmp_path / "snap.json").write_text("x")
+    reg.v["run"] = None
+    with pytest.raises(h.HelperError, match="overwrite") as e:
+        h.op_autostart_snapshot({"root": ROOT})
+    assert e.value.code == 2 and files["s"] == first
+
+
+def test_restore_without_a_snapshot_is_refused(monkeypatch, tmp_path) -> None:
+    _ops(monkeypatch, tmp_path, _Registry(None, None))
+    with pytest.raises(h.HelperError, match="no autostart snapshot"):
+        h.op_autostart_restore({"root": ROOT})
+
+
+def test_a_restore_that_does_not_match_keeps_the_snapshot(monkeypatch, tmp_path) -> None:
+    reg = _Registry(RUN_VALUE, None)
+    files = _ops(monkeypatch, tmp_path, reg)
+    h.op_autostart_snapshot({"root": ROOT})
+    monkeypatch.setattr(reg, "put", lambda label, rec: None)  # the write silently fails
+    monkeypatch.setattr(h, "_autostart_put", reg.put)
+    reg.v["run"] = ("other", 1)
+    with pytest.raises(h.HelperError, match="do not equal") as e:
+        h.op_autostart_restore({"root": ROOT})
+    assert e.value.code == 4 and "s" in files
+
+
+def test_second_instance_joins_only_our_own_live_frozen_copy(monkeypatch) -> None:
+    rec = {"frozen": True, "port": 8490, "data_dir": DATA, "tree_id": "main"}
+    assert h.sibling_matches(rec, 8490, DATA.upper())
+    for other in (
+        {**rec, "frozen": False},
+        {**rec, "port": 8491},
+        {**rec, "data_dir": LOCAL + "\\other"},
+        None,
+    ):
+        assert not h.sibling_matches(other, 8490, DATA)
+    live = [{"role": "app"}]
+    monkeypatch.setattr(h, "_tree_ids", lambda root: ["main", "own", "second"])
+    monkeypatch.setattr(h, "_load_tree", lambda root, tid: rec)
+    monkeypatch.setattr(h, "_refresh", lambda root, tid, table=None: ({}, live))
+    a = {"tree_id": "second", "port": 8490, "data_dir": DATA}
+    h._require_running_sibling("C:\\r", a)  # no raise
+    live[:] = [{"role": "watchdog"}]  # the copy is gone: only its watchdog is left
+    with pytest.raises(h.HelperError, match="second-instance"):
+        h._require_running_sibling("C:\\r", a)
+    live[:] = [{"role": "app"}]
+    with pytest.raises(h.HelperError, match="second-instance"):
+        h._require_running_sibling("C:\\r", {**a, "port": 8499})
+
+
+def test_second_instance_lifts_only_its_own_ports_busy_refusal(monkeypatch) -> None:
+    monkeypatch.setattr(h, "operator_forms", lambda root: {"forms": [OPERATOR]})
+    monkeypatch.setattr(h, "resolve_forms", lambda p: [h.to_win_path(p)])
+    monkeypatch.setattr(h, "excluded_ranges", lambda: [])
+    monkeypatch.setattr(h, "listeners", lambda: [{"port": 8490}, {"port": 8491}])
+    a = {"root": ROOT, "data_dir": DATA, "port": 8490}
+    with pytest.raises(h.HelperError, match="already listening"):
+        h._validate_dirs_and_ports(a, need_ports=True)
+    h._validate_dirs_and_ports(a, need_ports=True, allow_busy=frozenset({8490}))
+    with pytest.raises(h.HelperError, match="already listening"):  # another port stays refused
+        h._validate_dirs_and_ports(
+            {**a, "port": 8491}, need_ports=True, allow_busy=frozenset({8490})
+        )
+
+
+def test_parser_has_the_autostart_commands() -> None:
+    p = h.build_parser()
+    assert p.parse_args(["autostart-snapshot"]).fn is h.cmd_autostart_snapshot
+    assert p.parse_args(["autostart-restore"]).fn is h.cmd_autostart_restore
+    a = p.parse_args(["autostart", "on", "--data-dir", "d"])
+    assert a.action == "on" and a.fn is h.cmd_autostart
+    with pytest.raises(SystemExit):
+        p.parse_args(["autostart", "toggle", "--data-dir", "d"])
+    assert p.parse_args(["launch", "--data-dir", "d", "--hidden"]).hidden is True

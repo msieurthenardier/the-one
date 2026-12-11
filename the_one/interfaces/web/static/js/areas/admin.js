@@ -7,7 +7,7 @@ App.registerArea({
   // three, each with its own route (#settings/appearance|prompts|encryption).
   // Their area subs equal their route sections. The legacy `general` and
   // `system` subs map to the first of them.
-  GENERAL_SUBS: ['appearance', 'date-and-time', 'prompts', 'encryption', 'about'],
+  GENERAL_SUBS: ['appearance', 'startup', 'date-and-time', 'prompts', 'encryption', 'about'],
 
 
   serializeState: function () {
@@ -204,6 +204,7 @@ App.registerArea({
     // The General pages (system-page.js): each renders only its own block.
     var GENERAL_RENDERERS = {
       appearance: 'renderAppearancePage',
+      startup: 'renderStartupPage',
       'date-and-time': 'renderDateTimePage',
       prompts: 'renderPromptsPage',
       encryption: 'renderEncryptionPage',

@@ -132,6 +132,54 @@ def test_same_newer_unknown_focuses(monkeypatch, running) -> None:
     assert s.focus == 1 and s.quit_calls == 0
 
 
+# Quiet mode (sortie 27: a --hidden second launch never raises the running window) ---------
+
+BRANCHES = {
+    "same": dict(running="0.11.9.dev8", answer=OK),
+    "failed-quit": dict(running="0.11.9.dev7", answer=None),
+    "no-route-404": dict(running="0.11.8", answer={"status": 404, "body": None}),
+    "no-route-405": dict(running="0.11.8", answer={"status": 405, "body": None}),
+    "unexpected": dict(running="0.11.8", answer={"status": 500, "body": None}),
+    "bad-pid": dict(
+        running="0.11.9.dev7", answer={"status": 200, "body": {"quit": True, "pid": -1}}
+    ),
+    "never-exits": dict(running="0.11.9.dev7", answer=OK, alive_polls=None),
+}
+
+
+@pytest.mark.parametrize("branch", sorted(BRANCHES))
+def test_quiet_never_focuses_and_logs_once(monkeypatch, caplog, branch) -> None:
+    s = Seams(monkeypatch, **BRANCHES[branch])
+    with caplog.at_level("INFO"):
+        assert takeover._takeover("127.0.0.1", 8490, quiet=True) == (8490, True)
+    assert s.focus == 0
+    assert caplog.text.count("was left alone") == 1
+
+
+@pytest.mark.parametrize("branch", sorted(BRANCHES))
+def test_not_quiet_still_focuses(monkeypatch, caplog, branch) -> None:
+    s = Seams(monkeypatch, **BRANCHES[branch])
+    with caplog.at_level("INFO"):
+        assert takeover._takeover("127.0.0.1", 8490) == (8490, True)
+    assert s.focus == 1
+    assert "was left alone" not in caplog.text
+
+
+def test_quiet_still_replaces_an_older_instance(monkeypatch) -> None:
+    s = Seams(monkeypatch, running="0.11.9.dev7", answer=OK)
+    assert takeover._takeover("127.0.0.1", 8490, quiet=True) == (8484, False)
+    assert s.quit_calls == 1 and s.focus == 0
+
+
+@pytest.mark.parametrize("hidden", [True, False])
+def test_run_passes_quiet_from_start_hidden(monkeypatch, hidden) -> None:
+    seen: list = []
+    monkeypatch.setattr(takeover, "_select_port", lambda h, p, *a, **k: (p, True))
+    monkeypatch.setattr(takeover, "_takeover", lambda h, p, **k: seen.append(k) or (p, True))
+    shell.run_desktop(start_hidden=hidden)
+    assert seen == [{"quiet": hidden}]
+
+
 def test_pid_alive_never_os_kill_on_windows(monkeypatch) -> None:
     monkeypatch.setattr(sys, "platform", "win32")
     import types
@@ -182,7 +230,7 @@ def test_run_desktop_restarts_after_takeover(monkeypatch) -> None:
         raise StopRunError
 
     monkeypatch.setattr(takeover, "_select_port", lambda h, p, *a, **k: (p, True))
-    monkeypatch.setattr(takeover, "_takeover", lambda h, p: (p, False))
+    monkeypatch.setattr(takeover, "_takeover", lambda h, p, **k: (p, False))
     monkeypatch.setattr(shell.uvicorn, "Server", lambda *a, **k: MagicMock())
     monkeypatch.setattr(shell.threading, "Thread", boom)
     with pytest.raises(StopRunError):

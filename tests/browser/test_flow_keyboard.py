@@ -201,6 +201,7 @@ def test_agent_item_keyboard_select(app_with_agent: SeededApp, page: Page) -> No
 _SETTINGS_NAV_ORDER = (
     "gleepglorp",
     "appearance",
+    "startup",
     "date-and-time",
     "prompts",
     "encryption",

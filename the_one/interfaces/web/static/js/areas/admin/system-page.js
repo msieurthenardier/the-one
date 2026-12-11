@@ -5,7 +5,7 @@
 
   // The General pages (M25 F3 L5a, DD6): Appearance (theme toggle),
   // Prompts (the read-only platform prompt sections) and Encryption (the rotate flow);
-  // Date and time and About (sortie 26) have their own files but share renderPage.
+  // Date and time, About (sortie 26) and Startup (sortie 27) have their own files but share renderPage.
   // Until L5a they were one "General" page with three blocks; each block now
   // has its own route and renders under the page's own header, so the block's
   // former section title is the page's h1 and nothing repeats it. The blocks

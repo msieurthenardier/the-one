@@ -95,5 +95,44 @@ def test_guard_runs_freeze_then_cli_via_exec() -> None:
     assert calls == ["freeze_support", "cli_entry"]
 
 
+_GUI_PATH = _ENTRY_PATH.with_name("frozen_entry_gui.py")
+
+
+def _load_gui_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("frozen_entry_gui", _GUI_PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # not as __main__: the guarded block does not run
+    return module
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["app.exe"], ["app.exe", "app"]),
+        (["app.exe", "--hidden"], ["app.exe", "app", "--hidden"]),
+        (["app.exe", "chat"], ["app.exe", "app"]),  # anything else is dropped, as before
+        (["app.exe", "--hidden", "serve"], ["app.exe", "app", "--hidden"]),
+        (["--hidden"], ["--hidden", "app"]),  # argv[0] is the program, never a flag
+    ],
+)
+def test_gui_args_keeps_only_hidden(argv: list[str], expected: list[str]) -> None:
+    assert _load_gui_module().gui_args(argv) == expected
+
+
+def test_gui_entry_main_block_uses_gui_args() -> None:
+    fake_cli = mock.Mock()
+    seen: list[list[str]] = []
+    fake_cli.side_effect = lambda: seen.append(list(__import__("sys").argv))
+    with (
+        mock.patch("multiprocessing.freeze_support"),
+        mock.patch("the_one.main.cli_entry", fake_cli),
+        mock.patch("sys.argv", ["the-one-app.exe", "--hidden"]),
+    ):
+        code = compile(_GUI_PATH.read_text(encoding="utf-8"), str(_GUI_PATH), "exec")
+        exec(code, {"__name__": "__main__", "__file__": str(_GUI_PATH)})
+    assert seen == [["the-one-app.exe", "app", "--hidden"]]
+
+
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-x"]))

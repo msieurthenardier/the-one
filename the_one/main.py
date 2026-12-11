@@ -94,7 +94,7 @@ def cli_entry() -> None:
     elif args[0] == "app":
         from the_one.interfaces.app import run as run_app
 
-        run_app()
+        run_app(start_hidden="--hidden" in args[1:])
     elif args[0] == "version":
         from the_one import __version__
 
@@ -114,6 +114,10 @@ def cli_entry() -> None:
         else:
             wait = sys.stdout.isatty()
         sys.exit(_quit_command(wait))
+    elif args[0] == "autostart":
+        from the_one.platform.autostart import cli as autostart_cli
+
+        sys.exit(autostart_cli(args[1:]))
     elif args[0] == "rotate-api-credential":
         from the_one.api_credential import credential_path, rotate_credential
 
@@ -126,7 +130,7 @@ def cli_entry() -> None:
         # test harnesses read the credential file directly.
         print(f"Local API credential {action} at {credential_path()} (mode 0600).")
     else:
-        print("Usage: the-one [chat|serve|app|quit|version|doctor|rotate-api-credential]")
+        print("Usage: the-one [chat|serve|app|quit|version|doctor|autostart|rotate-api-credential]")
         print("  chat   - Interactive CLI (default)")
         print(f"  serve  - Start web UI on {settings.host}:{settings.port}")
         print("  app    - Open the desktop window (native web view)")
@@ -137,6 +141,7 @@ def cli_entry() -> None:
         print("           desktop shell, LLM providers, model catalog, vector store,")
         print("           FTS5, bundled embedding model, external runtimes); exits")
         print("           non-zero on failure")
+        print("  autostart - Start at sign-in: `autostart on|off|status` (installed app only)")
         print("  rotate-api-credential - Replace the persisted local API credential")
         print("           (does not print the secret)")
         sys.exit(1)
