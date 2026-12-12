@@ -111,13 +111,24 @@ def test_autostart_is_offered_on_every_install_and_preselected_from_the_current_
     assert len(tasks) == 1 and "Check:" not in tasks[0]
     init = _proc("InitializeWizard")
     assert "IsUpgradeRun := IsUpgrade;" in init
-    assert "WizardSelectTasks('autostart')" in init and "WizardSelectTasks('!autostart')" in init
+    # CI 49023529464 (L12): WizardSelectTasks from InitializeWizard does not take effect, so the
+    # decision is stored there and applied later
+    assert "WizardSelectTasks" not in init
+    assert "AutostartWanted := Want;" in init and "AutostartDecided := True;" in init
     # the command line wins, before any probe; a fresh install and an old version never probe
     assert init.index("CommandLineSetsTasks") < init.index("PreviousAutostartIsOn")
     assert init.index("VersionKey(PrevVersion)") < init.index("PreviousAutostartIsOn")
-    assert not re.search(
-        r"^procedure CurPageChanged", _code(), re.M
-    )  # Back would re-fire it and undo the person's change
+    # interactive: applied once when the Tasks page is first shown (Back must not undo a change)
+    page = _proc("CurPageChanged")
+    assert "CurPageID = wpSelectTasks" in page and "AutostartDecided" in page
+    assert "not PreselectApplied" in page
+    assert page.index("PreselectApplied := True;") < page.index("WizardSelectTasks('autostart')")
+    assert "WizardSelectTasks('autostart')" in page and "WizardSelectTasks('!autostart')" in page
+    # silent: the decision itself decides at post-install (no Tasks page, restored previous tasks)
+    step = _proc("CurStepChanged")
+    assert "WizardSilent and AutostartDecided" in step
+    assert "Selected := AutostartWanted;" in step
+    assert "Selected := WizardIsTaskSelected('autostart');" in step
     cmd = _proc("CommandLineSetsTasks")
     assert "'/TASKS='" in cmd and "'/MERGETASKS='" in cmd and "Uppercase(ParamStr(I))" in cmd
     # the version threshold is one constant, written once

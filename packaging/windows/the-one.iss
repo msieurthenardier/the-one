@@ -415,17 +415,28 @@ begin
     Log('setup autostart off: returned, RC=' + IntToStr(RC));
 end;
 
-// Once, before the wizard pages (also in /SILENT and /VERYSILENT runs; not CurPageChanged, which
-// re-fires on Back and would undo the person's change). Always sets the box in both directions:
-// UsePreviousTasks would otherwise restore the last install's box, not the current setting.
-// Fresh install or a version before the feature: checked, and the old exe is never run. Otherwise
-// it follows the status probe. /TASKS= and /MERGETASKS= on the command line win: no probe at all.
+// The decision, computed once in InitializeWizard (also in /SILENT and /VERYSILENT runs).
+// WizardSelectTasks called from InitializeWizard does not take effect: the task list is built
+// (and UsePreviousTasks restores the last install's boxes) after it, and a silent install never
+// shows the Tasks page (CI run 49023529464, row L12). So the decision is applied in two places:
+// interactive, to the visible box when the Tasks page is first shown (CurPageChanged); silent,
+// straight from AutostartWanted at ssPostInstall.
+var
+  AutostartDecided: Boolean;   // False when /TASKS= or /MERGETASKS= is on the command line
+  AutostartWanted: Boolean;
+  PreselectApplied: Boolean;   // the Tasks page got the decision once; Back never re-applies it
+
+// Once, before the wizard pages. Fresh install or a version before the feature: wanted, and the
+// old exe is never run. Otherwise it follows the status probe. /TASKS= and /MERGETASKS= on the
+// command line win: no probe at all, no decision.
 procedure InitializeWizard;
 var
   Want: Boolean;
   PrevVersion: String;
 begin
   IsUpgradeRun := IsUpgrade;
+  AutostartDecided := False;
+  PreselectApplied := False;
   if CommandLineSetsTasks then
   begin
     Log('setup autostart preselect: /TASKS or /MERGETASKS on the command line, not preselecting');
@@ -454,10 +465,24 @@ begin
         Log('setup autostart preselect: upgrade from "' + PrevVersion + '", current setting off or unreadable, unchecked');
     end;
   end;
-  if Want then
-    WizardSelectTasks('autostart')
-  else
-    WizardSelectTasks('!autostart');
+  AutostartWanted := Want;
+  AutostartDecided := True;
+end;
+
+// Interactive: the decision goes onto the visible box the first time the Tasks page is shown,
+// after the task list exists and the previous tasks were restored. Once only: Back and forward
+// again must keep the person's own change.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and AutostartDecided and (not PreselectApplied) then
+  begin
+    PreselectApplied := True;
+    if AutostartWanted then
+      WizardSelectTasks('autostart')
+    else
+      WizardSelectTasks('!autostart');
+    Log('setup autostart preselect: applied to the Tasks page');
+  end;
 end;
 
 // Uninstall: plain Exec (ExecAsOriginalUser is setup-only), so `autostart off` runs as the
@@ -490,10 +515,24 @@ end;
 
 // After the files are in place, so {app}\the-one.exe exists.
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Selected: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
-    if WizardIsTaskSelected('autostart') then
+    // Silent: no Tasks page was shown and WizardIsTaskSelected still holds the restored previous
+    // tasks, so the decision itself is the answer (unless /TASKS= or /MERGETASKS= was given).
+    if WizardSilent and AutostartDecided then
+    begin
+      Selected := AutostartWanted;
+      Log('setup autostart: silent, using the computed decision');
+    end
+    else
+    begin
+      Selected := WizardIsTaskSelected('autostart');
+      Log('setup autostart: using the selected task');
+    end;
+    if Selected then
       AutostartOnSetup
     else if IsUpgradeRun then
       AutostartOffSetup;

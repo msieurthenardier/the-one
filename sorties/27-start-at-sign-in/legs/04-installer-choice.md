@@ -113,6 +113,10 @@ Developer (Sonnet), cycle 1: approve with changes, all incorporated above.
   - `-SelfTest` quotes RowIds only.
 - Second review skipped: the changes are precise and the structure is unchanged.
 
+### HAT fix 1 (installer preselection timing)
+
+Windows CI run 49023529464, row L12 steps 2 and 4 failed: an upgrade over a setting that was off switched it on. The installer log showed the probe returned RC=1 ("unchecked"), yet `WizardIsTaskSelected('autostart')` was true at `ssPostInstall`: `WizardSelectTasks` from `InitializeWizard` does not take effect (Inno builds the task list and restores previous tasks afterwards, and a silent install never shows the Tasks page). The recorded fallback was taken, plus the interactive case: `InitializeWizard` only computes `AutostartWanted`; `CurPageChanged(wpSelectTasks)` applies it once to the visible box; `ssPostInstall` uses `AutostartWanted` when `WizardSilent` and no `/TASKS=`/`/MERGETASKS=` was given. The "Hook: InitializeWizard" ACs above describe the original design and are superseded by this note.
+
 ## Citation Audit
 - `packaging/windows/the-one.iss`:
   - `[Tasks]` lines 85-89;

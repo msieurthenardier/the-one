@@ -185,3 +185,11 @@ Implemented (uncommitted): `the-one.iss` (autostart task has no `Check:`; `Unins
   - Stopped in the unit phase (host load average about 40, no other test process of mine): 2 failed, 14003 passed, 17 skipped. No `capped:` line, since selection was never reached; the browser phase did NOT run.
   - Failures: `test_search_p95_over_a_thousand_chats_is_under_300_ms` (failed again in isolation, 0.48 s against 0.3 s at load 36: load-induced, untouched) and `tests/test_chat_search_backfill.py::test_lifespan_backfills_and_stops_the_task` (passed in isolation: load flake). The 112 tests in the three directly touched files passed before the gate.
   - AC8 stays open: needs a `make gate` on a quiet host.
+
+## HAT fix 1 (installer preselection timing)
+
+- Evidence: Windows CI run 49023529464, lifecycle row L12 steps 2 and 4 failed ("an upgrade over a setting that was off switched it on"). `inno-L12-upgrade-off.log`: the probe returned RC=1 ("current setting off or unreadable, unchecked"), yet at `ssPostInstall` `WizardIsTaskSelected('autostart')` was true and setup ran `autostart on`. Steps 3, 5, 6 passed.
+- Cause: `WizardSelectTasks` called from `InitializeWizard` has no effect; the task list is built and previous tasks restored after it, and a silent install never shows the Tasks page.
+- Fix (the leg's recorded fallback plus the interactive case) in `packaging/windows/the-one.iss`: `InitializeWizard` computes `AutostartWanted` / `AutostartDecided` only; new `CurPageChanged(wpSelectTasks)` applies it once (`PreselectApplied`) via `WizardSelectTasks`; `CurStepChanged(ssPostInstall)` uses `AutostartWanted` when `WizardSilent and AutostartDecided`, else `WizardIsTaskSelected`, and logs the source. `lifecycle.ps1` untouched (its L12 expectations are correct).
+- Pins: `tests/test_windows_lifecycle_static.py` (no `WizardSelectTasks` in `InitializeWizard`; once-only `wpSelectTasks` application; the `WizardSilent` branch). Docs: `the_one/agents.md` "Start at sign-in (sortie 27)", leg 04 "HAT fix 1".
+- Proof still pending: the Windows CI lifecycle run (pwsh and Inno are not on this host); the interactive Tasks-page application needs a HAT look.
