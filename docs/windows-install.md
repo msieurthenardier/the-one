@@ -38,11 +38,18 @@ The installer will launch the setup wizard.
 - **Desktop shortcut** (optional): the wizard offers a "Create a Desktop shortcut"
   checkbox. Tick it if you want a shortcut on your desktop in addition to the
   Start-menu entry. It is ticked by default.
-- **Start when I sign in** (optional): on a first install the wizard also offers
-  "Start GleepGlorp AI when I sign in", ticked by default, in the same
-  **Additional tasks** group. Left ticked, GleepGlorp starts quietly in the system tray each time
-  you sign in to Windows, for the account that ran the installer. An upgrade does not show the
-  box and never changes your choice; you can change it later in the app or in
+- **Start when I sign in** (optional): the wizard also offers
+  "Start GleepGlorp AI when I sign in" in the same **Additional tasks** group, on a first install
+  and on every upgrade. Left ticked, GleepGlorp starts quietly in the system tray each time
+  you sign in to Windows, for the account that ran the installer. The box starts ticked on a first
+  install and when you upgrade from a version before 1.4.0 (which had no such setting). When you
+  upgrade from 1.4.0 or later it starts from your current setting: ticked if the app is set to
+  start at sign-in, unticked if you switched it off (in the app or in **Settings → Apps →
+  Startup**) or if the setting cannot be read. Setup applies the box when it finishes: ticked
+  turns it on, and unticked on an upgrade turns it off. A silent upgrade (`/SILENT`,
+  `/VERYSILENT`) applies the same preselection, so a silent upgrade of an install that has it off
+  keeps it off, and one from before 1.4.0 turns it on; `/TASKS=` or `/MERGETASKS=` on the command
+  line decides instead. You can change it later in the app or in
   **Settings → Apps → Startup**, or run `the-one.exe autostart on` / `off` / `status` from the
   install folder.
 - Click through the wizard and then **Finish**. You can optionally tick "Launch

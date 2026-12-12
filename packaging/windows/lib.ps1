@@ -607,7 +607,7 @@ function Save-Evidence([string]$Tag) {
 # Events maps a name to the first-seen time (ms on the run clock, +-250 ms) of a pattern in the
 # Inno /LOG (Src 'inno') or the NEW bytes of the app log (Src 'app'). 'proc-exit' is the watched
 # pid's exit.
-function Invoke-Installer([string]$Installer, [string]$Name, [int]$TimeoutSec, [hashtable]$Patterns = @{}, [int]$WatchPid = 0) {
+function Invoke-Installer([string]$Installer, [string]$Name, [int]$TimeoutSec, [hashtable]$Patterns = @{}, [int]$WatchPid = 0, [string[]]$ExtraArgs = @()) {
     $logPath = Join-Path $script:Out "inno-$Name.log"
     Remove-Item -LiteralPath $logPath -ErrorAction SilentlyContinue
     $appOff = Get-FileLen $script:AppLog
@@ -615,7 +615,8 @@ function Invoke-Installer([string]$Installer, [string]$Name, [int]$TimeoutSec, [
     $innoText = ''
     $appText = ''
     Write-Log "installer($Name): starting $Installer (bound ${TimeoutSec}s)"
-    $p = Start-Process -FilePath $Installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$logPath") -PassThru
+    $installerArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$logPath") + @($ExtraArgs)
+    $p = Start-Process -FilePath $Installer -ArgumentList $installerArgs -PassThru
     $null = $p.Handle   # cache the handle so ExitCode is readable after exit
     $null = $script:Pids.Add($p.Id)
     $startMs = $script:Clock.ElapsedMilliseconds

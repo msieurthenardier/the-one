@@ -1525,7 +1525,7 @@ The packaged desktop app can register itself to start when the person signs in (
 
 - **What a credentialed local caller can do:** switch the app's own start-at-sign-in entry on or off, and read whether it is on. Nothing else: the route takes one boolean, and no request field reaches the entry's path or arguments. The command is fixed by the app (the installed executable with `--hidden`; the AppImage path from `$APPIMAGE`; the `.app` bundle path derived from the running executable).
 - **Gates:** the route sits behind the local-API credential and the origin allowlist like every route but `/api/live`. It is refused (409) from source, in a browser on `the-one serve` and where the app is not installed, so a checkout's path is never registered.
-- **No elevation, no cross-account write:** the entry is per user (`HKCU` Run value, `~/.config/autostart`, `~/Library/LaunchAgents`). The elevated Windows installer never writes it itself: it runs `autostart on` as the original user.
+- **No elevation, no cross-account write:** the entry is per user (`HKCU` Run value, `~/.config/autostart`, `~/Library/LaunchAgents`). The elevated Windows installer never writes it itself: it runs `autostart on` (or, for an unticked box on an upgrade, `autostart off`) as the original user, and reads the current setting the same way (`autostart status`, as the original user, with no temporary file).
 - **GleepGlorp** has no tool, fill or proposal kind for it; the setting is the operator's alone.
 
 ## What This Model Excludes

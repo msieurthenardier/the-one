@@ -460,13 +460,13 @@ def test_the_rendered_include_reproduces_todays_effective_installer_lines(tmp_pa
         'IconFilename: "{app}\\the-one.ico"; Tasks: desktopicon',
     ]
     # sortie 27: one "Additional tasks:" group, both checked by default (no unchecked flag);
-    # autostart appears on a first install only
+    # autostart appears on every install (no Check:, leg 4); InitializeWizard preselects it
     tasks = [_expand(ln, defines) for ln in _section(iss, "Tasks")]
     assert tasks == [
         'Name: "desktopicon"; Description: "Create a &Desktop shortcut"; '
         'GroupDescription: "Additional tasks:"',
         'Name: "autostart"; Description: "&Start GleepGlorp AI when I sign in"; '
-        'GroupDescription: "Additional tasks:"; Check: not IsUpgrade',
+        'GroupDescription: "Additional tasks:"',
     ]
     assert all("unchecked" not in ln for ln in tasks)
     files = [_expand(ln, defines) for ln in _section(iss, "Files")]

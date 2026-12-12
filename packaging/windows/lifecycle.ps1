@@ -20,9 +20,12 @@
 #                        wizard must close within 30 s of Finish, and the %TEMP% Setup log must exist
 #                        (v0.12.1: the v0.12.0 wizard froze in the field, all other rows are silent)
 #   L12 start at sign-in  after L9 (a FRESH install): the default-checked task writes the HKCU Run
-#                        value and the Desktop shortcut exists; `autostart off` then an upgrade
-#                        install keeps it off; `autostart on` then uninstall removes the value
-#                        (sortie 27; run after L9, which removes the install)
+#                        value and the Desktop shortcut exists; then silent upgrades whose box
+#                        follows the current setting (off stays off, on stays on, each after an
+#                        install that recorded the opposite), a DisplayVersion set to 1.3.0 is
+#                        switched on, /TASKS=desktopicon wins and switches it off; `autostart on`
+#                        then uninstall removes the value (sortie 27; run after L9, which
+#                        removes the install)
 #
 # Shared helpers (rows, summary, bounded waits, native windows, installers) are in lib.ps1, copied
 # from the frozen probe. Every row is seeded "FAIL <id> not-run" and replaced only by the code that
@@ -595,11 +598,30 @@ function Get-AutostartRunValue {
 }
 
 # Sortie 27 (DD9): the installer's start-at-sign-in task. Runs after L9: L9 removed the install, so
-# the install below is a FRESH one (every earlier install was an upgrade, which hides the task).
+# the install below is a FRESH one (the task's box starts checked; an upgrade preselects it from the
+# current setting, leg 4).
 # The runner's account is both the installer's original user and the elevated one, which is what
 # makes the HKCU check meaningful. The row leaves the runner's profile clean (try/finally).
+function Set-L12Autostart([string]$Exe, [string]$Verb, [string]$OutName, $Fails) {
+    $r = Invoke-ProcessBounded $Exe @('autostart', $Verb) $OutName 60
+    Add-Info 'L12' "autostart ${Verb}: finished=$($r.Finished) exit=$($r.ExitCode)"
+    if (-not $r.Finished -or $r.ExitCode -ne 0) { $Fails.Add("autostart $Verb did not finish cleanly (finished=$($r.Finished), exit=$($r.ExitCode))") }
+    $v = Get-AutostartRunValue
+    if ($Verb -eq 'on' -and -not $v) { $Fails.Add('after autostart on the Run value does not exist') }
+    if ($Verb -eq 'off' -and $v) { $Fails.Add('after autostart off the Run value still exists') }
+}
+
+# One silent upgrade install (no /TASKS unless $Extra has one); returns the Run value afterwards.
+function Invoke-L12Upgrade([string]$Name, [string[]]$Extra, $Fails) {
+    $r = Invoke-Installer $InstallerN $Name 300 @{} 0 $Extra
+    if ($r.ExitCode -ne 0 -or $r.TimedOut) { $Fails.Add("the install $Name exit code was $($r.ExitCode) (timedOut=$($r.TimedOut))") }
+    $v = Get-AutostartRunValue
+    Add-Info 'L12' "after install ${Name}: Run value='$v'"
+    return $v
+}
+
 function Test-RowL12 {
-    Write-Log '=== L12: start at sign-in (fresh install task, upgrade keeps the choice, uninstall removes it)'
+    Write-Log '=== L12: start at sign-in (the installer box: fresh, from the setting, from a version before the feature, command line, uninstall)'
     $fails = New-Object System.Collections.Generic.List[string]
     $exe = Join-Path $script:InstallDir 'the-one.exe'
     $guiExe = Join-Path $script:InstallDir 'the-one-app.exe'
@@ -617,21 +639,40 @@ function Test-RowL12 {
         elseif ($v1.IndexOf($guiExe, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $fails.Add("the Run value '$v1' does not name $guiExe") }
         if (-not (Test-Path -LiteralPath $desktopLnk)) { $fails.Add("the Desktop shortcut $desktopLnk does not exist") }
 
-        # 2. switch it off, then upgrade over it: the task is hidden on an upgrade, so it stays off
-        $off = Invoke-ProcessBounded $exe @('autostart', 'off') 'L12-off.txt' 60
-        Add-Info 'L12' "autostart off: finished=$($off.Finished) exit=$($off.ExitCode)"
-        if (-not $off.Finished -or $off.ExitCode -ne 0) { $fails.Add("autostart off did not finish cleanly (finished=$($off.Finished), exit=$($off.ExitCode))") }
-        if (Get-AutostartRunValue) { $fails.Add('after autostart off the Run value still exists') }
-        $r2 = Invoke-Installer $InstallerN 'L12-upgrade' 300
-        if ($r2.ExitCode -ne 0 -or $r2.TimedOut) { $fails.Add("the upgrade install exit code was $($r2.ExitCode) (timedOut=$($r2.TimedOut))") }
-        $v2 = Get-AutostartRunValue
-        Add-Info 'L12' "after the upgrade install: Run value='$v2'"
-        if ($v2) { $fails.Add("the upgrade install switched start at sign-in back on ('$v2')") }
+        # The upgrade steps alternate the setting so that each one follows an install that recorded
+        # the OPPOSITE box state: Inno's UsePreviousTasks would otherwise let a step pass vacuously.
+        # 2. off, then an upgrade: the preselection reads `status` (off) and the box is unchecked.
+        #    Only the status read explains this: the previous install's record was checked.
+        Set-L12Autostart $exe 'off' 'L12-off-2.txt' $fails
+        $v2 = Invoke-L12Upgrade 'L12-upgrade-off' @() $fails
+        if ($v2) { $fails.Add("step 2: an upgrade over a setting that was off switched it on ('$v2')") }
 
-        # 3. on, then a silent uninstall: the value must be gone (the uninstaller runs `autostart off`)
-        $on = Invoke-ProcessBounded $exe @('autostart', 'on') 'L12-on.txt' 60
-        Add-Info 'L12' "autostart on: finished=$($on.Finished) exit=$($on.ExitCode)"
-        if (-not $on.Finished -or $on.ExitCode -ne 0) { $fails.Add("autostart on did not finish cleanly (finished=$($on.Finished), exit=$($on.ExitCode))") }
+        # 3. on, then an upgrade: the box is checked and the value stays. The previous record was unchecked.
+        Set-L12Autostart $exe 'on' 'L12-on-3.txt' $fails
+        $v3a = Invoke-L12Upgrade 'L12-upgrade-on' @() $fails
+        if (-not $v3a) { $fails.Add('step 3: an upgrade over a setting that was on removed the Run value') }
+
+        # 4. off, then an upgrade: absent again. This records unchecked again.
+        Set-L12Autostart $exe 'off' 'L12-off-4.txt' $fails
+        $v4 = Invoke-L12Upgrade 'L12-upgrade-off-again' @() $fails
+        if ($v4) { $fails.Add("step 4: an upgrade over a setting that was off switched it on ('$v4')") }
+
+        # 5. an install recorded as 1.3.0 (no such feature then), still off: the box starts checked.
+        #    Only the version rule explains this. Each install rewrites DisplayVersion, so the fake
+        #    version does not leak into later steps.
+        Set-ItemProperty -LiteralPath $script:UninstallKey -Name 'DisplayVersion' -Value '1.3.0'
+        $v5 = Invoke-L12Upgrade 'L12-upgrade-from-130' @() $fails
+        if (-not $v5) { $fails.Add('step 5: an upgrade from a recorded 1.3.0 did not switch it on') }
+
+        # 6. on, then an upgrade with /TASKS=desktopicon: the command line wins, it deselects the
+        #    box, and setup applies off.
+        Set-L12Autostart $exe 'on' 'L12-on-6.txt' $fails
+        $v6 = Invoke-L12Upgrade 'L12-upgrade-tasks' @('/TASKS=desktopicon') $fails
+        if ($v6) { $fails.Add("step 6: an upgrade with /TASKS=desktopicon left the Run value ('$v6')") }
+        Add-Info 'L12' "Run values after steps 2-6: '$v2' | '$v3a' | '$v4' | '$v5' | '$v6'"
+
+        # 7. on, then a silent uninstall: the value must be gone (the uninstaller runs `autostart off`)
+        Set-L12Autostart $exe 'on' 'L12-on-7.txt' $fails
         if (-not (Get-AutostartRunValue)) { $fails.Add('after autostart on the Run value does not exist') }
         $unins = Join-Path $script:InstallDir 'unins000.exe'
         if (-not (Test-Path -LiteralPath $unins)) { $fails.Add("$unins does not exist"); return }
@@ -645,7 +686,7 @@ function Test-RowL12 {
         Add-Info 'L12' "after the uninstall: key gone=$keyGone; Run value='$v3'"
         if ($v3) { $fails.Add("the uninstall left the Run value behind ('$v3')") }
 
-        if ($fails.Count -eq 0) { Set-Row 'L12' 'PASS' "fresh install: Run value names the installed exe and the Desktop shortcut exists; off survives an upgrade install; uninstall removes the value" }
+        if ($fails.Count -eq 0) { Set-Row 'L12' 'PASS' "fresh install: Run value names the installed exe and the Desktop shortcut exists; an upgrade follows the current setting (off stays off, on stays on), a recorded 1.3.0 is switched on, /TASKS=desktopicon wins and switches it off; uninstall removes the value" }
         else { Set-Row 'L12' 'FAIL' ($fails -join '; ') }
     }
     finally {

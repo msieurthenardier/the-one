@@ -127,3 +127,61 @@ Flight Director notes:
   - Why it is not this flight's: the lane ran 979 s against a 780 s budget, under load. The flight touches no chats-list or filter code; its only `layout`-lane edit is `test_flow_narrow_criteria.py`'s Settings page pin. Re-run alone in WebKit, the file passed (2 passed).
   - Accepted as a timing flake and logged as a squawk candidate (c) for the debrief.
 - Legs 1-3 marked `completed`; the flight commits once.
+
+## Commit, PR and pre-HAT checks
+
+- Commit `c2710b90` "sortie/27: Start at sign-in" (66 files), pushed; the remote head was verified as `c2710b90` before each dispatch. Draft PR #435. `pr-lint`: success.
+- CI dispatches on `c2710b90`:
+  - `windows-packages.yml` mode=lifecycle: run 48745746435 (L1-L12, including L12 start at sign-in).
+  - `macos-packages.yml` mode=lifecycle: run 48745754851 (including L9c).
+  - `linux-packages.yml`: run 48745834615 (the .deb and AppImage for the VM check).
+- Linux VM check: the `packaging/linux/vm/` base images had never been provisioned on this host (no `$HOME/the-one-m32-vm`, no `m32/qemu` image). Flight Director call (a test-setup detail): provision them now (Docker 29.9.3, `/dev/kvm`, 752 GB free) and run the planned check, delegated to one crew agent.
+
+## Linux VM check
+
+Run 48745834615 (linux-packages on `c2710b90`): success; `gleepglorp-ai_1.3.0_amd64.deb` and `GleepGlorp_AI-1.3.0-x86_64.AppImage` downloaded. Provisioning: `m32/qemu` built; Debian base 512 s, Ubuntu base about 30 min (ISO download plus unattended install); no apparatus failures. Total wall time about 64 min. Guests: Ubuntu 26.04.1 (tray) and Debian 13 trixie (no tray). AppImage lived at `~/Applications/GleepGlorp_AI-1.3.0-x86_64.AppImage`. Each reboot was `sudo reboot` over ssh; checks were made about 75-90 s after the guest came back (about 85 s of uptime at check).
+
+| guest | package | on + status + file | reboot: running, window | off + reboot: not running, file gone | uninstall |
+|---|---|---|---|---|---|
+| Ubuntu | .deb | pass: `off`, `on`, `on`; `gleepglorp-ai.desktop`, `Exec=/usr/bin/the-one app --hidden`, `TryExec=/usr/bin/the-one` | pass: pid 1978 `/usr/bin/the-one app --hidden`; `/api/window/state` visible=false, mapped=false, tray=indicator; autostart enabled, tray=true | pass: `off`, directory empty, no process | pass (`apt remove`) |
+| Ubuntu | AppImage | pass: `gleepglorp-ai-appimage.desktop`, `Exec="<path>" app --hidden`, `TryExec=<path>` | pass: pid 1944 (mount) + 2050 (AppImage) `app --hidden`; visible=false, mapped=false, tray=indicator | pass | pass (file removed) |
+| Debian | .deb | pass: same file as Ubuntu | pass: pid 1099; visible=true, mapped=true, tray=none; window shown on screen; autostart enabled, tray=false | pass | pass |
+| Debian | AppImage | pass | pass: pid 1099 (mount) + 1161; visible=true, mapped=true, tray=none | pass | pass |
+
+`/api/live` returned ok in all four boots. Before each "off" the app was quit with `quit --wait` (the reboot would have otherwise been the only thing stopping it); after the reboot no `the-one` or AppImage process was present and `~/.config/autostart` was empty. Screendumps (scratchpad `/tmp/claude-1000/s/614947475010/scratchpad/linuxvm/`): `ubuntu-deb-boot1.png` (desktop, tray icon top right, no window), `ubuntu-appimage-boot1.png`, `ubuntu-deb-off.png`, `ubuntu-appimage-off.png`, `debian-deb-boot1.png` (app window open, dock icon), `debian-appimage-boot1.png`, `debian-deb-off.png`, `debian-appimage-off.png`.
+
+Deviations: none from the flight's expectation. Notes: the guest had no `curl`, so the window state was queried with a small Python script (credential read in-guest, never printed); the first boot's check at about 85 s left no timing to separate the 20 s tray retry from the first show, only the end state (window visible on Debian). Data dirs (`~/.local/share/the-one`) are left behind by uninstall, as designed. Both guests stopped with `vm.sh down`; base images left in place.
+
+## CI lifecycle results and HAT start
+
+- `windows-packages` 48745746435: success. Row L12 passed:
+  - a fresh install wrote the Run value `"C:\Program Files\GleepGlorp AI\the-one-app.exe" --hidden`, and the Desktop shortcut exists;
+  - `off` survived an upgrade install;
+  - uninstall removed the value.
+- `macos-packages` 48745754851: success. Row L9c passed: `autostart on` writes a valid launch agent, and `off` removes it.
+- `linux-packages` 48745834615: success.
+- HAT setup:
+  - The operator's PC has GleepGlorp AI 1.3.0 installed and running, and the CI build is also 1.3.0. A run over it would be an upgrade and hide the start-at-sign-in task, by design.
+  - HAT step 1 therefore starts with an uninstall, which keeps `%LOCALAPPDATA%\the-one` (docs/windows-install.md "Uninstalling").
+  - The CI installer was copied to `C:\Users\cprch\Downloads\gleepglorp-sortie27\the-one-setup-1.3.0.exe` (sha256 prefix b5a325669ce450bb).
+
+## Leg 4: installer-choice
+
+Implemented (uncommitted): `the-one.iss` (autostart task has no `Check:`; `UninstallKeyName`, `ReadUninstallValue`, `VersionKey`, `CommandLineSetsTasks`, `PreviousAutostartIsOn`, `InitializeWizard`, `AutostartOffSetup`, `IsUpgradeRun`), `lib.ps1` (`Invoke-Installer` gains `-ExtraArgs`), `lifecycle.ps1` (L12 reworked to 7 steps), version 1.4.0, `docs/releases/v1.4.0.md`, docs.
+- Deviation: the version-pad loop is a `for`, not a `while`, because `tests/test_windows_lifecycle_static.py` bans `while ` in `[Code]`.
+- Falsified pins: the autostart `Check: not IsUpgrade` pin (both tests failed with it back) and the `else if IsUpgradeRun then AutostartOffSetup` pin (failed with it removed). The other new pins are text pins and were not individually falsified.
+- Unit tier: `make test-unit` 14010 passed, 12 skipped (standalone run). ruff check and format clean.
+- Gate: `THE_ONE_TEST_NETNS=1 make gate QUERY='The Windows installer autostart task is now offered on every install with a preselection, the release version moved to 1.4.0, and release notes and lifecycle row L12 were reworked; could break packaging static pins, the About page release link, release notes parsing and version-dependent tests'`.
+  - It stopped in its unit phase: 1 failed, 14004 passed. The failure is `tests/test_chat_search_api.py::test_search_p95_over_a_thousand_chats_is_under_300_ms` (a latency bound, 0.85 s against 0.3 s). It also failed in isolation, and the host load average was 45 (another session's work), so it is load-induced; it passed in the earlier standalone unit run. No `capped:` line was produced because the gate never reached selection. The browser phase has NOT run. Needs a re-run of `make gate` on a quiet host.
+  - This is not a FULL change by the harness rules (no dependency or harness edit beyond the PowerShell `lib.ps1` helper), so `make gate-full` is not strictly required, but the Windows CI lifecycle run is the proof for the installer rows.
+
+## Review fix pass (leg 4)
+
+- `PreviousAutostartIsOn` now returns `ExecOk and (RC = 0)`; the pin in `tests/test_windows_lifecycle_static.py` follows. Falsified: with the weak `Result := (RC = 0);` back, `test_status_probe_runs_as_the_original_user_with_no_temp_file` failed; restored.
+- Comment added by `CommandLineSetsTasks` (`/LOADINF=` not scanned; failed status read on a 1.4.0+ upgrade applies off).
+- Redundant pins removed: the `AutostartSinceVersion = '1.4.0';` assertion (the `ISS.count("'1.4.0'") == 1` pin stays) and the `"Check:" not in` clause in `tests/test_packaging_metadata.py` (the static test keeps it).
+- `docs/releases/v1.4.0.md` reworded per the rule table (box ticked to match the current setting; Notes bullet; macOS Dock). Leg 04 AC1-AC7 ticked; AC8 left open.
+- Gate: `THE_ONE_TEST_NETNS=1 make gate QUERY='The Windows installer start-at-sign-in box is now offered and preselected on every install, the release version moved to 1.4.0 with new release notes; could break packaging static pins, release notes parsing and the About page version'`.
+  - Stopped in the unit phase (host load average about 40, no other test process of mine): 2 failed, 14003 passed, 17 skipped. No `capped:` line, since selection was never reached; the browser phase did NOT run.
+  - Failures: `test_search_p95_over_a_thousand_chats_is_under_300_ms` (failed again in isolation, 0.48 s against 0.3 s at load 36: load-induced, untouched) and `tests/test_chat_search_backfill.py::test_lifespan_backfills_and_stops_the_task` (passed in isolation: load flake). The 112 tests in the three directly touched files passed before the gate.
+  - AC8 stays open: needs a `make gate` on a quiet host.
