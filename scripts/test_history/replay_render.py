@@ -8,15 +8,6 @@ from typing import Any
 
 from scripts.test_history import cap, replay
 
-RULES = (
-    "frozen rules (DD14): bar 7 of 10 cases; range <commit>..<fixing commit>, source-only; "
-    "freshness against today's merge-base; the resolver's new_rev is the fixing commit; scores "
-    "and churn see only history before the failure (the case's cutoff); added files get no "
-    "per-test hit; query = the fixing commit's subject with its label stripped; engines "
-    "chromium unless the selector sets them; cap 100; candidates are today's catalog. Missing "
-    "evidence (target not in the catalog, change not computable, replay error) is a miss."
-)
-
 
 def caught(rows: list[dict[str, Any]]) -> int:
     return sum(1 for r in rows if r["caught"])
@@ -47,78 +38,91 @@ def _cell(row: dict[str, Any]) -> str:
     if row.get("error") and not row["caught"]:
         return f"MISS ({row['error']})"
     rank = f"rank {row['rank']}" if row["rank"] else "no hit"
-    return f"{'caught' if row['caught'] else 'MISS'} via {row['step'] or 'none'}; step 2: {rank}"
+    if not row["caught"]:
+        return f"MISS; step 2: {rank}"
+    return f"caught at position {row['position']} via {row['step']}; step 2: {rank}"
+
+
+def _pin(pin: dict[str, Any]) -> str:
+    if pin.get("error"):
+        return f"per-test store: UNREADABLE ({pin['error']})"
+    return (
+        f"per-test store: commit {(pin['commit'] or '-')[:9]}, sha256 {pin['sha256']}, "
+        f"{pin['passed']} passed records"
+    )
 
 
 def render(data: dict[str, Any]) -> str:
     bar = data["bar"]
     total = len(data["cases"])
-    orders = data["orders"]
-    lines = ["replay: the real catches through the gate's cap stage (Mission 40 Flight 3 DD14)"]
+    result = data["result"]
+    lines = [replay.NOT_BLIND]
     if data["search_unavailable"]:
         lines.append(
             "WARNING: the query ranking was unavailable: every case ran the NO-QUERY order, so "
             "this result is measured without the query"
         )
     b = data["breadth"]
+    lines += ["frozen rules (DD14):", *(f"  - {rule}" for rule in data["rules"])]
     lines += [
+        _pin(data["store"]),
+        "params: " + ", ".join(f"{k} {v}" for k, v in data["params"].items()),
+        "",
+        "replay: the real catches through the gate's cap stage (Mission 40 Flight 3 DD14)",
         f"classifier version {data['classifier_version']}; breadth: {b['fixing_commits']} "
         f"fixing commit(s), {b['fix_events']} fix event(s), areas {', '.join(b['areas']) or '-'}",
         f"cases {len(data['cases'])} in {data['groups']} shared-input group(s); freshness base "
         f"{(data['base'] or '-')[:9]}",
-        RULES,
         "",
         "RESULT",
     ]
-    for order in replay.ORDERS:
-        main = orders[order][replay.MAIN.name]
-        no_floor = orders[order][replay.NO_FLOOR.name]
-        n, nf = caught(main), caught(no_floor)
-        floor_n = by_step(main)[cap.STEP_FLOOR]
-        note = ""
-        if n >= bar and nf < bar:
-            note = "  (PASS NOT EARNED: it holds only with the floor's catches)"
-        lines.append(
-            f"  step 2 order {order}: {verdict(n, bar, total)}; floor-credited {floor_n}; "
-            f"without the floor {nf} of {total} ({'PASS' if nf >= bar else 'FAIL'}){note}"
-        )
-    lines += ["", "PER CASE (step 2 rank is the target's place in step 2's order)"]
+    main = result[replay.MAIN.name]
+    no_floor = result[replay.NO_FLOOR.name]
+    n, nf = caught(main), caught(no_floor)
+    floor_n = by_step(main)[cap.STEP_FLOOR]
+    note = ""
+    if n >= bar and nf < bar:
+        note = "  (PASS NOT EARNED: it holds only with the floor's catches)"
+    lines.append(
+        f"  {verdict(n, bar, total)}; floor-credited {floor_n}; "
+        f"without the floor {nf} of {total} ({'PASS' if nf >= bar else 'FAIL'}){note}"
+    )
+    lines += [
+        "",
+        "PER CASE (position is the target's place among the picks; step 2 rank is its place in "
+        "step 2's order)",
+    ]
     for i, case in enumerate(data["cases"], 1):
         lines.append(
             f"  #{i} group {case['group']} {case['target']}  "
             f"[{case['commit']}..{case['fixing_commit']} cutoff {case['cutoff']}]"
         )
-        for order in replay.ORDERS:
-            row = orders[order][replay.MAIN.name][i - 1]
-            extra = ""
-            if "step2" in row:
-                extra = (
-                    f"; step 2 size {row['step2']} ({row['step2_functions']} function-level, "
-                    f"{row['step2_files']} file-level); fallback lines {row['fallback_lines']}"
-                    f" in {len(row['fallback_paths'])} path(s)"
-                    f"{'; FLOOR TARGET' if row['floor_target'] else ''}"
-                )
-            lines.append(f"      {order:5} {_cell(row)}{extra}")
+        row = main[i - 1]
+        extra = ""
+        if "step2" in row:
+            extra = (
+                f"; step 2 size {row['step2']} ({row['step2_functions']} function-level, "
+                f"{row['step2_files']} file-level); fallback lines {row['fallback_lines']}"
+                f" in {len(row['fallback_paths'])} path(s)"
+                f"{'; FLOOR TARGET' if row['floor_target'] else ''}"
+            )
+        lines.append(f"      {_cell(row)}{extra}")
     lines += ["", "PER-STEP COUNTS (items picked per step, one line per distinct replay)"]
-    seen: set[tuple] = set()
-    for order in replay.ORDERS:
-        for case, row in zip(data["cases"], orders[order][replay.MAIN.name], strict=True):
-            if "counts" not in row or (case["group"], order) in seen:
-                continue
-            seen.add((case["group"], order))
-            counts = ", ".join(f"{s} {row['counts'].get(s, 0)}" for s in cap.STEPS)
-            lines.append(f"  group {case['group']} {order:5}: {row['picked']} items ({counts})")
+    seen: set[int] = set()
+    for case, row in zip(data["cases"], main, strict=True):
+        if "counts" not in row or case["group"] in seen:
+            continue
+        seen.add(case["group"])
+        counts = ", ".join(f"{s} {row['counts'].get(s, 0)}" for s in cap.STEPS)
+        lines.append(f"  group {case['group']}: {row['picked']} items ({counts})")
     lines += ["", "CONTRIBUTIONS (the step that picked the target)"]
-    header = "  " + " ".join(f"{s:>8}" for s in (*cap.STEPS, "none"))
-    lines.append(f"{header}")
-    for order in replay.ORDERS:
-        main = orders[order][replay.MAIN.name]
-        steps = by_step(main)
-        row = " ".join(f"{steps[s]:>8}" for s in cap.STEPS) + f" {total - caught(main):>8}"
-        lines.append(f"  {order:5}{row}")
-    for i, case in enumerate(data["cases"], 1):
-        picks = [orders[o][replay.MAIN.name][i - 1]["step"] or "none" for o in replay.ORDERS]
-        lines.append(f"  #{i} " + ", ".join(f"{o} {s}" for o, s in zip(replay.ORDERS, picks)))
+    lines.append("  " + " ".join(f"{s:>8}" for s in (*cap.STEPS, "none")))
+    steps = by_step(main)
+    lines.append(
+        "  " + " ".join(f"{steps[s]:>8}" for s in cap.STEPS) + f" {total - caught(main):>8}"
+    )
+    for i, _case in enumerate(data["cases"], 1):
+        lines.append(f"  #{i} {main[i - 1]['step'] or 'none'}")
     lines += ["", "SENSITIVITY (not the bar)"]
     for variant, label in (
         (replay.NO_FLOOR, "without the floor"),
@@ -128,33 +132,24 @@ def render(data: dict[str, Any]) -> str:
             "added files leaking (labelled: the store recorded these files after the failure)",
         ),
     ):
-        for order in replay.ORDERS:
-            rows = orders[order][variant.name]
-            main = orders[order][replay.MAIN.name]
-            lines.append(
-                f"  {label}, {order}: caught {caught(rows)} of {total}; {_changed(rows, main)}"
-            )
+        rows = result[variant.name]
+        lines.append(f"  {label}: caught {caught(rows)} of {total}; {_changed(rows, main)}")
     lines += [
         "",
         "BACKTEST (written in hindsight; no bar; hit = a picked item from a failing file)",
     ]
-    totals = {o: [0, 0] for o in replay.ORDERS}
+    hits = tried = 0
     for row in data["backtest"]:
         for f in row["files"]:
-            cells = ", ".join(f"{o} {f['state'][o]}" for o in replay.ORDERS)
-            lines.append(f"  {row['id']} ({row['commit']}) {f['file']}: {cells}")
-            for o in replay.ORDERS:
-                if f["state"][o] in ("hit", "MISS"):
-                    totals[o][1] += 1
-                    totals[o][0] += f["state"][o] == "hit"
-    lines.append(
-        "  totals (test gone counted in none): "
-        + "; ".join(f"{o} {h} of {n}" for o, (h, n) in totals.items())
-    )
+            lines.append(f"  {row['id']} ({row['commit']}) {f['file']}: {f['state']}")
+            if f["state"] in ("hit", "MISS"):
+                tried += 1
+                hits += f["state"] == "hit"
+    lines.append(f"  totals (test gone counted in none): {hits} of {tried}")
     lines += ["", "WARNINGS (distinct, over the main replays)"]
-    for text, n in data["warnings"].items():
+    for text, count in data["warnings"].items():
         tag = " [expected on every replay]" if replay.EXPECTED_WARNING in text else ""
-        lines.append(f"  x{n} {text}{tag}")
+        lines.append(f"  x{count} {text}{tag}")
     lines += [
         "",
         f"replay wall time {data['seconds']}s; host load (1 min) {data['load'][0]} at start, "

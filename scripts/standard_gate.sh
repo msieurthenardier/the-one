@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The browser half of the standard gate (`make gate`; M39 F1 L6, capped by M40 F3 L4): ask the
-# selector for a capped selection (at most 100 items: the floor, the code the change touches,
-# then the query), say what it picked, then run only those, 3 children at a time.
+# selector for a capped selection (at most 100 items: the floor, the change's own edited tests,
+# the code the change touches, and 30 slots reserved for the query), say what it picked and what
+# it left out, then run only those, 3 children at a time.
 #
 # Fails safe: when `select --cap` exits non-zero or its JSON cannot be read, the gate runs the
 # floor alone (`python -m scripts.test_map floor`, both engines, one case each), never the full
@@ -47,9 +48,13 @@ picks, counts = d["picks"], d["counts"]
 engines = d["engines"]
 for w in d.get("warnings", []):
     print(f"standard gate: warning: {w}")
-parts = ", ".join(f"{s} {counts.get(s, 0)}" for s in ("floor", "change", "in-file", "query", "score"))
+kinds = ("floor", "edited", "change", "in-file", "query", "score")
+parts = ", ".join(f"{s} {counts.get(s, 0)}" for s in kinds)
 cap, query, joined = d["cap"], d.get("query"), ",".join(engines)
 print(f"standard gate: capped: {len(picks)} item(s) of at most {cap} ({parts})")
+left_out = d.get("left_out")
+if left_out:
+    print(f"standard gate: {left_out}")
 if len(engines) > 1:
     why = (d.get("selection") or {}).get("engines_reason") or "the selection asked for both"
     print(f"standard gate: engines: {joined} ({why})")

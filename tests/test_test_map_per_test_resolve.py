@@ -307,6 +307,46 @@ def test_a_change_with_no_base_resolves_to_a_note(world) -> None:
     assert hits.error is None and hits.function == {} and any("no main" in n for n in hits.notes)
 
 
+# ── breadths (M40 F4) ────────────────────────────────────────────────────────
+
+
+def test_breadths_list_the_user_count_of_every_unit_an_item_hits(world) -> None:
+    repo, base, store_at = world
+    # f1 is run by a and c (2 users), g by c alone (1 user)
+    edits = {MOD: MOD_SRC.replace("return 1", "return 11"), OTHER: OTHER_SRC.replace("0", "5")}
+    hits = per_test_resolve.resolve(repo, change_of(repo, base, edits), store_path=store_at(base))
+    assert hits.error is None
+    assert hits.breadths == {item("a", "[chromium]"): [2], item("c"): [2, 1]}
+    # one entry per hit, so the lists are as long as the hit counts
+    assert {i: len(b) for i, b in hits.breadths.items()} == hits.function
+
+
+def test_breadths_cover_both_levels_of_one_item(world) -> None:
+    repo, base, store_at = world
+    stored = change_of(repo, base, {MOD: MOD_SRC.replace("return 1", "return 11")}, "store")
+    edited = MOD_SRC.replace("    return 1\n", "    return 1\n    # note\n").replace(
+        "return 2", "return 22"
+    )
+    change = change_of(repo, base, {MOD: edited}, "tip")
+    change = diff.Change(base=base, new_rev=change.new_rev, files=change.files)
+    hits = per_test_resolve.resolve(repo, change, store_path=store_at(stored.new_rev))
+    assert hits.function == {item("b"): 1, item("c"): 1}
+    assert hits.file == {item("a", "[chromium]"): 1, item("b"): 1, item("c"): 1}
+    # b hits f2 (b and c run it) and the file-level unit (a, b and c); a only the file unit
+    assert sorted(hits.breadths[item("b")]) == [2, 3]
+    assert hits.breadths[item("a", "[chromium]")] == [3]
+    assert {i: len(b) for i, b in hits.breadths.items()} == {
+        i: hits.function.get(i, 0) + hits.file.get(i, 0) for i in hits.breadths
+    }
+
+
+def test_breadths_are_emptied_with_the_hits_on_an_error(world, tmp_path) -> None:
+    repo, base, _store_at = world
+    change = change_of(repo, base, {MOD: MOD_SRC.replace("return 1", "return 11")})
+    hits = per_test_resolve.resolve(repo, change, store_path=tmp_path / "none.gz")
+    assert hits.error and hits.breadths == {}
+
+
 # ── the package guard ────────────────────────────────────────────────────────
 
 

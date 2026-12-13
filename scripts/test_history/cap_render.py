@@ -6,6 +6,7 @@ The capped file (UTF-8, ``run-tests.sh --parallel N --select FILE`` reads it; it
     # capped
     # engines: chromium            (the gate engines, a comma list)
     # query: <the sanitized query, or empty>
+    # candidates: change=M in-file=M edited=M area=N/T   (only when the rule ranked)
     # full: <reason>               (only when the selector said FULL)
     # child 1
     <item id>                      (one per line, verbatim: brackets and spaces included)
@@ -29,12 +30,53 @@ def capped_text(capped: Capped) -> str:
         f"# engines: {','.join(capped.engines)}",
         f"# query: {capped.query}",
     ]
+    counts = candidate_counts(capped.ranked)
+    if counts:
+        lines.append(
+            f"# candidates: change={counts['change']} in-file={counts['in-file']} "
+            f"edited={counts['edited']} area={counts['area']}/{counts['area_total']}"
+        )
     if capped.full:
         lines.append(f"# full: {capped.full_reason}")
     for n in range(CHILDREN):
         lines.append(f"# child {n + 1}")
         lines.extend(capped.children[n] if n < len(capped.children) else [])
     return "\n".join(lines) + "\n"
+
+
+def candidate_counts(ranked) -> dict[str, int] | None:
+    """What each step could have taken (M40 F4 DD8), in items; ``area`` is the areas run (the
+    ranked ``candidates["area"]`` is the entries NOT run, a different count) of ``area_total``.
+    ``None`` when the stage did not rank."""
+    if ranked is None:
+        return None
+    cand = ranked.candidates
+    return {
+        "change": cand.get("change", 0),
+        "in-file": cand.get("in-file", 0),
+        "edited": cand.get("edited", 0),
+        "area": ranked.areas_run,
+        "area_total": ranked.areas_total,
+    }
+
+
+def left_out_line(ranked) -> str | None:  # ranked: a ``cap_rule.Ranked``
+    """What the new rule left out (M40 F4 DD8), for the steps whose candidates exceeded their
+    picks, in items: ``left out: change 2,170 of 2,244, edited 78 of 98, query short: 12 of
+    reserve 30, area floor 6 of 13 not reached``. The query has no "of M" (similarity ranks
+    every function) and prints only on a shortfall against its reserve (``<``: the give-back
+    can raise it above). ``None`` when nothing was left out."""
+    parts: list[str] = []
+    for step in ("change", "edited", "in-file"):
+        cand, got = ranked.candidates.get(step, 0), ranked.picked.get(step, 0)
+        if cand > got:
+            parts.append(f"{step} {cand - got:,} of {cand:,}")
+    if ranked.counts.get("query", 0) < ranked.reserve:
+        parts.append(f"query short: {ranked.counts.get('query', 0)} of reserve {ranked.reserve}")
+    missed = ranked.areas_total - ranked.areas_run
+    if missed > 0:
+        parts.append(f"area floor {missed} of {ranked.areas_total} not reached")
+    return "left out: " + ", ".join(parts) if parts else None
 
 
 def summary(capped: Capped) -> list[str]:
@@ -49,6 +91,9 @@ def summary(capped: Capped) -> list[str]:
         f"added files {len(capped.added)}",
         f"cap stage time: {capped.seconds:.1f}s",
     ]
+    left_out = left_out_line(capped.ranked) if capped.ranked is not None else None
+    if left_out:
+        out.insert(1, left_out)
     out.extend(f"warning: {w}" for w in capped.warnings)
     return out
 
@@ -64,6 +109,7 @@ def explain(selection_explain: str, capped: Capped) -> str:
 
 
 def as_json(capped: Capped, selection: dict) -> str:
+    ranked = capped.ranked
     return json.dumps(
         {
             "selection": selection,
@@ -73,6 +119,9 @@ def as_json(capped: Capped, selection: dict) -> str:
             "full": capped.full,
             "full_reason": capped.full_reason,
             "counts": capped.counts,
+            "left_out": left_out_line(ranked) if ranked is not None else None,
+            "candidates": candidate_counts(ranked),
+            "reserve": ranked.reserve if ranked is not None else None,
             "warnings": capped.warnings,
             "seconds": capped.seconds,
             "step2": [{"item": i, "level": m, "hits": n} for i, m, n in capped.step2],

@@ -51,7 +51,7 @@ Development and the required gate run on Linux or Windows WSL2. `scripts/run-tes
 ```bash
 pip install -e ".[all-llms,dev]"
 pre-commit install
-make gate            # standard gate: unit tests, then at most 100 browser tests (floors, the code your change touches, then QUERY='...' describing the change)
+make gate            # standard gate: unit tests, then at most 100 browser tests (floors, your change's own edited tests, the code it touches, and 30 slots reserved for QUERY='...' describing the change)
 make gate-full       # full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
 make gate-release    # release gate, both engines (a release): unit tests, then every lane in Chromium and WebKit
 # A harness change gets a capped set under both engines, and the gate says so: run `make gate-full` before merge.

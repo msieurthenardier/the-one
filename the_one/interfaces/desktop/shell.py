@@ -96,6 +96,7 @@ _SPLASH_TEXT_ONLY_TEMPLATE = """<!DOCTYPE html>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body {
     width: 100%; height: 100%;
+    overflow: hidden;
     background: __BG__;
     display: flex; align-items: center; justify-content: center;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -209,6 +210,7 @@ def _splash_html(theme: str = "dark") -> str:
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
   html, body {{
     width: 100%; height: 100%;
+    overflow: hidden;
     background: {bg};
     display: flex; align-items: center; justify-content: center;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -221,7 +223,7 @@ def _splash_html(theme: str = "dark") -> str:
     align-items: center; gap: 18px;
   }}
   .logo img {{
-    width: 240px;
+    width: 200px;
     height: auto;
     display: block;
   }}

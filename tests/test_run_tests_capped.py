@@ -34,8 +34,20 @@ SPACED = "tests/browser/test_x.py::test_y[after-5 times-want1]"
 BARE = "tests/browser/test_flow_chat.py::test_chat_send_receives_mock_response"
 
 
-def _capped(tmp_path: Path, *, engines: str = "chromium", query: str = "", body=None) -> Path:
+CANDIDATES = "# candidates: change=2244 in-file=10 edited=98 area=7/13"
+
+
+def _capped(
+    tmp_path: Path,
+    *,
+    engines: str = "chromium",
+    query: str = "",
+    body=None,
+    candidates: str | None = None,
+) -> Path:
     lines = ["# capped", f"# engines: {engines}", f"# query: {query}"]
+    if candidates is not None:
+        lines.append(candidates)
     lines += (
         body if body is not None else ["# child 1", A, B, "# child 2", SPACED, "# child 3", BARE]
     )
@@ -94,6 +106,15 @@ def test_a_capped_file_schedules_its_children_and_plan_lists_them(tmp_path: Path
     assert env["select"] == "unset"  # a capped child never reads the selection file
     for banned in ("--parallel", "--plan", "--lane", "--select"):
         assert all(banned not in a for args, _e in kids.values() for a in args)
+
+
+def test_a_candidates_line_does_not_disturb_the_runner(tmp_path: Path) -> None:
+    sel = _capped(tmp_path / "s", candidates=CANDIDATES)
+    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    kids = _children(out)
+    items = {k: [a for a in args if a.startswith("tests/")] for k, (args, _e) in kids.items()}
+    assert items == {"capped-1": [A, B], "capped-2": [SPACED], "capped-3": [BARE]}
 
 
 def test_an_id_with_a_space_reaches_the_child_as_one_argument(tmp_path: Path) -> None:
@@ -196,33 +217,73 @@ def test_a_non_capped_selection_still_schedules_lanes_and_the_smoke_child(tmp_pa
 # --- The run record (D4, D6) ---------------------------------------------------------------
 
 
-def test_read_capped_reads_the_query_and_the_items_only(tmp_path: Path) -> None:
+def test_read_capped_reads_the_query_the_items_and_the_candidates_only(tmp_path: Path) -> None:
     long_query = "q" * 700
     f = _selection(
         tmp_path,
         "# capped",
         "# engines: chromium",
         f"# query: {long_query}",
+        CANDIDATES,
+        "# full: a reason that never reaches a record",
         "# child 1",
         A,
         SPACED,
     )
     got = record.read_capped(f)
-    assert got == {"query": "q" * 500, "items": [A, SPACED]}
+    assert got == {
+        "query": "q" * 500,
+        "items": [A, SPACED],
+        "candidates": {
+            "change": 2244,
+            "in-file": 10,
+            "edited": 98,
+            "area": 7,
+            "area_total": 13,
+        },
+    }
     assert record.read_capped(tmp_path / "missing") == {}
 
 
-def test_fingerprint_writes_query_and_items_into_run_json_only_when_capped(
+@pytest.mark.parametrize(
+    "line, want",
+    [
+        ("# candidates: change=5 bogus=3 edited=x in-file=-1 noequals area=7", {"change": 5}),
+        ("# candidates: area=7/x area=a/13 area=7/ change=1.5 edited=2", {"edited": 2}),
+        ("# candidates: area=-7/13 change=٣ in-file=4", {"in-file": 4}),
+        ("# candidates:", None),
+        ("# candidates: junk only", None),
+        (None, None),
+    ],
+)
+def test_read_capped_skips_a_bad_candidates_token_and_omits_the_key_when_none_survive(
+    tmp_path: Path, line: str | None, want: dict | None
+) -> None:
+    f = _capped(tmp_path, query="q", candidates=line)
+    got = record.read_capped(f)
+    assert got.get("candidates") == want
+    assert ("candidates" in got) == (want is not None)
+    assert got["items"] == [A, B, SPACED, BARE]
+
+
+def test_fingerprint_writes_query_items_and_candidates_into_run_json_only_when_capped(
     tmp_path: Path,
 ) -> None:
-    f = _capped(tmp_path / "s", query="chat composer")
+    f = _capped(tmp_path / "s", query="chat composer", candidates=CANDIDATES)
     out, run_out = tmp_path / "fp.json", tmp_path / "run.json"
     record.fingerprint(REPO, out, run_out=run_out, mode="capped", engines=["chromium"], capped=f)
     run = json.loads(run_out.read_text())
     assert run["query"] == "chat composer" and run["items"] == [A, B, SPACED, BARE]
+    assert run["candidates"] == {
+        "change": 2244,
+        "in-file": 10,
+        "edited": 98,
+        "area": 7,
+        "area_total": 13,
+    }
     record.fingerprint(REPO, out, run_out=run_out, mode="select", engines=["chromium"])
     run = json.loads(run_out.read_text())
-    assert "query" not in run and "items" not in run
+    assert "query" not in run and "items" not in run and "candidates" not in run
 
 
 @_HISTORY_TIMEOUT
@@ -242,6 +303,31 @@ def test_a_capped_run_is_recorded_with_its_query_and_items(tmp_path: Path) -> No
 
 
 @_HISTORY_TIMEOUT
+def test_a_capped_run_records_its_candidates_in_the_store(tmp_path: Path) -> None:
+    sel = _capped(
+        tmp_path / "s",
+        query="chat composer",
+        candidates=CANDIDATES,
+        body=["# child 1", A, "# child 2", B],
+    )
+    proc, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    (run,) = _store(store_dir, "run")  # read back from the store, not run.json
+    assert run["candidates"] == {
+        "change": 2244,
+        "in-file": 10,
+        "edited": 98,
+        "area": 7,
+        "area_total": 13,
+    }
+    # a capped file without the line (the floor fallback, an old file) has no key
+    sel2 = _capped(tmp_path / "s2", query="q", body=["# child 1", A])
+    _, _o, store2 = _history_run(tmp_path / "b", "--parallel", "3", "--select", str(sel2))
+    (run2,) = _store(store2, "run")
+    assert "candidates" not in run2 and run2["items"] == [A]
+
+
+@_HISTORY_TIMEOUT
 def test_a_capped_failure_carries_its_child_as_the_lane(tmp_path: Path) -> None:
     sel = _capped(tmp_path / "s", body=["# child 1", A])
     proc, _out, store_dir = _history_run(
@@ -258,6 +344,7 @@ def test_a_run_without_capped_stores_neither_query_nor_items(tmp_path: Path) -> 
     _, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
     (run,) = _store(store_dir, "run")
     assert run["mode"] == "select" and "query" not in run and "items" not in run
+    assert "candidates" not in run
 
 
 def test_no_consumer_requires_a_lane_to_be_canonical() -> None:

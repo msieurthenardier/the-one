@@ -124,3 +124,63 @@ def test_the_universe_helper_reads_the_collected_items_of_a_catalog() -> None:
         "b": record("b", [], False),
     }
     assert code_match.universe_items(cat) == {"a": ["a[1]", "a[2]"]}
+
+
+# -- breadths and reached (M40 F4) -------------------------------------------------------------
+
+
+def test_breadths_follow_the_kept_hits_and_concatenate_where_store_items_merge() -> None:
+    chromium = f"{fn('fresh')}[chromium]"
+    # two vanished cases both fall back to the representative item, so their lists merge
+    hits = Hits(
+        function={f"{fn('fresh')}[x]": 2, f"{fn('fresh')}[y]": 1, fn("stale"): 1},
+        file={chromium: 1},
+        breadths={
+            f"{fn('fresh')}[x]": [30, 4],
+            f"{fn('fresh')}[y]": [7],
+            fn("stale"): [9],
+            chromium: [500],
+        },
+    )
+    got = code_match.measured(hits, result(), UNIVERSE, NO_ALIASES)
+    assert got.function_hits == {chromium: 3} and got.file_hits == {chromium: 1}
+    assert sorted(got.breadths[chromium]) == [4, 7, 30, 500]  # the set-aside stale item is gone
+    assert set(got.breadths) == set(got.function_hits) | set(got.file_hits)
+
+
+def test_a_store_item_at_both_levels_adds_its_breadths_once() -> None:
+    chromium = f"{fn('fresh')}[chromium]"
+    hits = Hits(function={chromium: 1}, file={chromium: 1}, breadths={chromium: [3, 8]})
+    got = code_match.measured(hits, result(), UNIVERSE, NO_ALIASES)
+    assert got.breadths == {chromium: [3, 8]}
+
+
+def test_reached_is_the_least_breadth_before_the_freshness_filter() -> None:
+    chromium, webkit = f"{fn('fresh')}[chromium]", f"{fn('fresh')}[webkit]"
+    hits = Hits(
+        function={chromium: 1, webkit: 1, fn("stale"): 1, fn("shared"): 1, fn("gone"): 1},
+        breadths={
+            chromium: [40, 90],
+            webkit: [12],
+            fn("stale"): [60],
+            fn("shared"): [25, 1000],
+            fn("gone"): [2],
+        },
+    )
+    got = code_match.measured(hits, result(), UNIVERSE, NO_ALIASES)
+    # every status counts: the stale and shared records are evidence; an unmapped one is not
+    assert got.reached == {fn("fresh"): 12, fn("stale"): 60, fn("shared"): 25}
+    assert fn("stale") not in got.function_hits and fn("stale") not in got.breadths
+
+
+def test_reached_takes_the_minimum_over_store_items_of_one_function() -> None:
+    index = aliases.build_index(
+        [{"id": "a1", "old": fn("renamed_old"), "new": fn("renamed_new"), "ts": "2026-01-01"}]
+    )
+    hits = Hits(
+        function={fn("renamed_old"): 1, fn("renamed_new"): 1},
+        breadths={fn("renamed_old"): [70], fn("renamed_new"): [150]},
+    )
+    got = code_match.measured(hits, result(), UNIVERSE, index)
+    assert got.reached == {fn("renamed_new"): 70}
+    assert got.breadths == {fn("renamed_new"): [70, 150]}

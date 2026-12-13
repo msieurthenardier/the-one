@@ -85,6 +85,8 @@ class Hits:
     function: dict[str, int] = field(default_factory=dict)
     file: dict[str, int] = field(default_factory=dict)
     units: list[tuple[str, str, int]] = field(default_factory=list)  # (label, level, n items)
+    # test item id -> the user count of every resolution entry (unit) it hits, either level
+    breadths: dict[str, list[int]] = field(default_factory=dict)
     store_commit: str | None = None
     base: str | None = None
     new_rev: str | None = None
@@ -143,7 +145,7 @@ def resolve(
     try:
         return _resolve(repo, change, store_path, new_rev, files, hits, leak_added)
     except Exception as exc:
-        hits.function, hits.file, hits.units = {}, {}, []
+        hits.function, hits.file, hits.units, hits.breadths = {}, {}, [], {}
         hits.error = f"{type(exc).__name__}: {exc}"
         return hits
 
@@ -175,6 +177,7 @@ def _resolve(
     resolver = _Recording(repo, data, commit, change.base, in_history, new_rev, change.new_rev)
     function: dict[int, int] = {}
     level_file: dict[int, int] = {}
+    breadths: dict[int, list[int]] = {}
     for fc in files if files is not None else change.files:
         if not rules.is_measured_kind(fc.path):
             continue
@@ -199,9 +202,11 @@ def _resolve(
             counts = level_file if at_file else function
             for user in users:
                 counts[user] = counts.get(user, 0) + 1
+                breadths.setdefault(user, []).append(len(users))
             hits.units.append((reason, FILE if at_file else FUNCTION, len(users)))
     hits.function = {data.tests[i]: n for i, n in sorted(function.items())}
     hits.file = {data.tests[i]: n for i, n in sorted(level_file.items())}
+    hits.breadths = {data.tests[i]: b for i, b in sorted(breadths.items())}
     hits.measured_lines = resolver.measured_lines
     hits.fallback_lines = resolver.fallback_lines
     return hits
