@@ -53,6 +53,7 @@ DD2_ROWS = [
     ("library/secrets/s1", "#studio/secrets/s1"),
     ("settings", "#admin"),
     ("settings/appearance", "#admin/appearance"),
+    ("settings/startup", "#admin/startup"),
     ("settings/date-and-time", "#admin/date-and-time"),
     ("settings/prompts", "#admin/prompts"),
     ("settings/encryption", "#admin/encryption"),

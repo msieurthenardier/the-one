@@ -83,7 +83,11 @@ SetupLogging=yes
 ; Left commented so the current unsigned build is unaffected.
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional icons:"
+; Both are checked by default (no unchecked flag). autostart shows on every install, fresh or
+; upgrade: InitializeWizard (in [Code]) preselects it from the person's current setting, and
+; ssPostInstall applies whatever the box says. Sortie 27 DD9 (amended, leg 4).
+Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional tasks:"
+Name: "autostart"; Description: "&Start {#AppName} when I sign in"; GroupDescription: "Additional tasks:"
 
 [Files]
 ; The entire one-dir (the-one.exe + _internal/ payload) from the PyInstaller distpath that
@@ -239,15 +243,308 @@ begin
   CheckThenKill('uninstall', Present);
 end;
 
+// --- Sortie 27 (DD9): start at sign-in ------------------------------------------------------
+// True when this AppId already has an uninstall entry, in either registry view (the entry is
+// written in the 64-bit view under ArchitecturesInstallIn64BitMode=x64compatible). The key is
+// the AppId in [Setup] plus Inno's _is1 suffix, written as a plain string. The shipped AppId
+// line has one escaped opening brace and two closing ones, so the effective key ends in }}_is1
+// (the frozen identity; lifecycle.ps1 reads the same key).
+// The key string lives in this one function (no ExpandConstant: the brace is literal).
+function UninstallKeyName: String;
+begin
+  Result := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{CAEEFB46-2698-4048-AD9F-0120D0B7174A}}_is1';
+end;
+
+function IsUpgrade: Boolean;
+var
+  Key: String;
+begin
+  Key := UninstallKeyName;
+  Result := RegValueExists(HKLM64, Key, 'UninstallString')
+         or RegValueExists(HKLM32, Key, 'UninstallString');
+end;
+
+// A value of the existing uninstall entry (64-bit view first, then 32-bit); False when absent.
+function ReadUninstallValue(const Name: String; var Value: String): Boolean;
+var
+  Key: String;
+begin
+  Key := UninstallKeyName;
+  Result := RegQueryStringValue(HKLM64, Key, Name, Value)
+         or RegQueryStringValue(HKLM32, Key, Name, Value);
+end;
+
+const
+  // The first version that has the start-at-sign-in feature. An install older than this has no
+  // `autostart` command (never run it) and was never offered the choice.
+  AutostartSinceVersion = '1.4.0';
+
+// "1.3.0" -> 1003000: cut at the first character that is not a digit or a dot, split on dots,
+// pad with 0, each part capped at 999. Empty or unparseable input gives 0 (before everything).
+function VersionKey(S: String): Integer;
+var
+  I, Part, N: Integer;
+  Cur: String;
+begin
+  for I := 1 to Length(S) do
+    if not (((S[I] >= '0') and (S[I] <= '9')) or (S[I] = '.')) then
+    begin
+      S := Copy(S, 1, I - 1);
+      Break;
+    end;
+  S := S + '.';
+  Result := 0;
+  Part := 0;
+  Cur := '';
+  for I := 1 to Length(S) do
+  begin
+    if S[I] = '.' then
+    begin
+      if Part < 3 then
+      begin
+        N := StrToIntDef(Cur, 0);
+        if N > 999 then N := 999;
+        Result := Result * 1000 + N;
+        Part := Part + 1;
+      end;
+      Cur := '';
+    end
+    else
+      Cur := Cur + S[I];
+  end;
+  for I := Part + 1 to 3 do
+    Result := Result * 1000;
+end;
+
+// True when /TASKS= or /MERGETASKS= is on the command line: those win over the preselection.
+// Accepted edge: /LOADINF= can also supply tasks and is not scanned. Also accepted: a failed
+// status read on a 1.4.0+ upgrade leaves the box unchecked, so it applies off (never turn on
+// what we cannot confirm).
+function CommandLineSetsTasks: Boolean;
+var
+  I: Integer;
+  P: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+  begin
+    P := Uppercase(ParamStr(I));
+    if (Pos('/TASKS=', P) = 1) or (Pos('/MERGETASKS=', P) = 1)
+       or (Pos('-TASKS=', P) = 1) or (Pos('-MERGETASKS=', P) = 1) then
+      Result := True;
+  end;
+end;
+
+// Captured once in InitializeWizard: the uninstall key is rewritten during the install, so
+// ssPostInstall must not read it again.
+var
+  IsUpgradeRun: Boolean;
+
+// Reads the current setting from the install that is still in place (nothing is copied before
+// PrepareToInstall), as the person who ran setup: ExecAsOriginalUser, never the elevated account.
+// The answer is the exit code of `findstr /x on`, so no file is needed ({tmp} belongs to the
+// elevated account, which another original user could not write). True only for `on`; `off`,
+// `unsupported (...)`, an error, no output and a missing exe all read as False. There is no
+// timeout on the wait; that is accepted because `status` is a registry read.
+function PreviousAutostartIsOn: Boolean;
+var
+  RC: Integer;
+  ExecOk: Boolean;
+  OldDir, Exe: String;
+begin
+  Result := False;
+  if not ReadUninstallValue('InstallLocation', OldDir) then
+  begin
+    Log('setup autostart preselect: no InstallLocation in the uninstall entry, leaving it unchecked');
+    Exit;
+  end;
+  Exe := AddBackslash(OldDir) + 'the-one.exe';
+  if not FileExists(Exe) then
+  begin
+    Log('setup autostart preselect: ' + Exe + ' does not exist, leaving it unchecked');
+    Exit;
+  end;
+  ExecOk := ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'),
+       '/C ""' + Exe + '" autostart status | findstr /x on >nul"', '',
+       SW_HIDE, ewWaitUntilTerminated, RC);
+  if not ExecOk then
+    Log('setup autostart preselect: ExecAsOriginalUser returned False, RC=' + IntToStr(RC))
+  else
+    Log('setup autostart preselect: status probe returned, RC=' + IntToStr(RC));
+  Result := ExecOk and (RC = 0);
+end;
+
+// Setup only: ExecAsOriginalUser makes `autostart on` write the HKCU Run value of the account
+// that ran the installer, never the elevated one's. A failure is logged and never fails the
+// install.
+procedure AutostartOnSetup;
+var
+  RC: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\the-one.exe');
+  if not FileExists(Exe) then
+  begin
+    Log('setup autostart: ' + Exe + ' does not exist, nothing to run');
+    Exit;
+  end;
+  Log('setup autostart: ExecAsOriginalUser ' + Exe + ' autostart on');
+  if not ExecAsOriginalUser(Exe, 'autostart on', '', SW_HIDE, ewWaitUntilTerminated, RC) then
+    Log('setup autostart: ExecAsOriginalUser returned False, RC=' + IntToStr(RC))
+  else
+    Log('setup autostart: returned, RC=' + IntToStr(RC));
+end;
+
+// Setup only: an unchecked box on an upgrade switches the setting off (the same account rule as
+// AutostartOnSetup). A failure is logged and never fails the install.
+procedure AutostartOffSetup;
+var
+  RC: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\the-one.exe');
+  if not FileExists(Exe) then
+  begin
+    Log('setup autostart off: ' + Exe + ' does not exist, nothing to run');
+    Exit;
+  end;
+  Log('setup autostart off: ExecAsOriginalUser ' + Exe + ' autostart off');
+  if not ExecAsOriginalUser(Exe, 'autostart off', '', SW_HIDE, ewWaitUntilTerminated, RC) then
+    Log('setup autostart off: ExecAsOriginalUser returned False, RC=' + IntToStr(RC))
+  else
+    Log('setup autostart off: returned, RC=' + IntToStr(RC));
+end;
+
+// The decision, computed once in InitializeWizard (also in /SILENT and /VERYSILENT runs).
+// WizardSelectTasks called from InitializeWizard does not take effect: the task list is built
+// (and UsePreviousTasks restores the last install's boxes) after it, and a silent install never
+// shows the Tasks page (CI run 49023529464, row L12). So the decision is applied in two places:
+// interactive, to the visible box when the Tasks page is first shown (CurPageChanged); silent,
+// straight from AutostartWanted at ssPostInstall.
+var
+  AutostartDecided: Boolean;   // False when /TASKS= or /MERGETASKS= is on the command line
+  AutostartWanted: Boolean;
+  PreselectApplied: Boolean;   // the Tasks page got the decision once; Back never re-applies it
+
+// Once, before the wizard pages. Fresh install or a version before the feature: wanted, and the
+// old exe is never run. Otherwise it follows the status probe. /TASKS= and /MERGETASKS= on the
+// command line win: no probe at all, no decision.
+procedure InitializeWizard;
+var
+  Want: Boolean;
+  PrevVersion: String;
+begin
+  IsUpgradeRun := IsUpgrade;
+  AutostartDecided := False;
+  PreselectApplied := False;
+  if CommandLineSetsTasks then
+  begin
+    Log('setup autostart preselect: /TASKS or /MERGETASKS on the command line, not preselecting');
+    Exit;
+  end;
+  if not IsUpgradeRun then
+  begin
+    Want := True;
+    Log('setup autostart preselect: fresh install, checked');
+  end
+  else
+  begin
+    if not ReadUninstallValue('DisplayVersion', PrevVersion) then
+      PrevVersion := '';
+    if VersionKey(PrevVersion) < VersionKey(AutostartSinceVersion) then
+    begin
+      Want := True;
+      Log('setup autostart preselect: upgrade from "' + PrevVersion + '" (before the feature), checked');
+    end
+    else
+    begin
+      Want := PreviousAutostartIsOn;
+      if Want then
+        Log('setup autostart preselect: upgrade from "' + PrevVersion + '", current setting on, checked')
+      else
+        Log('setup autostart preselect: upgrade from "' + PrevVersion + '", current setting off or unreadable, unchecked');
+    end;
+  end;
+  AutostartWanted := Want;
+  AutostartDecided := True;
+end;
+
+// Interactive: the decision goes onto the visible box the first time the Tasks page is shown,
+// after the task list exists and the previous tasks were restored. Once only: Back and forward
+// again must keep the person's own change.
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpSelectTasks) and AutostartDecided and (not PreselectApplied) then
+  begin
+    PreselectApplied := True;
+    if AutostartWanted then
+      WizardSelectTasks('autostart')
+    else
+      WizardSelectTasks('!autostart');
+    Log('setup autostart preselect: applied to the Tasks page');
+  end;
+end;
+
+// Uninstall: plain Exec (ExecAsOriginalUser is setup-only), so `autostart off` runs as the
+// uninstaller's own user. Same limitation as the quit call above: when the elevating account is
+// not the person who installed, their own entry stays behind and points at a missing exe, which
+// Windows skips silently (docs/windows-install.md).
+procedure AutostartOffUninstall;
+var
+  RC: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\the-one.exe');
+  if not FileExists(Exe) then
+  begin
+    Log('uninstall autostart: ' + Exe + ' does not exist, nothing to run');
+    Exit;
+  end;
+  Log('uninstall autostart: Exec ' + Exe + ' autostart off');
+  if not Exec(Exe, 'autostart off', '', SW_HIDE, ewWaitUntilTerminated, RC) then
+    Log('uninstall autostart: Exec returned False, RC=' + IntToStr(RC))
+  else
+    Log('uninstall autostart: returned, RC=' + IntToStr(RC));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   QuitThenKillSetup;
   Result := '';
 end;
 
+// After the files are in place, so {app}\the-one.exe exists.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Selected: Boolean;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    // Silent: no Tasks page was shown and WizardIsTaskSelected still holds the restored previous
+    // tasks, so the decision itself is the answer (unless /TASKS= or /MERGETASKS= was given).
+    if WizardSilent and AutostartDecided then
+    begin
+      Selected := AutostartWanted;
+      Log('setup autostart: silent, using the computed decision');
+    end
+    else
+    begin
+      Selected := WizardIsTaskSelected('autostart');
+      Log('setup autostart: using the selected task');
+    end;
+    if Selected then
+      AutostartOnSetup
+    else if IsUpgradeRun then
+      AutostartOffSetup;
+  end;
+end;
+
 // Before the uninstaller removes any file ({app} still holds the exes here).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     QuitThenKillUninstall;
+    AutostartOffUninstall;
+  end;
 end;

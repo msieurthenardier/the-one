@@ -50,6 +50,7 @@ PLACEHOLDER = "Jump to an agent, chat, library item or setting"
 SETTINGS_PAGES = [
     ("gleepglorp", "GleepGlorp", "Settings · Assistant"),
     ("appearance", "Appearance", "Settings · General"),
+    ("startup", "Startup", "Settings · General"),
     ("date-and-time", "Date and time", "Settings · General"),
     ("prompts", "Prompts", "Settings · General"),
     ("encryption", "Encryption", "Settings · General"),
@@ -723,9 +724,10 @@ def test_matching_finds_each_kind_case_insensitively_and_has_an_empty_state(
     expect(page.locator(RESULT)).to_have_count(2)
     assert [r[1] for r in _rows(page)] == ["tools", "knowledge-indexing"]
     inp.fill("settings")
-    # Eight pages (Providers moved to Library; About, sortie 26), exactly at the 8-match cap.
-    expect(page.locator(RESULT)).to_have_count(len(SETTINGS_PAGES))
-    assert [[r[1], r[2], r[3]] for r in _rows(page)] == [list(p) for p in SETTINGS_PAGES]
+    # Nine pages (Providers moved to Library; About, sortie 26; Startup, sortie 27): the
+    # 8-match cap shows the first eight, in nav order.
+    expect(page.locator(RESULT)).to_have_count(8)
+    assert [[r[1], r[2], r[3]] for r in _rows(page)] == [list(p) for p in SETTINGS_PAGES[:8]]
     inp.fill("unknown agent")
     expect(page.locator(RESULT)).to_have_count(1)
     assert _rows(page)[0][:3] == ["chat", world["untitled"], "Untitled chat"]
@@ -750,8 +752,9 @@ def test_an_empty_install_lists_new_chat_and_the_settings_pages(app_clean: str, 
     capped = SETTINGS_PAGES[:7]
     expect(page.locator(RESULT)).to_have_count(1 + len(capped))
     page.wait_for_timeout(300)  # every collection has resolved (empty)
-    # New chat plus the first seven of the eight pages: the empty mix's cap of 8 drops
-    # Knowledge indexing (sortie 26 added About); typing "settings" still finds all eight.
+    # New chat plus the first seven of the nine pages: the empty mix's cap of 8 drops
+    # Built-in tools and Knowledge indexing (sortie 27 added Startup); typing "settings"
+    # still finds the first eight (the match cap).
     assert _rows(page) == [["action", "new-chat", "New chat…", "Action"]] + [
         ["settings", s, label, where] for s, label, where in capped
     ]

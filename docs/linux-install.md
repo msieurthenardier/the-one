@@ -75,6 +75,18 @@ To really exit, use any of these:
   had to start on another port because that one was taken cannot be quit this way, so use the
   dock or tray instead.
 
+### Starting at sign-in
+
+Start at sign-in is off until you turn it on. Run `the-one autostart on` (`.deb`) or
+`./GleepGlorp_AI-<version>-x86_64.AppImage autostart on` (AppImage); `off` turns it off again and
+`status` prints `on`, `off` or `unsupported (<reason>)`. It writes one file in
+`$XDG_CONFIG_HOME/autostart/` (default `~/.config/autostart/`): `gleepglorp-ai.desktop` for the
+`.deb`, `gleepglorp-ai-appimage.desktop` for the AppImage. Each variant reads and writes only its
+own file. At sign-in the app starts hidden in the tray; on a desktop with no tray it opens its
+window instead. The file carries a `TryExec` line, so if you delete the AppImage or remove the
+package and leave the file behind, the desktop skips it. A desktop's own startup-apps tool can also
+switch the entry off; the app then reports it as off.
+
 ### If WebKitGTK is missing
 
 This is rare on a desktop. If the web engine is not installed, the app opens in your regular

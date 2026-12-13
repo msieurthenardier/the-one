@@ -30,6 +30,10 @@ the-one doctor
 # default on in a terminal)
 the-one quit
 
+# Start at sign-in (installed app only): the OS entry is the record; prints on, off
+# or "unsupported (<reason>)"; never writes from a source checkout
+the-one autostart on|off|status
+
 # Tests
 python -m pytest tests/ --tb=short -q
 python -m pytest tests/test_example.py -q          # single file

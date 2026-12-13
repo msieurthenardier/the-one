@@ -100,6 +100,21 @@ stay available. There is no menu-bar icon.
 
 The window's size and position are remembered between launches.
 
+### Starting at sign-in
+
+Start at sign-in is off until you turn it on: run
+`"/Applications/GleepGlorp AI.app/Contents/MacOS/the-one" autostart on` (`off` turns it off,
+`status` prints `on`, `off` or `unsupported (<reason>)`). It writes a launch agent,
+`~/Library/LaunchAgents/ai.gleepglorp.GleepGlorpAI.login.plist`, that opens the app in the
+background at your next sign-in, with its icon in the Dock.
+
+- macOS shows a "background item added" notice the first time.
+- If you switch the item off in **System Settings → General → Login Items**, the app does not see
+  that and can still say it is on; use `autostart off` to remove the file.
+- A copy run from the disk image, or not yet moved to Applications, cannot be registered (the
+  path it would register goes away): `status` prints `unsupported (not_installed)`. Move GleepGlorp
+  AI to Applications first.
+
 ---
 
 ## 5. Upgrade

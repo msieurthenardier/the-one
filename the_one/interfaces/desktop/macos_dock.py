@@ -256,6 +256,7 @@ def activate(window) -> None:
     pywebview's Cocoa ``restore()`` calls ``deminiaturize_`` on the caller's
     thread, which the HTTP route's threadpool thread must not do.
     """
+    state.window_never_shown = False  # macOS visibility is native: this shows it
 
     def _job():
         try:
@@ -362,6 +363,8 @@ def handle_reopen(session, has_visible_windows) -> bool:
         decision = on_reopen(snapshot(state, native_window=window is not None))
         log.info("reopen: decision=%s hasVisibleWindows=%s", decision, bool(has_visible_windows))
         if decision == "show" and window is not None:
+            if state.window_never_shown:
+                log.info("reopen: a Dock click ended the hidden start")
             activate(window)
     except Exception:
         log.warning("reopen: handler raised", exc_info=True)

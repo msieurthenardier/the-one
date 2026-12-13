@@ -62,6 +62,105 @@ def test_setup_uses_execasoriginaluser_and_uninstall_uses_exec():
         assert "ExecAsOriginalUser" not in _proc(shared)
 
 
+def test_autostart_procedures_and_their_call_order():
+    """Sortie 27 DD9: `autostart on` as the original user at post-install, `off` at uninstall."""
+    setup = _proc("AutostartOnSetup")
+    assert (
+        "ExecAsOriginalUser(Exe, 'autostart on', '', SW_HIDE, ewWaitUntilTerminated, RC)" in setup
+    )
+    assert "FileExists(Exe)" in setup and "Log('setup autostart: ExecAsOriginalUser '" in setup
+    assert "RC=' + IntToStr(RC)" in setup  # the result is logged; a failure never raises
+    uninstall = _proc("AutostartOffUninstall")
+    assert "Exec(Exe, 'autostart off', '', SW_HIDE, ewWaitUntilTerminated, RC)" in uninstall
+    assert "ExecAsOriginalUser" not in uninstall  # setup-only function
+    assert "FileExists(Exe)" in uninstall
+    step = _proc("CurStepChanged")
+    assert "CurStep = ssPostInstall" in step
+    assert step.index("WizardIsTaskSelected('autostart')") < step.index("AutostartOnSetup")
+    # leg 4: an unchecked box on an upgrade runs `autostart off`, as the original user
+    assert re.search(r"else if IsUpgradeRun then\s+AutostartOffSetup;", step)
+    off_setup = _proc("AutostartOffSetup")
+    assert (
+        "ExecAsOriginalUser(Exe, 'autostart off', '', SW_HIDE, ewWaitUntilTerminated, RC)"
+        in off_setup
+    )
+    assert "RC=' + IntToStr(RC)" in off_setup and "FileExists(Exe)" in off_setup
+    hook = _proc("CurUninstallStepChanged")
+    assert hook.index("QuitThenKillUninstall;") < hook.index("AutostartOffUninstall;")
+    # never reached from the quit sequence's shared or setup-quit code
+    assert "Autostart" not in _proc("QuitThenKillSetup")
+
+
+def test_is_upgrade_reads_the_uninstall_key_of_this_app_id_in_both_views():
+    body = _proc("IsUpgrade")
+    key = _proc("UninstallKeyName")
+    guid = re.search(r"^AppId=\{\{([0-9A-F-]+)\}\}", ISS, re.M).group(1)
+    # the frozen identity: the shipped AppId line gives a key ending in two closing braces
+    assert f"\\{{{guid}}}}}_is1'" in key
+    assert "ExpandConstant" not in body and "ExpandConstant" not in key
+    assert ISS.count(f"{{{guid}}}}}_is1") == 1  # the key string lives in one function
+    assert "Key := UninstallKeyName;" in body
+    for view in ("HKLM64", "HKLM32"):
+        assert f"RegValueExists({view}, Key, 'UninstallString')" in body
+        assert f"RegQueryStringValue({view}, Key, Name, Value)" in _proc("ReadUninstallValue")
+
+
+def test_autostart_is_offered_on_every_install_and_preselected_from_the_current_setting():
+    """Leg 4 (DD9 amended): the box shows on an upgrade; InitializeWizard sets it, both ways."""
+    tasks = [ln for ln in ISS.splitlines() if ln.startswith('Name: "autostart"')]
+    assert len(tasks) == 1 and "Check:" not in tasks[0]
+    init = _proc("InitializeWizard")
+    assert "IsUpgradeRun := IsUpgrade;" in init
+    # CI 49023529464 (L12): WizardSelectTasks from InitializeWizard does not take effect, so the
+    # decision is stored there and applied later
+    assert "WizardSelectTasks" not in init
+    assert "AutostartWanted := Want;" in init and "AutostartDecided := True;" in init
+    # the command line wins, before any probe; a fresh install and an old version never probe
+    assert init.index("CommandLineSetsTasks") < init.index("PreviousAutostartIsOn")
+    assert init.index("VersionKey(PrevVersion)") < init.index("PreviousAutostartIsOn")
+    # interactive: applied once when the Tasks page is first shown (Back must not undo a change)
+    page = _proc("CurPageChanged")
+    assert "CurPageID = wpSelectTasks" in page and "AutostartDecided" in page
+    assert "not PreselectApplied" in page
+    assert page.index("PreselectApplied := True;") < page.index("WizardSelectTasks('autostart')")
+    assert "WizardSelectTasks('autostart')" in page and "WizardSelectTasks('!autostart')" in page
+    # silent: the decision itself decides at post-install (no Tasks page, restored previous tasks)
+    step = _proc("CurStepChanged")
+    assert "WizardSilent and AutostartDecided" in step
+    assert "Selected := AutostartWanted;" in step
+    assert "Selected := WizardIsTaskSelected('autostart');" in step
+    cmd = _proc("CommandLineSetsTasks")
+    assert "'/TASKS='" in cmd and "'/MERGETASKS='" in cmd and "Uppercase(ParamStr(I))" in cmd
+    # the version threshold is one constant, written once
+    assert ISS.count("'1.4.0'") == 1
+    assert "VersionKey(AutostartSinceVersion)" in init
+    # the key is captured once and not re-read at post-install
+    assert "IsUpgrade" not in _proc("CurStepChanged").replace("IsUpgradeRun", "")
+
+
+def test_status_probe_runs_as_the_original_user_with_no_temp_file():
+    probe = _proc("PreviousAutostartIsOn")
+    assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in probe
+    assert "autostart status | findstr /x on >nul" in probe
+    assert "Result := ExecOk and (RC = 0);" in probe
+    assert "InstallLocation" in probe and "{app}" not in probe  # the old install, not {app}
+    assert "{tmp}" not in probe and "SaveStringToFile" not in probe
+    # setup only: never in uninstall code
+    for name in ("QuitThenKillUninstall", "AutostartOffUninstall", "CurUninstallStepChanged"):
+        assert "PreviousAutostartIsOn" not in _proc(name)
+        assert "ExecAsOriginalUser" not in _proc(name)
+
+
+def test_version_key_parse_rules():
+    body = _proc("VersionKey")
+    assert "(S[I] >= '0') and (S[I] <= '9')) or (S[I] = '.')" in body  # cut at the first other char
+    assert "Copy(S, 1, I - 1)" in body and "StrToIntDef(Cur, 0)" in body
+    assert (
+        "for I := Part + 1 to 3 do" in body
+    )  # pad with 0 (no while: the [Code] never loops on a clock)
+    assert "if N > 999 then N := 999;" in body
+
+
 def test_kill_running_is_always_reached_and_the_ui_thread_is_never_blocked():
     for name in ("QuitThenKillSetup", "QuitThenKillUninstall"):
         assert "CheckThenKill(" in _proc(name), f"{name} must end in the shared check-then-kill"
@@ -97,7 +196,7 @@ def test_lifecycle_has_the_interactive_wizard_row():
         assert needle in body or needle in LIB, needle
     assert "SMTO" in LIB or "0x0002" in LIB
     ids = re.search(r"\$script:RowIds = @\(([^)]*)\)", LIFECYCLE).group(1)
-    assert ids.replace("'", "").replace(" ", "") == "L1,L2,L3,L4,L5,L6,L7,L8,L10,L11,L9"
+    assert ids.replace("'", "").replace(" ", "") == "L1,L2,L3,L4,L5,L6,L7,L8,L10,L11,L9,L12"
 
 
 def test_log_lines_the_lifecycle_rows_read_are_emitted():
@@ -135,11 +234,12 @@ def test_uninstall_hook_runs_before_files_are_removed():
 
 
 def test_lifecycle_rows_and_done_marker():
-    for rid in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"):
+    for rid in ("L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12"):
         assert f"function Test-Row{rid}" in LIFECYCLE
         assert f"Id = '{rid}'" in LIFECYCLE
     row_ids = (
-        "$script:RowIds = @('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L10', 'L11', 'L9')"
+        "$script:RowIds = "
+        "@('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L10', 'L11', 'L9', 'L12')"
     )
     assert row_ids in LIFECYCLE
     # seeded not-run and the done marker only on the normal path
@@ -152,6 +252,48 @@ def test_lifecycle_rows_and_done_marker():
     assert "$script:Completed = $true" not in LIB.split("function Invoke-LibSelfTest")[0]
     assert "dot-source" not in LIFECYCLE or ". (Join-Path $PSScriptRoot 'lib.ps1')" in LIFECYCLE
     assert ". (Join-Path $PSScriptRoot 'lib.ps1')" in LIFECYCLE
+
+
+def test_row_l12_runs_after_l9_and_checks_the_autostart_task():
+    """Sortie 27: L12 needs a fresh install, so it runs after L9 (the uninstall)."""
+    plan = LIFECYCLE[LIFECYCLE.index("function Get-RowPlan") :]
+    assert plan.index("Id = 'L9'") < plan.index("Id = 'L12'")
+    body = LIFECYCLE[LIFECYCLE.index("function Set-L12Autostart") :]
+    body = body[: body.index("function Get-RowPlan")]
+    for needle in (
+        "Invoke-Installer $InstallerN",
+        "C:\\Users\\Public\\Desktop\\GleepGlorp AI.lnk",
+        "@('autostart', $Verb)",
+        "Invoke-ProcessBounded",
+        "$script:UninstallKey",
+        "finally {",
+    ):
+        assert needle in body, needle
+    # leg 4: fresh, then upgrades that each follow an install that recorded the opposite box
+    # state (UsePreviousTasks would otherwise let a step pass vacuously), then the uninstall
+    order = [
+        "'L12-fresh'",
+        "'off' 'L12-off-2.txt'",
+        "'L12-upgrade-off'",
+        "'on' 'L12-on-3.txt'",
+        "'L12-upgrade-on'",
+        "'off' 'L12-off-4.txt'",
+        "'L12-upgrade-off-again'",
+        "-Name 'DisplayVersion' -Value '1.3.0'",
+        "'L12-upgrade-from-130'",
+        "'on' 'L12-on-6.txt'",
+        "@('/TASKS=desktopicon')",
+        "'on' 'L12-on-7.txt'",
+        "/VERYSILENT",
+        "finally {",
+    ]
+    positions = [body.index(s) for s in order]
+    assert positions == sorted(positions)
+    # extra installer arguments reach the installer
+    assert "[string[]]$ExtraArgs = @()" in LIB and "+ @($ExtraArgs)" in LIB
+    assert "Invoke-Installer $InstallerN $Name 300 @{} 0 $Extra" in body
+    # the uninstall is waited for by its key, not its pid (it re-spawns a temp copy)
+    assert "Wait-Until { -not (Test-Path -LiteralPath $script:UninstallKey) }" in body
 
 
 def test_lifecycle_pass_rules_hold_their_key_checks():

@@ -22,7 +22,8 @@ name: macos-packages
 #              reused, no .dmg) and packaging/macos/lifecycle.sh: install N in /Applications, then
 #              launch, close, reopen, second launch, geometry, the three quits, upgrade to N+1 with
 #              data, the GleepGlorp drawer on a scripted mock (L9b, M36 F3 L9: its own dev-mode
-#              instance on port 8486, screenshots in lifecycle/L9b), and trash, each a PASS or FAIL
+#              instance on port 8486, screenshots in lifecycle/L9b), start at sign-in (L9c, sortie 27:
+#              `autostart on`, status, `off` against the launch agent), and trash, each a PASS or FAIL
 #              row in lifecycle/SUMMARY.txt. lifecycle.sh runs
 #              even when checks.sh had failures, as long as both .app bundles exist (dispatches are
 #              scarce). Its own global bound is 24 minutes (1450 s).
@@ -274,7 +275,7 @@ jobs:
             exit 0
           fi
           # what is left of the 60-minute job, less 7 minutes kept for Summary, uploads and the
-          # final check; at most 1450 s (the caps now sum to 1300 s with L9b); below 300 s
+          # final check; at most 1450 s (the caps now sum to 1440 s with L9b and L9c); below 300 s
           # there is no point starting. B comes from the time left, so the job total is unchanged
           B=$(( 3600 - ($(date +%s) - M32_T0) - 420 ))
           [ "$B" -gt 1450 ] && B=1450

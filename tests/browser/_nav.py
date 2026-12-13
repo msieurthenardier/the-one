@@ -36,6 +36,7 @@ Route table (new scheme -> legacy hash)::
     library/secrets/{id}           -> #studio/secrets/{id}
     settings                       -> #admin           (app redirects to #settings/appearance)
     settings/appearance            -> #admin/appearance
+    settings/startup               -> #admin/startup
     settings/date-and-time         -> #admin/date-and-time
     settings/prompts               -> #admin/prompts
     settings/encryption            -> #admin/encryption
@@ -217,7 +218,7 @@ def legacy_hash(route: str) -> str:
         if not rest:
             return "#admin"
         sec, tail = rest[0], rest[1:]
-        if sec in ("appearance", "date-and-time", "prompts", "encryption", "about"):
+        if sec in ("appearance", "startup", "date-and-time", "prompts", "encryption", "about"):
             return "#" + _join(["admin", sec, *tail])
         if sec == "tools":
             return "#" + _join(["admin", "tools", *tail])

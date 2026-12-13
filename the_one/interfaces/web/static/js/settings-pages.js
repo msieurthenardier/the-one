@@ -23,6 +23,7 @@
   var PAGES = [
     { section: 'gleepglorp', label: 'GleepGlorp', group: 'Assistant' },
     { section: 'appearance', label: 'Appearance', group: 'General' },
+    { section: 'startup', label: 'Startup', group: 'General' },
     { section: 'date-and-time', label: 'Date and time', group: 'General' },
     { section: 'prompts', label: 'Prompts', group: 'General' },
     { section: 'encryption', label: 'Encryption', group: 'General' },

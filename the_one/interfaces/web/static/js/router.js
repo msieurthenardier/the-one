@@ -15,6 +15,7 @@
 //                          library/secrets[/~new|/{id}]  secrets[/new|/{id}]  (sortie 10)
 //   settings     admin    settings/gleepglorp           gleepglorp  (M36 F1 L03)
 //                          settings/appearance           appearance
+//                          settings/startup              startup  (sortie 27)
 //                          settings/prompts             prompts
 //                          settings/encryption           encryption
 //                          settings/about                about  (sortie 26)
@@ -97,6 +98,7 @@
     // pins it (tests/test_settings_pages_static.py, M25 F4 L7).
     { dest: 'settings', area: 'admin', route: 'gleepglorp', sub: 'gleepglorp', create: false },
     { dest: 'settings', area: 'admin', route: 'appearance', sub: 'appearance', create: false },
+    { dest: 'settings', area: 'admin', route: 'startup', sub: 'startup', create: false },
     { dest: 'settings', area: 'admin', route: 'date-and-time', sub: 'date-and-time', create: false },
     { dest: 'settings', area: 'admin', route: 'prompts', sub: 'prompts', create: false },
     { dest: 'settings', area: 'admin', route: 'encryption', sub: 'encryption', create: false },

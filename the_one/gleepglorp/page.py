@@ -44,6 +44,7 @@ LIBRARY_LABELS: dict[str, str] = {
 SETTINGS_LABELS: dict[str, str] = {
     "gleepglorp": "GleepGlorp",
     "appearance": "Appearance",
+    "startup": "Startup",
     "date-and-time": "Date and time",
     "prompts": "Prompts",
     "encryption": "Encryption",

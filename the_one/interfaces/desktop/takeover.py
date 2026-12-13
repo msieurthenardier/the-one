@@ -171,22 +171,31 @@ def _post_focus(host: str, port: int) -> None:
         log.warning("focus POST to running instance failed; exiting anyway")
 
 
-def _takeover(host: str, port: int) -> tuple[int, bool]:
+def _focus_or_leave(host: str, port: int, quiet: bool) -> None:
+    """Focus the running instance, or (``quiet``, a hidden start) leave it alone and say so."""
+    if quiet:
+        log.info("hidden start: the running instance on port %s was left alone", port)
+        return
+    _post_focus(host, port)
+
+
+def _takeover(host: str, port: int, *, quiet: bool = False) -> tuple[int, bool]:
     """Handle an instance that shares our credential (DD13).
 
     Returns ``(port, True)`` to mean "done: a running instance was focused or
     left alone, exit" and ``(port, False)`` after an older instance was quit
-    and the port re-selected ("start normally").
+    and the port re-selected ("start normally"). ``quiet`` (a ``--hidden`` start)
+    never focuses the running instance: a second hidden launch must not raise its window.
     """
     running = _running_version(host, port)
     if not _is_older(running, __version__):
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     log.info("running GleepGlorp AI %s is older than %s; replacing it", running, __version__)
     answer = _request_quit(host, port)
     if answer is None:
         log.warning("quit request to the older instance failed; focusing it")
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     status, body = answer["status"], answer["body"]
     if status in (401, 403):
@@ -202,11 +211,11 @@ def _takeover(host: str, port: int) -> tuple[int, bool]:
             "the running GleepGlorp AI has no quit route; restart GleepGlorp AI "
             "to finish the upgrade"
         )
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     if status != 200 or body is None:
         log.warning("unexpected answer to the quit request (HTTP %s); focusing it", status)
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     if body.get("quit") is not True:
         log.warning("a server-only instance holds the port; not replacing it")
@@ -214,11 +223,11 @@ def _takeover(host: str, port: int) -> tuple[int, bool]:
     pid = body.get("pid")
     if type(pid) is not int or pid <= 0:
         log.warning("quit answer carries no valid pid; focusing the running instance")
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     if not _wait_for_exit(pid):
         log.warning("the older instance (pid %s) did not exit in time; focusing it", pid)
-        _post_focus(host, port)
+        _focus_or_leave(host, port, quiet)
         return port, True
     # Two near-simultaneous launches can still race here; documented.
     return _select_port(host, port)

@@ -2,7 +2,7 @@
 #
 # Build-time tooling, run only by .github/workflows/windows-packages.yml (mode=lifecycle) on an
 # ephemeral hosted windows-2022 runner, after build.ps1 has built version N and N+1. Never
-# imported by the_one/. Writes <Logs>\lifecycle\SUMMARY.txt with rows L1-L11:
+# imported by the_one/. Writes <Logs>\lifecycle\SUMMARY.txt with rows L1-L12:
 #
 #   L1 old-to-new        v0.11.8 release installer, then N over it (one entry, same {app}, data kept)
 #   L2 install & launch  shortcut, doctor from {app}, window natively visible
@@ -19,6 +19,13 @@
 #                        Next/Install/Finish; every pass probes the wizard with WM_NULL (5 s), the
 #                        wizard must close within 30 s of Finish, and the %TEMP% Setup log must exist
 #                        (v0.12.1: the v0.12.0 wizard froze in the field, all other rows are silent)
+#   L12 start at sign-in  after L9 (a FRESH install): the default-checked task writes the HKCU Run
+#                        value and the Desktop shortcut exists; then silent upgrades whose box
+#                        follows the current setting (off stays off, on stays on, each after an
+#                        install that recorded the opposite), a DisplayVersion set to 1.3.0 is
+#                        switched on, /TASKS=desktopicon wins and switches it off; `autostart on`
+#                        then uninstall removes the value (sortie 27; run after L9, which
+#                        removes the install)
 #
 # Shared helpers (rows, summary, bounded waits, native windows, installers) are in lib.ps1, copied
 # from the frozen probe. Every row is seeded "FAIL <id> not-run" and replaced only by the code that
@@ -50,7 +57,7 @@ $ProgressPreference = 'SilentlyContinue'
 $script:OldVersion = '0.11.8'
 $script:MarkerAgent = 'lifecycle-marker'
 $script:MarkerFileName = 'lifecycle-marker.txt'
-$script:RowIds = @('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L10', 'L11', 'L9')
+$script:RowIds = @('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L10', 'L11', 'L9', 'L12')
 $script:Tolerance = 16
 
 # ---------------------------------------------------------------------------------------------
@@ -583,6 +590,124 @@ function Test-RowL9 {
     else { Set-Row 'L9' 'FAIL' ($fails -join '; ') }
 }
 
+# The HKCU Run value `GleepGlorp AI` (start at sign-in), or $null when it does not exist.
+function Get-AutostartRunValue {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $name = 'GleepGlorp AI'
+    try { return [string](Get-ItemProperty -LiteralPath $key -Name $name -ErrorAction Stop).$name } catch { return $null }
+}
+
+# Sortie 27 (DD9): the installer's start-at-sign-in task. Runs after L9: L9 removed the install, so
+# the install below is a FRESH one (the task's box starts checked; an upgrade preselects it from the
+# current setting, leg 4).
+# The runner's account is both the installer's original user and the elevated one, which is what
+# makes the HKCU check meaningful. The row leaves the runner's profile clean (try/finally).
+function Set-L12Autostart([string]$Exe, [string]$Verb, [string]$OutName, $Fails) {
+    $r = Invoke-ProcessBounded $Exe @('autostart', $Verb) $OutName 60
+    Add-Info 'L12' "autostart ${Verb}: finished=$($r.Finished) exit=$($r.ExitCode)"
+    if (-not $r.Finished -or $r.ExitCode -ne 0) { $Fails.Add("autostart $Verb did not finish cleanly (finished=$($r.Finished), exit=$($r.ExitCode))") }
+    $v = Get-AutostartRunValue
+    if ($Verb -eq 'on' -and -not $v) { $Fails.Add('after autostart on the Run value does not exist') }
+    if ($Verb -eq 'off' -and $v) { $Fails.Add('after autostart off the Run value still exists') }
+}
+
+# One silent upgrade install (no /TASKS unless $Extra has one); returns the Run value afterwards.
+function Invoke-L12Upgrade([string]$Name, [string[]]$Extra, $Fails) {
+    $r = Invoke-Installer $InstallerN $Name 300 @{} 0 $Extra
+    if ($r.ExitCode -ne 0 -or $r.TimedOut) { $Fails.Add("the install $Name exit code was $($r.ExitCode) (timedOut=$($r.TimedOut))") }
+    $v = Get-AutostartRunValue
+    Add-Info 'L12' "after install ${Name}: Run value='$v'"
+    return $v
+}
+
+function Test-RowL12 {
+    Write-Log '=== L12: start at sign-in (the installer box: fresh, from the setting, from a version before the feature, command line, uninstall)'
+    $fails = New-Object System.Collections.Generic.List[string]
+    $exe = Join-Path $script:InstallDir 'the-one.exe'
+    $guiExe = Join-Path $script:InstallDir 'the-one-app.exe'
+    $desktopLnk = 'C:\Users\Public\Desktop\GleepGlorp AI.lnk'
+    try {
+        Stop-App 'L12-pre'
+        if (Test-Path -LiteralPath $script:UninstallKey) { Set-Row 'L12' 'FAIL' 'precondition: the product is still installed after L9'; return }
+
+        # 1. a fresh silent install with no task flags: both tasks are checked by default
+        $r1 = Invoke-Installer $InstallerN 'L12-fresh' 300
+        if ($r1.ExitCode -ne 0 -or $r1.TimedOut) { $fails.Add("the fresh install exit code was $($r1.ExitCode) (timedOut=$($r1.TimedOut))") }
+        $v1 = Get-AutostartRunValue
+        Add-Info 'L12' "fresh install: Run value='$v1'; Desktop shortcut exists=$(Test-Path -LiteralPath $desktopLnk)"
+        if (-not $v1) { $fails.Add('after a fresh install the HKCU Run value GleepGlorp AI does not exist') }
+        elseif ($v1.IndexOf($guiExe, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $fails.Add("the Run value '$v1' does not name $guiExe") }
+        if (-not (Test-Path -LiteralPath $desktopLnk)) { $fails.Add("the Desktop shortcut $desktopLnk does not exist") }
+
+        # The upgrade steps alternate the setting so that each one follows an install that recorded
+        # the OPPOSITE box state: Inno's UsePreviousTasks would otherwise let a step pass vacuously.
+        # 2. off, then an upgrade: the preselection reads `status` (off) and the box is unchecked.
+        #    Only the status read explains this: the previous install's record was checked.
+        Set-L12Autostart $exe 'off' 'L12-off-2.txt' $fails
+        $v2 = Invoke-L12Upgrade 'L12-upgrade-off' @() $fails
+        if ($v2) { $fails.Add("step 2: an upgrade over a setting that was off switched it on ('$v2')") }
+
+        # 3. on, then an upgrade: the box is checked and the value stays. The previous record was unchecked.
+        Set-L12Autostart $exe 'on' 'L12-on-3.txt' $fails
+        $v3a = Invoke-L12Upgrade 'L12-upgrade-on' @() $fails
+        if (-not $v3a) { $fails.Add('step 3: an upgrade over a setting that was on removed the Run value') }
+
+        # 4. off, then an upgrade: absent again. This records unchecked again.
+        Set-L12Autostart $exe 'off' 'L12-off-4.txt' $fails
+        $v4 = Invoke-L12Upgrade 'L12-upgrade-off-again' @() $fails
+        if ($v4) { $fails.Add("step 4: an upgrade over a setting that was off switched it on ('$v4')") }
+
+        # 5. an install recorded as 1.3.0 (no such feature then), still off: the box starts checked.
+        #    Only the version rule explains this. Each install rewrites DisplayVersion, so the fake
+        #    version does not leak into later steps.
+        Set-ItemProperty -LiteralPath $script:UninstallKey -Name 'DisplayVersion' -Value '1.3.0'
+        $v5 = Invoke-L12Upgrade 'L12-upgrade-from-130' @() $fails
+        if (-not $v5) { $fails.Add('step 5: an upgrade from a recorded 1.3.0 did not switch it on') }
+
+        # 6. on, then an upgrade with /TASKS=desktopicon: the command line wins, it deselects the
+        #    box, and setup applies off.
+        Set-L12Autostart $exe 'on' 'L12-on-6.txt' $fails
+        $v6 = Invoke-L12Upgrade 'L12-upgrade-tasks' @('/TASKS=desktopicon') $fails
+        if ($v6) { $fails.Add("step 6: an upgrade with /TASKS=desktopicon left the Run value ('$v6')") }
+        Add-Info 'L12' "Run values after steps 2-6: '$v2' | '$v3a' | '$v4' | '$v5' | '$v6'"
+
+        # 7. on, then a silent uninstall: the value must be gone (the uninstaller runs `autostart off`)
+        Set-L12Autostart $exe 'on' 'L12-on-7.txt' $fails
+        if (-not (Get-AutostartRunValue)) { $fails.Add('after autostart on the Run value does not exist') }
+        $unins = Join-Path $script:InstallDir 'unins000.exe'
+        if (-not (Test-Path -LiteralPath $unins)) { $fails.Add("$unins does not exist"); return }
+        $p = Start-Process -FilePath $unins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru
+        $null = $p.Handle
+        $null = $script:Pids.Add($p.Id)
+        # the uninstaller re-spawns a temp copy and exits at once: wait for the key, not the pid
+        $keyGone = Wait-Until { -not (Test-Path -LiteralPath $script:UninstallKey) } 240 1000 'L12 uninstall key gone'
+        if (-not $keyGone) { $fails.Add('the uninstall key still exists after the uninstall') }
+        $v3 = Get-AutostartRunValue
+        Add-Info 'L12' "after the uninstall: key gone=$keyGone; Run value='$v3'"
+        if ($v3) { $fails.Add("the uninstall left the Run value behind ('$v3')") }
+
+        if ($fails.Count -eq 0) { Set-Row 'L12' 'PASS' "fresh install: Run value names the installed exe and the Desktop shortcut exists; an upgrade follows the current setting (off stays off, on stays on), a recorded 1.3.0 is switched on, /TASKS=desktopicon wins and switches it off; uninstall removes the value" }
+        else { Set-Row 'L12' 'FAIL' ($fails -join '; ') }
+    }
+    finally {
+        # best effort, so the runner's profile is left clean whatever failed above
+        try {
+            if ((Get-AutostartRunValue) -and (Test-Path -LiteralPath $exe)) {
+                $null = Invoke-ProcessBounded $exe @('autostart', 'off') 'L12-cleanup-off.txt' 60
+            }
+            if (Get-AutostartRunValue) {
+                Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'GleepGlorp AI' -ErrorAction SilentlyContinue
+            }
+            $mCleanUnins = Join-Path $script:InstallDir 'unins000.exe'
+            if ((Test-Path -LiteralPath $script:UninstallKey) -and (Test-Path -LiteralPath $mCleanUnins)) {
+                Stop-App 'L12-cleanup'
+                $null = Start-Process -FilePath $mCleanUnins -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES') -PassThru
+                $null = Wait-Until { -not (Test-Path -LiteralPath $script:UninstallKey) } 240 1000 'L12 cleanup uninstall key gone'
+            }
+        } catch { Write-Log "L12 cleanup failed: $($_.Exception.Message)" }
+    }
+}
+
 # ---------------------------------------------------------------------------------------------
 # The row plan and the runner
 # ---------------------------------------------------------------------------------------------
@@ -600,7 +725,10 @@ function Get-RowPlan {
         @{ Id = 'L10'; Fn = { Test-RowL10 } },
         # L11 also needs the install: it runs the wizard over it, after L10 and before L9
         @{ Id = 'L11'; Fn = { Test-RowL11 } },
-        @{ Id = 'L9'; Fn = { Test-RowL9 } }
+        @{ Id = 'L9'; Fn = { Test-RowL9 } },
+        # L12 runs after L9: it needs a FRESH install (L9 removed the product), since every
+        # install before it is an upgrade and the autostart task is hidden on an upgrade
+        @{ Id = 'L12'; Fn = { Test-RowL12 } }
     )
 }
 
@@ -641,7 +769,7 @@ function Invoke-SelfTest {
 
     # this file's own contract
     Initialize-Lib $scratch 'lifecycle' $script:RowIds 600
-    & $check (($script:RowIds -join ',') -eq 'L1,L2,L3,L4,L5,L6,L7,L8,L10,L11,L9') 'the rows are L1 to L8, L10, L11, L9 in run order'
+    & $check (($script:RowIds -join ',') -eq 'L1,L2,L3,L4,L5,L6,L7,L8,L10,L11,L9,L12') 'the rows are L1 to L8, L10, L11, L9, L12 in run order'
     & $check (((Get-RowPlan | ForEach-Object { $_.Id }) -join ',') -eq ($script:RowIds -join ',')) 'the plan runs every row once, in order'
     foreach ($e in (Get-RowPlan)) {
         & $check ($null -ne (Get-Command "Test-Row$($e.Id)" -ErrorAction SilentlyContinue)) "a function Test-Row$($e.Id) exists"
@@ -651,7 +779,7 @@ function Invoke-SelfTest {
     $script:Header = New-Object System.Collections.Generic.List[string]
     Write-Header
     $s = @(Get-Content -LiteralPath $script:SummaryPath)
-    & $check (@($s | Where-Object { $_ -like 'FAIL L* not-run' }).Count -eq 11) 'the header write leaves eleven rows FAIL not-run'
+    & $check (@($s | Where-Object { $_ -like 'FAIL L* not-run' }).Count -eq 12) 'the header write leaves twelve rows FAIL not-run'
     & $check ($s[0] -like '== windows installer lifecycle*') 'header first line'
     & $check (($s -join "`n") -notmatch 'lifecycle done|lifecycle aborted') 'a running summary has neither done nor aborted'
 
@@ -688,7 +816,7 @@ function Invoke-SelfTest {
     $s = @(Get-Content -LiteralPath $script:SummaryPath)
     $ab = @($s | Where-Object { $_ -like '== lifecycle aborted:*' })
     & $check ($ab.Count -eq 1 -and $ab[0] -match "unknown row id 'L99'") 'abort path: one aborted line naming the failure'
-    & $check (@($s | Where-Object { $_ -like 'FAIL L* not-run' }).Count -eq 11) 'abort path: all eleven rows still show FAIL not-run'
+    & $check (@($s | Where-Object { $_ -like 'FAIL L* not-run' }).Count -eq 12) 'abort path: all twelve rows still show FAIL not-run'
     & $check (($s -join "`n") -notmatch 'lifecycle done') 'abort path: no done line'
 
     Remove-Item -Recurse -Force -LiteralPath $scratch -ErrorAction SilentlyContinue

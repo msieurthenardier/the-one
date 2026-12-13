@@ -210,6 +210,7 @@ AGENT_TABS = (
 SETTINGS_PAGES = (
     "gleepglorp",
     "appearance",
+    "startup",
     "date-and-time",
     "prompts",
     "encryption",

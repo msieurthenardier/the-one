@@ -21,9 +21,10 @@ name: windows-packages
 #              doctor, ISCC), then the frozen `serve` /api/info check (asserting the STAGED
 #              version), the single-instance probe, and the `windows-installer` artifact (N only).
 #   lifecycle  full, plus N+1 (render.py --next-version, built with build.ps1 -ReuseVenv, never
-#              uploaded), then packaging/windows/lifecycle.ps1 (rows L1-L9: old-to-new upgrade
+#              uploaded), then packaging/windows/lifecycle.ps1 (rows L1-L12: old-to-new upgrade
 #              from v0.11.8, install and launch, title bar, close to tray, second launch,
-#              geometry, graceful upgrade over a running app, quit, uninstall while running).
+#              geometry, graceful upgrade over a running app, quit, uninstall while running,
+#              and after the uninstall the start-at-sign-in task: fresh install, upgrade, uninstall).
 #              The job fails unless lifecycle/SUMMARY.txt ends with `== lifecycle done` and has no
 #              FAIL line.
 #
@@ -225,8 +226,8 @@ jobs:
           foreach ($mLine in (Get-Content -LiteralPath $mEnv)) { $mKv = $mLine.Split('=', 2); $mMap[$mKv[0]] = $mKv[1] }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "M32_SETUP_NEXT=$($mMap['SETUP_EXE'])"
 
-      # Rows L1-L9. lifecycle.ps1 bounds itself to M32_T0 + 4080 s (see the cost arithmetic above).
-      - name: Installer lifecycle (L1-L9)
+      # Rows L1-L12. lifecycle.ps1 bounds itself to M32_T0 + 4080 s (see the cost arithmetic above).
+      - name: Installer lifecycle (L1-L12)
         if: ${{ inputs.mode == 'lifecycle' }}
         timeout-minutes: 75
         shell: pwsh

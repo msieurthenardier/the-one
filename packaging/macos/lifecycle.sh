@@ -30,8 +30,10 @@
 #   L1 launch + install route + first-paint series   L2 close button   L3 reopen (+ Cmd-W, info)
 #   L4 second process   L5 geometry across Cmd-Q   L6 quit Apple event   L7 the-one quit --wait
 #   L8 Cmd-Q keystroke   L9 upgrade to N+1 with data   L9b the GleepGlorp drawer (M36 F3 L9)
+#   L9c start at sign-in (sortie 27: autostart on/status/off against the launch agent)
 #   L10 trash (data survives)
-# L9b runs between L9 and L10 (L10 deletes the app): it quits the running N+1, launches a SECOND,
+# L9c runs after L9b and before L10 (it needs the installed bundle); L9b runs between L9 and
+# L10 (L10 deletes the app): it quits the running N+1, launches a SECOND,
 # throwaway instance of it on its own port (M32_L9B_PORT, 8486) and scratch data dir under its step
 # directory, in dev mode, seeds a scripted mock GleepGlorp (scripts/gleepglorp_drawer_seed.py, run with
 # the runner's python3; the desktop app creates the credential), drives Jump to (Cmd K) to Settings and
@@ -63,6 +65,7 @@ CAP_L4="${M32_CAP_L4:-50}"; CAP_L5="${M32_CAP_L5:-200}"; CAP_L6="${M32_CAP_L6:-1
 CAP_L7="${M32_CAP_L7:-120}"; CAP_L8="${M32_CAP_L8:-130}"; CAP_L9="${M32_CAP_L9:-190}"
 CAP_L10="${M32_CAP_L10:-70}"
 CAP_L9B="${M32_CAP_L9B:-180}" # M36 F3 L9: the drawer step (stop N+1, own instance, seed, drive, quit)
+CAP_L9C="${M32_CAP_L9C:-140}" # sortie 27: start at sign-in (autostart on, bootstrap + hidden start, off)
 
 MODE=main
 if [ "${1:-}" = "--run" ]; then MODE=child; STEP="${2:?step}"; shift 2; fi
@@ -742,6 +745,90 @@ l9b() {
   step_end L9b "the GleepGlorp drawer opens and a mock fill lands (WKWebView)"
 }
 
+# ---- L9c -----------------------------------------------------------------------------------
+# Sortie 27: start at sign-in. `autostart on` from the installed bundle writes the launch agent
+# (it never loads it), `status` reads it back, then the step loads the agent itself (`launchctl
+# bootstrap gui/<uid>`, which runs it as a sign-in would: `open -g -a APP --args app --hidden`),
+# waits for the app to answer with its window hidden, boots the agent out and quits the app, and
+# last `autostart off` removes the plist. The app must not be running first (`open -a` onto a
+# running app is a reopen, which shows its window). Whether the app became the active app is only
+# recorded (INFO): focus taken at sign-in is accepted (flight DD4). CI is the only place the real
+# ~/Library/LaunchAgents is touched; cap_hit boots the agent out and removes the plist too.
+L9C_PLIST="$HOME/Library/LaunchAgents/$APP_ID.login.plist"
+L9C_DOMAIN="gui/$(id -u)"
+l9c_bootout() { tl 20 launchctl bootout "$L9C_DOMAIN/$APP_ID.login" > "$SD/bootout.txt" 2>&1; }
+l9c() {
+  step_begin L9c
+  local rc out old_pid pid front
+  rm -f "$L9C_PLIST"
+  rm -f "$L9C_PLIST"
+  cli_run "$T_CLI" "$EXE" autostart on > "$SD/on.txt" 2>&1
+  rc=$?
+  chk "the-one autostart on ($(rcnote "$rc" "$SD/on.txt"))" "$rc"
+  chk "the launch agent exists at $L9C_PLIST" "$(yes0 test -f "$L9C_PLIST")"
+  tl 20 plutil -lint "$L9C_PLIST" > "$SD/lint.txt" 2>&1
+  rc=$?
+  chk "plutil -lint accepts it ($(rcnote "$rc" "$SD/lint.txt"))" "$rc"
+  cp "$L9C_PLIST" "$SD/login.plist" 2> /dev/null || :
+  cli_run "$T_CLI" "$EXE" autostart status > "$SD/status-on.txt" 2>&1
+  out="$(tr -d '\r\n ' < "$SD/status-on.txt")"
+  chk "autostart status prints on (got: $out)" "$(yes0 test "$out" = on)"
+  # the app must not be running before the agent loads
+  old_pid="$(cur_pid)"
+  if [ -n "$old_pid" ] && live; then
+    cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-before.txt" 2>&1
+    rc=$?
+    chk "quit the running app first ($(rcnote "$rc" "$SD/quit-before.txt"))" "$rc"
+    wait_exit "$old_pid" 70
+    alive "$old_pid" && stop_pid "$old_pid"
+  fi
+  chk "no listener on $PORT before the agent loads ($(listeners))" "$(yes0 test -z "$(listeners)")"
+  if [ "$CUSTOM" = 1 ]; then
+    inf "launchctl bootstrap skipped: a custom port or data dir cannot reach a launch agent"
+  else
+    tl 20 launchctl bootstrap "$L9C_DOMAIN" "$L9C_PLIST" > "$SD/bootstrap.txt" 2>&1
+    rc=$?
+    chk "launchctl bootstrap $L9C_DOMAIN ($(rcnote "$rc" "$SD/bootstrap.txt"))" "$rc"
+    pid=""
+    if [ "$rc" = 0 ]; then
+      gate_wait 45 live
+      chk "the app answers /api/live after the agent loaded" $?
+      if gate_wait 10 have_pid; then pid="$(cur_pid)"; fi
+      [ -z "$pid" ] || track "$pid" "app:l9c"
+      chk "the app's pid from /api/window/state (${pid:-none})" "$(yes0 test -n "$pid")"
+      if [ -n "$pid" ]; then
+        poll_state visible false 20
+        chk "the window is hidden: visible=false (got: ${POLL_VAL:-none})" $?
+        chk "the process runs" "$(yes0 alive "$pid")"
+        front="$(tl "$T_OSA" osascript -e 'tell application "System Events" to get unix id of first application process whose frontmost is true' 2> /dev/null | tr -d '\r\n ')"
+        if [ "$front" = "$pid" ]; then
+          inf "the app became the active app at sign-in (accepted, DD4)"
+        else
+          inf "the app is not the active app (frontmost pid: ${front:-unknown})"
+        fi
+        shot "$SD/hidden-start.png"
+        inf "hidden-start.png ${SHOT_BYTES} bytes"
+      fi
+    fi
+    l9c_bootout
+    inf "launchctl bootout ($(rcnote "$?" "$SD/bootout.txt"))"
+    if [ -n "$pid" ]; then
+      cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-after.txt" 2>&1
+      rc=$?
+      chk "quit the app ($(rcnote "$rc" "$SD/quit-after.txt"))" "$rc"
+      wait_exit "$pid" 70; rc=$?
+      chk "the app exited ($(exit_note))" "$rc"
+      alive "$pid" && stop_pid "$pid"
+    fi
+  fi
+  cli_run "$T_CLI" "$EXE" autostart off > "$SD/off.txt" 2>&1
+  rc=$?
+  chk "the-one autostart off ($(rcnote "$rc" "$SD/off.txt"))" "$rc"
+  chk "the launch agent is gone" "$(yes0 test ! -e "$L9C_PLIST")"
+  rm -f "$L9C_PLIST" # never leave the runner's agent behind
+  step_end L9c "start at sign-in: autostart on writes a valid launch agent, off removes it"
+}
+
 # ---- L10 -----------------------------------------------------------------------------------
 l10() {
   step_begin L10
@@ -767,6 +854,10 @@ l10() {
 cap_hit() { # the child's ALRM/TERM handler: say so, clean up, leave
   has_row "$STEP" || emit FAIL "$STEP" "step cap of ${M32_CAP:-?} s reached; partial evidence in $OUT/$STEP"
   stop_all
+  if [ "$STEP" = L9c ]; then # the real launch agent: never leave it loaded or on disk
+    l9c_bootout
+    rm -f "$L9C_PLIST"
+  fi
   exit 0
 }
 if [ "$MODE" = child ]; then
@@ -774,7 +865,7 @@ if [ "$MODE" = child ]; then
   mkdir -p "$OUT/$STEP"
   case "$STEP" in
     L1) l1 ;; L2) l2 ;; L3) l3 ;; L4) l4 ;; L5) l5 ;;
-    L6) l6 ;; L7) l7 ;; L8) l8 ;; L9) l9 ;; L9b) l9b ;; L10) l10 ;;
+    L6) l6 ;; L7) l7 ;; L8) l8 ;; L9) l9 ;; L9b) l9b ;; L9c) l9c ;; L10) l10 ;;
     *) echo "lifecycle.sh: unknown step $STEP" >&2; exit 2 ;;
   esac
   exit 0
@@ -840,7 +931,7 @@ else
 fi
 if crash_dirs_state; then emit PASS LCRASH "crash report directories:$CRASH_NOTE"; else emit FAIL LCRASH "a crash report directory is unreadable, so 'no new crash report' proves nothing:$CRASH_NOTE"; fi
 
-for entry in L1:$CAP_L1 L2:$CAP_L2 L3:$CAP_L3 L4:$CAP_L4 L5:$CAP_L5 L6:$CAP_L6 L7:$CAP_L7 L8:$CAP_L8 L9:$CAP_L9 L9b:$CAP_L9B L10:$CAP_L10; do
+for entry in L1:$CAP_L1 L2:$CAP_L2 L3:$CAP_L3 L4:$CAP_L4 L5:$CAP_L5 L6:$CAP_L6 L7:$CAP_L7 L8:$CAP_L8 L9:$CAP_L9 L9b:$CAP_L9B L9c:$CAP_L9C L10:$CAP_L10; do
   name="${entry%%:*}"; cap="${entry##*:}"
   if [ "$INSTALL_OK" != 1 ]; then emit FAIL "$name" "skipped: the install failed"; continue; fi
   if [ "$SECONDS" -gt "$BUDGET" ]; then emit FAIL "$name" "skipped: the global budget of ${BUDGET} s is spent"; continue; fi
