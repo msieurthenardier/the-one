@@ -17,6 +17,14 @@ Found mid-flight in Mission 39 Flight 4, during the DD10 landing pass.
 The test asserts an absolute wall-clock p95 in the unit tier, so the unit gate can fail with
 no code change. The flight changed only the Makefile and docs.
 
+**Added 2026-12-12 (sortie 27 debrief):** it recurred twice, and a second chat-search test joined it.
+- Two leg-4 `make gate` runs stopped in their unit phase at host load 35-45, from another project.
+  - p95 readings: 0.85 s, then 0.48 s alone at load 36, against 0.3 s.
+  - `tests/test_chat_search_backfill.py::test_lifespan_backfills_and_stops_the_task` failed in the second gate and passed alone.
+- Neither test was touched by the sortie, and both passed on a quiet host.
+- Because `make gate` stops on the first failure, the browser phase never ran. The leg's gate waited hours for a quiet host.
+- The corrective action should look at the backfill test's wait too: it is probably a fixed timeout or a poll bound. Read it before choosing a fix.
+
 ## Evidence
 - `tests/test_chat_search_api.py:test_search_p95_over_a_thousand_chats_is_under_300_ms`
   times 35 searches over 1,000 chats with `time.perf_counter()` and ends with

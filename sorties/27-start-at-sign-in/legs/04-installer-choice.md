@@ -1,6 +1,6 @@
 # Leg: installer-choice
 
-**Status**: landed
+**Status**: completed
 **Flight**: [Start at sign-in](../flight.md)
 
 ## Objective
@@ -85,7 +85,7 @@ Both calls go through `ExecAsOriginalUser`, as today. Explicit `/TASKS` or `/MER
   - `SECURITY-MODEL.md` "Start at sign-in (sortie 27)", if it states the upgrade rule.
   - The guide (`the_one/gleepglorp/guide/settings.md`), if it mentions the installer.
   - The flight's DD9 already carries the Flight Director's amendment note; do not rewrite DD9's body.
-- [ ] AC8. ruff, `make test-unit`, then `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, with the query and the `capped:` line recorded in the flight log under `## Leg 4: installer-choice`.
+- [x] AC8. ruff, `make test-unit`, then `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, with the query and the `capped:` line recorded in the flight log under `## Leg 4: installer-choice`.
 
 ## Verification
 - The static tests above pass, and the new pins are falsified: remove the behaviour by editing, see the test fail, then put it back by editing.

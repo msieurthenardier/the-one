@@ -15,6 +15,12 @@ Reproduce: from a session whose project dir is `/home/cprch/projects/the-one`, r
 - `.claude/hooks/block_shell_writes.py` — `ROOT = os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or …)`, `ROOTS = {ROOT, os.path.realpath(ROOT)}`; `is_protected` returns True only if the normalized path starts with one of `ROOTS` and its first component under that root is in `PROTECTED`.
 - `git worktree list`: `/home/cprch/projects/the-one-sortie-20` and `/home/cprch/projects/the-one-sortie-22` are worktrees of the same repository, outside `ROOTS`.
 
+**Added 2026-12-12 (sortie 27 debrief):** the gap also covers a worktree *inside* the project, under `.claude/worktrees/`.
+- Sortie 27 ran in `/home/cprch/projects/the-one/.claude/worktrees/sortie-27-start-at-sign-in`. During the flight, a crew `sed -i` on tests and heredoc appends to `sorties/27-…/flight-log.md` went through.
+- That path is under `ROOT`, but its first component is `.claude`, which is not in `PROTECTED`. So `is_protected` returns False for `<ROOT>/.claude/worktrees/<name>/tests/…`.
+- The sortie 27 debrief Developer reproduced it by piping hook JSON to the script, with no state change. A heredoc append to the worktree's `sorties/27-start-at-sign-in/flight-log.md`, with `CLAUDE_PROJECT_DIR` set to the main checkout, was allowed (rc 0).
+- The fix below (resolve the target's own git toplevel and accept it when its common dir is the project's) covers both shapes. The test needs a nested-worktree case and a sibling case.
+
 Likely direction: also treat every worktree of this repository as a root (for example read `git worktree list --porcelain` once, or resolve the target's own `git rev-parse --show-toplevel` and accept it when its common dir matches the project's). Add the case to `tests/test_shell_write_hook.py`.
 
 ## Corrective Action

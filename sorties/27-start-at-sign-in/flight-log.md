@@ -186,6 +186,13 @@ Implemented (uncommitted): `the-one.iss` (autostart task has no `Check:`; `Unins
   - Failures: `test_search_p95_over_a_thousand_chats_is_under_300_ms` (failed again in isolation, 0.48 s against 0.3 s at load 36: load-induced, untouched) and `tests/test_chat_search_backfill.py::test_lifespan_backfills_and_stops_the_task` (passed in isolation: load flake). The 112 tests in the three directly touched files passed before the gate.
   - AC8 stays open: needs a `make gate` on a quiet host.
 
+## Flight Director: leg 4 commits and CI
+
+- `7776ea8b` (leg 4 and its review fixes) → Windows run 49023529464: L12 steps 2 and 4 failed (an upgrade over off switched it on; the probe read off correctly, `WizardSelectTasks` from `InitializeWizard` had no effect in a silent install).
+- `a964b4cf` (HAT fix 1 below) → Windows run 49024988409: success, all 12 rows passed, including L12 with every step.
+- The 1.4.0 installer was copied for the HAT to `C:\Users\cprch\Downloads\gleepglorp-sortie27\the-one-setup-1.4.0.exe` (sha256 prefix e5face4a3fbc10d0). The 1.3.0 copy was removed.
+- Local `make gate` for leg 4 is still pending: another project loaded the host (load 35-45), and two chat-search latency tests failed in the unit phase. It runs before merge.
+
 ## HAT fix 1 (installer preselection timing)
 
 - Evidence: Windows CI run 49023529464, lifecycle row L12 steps 2 and 4 failed ("an upgrade over a setting that was off switched it on"). `inno-L12-upgrade-off.log`: the probe returned RC=1 ("current setting off or unreadable, unchecked"), yet at `ssPostInstall` `WizardIsTaskSelected('autostart')` was true and setup ran `autostart on`. Steps 3, 5, 6 passed.
@@ -193,3 +200,24 @@ Implemented (uncommitted): `the-one.iss` (autostart task has no `Check:`; `Unins
 - Fix (the leg's recorded fallback plus the interactive case) in `packaging/windows/the-one.iss`: `InitializeWizard` computes `AutostartWanted` / `AutostartDecided` only; new `CurPageChanged(wpSelectTasks)` applies it once (`PreselectApplied`) via `WizardSelectTasks`; `CurStepChanged(ssPostInstall)` uses `AutostartWanted` when `WizardSilent and AutostartDecided`, else `WizardIsTaskSelected`, and logs the source. `lifecycle.ps1` untouched (its L12 expectations are correct).
 - Pins: `tests/test_windows_lifecycle_static.py` (no `WizardSelectTasks` in `InitializeWizard`; once-only `wpSelectTasks` application; the `WizardSilent` branch). Docs: `the_one/agents.md` "Start at sign-in (sortie 27)", leg 04 "HAT fix 1".
 - Proof still pending: the Windows CI lifecycle run (pwsh and Inno are not on this host); the interactive Tasks-page application needs a HAT look.
+- Proof: Windows run 49024988409 on `a964b4cf` passed all 12 rows, including every L12 step; the HAT below covered the interactive Tasks page.
+
+## HAT (operator, Windows, 2026-12-12)
+
+- Step 1 passed. The operator ran the 1.4.0 CI installer (`a964b4cf`, run 49024988409) over the installed 1.3.0, using the interactive wizard. "Additional tasks:" held both boxes, and the sign-in box was ticked (an upgrade from before 1.4.0). The app launched; Settings → General → Startup showed on, and About showed 1.4.0. Operator: "works".
+- Steps 2-6 were not run (restart in the tray, off then restart, a switch-off in Windows Startup apps, a second upgrade, uninstall). Operator decision: "lets skip the restart, push and release. If there is an issue I'll file one." Coverage for what was skipped:
+  - The leg 2 real-Windows check (hidden launch, quiet second launch, real-registry on/off/status).
+  - The Linux VM reboot runs (on and off, tray and no tray).
+  - CI L12: an upgrade keeps on and off, a recorded 1.3.0 is switched on, `/TASKS=` wins, and uninstall removes the entry.
+  - Unit tests for the StartupApproved reading.
+  - A real Windows sign-in (the tray with no window after a restart) is residual risk for the debrief.
+- The operator approved the release: push, merge and release v1.4.0. The release notes `docs/releases/v1.4.0.md` were shown before the HAT.
+
+## Flight Director: closing gate and landing
+
+- The branch was three commits behind `origin/main`: Mission 40 Flight 4 (#432), #433 and squawk 0504 (#434). A gate started on the pre-merge tree was stopped at 42% of its unit phase; its recorded process groups were stopped. `origin/main` was then merged in (`48532569`, clean, with no dependency change), so the release tags a tested combination.
+- Leg 4 AC8 gate, merged tree, quiet host (load 0.07): `THE_ONE_TEST_NETNS=1 PYTHON=.venv/bin/python make gate QUERY='The Windows installer start-at-sign-in box is now offered and preselected from the current setting on every install and applied when setup finishes, the release version moved to 1.4.0 with new release notes, and main was merged in; could break packaging static pins, release notes parsing, the About page version and the Settings Startup page'`.
+  - Unit: 14107 passed, 17 skipped.
+  - `standard gate: capped: 100 item(s) of at most 100 (floor 26, edited 15, change 29, in-file 0, query 30, score 0)`.
+  - `PARALLEL_RESULT rc=0 total=71s lanes=3 engines=chromium failed=-`. Not a FULL change.
+- Leg 4 marked completed and the flight landed. The debrief (`flight-debrief.md`) marked the flight completed and amended squawks 0445, 0483 and 0494.

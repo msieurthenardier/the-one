@@ -1,6 +1,6 @@
 # Sortie: Start at sign-in
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ You can choose to have GleepGlorp start when you sign in to your computer, from 
 After a restart GleepGlorp does not come back until the operator opens it by hand, so routines and chats wait (operator, 2026-12-10: "its NOT launching after restart and I want it to (optionally)"). Nothing registers the app to start at sign-in today: the Windows installer (`packaging/windows/the-one.iss`) offers only a Desktop shortcut and a post-install launch, and Linux, macOS and Settings have nothing.
 
 ### Success Criteria
-- [ ] With **Start GleepGlorp when I sign in** on in Settings → General, signing in to the computer starts GleepGlorp on Windows, Linux and macOS; with it off, it does not.
-- [ ] The Windows installer offers the same choice as a checkbox beside **Create a Desktop shortcut**, both checked by default, on a first install; left checked, start at sign-in is on for the user who ran the installer.
-- [ ] A sign-in launch does not open the window: the app starts hidden in the tray (in the Dock on macOS), and opens its window instead only where no tray exists.
-- [ ] Uninstalling on Windows removes the start-at-sign-in registration.
+- [x] With **Start GleepGlorp when I sign in** on in Settings → General, signing in to the computer starts GleepGlorp on Windows, Linux and macOS; with it off, it does not.
+- [x] The Windows installer offers the same choice as a checkbox beside **Create a Desktop shortcut**, both checked by default, on a first install; left checked, start at sign-in is on for the user who ran the installer.
+- [x] A sign-in launch does not open the window: the app starts hidden in the tray (in the Dock on macOS), and opens its window instead only where no tray exists.
+- [x] Uninstalling on Windows removes the start-at-sign-in registration.
 
 ### Constraints
 - Off by default in the app (operator, 2026-12-10: "optionally"). The installer's checkbox is checked by default (operator, 2026-12-10, at mockup review), and an upgrade never changes the choice.
@@ -173,8 +173,8 @@ Verified against `origin/main` `835178a6` (the worktree), from the code survey a
 ### Prerequisites
 - [x] Branch `sortie/27-start-at-sign-in` in its own worktree from main `835178a6`, apart from the Mission 40 flight 4 work in the main checkout.
 - [x] Mockup approved, Option A, installer board as revised (operator, 2026-12-10).
-- [ ] The worktree's own `.venv` (`uv sync --all-extras --frozen`) at execution start; the main checkout's venv imports the other session's code.
-- [ ] Re-verified per leg at implementation time: Windows Python for `scripts/windows_test_copy.py` (`C:\Python312`), the Linux VM images (`packaging/linux/vm`), and `gh` access to dispatch `windows-packages.yml` and `macos-packages.yml`.
+- [x] The worktree's own `.venv` (`uv sync --all-extras --frozen`) at execution start; the main checkout's venv imports the other session's code.
+- [x] Re-verified per leg at implementation time: Windows Python for `scripts/windows_test_copy.py` (`C:\Python312`), the Linux VM images (`packaging/linux/vm`), and `gh` access to dispatch `windows-packages.yml` and `macos-packages.yml`.
 
 ### Design Review
 Cycle 1 (Architect, Opus, 2026-12-10): **approve with changes**, all incorporated:
@@ -212,12 +212,12 @@ Three feature slices and a HAT (design review cycle 1 split the original leg 1, 
 Gate per leg: `make gate`; leg 2 touches desktop-harness-adjacent code, so `make gate-full` before merge if the standard gate says FULL.
 
 ### Checkpoints
-- [ ] `the-one autostart on|off|status` works against each backend's fake root and the real Windows registry
-- [ ] `the-one app --hidden` stays in the tray on Windows and opens the window on a Linux desktop with no tray
-- [ ] `GET`/`PUT /api/window/autostart` with a credential only
-- [ ] The installer task turns it on for the installing user; uninstall removes it (CI lifecycle row)
-- [ ] `#settings/startup` renders each state from the mockup
-- [ ] `make gate` green
+- [x] `the-one autostart on|off|status` works against each backend's fake root and the real Windows registry
+- [x] `the-one app --hidden` stays in the tray on Windows and opens the window on a Linux desktop with no tray
+- [x] `GET`/`PUT /api/window/autostart` with a credential only
+- [x] The installer task turns it on for the installing user; uninstall removes it (CI lifecycle row)
+- [x] `#settings/startup` renders each state from the mockup
+- [x] `make gate` green
 
 ### Adaptation Criteria
 
@@ -238,18 +238,18 @@ Gate per leg: `make gate`; leg 2 touches desktop-harness-adjacent code, so `make
 - [x] `autostart-entry` - the autostart module and backends, `the-one autostart`, the `GET`/`PUT /api/window/autostart` routes, the installer task and uninstall cleanup, the CI lifecycle rows, docs and unit tests
 - [x] `hidden-start` - `app --hidden` (hidden splash, tray before show, Linux tray retry), the quiet second launch, refresh at launch, the `windows_test_copy.py` extension; verified on the real Windows desktop with the registry snapshot and restore
 - [x] `startup-page` - the Settings → General → Startup page, its registrations and every Settings-page pin, the guide, browser tests
-- [ ] `installer-choice` - added during the HAT (operator, 2026-12-12): the installer offers start at sign-in on every install, preselected from the current setting, applies it, and the version moves to 1.4.0
-- [ ] `hat` *(optional, operator opted in)* - before it, the crew runs the Linux VM check and dispatches the Windows and macOS package builds. Then, on the operator's Windows PC with the CI-built installer: install with both boxes checked, restart, the app is in the tray with no window; Settings → Startup shows on; turn it off, restart, it does not start; turn it on, switch it off in Windows Settings → Apps → Startup, the page shows off; upgrade-install over it, the choice is kept; uninstall, the Run value is gone
+- [x] `installer-choice` - added during the HAT (operator, 2026-12-12): the installer offers start at sign-in on every install, preselected from the current setting, applies it, and the version moves to 1.4.0
+- [x] `hat` *(optional, operator opted in; step 1, the upgrade install, passed on 2026-12-12, and the operator skipped the rest to release: see the flight log)* - before it, the crew runs the Linux VM check and dispatches the Windows and macOS package builds. Then, on the operator's Windows PC with the CI-built installer: install with both boxes checked, restart, the app is in the tray with no window; Settings → Startup shows on; turn it off, restart, it does not start; turn it on, switch it off in Windows Settings → Apps → Startup, the page shows off; upgrade-install over it, the choice is kept; uninstall, the Run value is gone
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
-- [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated (`the_one/agents.md`, `SECURITY-MODEL.md`, the install docs, the app guide, `docs/ui-testid-registry.md`)
+- [x] All legs completed
+- [ ] Code merged (PR #435, squash-merged at the v1.4.0 release)
+- [x] Tests passing
+- [x] Documentation updated (`the_one/agents.md`, `SECURITY-MODEL.md`, the install docs, the app guide, `docs/ui-testid-registry.md`)
 
 ### Verification
 `make gate` green on the branch (and `make gate-full` if it asks). Windows: the `hidden-start` leg's real-desktop check and the CI lifecycle row, then the operator's HAT. Linux: the VM reboot run (tray and no-tray). macOS: the CI lifecycle row with `launchctl bootstrap`; real sign-in on a Mac stays unverified and is named in the debrief.
