@@ -20,6 +20,7 @@ The form has:
 - **Prompt**: what the agent should do each run. It can be up to 4,000 characters.
 - **Start**: choose **On** and set a date and time, **In** and set a number of minutes, hours or days, or **Immediately**, which runs the first time as soon as you save.
 - **Repeat**: **Does not repeat**, **Every day**, **Every weekday (Monday to Friday)**, a weekly, monthly or yearly choice based on the start date, or **Custom…**. Custom lets you repeat every number of minutes, hours, days, weeks, months or years, choose weekdays, and end **Never**, **On** a date or **After** a number of runs.
+- **Disallow agent self-configuration changes**: tick it to lock the routine. The agent can still see it but can't change, pause or cancel it, and its card shows **Locked**. You can still edit it.
 
 Times are in the time zone you chose in [Date and time](#settings/date-and-time).
 

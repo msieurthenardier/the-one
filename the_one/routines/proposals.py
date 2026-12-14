@@ -26,6 +26,8 @@ from the_one import time_zones
 from the_one.db._write_lock import write_transaction
 from the_one.routines.limits import (
     AGENT_PENDING_PROPOSALS_MAX,
+    MSG_LOCKED,
+    RoutineFieldError,
     RoutineLimitError,
     RoutineNameTaken,
 )
@@ -249,6 +251,15 @@ class RoutineProposalRepository:
                         raise RoutineNameTaken(name)
             replaced = False
             if row.get("routine_id") is not None:
+                # Sortie 28 DD3: a lock set since the agent resolved the routine refuses here;
+                # the raise rolls the transaction back. A missing row skips the raise.
+                async with self.conn.execute(
+                    "SELECT locked FROM agent_routines WHERE agent_name = ? AND id = ?",
+                    (agent, row["routine_id"]),
+                ) as lock_cur:
+                    lock_row = await lock_cur.fetchone()
+                if lock_row is not None and lock_row[0]:
+                    raise RoutineFieldError("routine", MSG_LOCKED.format(id=row["routine_id"]))
                 cur = await self.conn.execute(
                     "UPDATE agent_routine_proposals SET status = 'superseded', resolved_at = ? "
                     "WHERE agent_name = ? AND routine_id = ? AND status = 'pending'",

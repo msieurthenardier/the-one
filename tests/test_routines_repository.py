@@ -282,3 +282,21 @@ async def test_mark_running_interrupted(env, monkeypatch) -> None:
     got = {x.id: x for x in await runs.list(r.id, 10)}
     assert got["x"].outcome == "interrupted" and got["x"].reason.startswith("The app stopped")
     assert got["y"].outcome == "ok"
+
+
+async def test_locked_round_trips_through_create_get_list_update(env) -> None:
+    repo = AgentRoutineRepository(env)
+    plain = await repo.create("a", _fields("Plain"))
+    shut = await repo.create("a", _fields("Shut", locked=True))
+    assert plain.locked is False and shut.locked is True
+    assert (await repo.get("a", shut.id)).locked is True
+    assert (await repo.get_by_id(shut.id)).locked is True
+    assert {r.name: r.locked for r in await repo.list_for_agent("a")} == {
+        "Plain": False,
+        "Shut": True,
+    }
+    assert (await repo.update("a", plain.id, {"locked": True})).locked is True
+    assert (await repo.update("a", plain.id, {"name": "Renamed"})).locked is True
+    assert (await repo.update("a", plain.id, {"locked": False})).locked is False
+    async with env.execute("SELECT locked FROM agent_routines WHERE id = ?", (shut.id,)) as cur:
+        assert (await cur.fetchone())[0] == 1  # stored as 0/1

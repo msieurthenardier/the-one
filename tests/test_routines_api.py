@@ -91,7 +91,7 @@ async def test_create_returns_201_row_shape(client) -> None:
     assert set(row) == {
         "id", "agent_name", "name", "prompt", "schedule", "schedule_text", "enabled", "finished_at",
         "next_run_at", "created_by", "created_at", "updated_at", "last_run",
-        "running", "untrusted", "untrusted_sources",
+        "running", "untrusted", "untrusted_sources", "locked",
     }  # fmt: skip
     assert row["schedule"] == CANON_DAILY and row["schedule_text"] == "Every day at 9:00 AM"
     assert row["prompt"] == "say hi"  # trimmed
@@ -853,3 +853,98 @@ async def test_a_stray_top_level_key_keeps_the_generic_refusal(client, key) -> N
     resp = await _preview(client, {"start": {"date": "2026-11-02", "time": "09:00"}, key: "x"})
     assert resp.status_code == 422
     assert resp.json()["detail"][0]["msg"] == f"A schedule does not take '{key}'."
+
+
+# ── the operator lock (sortie 28 L1, AC2, AC3, AC12) ──────────────────────────
+
+
+async def test_create_locked_and_omitted(client) -> None:
+    await _agent(client)
+    assert (await _make(client, name="Open"))["locked"] is False
+    assert (await _make(client, name="Shut", locked=True))["locked"] is True
+    assert (await _make(client, name="Unshut", locked=False))["locked"] is False
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, 0, None, [], {}])
+async def test_locked_must_be_a_strict_boolean(client, bad) -> None:
+    await _agent(client)
+    row = await _make(client)
+    for resp in (
+        await client.post("/api/agents/ag/routines", json=_body("Other", locked=bad)),
+        await client.put(f"/api/agents/ag/routines/{row['id']}", json={"locked": bad}),
+    ):
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert isinstance(detail, list) and detail[0]["loc"] == ["locked"]
+        assert detail[0]["type"] == "value_error"
+    assert (await client.get(f"/api/agents/ag/routines/{row['id']}")).json()["locked"] is False
+
+
+async def test_put_without_locked_leaves_it(client) -> None:
+    await _agent(client)
+    row = await _make(client, locked=True)
+    out = await client.put(f"/api/agents/ag/routines/{row['id']}", json={"name": "Renamed"})
+    assert out.status_code == 200 and out.json()["locked"] is True
+
+
+@pytest.mark.parametrize("state", ["enabled", "disabled", "done"])
+async def test_put_only_locked_changes_only_locked(client, state) -> None:
+    await _agent(client)
+    row = await _make(client, schedule=once_in(1, "hours") if state == "done" else DAILY)
+    url = f"/api/agents/ag/routines/{row['id']}"
+    if state == "disabled":
+        assert (await client.put(url, json={"enabled": False})).status_code == 200
+    if state == "done":
+        await client.conn.execute(
+            "UPDATE agent_routines SET finished_at = ?, next_run_at = NULL", (NOW.isoformat(),)
+        )
+    # the untrusted flag must survive a lock-only edit
+    await client.conn.execute(
+        "UPDATE agent_routines SET untrusted = 1, untrusted_sources = '[\"web\"]'"
+    )
+    await client.conn.commit()
+    before = (await client.get(url)).json()
+    async with client.conn.execute("SELECT updated_at, schedule FROM agent_routines") as cur:
+        raw_before = tuple(await cur.fetchone())
+    locked = await client.put(url, json={"locked": True})
+    assert locked.status_code == 200, locked.text
+    after = locked.json()
+    assert after["locked"] is True and before["locked"] is False
+    assert after["untrusted"] is True and after["untrusted_sources"] == ["web"]
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("locked", "updated_at")}  # noqa: E731
+    assert strip(after) == strip(before)
+    async with client.conn.execute("SELECT updated_at, schedule FROM agent_routines") as cur:
+        raw_after = tuple(await cur.fetchone())
+    assert raw_after[1] == raw_before[1]  # the schedule text is untouched
+    unlocked = await client.put(url, json={"locked": False})
+    assert unlocked.json()["locked"] is False
+    assert strip(unlocked.json()) == strip(before)
+
+
+async def test_the_operator_works_on_a_locked_routine(client, monkeypatch) -> None:
+    import asyncio
+
+    from the_one.routines import runner
+
+    runner.registry.reset_for_test()
+    await _agent(client)
+    row = await _make(client, locked=True)
+    url = f"/api/agents/ag/routines/{row['id']}"
+    edited = await client.put(url, json={"name": "Renamed", "prompt": "new", "enabled": False})
+    assert edited.status_code == 200, edited.text
+    body = edited.json()
+    assert body["name"] == "Renamed" and body["enabled"] is False and body["locked"] is True
+    back = await client.put(url, json={"enabled": True})
+    assert back.status_code == 200 and back.json()["locked"] is True
+
+    async def fake_run(rid, trigger, due_at=None):
+        return None
+
+    monkeypatch.setattr(runner, "run_routine", fake_run)
+    ran = await client.post(url + "/run")
+    assert ran.status_code == 202
+    await asyncio.sleep(0)
+    await runner.registry.drain(1)
+    runner.registry.reset_for_test()
+    assert (await client.delete(url)).status_code == 200
+    assert (await client.get(url)).status_code == 404

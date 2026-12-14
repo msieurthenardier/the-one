@@ -11,7 +11,7 @@ Open [Agents](#agents), pick a saved agent, then open its **Self-configuration**
 The tab has a "What this agent can change" section with two items:
 
 - **Agent prompt**: with "Let this agent edit its description and system prompt" on, the agent can read its own settings and replace its description or its system prompt. Each change replaces the whole text. It can't touch anything else, such as its model, tools or other settings.
-- **Routines**: with "Let this agent manage its routines" on, the agent can list, schedule, change and cancel its own routines, including ones you made. See "routines".
+- **Routines**: with "Let this agent manage its routines" on, the agent can list, schedule, change and cancel its own routines, including ones you made. A routine you lock (see "routines") stays visible to the agent, but it can't change, pause or cancel it, and its waiting changes to it are dropped. You can still edit it. See "routines".
 
 When the agent changes its prompt or description it chooses when the change lands: at the end of its current turn, or the next time the conversation is reopened. It never changes mid-turn.
 

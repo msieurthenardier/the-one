@@ -100,6 +100,7 @@ async def routines_view(ctx: Ctx, name: str | None = None) -> Any:
                 "next_run": describe.describe_next(r.next_run_at, zone),
                 "prompt": r.prompt,
                 "enabled": r.enabled,
+                "locked": r.locked,
             }
         )
     return _emit("routines", "detail", {"agent": name, "routines": out})

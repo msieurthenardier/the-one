@@ -27,6 +27,7 @@ from the_one.db._write_lock import write_transaction
 from the_one.routines.limits import (
     RoutineNameTaken,
     check_routine_caps,
+    log_proposal,
 )
 from the_one.routines.models import Routine, RoutineRun
 
@@ -51,9 +52,12 @@ def _now_iso() -> str:
 
 _COLS = (
     "id, agent_name, name, prompt, schedule, enabled, finished_at, next_run_at, "
-    "anchor_at, created_by, created_at, updated_at, untrusted, untrusted_sources"
+    "anchor_at, created_by, created_at, updated_at, untrusted, untrusted_sources, locked"
 )
-_INSERT_COLS = _COLS.removesuffix(", untrusted, untrusted_sources")
+_INSERT_COLS = (
+    "id, agent_name, name, prompt, schedule, enabled, finished_at, next_run_at, "
+    "anchor_at, created_by, created_at, updated_at, locked"
+)
 
 # Columns an update may set (``schedule`` is encoded; ``enabled`` is a bool).
 _UPDATABLE = {
@@ -64,13 +68,14 @@ _UPDATABLE = {
     "finished_at",
     "next_run_at",
     "anchor_at",
+    "locked",
 }
 
 
 def _encode(column: str, value: Any) -> Any:
     if column == "schedule":
         return json.dumps(value, sort_keys=True)
-    if column == "enabled":
+    if column in ("enabled", "locked"):
         return 1 if value else 0
     return value
 
@@ -95,6 +100,7 @@ def _routine(row: Any) -> Routine:
         updated_at=row[11],
         untrusted=bool(row[12]),
         untrusted_sources=_decode_sources(row[13]),
+        locked=bool(row[14]),
     )
 
 
@@ -195,6 +201,7 @@ class AgentRoutineRepository:
             "next_run_at": None,
             "anchor_at": None,
             "created_by": "operator",
+            "locked": False,
             **fields,
         }
         try:
@@ -221,7 +228,7 @@ class AgentRoutineRepository:
                 await self._caps_after(name, lambda before: [*before, cand])
                 await self.conn.execute(
                     f"INSERT INTO agent_routines ({_INSERT_COLS}) VALUES "
-                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         routine_id,
                         name,
@@ -235,6 +242,7 @@ class AgentRoutineRepository:
                         values["created_by"],
                         now,
                         now,
+                        _encode("locked", values["locked"]),
                     ),
                 )
                 flag_cols = await self._flag_values(name, routine_id, flag)
@@ -267,6 +275,7 @@ class AgentRoutineRepository:
         unknown = set(fields) - _UPDATABLE
         if unknown:
             raise ValueError(f"Not updatable: {sorted(unknown)}")
+        superseded: list[Any] = []
         try:
             async with write_transaction(self.conn):
                 cur_row = await self.get(name, routine_id)
@@ -274,6 +283,19 @@ class AgentRoutineRepository:
                     raise KeyError(f"Routine not found: {routine_id}")
                 if precheck is not None:
                     precheck(cur_row)
+                if fields.get("locked") is True:
+                    # Sortie 28 DD4: locking supersedes the routine's pending agent changes.
+                    async with self.conn.execute(
+                        "SELECT id, action, untrusted FROM agent_routine_proposals "
+                        "WHERE routine_id = ? AND status = 'pending'",
+                        (routine_id,),
+                    ) as pending:
+                        superseded = list(await pending.fetchall())
+                    await self.conn.execute(
+                        "UPDATE agent_routine_proposals SET status = 'superseded', "
+                        "resolved_at = ? WHERE routine_id = ? AND status = 'pending'",
+                        (_now_iso(), routine_id),
+                    )
                 changed = cur_row.model_copy(update=fields)
                 await self._caps_after(
                     name,
@@ -294,6 +316,9 @@ class AgentRoutineRepository:
             if _is_name_clash(e):
                 raise RoutineNameTaken(str(fields.get("name", ""))) from e
             raise
+        # After the commit only: a rolled-back write logs nothing.
+        for pid, action, untrusted in superseded:
+            log_proposal(pid, name, action, "superseded", bool(untrusted), routine_id)
         got = await self.get(name, routine_id)
         assert got is not None
         return got

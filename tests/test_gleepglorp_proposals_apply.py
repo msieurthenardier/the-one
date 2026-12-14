@@ -217,6 +217,23 @@ async def test_a_routine_change_applies_its_fields_only(world) -> None:
     assert after.untrusted is True and "web_fetch" in after.untrusted_sources
 
 
+async def test_a_routine_change_applies_to_a_locked_routine_and_leaves_it_locked(world) -> None:
+    repo = AgentRoutineRepository(world.conn)
+    before = await repo.get_by_name("wide", "Morning digest")
+    await repo.update("wide", before.id, {"locked": True})  # the operator's lock
+    pid = await make(
+        world,
+        "routine",
+        "change",
+        {"prompt": "Approved through GleepGlorp."},
+        agent="wide",
+        routine="Morning digest",
+    )
+    assert (await run(world, pid)).outcome == "applied"
+    after = await repo.get_by_name("wide", "Morning digest")
+    assert after.prompt == "Approved through GleepGlorp." and after.locked is True
+
+
 # --- stale and override ------------------------------------------------------------------
 
 

@@ -221,6 +221,8 @@ class ListMyRoutinesTool(_RoutineToolBase):
                 state = "on" if r.enabled else "off"
             made = "you" if r.created_by == "agent" else "your operator"
             lines.append(f"Routine '{r.name}' (id {r.id}), made by {made}, {state}.")
+            if r.locked:
+                lines.append("  Locked by your operator: you can't change or cancel it.")
             sentence = schedule_sentence(r.schedule, r.anchor_at, zone) or UNREADABLE_SCHEDULE
             lines.append(f"  Schedule: {sentence}.")
             if r.finished_at is None and r.enabled:

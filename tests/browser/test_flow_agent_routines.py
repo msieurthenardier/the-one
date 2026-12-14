@@ -833,3 +833,91 @@ def test_time_zone_change_repaints_times_without_a_refetch(
     page.evaluate("() => App.time.setZone('Pacific/Kiritimati')")
     expect(nxt).not_to_have_text(before, timeout=5000)
     assert len(reqs) == 1, reqs
+
+
+# ── the operator lock chip (sortie 28) ────────────────────────────────────
+
+
+def test_the_locked_chip_shows_only_on_a_locked_routine_after_the_origin_chip(
+    app_with_data_dir: tuple[str, Path], page: Page
+) -> None:
+    base, data_dir = app_with_data_dir
+    agent = seed_mock_agent(base, seed_mock_provider(base))
+    seed_agent_routine(data_dir, agent, "plain", created_by="operator")
+    seed_agent_routine(data_dir, agent, "theirs-locked", created_by="agent", locked=True)
+    seed_agent_routine(data_dir, agent, "mine-locked", created_by="operator", locked=True)
+    seed_agent_routine(
+        data_dir,
+        agent,
+        "done-locked",
+        created_by="operator",
+        locked=True,
+        finished_at="2026-01-02T09:00:00+00:00",
+    )
+    _open_tab(page, base, agent)
+    chip = '[data-testid="routine-locked"]'
+    expect(_row(page, "plain").locator(chip)).to_be_hidden(timeout=8000)
+    expect(_row(page, "mine-locked").locator(chip)).to_have_text("Locked")
+    expect(_row(page, "mine-locked").locator('[data-testid="routine-origin"]')).to_be_hidden()
+    expect(_row(page, "done-locked").locator('[data-testid="routine-next"]')).to_have_text("Done")
+    expect(_row(page, "done-locked").locator(chip)).to_have_text("Locked")
+    both = _row(page, "theirs-locked")
+    expect(both.locator(chip)).to_have_text("Locked")
+    # The Locked chip follows "Made by the agent" on the title row.
+    order = both.locator('[data-testid="routine-origin"]').evaluate(
+        "(o) => o.nextElementSibling && o.nextElementSibling.dataset.testid"
+    )
+    assert order == "routine-locked"
+    # The actions menu is unchanged: Run now, Edit, Delete.
+    expect(_item(both, "routine-run-now")).to_be_visible()
+    expect(both.locator('[data-testid="routine-edit"]')).to_be_visible()
+    expect(both.locator('[data-testid="routine-delete"]')).to_be_visible()
+    expect(both.locator('[data-testid="routine-menu"] [role="menuitem"]')).to_have_count(3)
+
+
+def test_the_locked_chip_is_built_once_and_survives_a_repaint(
+    app_with_data_dir: tuple[str, Path], page: Page
+) -> None:
+    base, data_dir = app_with_data_dir
+    agent = seed_mock_agent(base, seed_mock_provider(base))
+    seed_agent_routine(data_dir, agent, "kept", created_by="operator", locked=True)
+    _open_tab(page, base, agent)
+    row = _row(page, "kept")
+    chip = row.locator('[data-testid="routine-locked"]')
+    expect(chip).to_be_visible(timeout=8000)
+    chip.evaluate("(el) => { el.__stamp = 'same node'; }")
+    row.locator('[data-testid="routine-toggle"]').click(force=True)  # repaints from the response
+    expect(row.locator('[data-testid="routine-next"]')).to_have_text("Off", timeout=8000)
+    assert chip.evaluate("(el) => el.__stamp") == "same node"
+    expect(chip).to_be_visible()
+
+
+def test_a_long_name_with_both_chips_does_not_overflow_at_the_narrow_size(
+    app_with_data_dir: tuple[str, Path], page: Page
+) -> None:
+    base, data_dir = app_with_data_dir
+    agent = seed_mock_agent(base, seed_mock_provider(base))
+    long_name = "a-routine-with-a-very-long-name-" + "x" * 60
+    seed_agent_routine(data_dir, agent, long_name, created_by="agent", locked=True)
+    page.set_viewport_size({"width": 624, "height": 321})
+    _open_tab(page, base, agent)
+    row = _row(page, long_name[:20])
+    expect(row.locator('[data-testid="routine-locked"]')).to_be_visible(timeout=8000)
+    expect(row.locator('[data-testid="routine-origin"]')).to_be_visible()
+    geo = row.evaluate(
+        """(r) => {
+          const rb = r.getBoundingClientRect();
+          const b = r.querySelector('[data-testid="routine-actions"]').getBoundingClientRect();
+          const l = r.querySelector('[data-testid="routine-locked"]').getBoundingClientRect();
+          const list = r.parentElement;
+          return {
+            rowRight: rb.right, btnRight: b.right, chipRight: l.right,
+            listOverflow: list.scrollWidth - list.clientWidth,
+            docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          };
+        }"""
+    )
+    assert geo["btnRight"] <= geo["rowRight"] + 1, geo
+    assert geo["chipRight"] <= geo["rowRight"] + 1, geo
+    assert geo["listOverflow"] <= 0, geo
+    assert geo["docOverflow"] <= 0, geo

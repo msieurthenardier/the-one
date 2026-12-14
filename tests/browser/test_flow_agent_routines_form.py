@@ -859,6 +859,145 @@ def test_a_flagged_routines_save_is_enabled_and_sends_the_prompt(
     assert len(bodies) == 1 and set(bodies[0]) == {"prompt"}, bodies
 
 
+# ── the operator lock (sortie 28) ─────────────────────────────────────────
+
+LOCK_LABEL = "Disallow agent self-configuration changes"
+LOCK_HINT = (
+    "The agent can still see this routine, but it can't change, pause or cancel it. "
+    "You can still edit it."
+)
+
+
+def _lock_box(page: Page):
+    return _tid(page, "routine-form-locked")
+
+
+def _post_bodies(page: Page) -> list[dict]:
+    bodies: list[dict] = []
+    page.on(
+        "request",
+        lambda r: (
+            bodies.append(json.loads(r.post_data))
+            if r.method == "POST" and r.url.endswith("/routines")
+            else None
+        ),
+    )
+    return bodies
+
+
+def test_the_lock_box_is_labelled_hinted_and_sits_between_repeat_and_save(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    _create(base, agent, "Plain", _daily("09:00"))
+    _open_tab(page, base, agent)
+    for open_form in (lambda: _new_form(page), lambda: _edit(page, "Plain")):
+        open_form()
+        box = _lock_box(page)
+        expect(box).to_be_visible()
+        expect(box).not_to_be_checked()
+        expect(page.get_by_label(LOCK_LABEL)).to_have_count(1)
+        hint = page.locator(f"{FORM} .field-hint", has_text=LOCK_HINT)
+        expect(hint).to_have_count(1)
+        assert box.get_attribute("aria-describedby") == hint.get_attribute("id")
+        # After the Repeat select, before the buttons.
+        order = page.locator(FORM).evaluate(
+            """(f) => {
+              const pos = (s) => {
+                const e = f.querySelector(s);
+                return e.compareDocumentPosition(document.querySelector(
+                  '[data-testid="routine-form-locked"]'));
+              };
+              return [pos('[data-testid="routine-form-repeat"]'),
+                      pos('[data-testid="routine-form-save"]')];
+            }"""
+        )
+        assert order[0] & 4, order  # the box follows Repeat
+        assert order[1] & 2, order  # the box precedes Save
+        # Reachable by keyboard: Space toggles it.
+        box.focus()
+        page.keyboard.press("Space")
+        expect(box).to_be_checked()
+        _tid(page, "routine-form-cancel").click()
+        expect(page.locator(FORM)).to_have_count(0)
+
+
+def test_create_sends_locked_only_when_ticked(app_with_agent: SeededApp, page: Page) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    _open_tab(page, base, agent)
+    bodies = _post_bodies(page)
+    _new_form(page)
+    _fill(page, "Open one")
+    _save(page)
+    expect(_row(page, "Open one")).to_be_visible(timeout=8000)
+    assert len(bodies) == 1 and "locked" not in bodies[0], bodies
+    _new_form(page)
+    _fill(page, "Shut one")
+    _lock_box(page).check()
+    _save(page)
+    expect(_row(page, "Shut one").locator('[data-testid="routine-locked"]')).to_be_visible(
+        timeout=8000
+    )
+    assert bodies[1]["locked"] is True, bodies
+    stored = {r["name"]: r["locked"] for r in _list(base, agent)}
+    assert stored == {"Open one": False, "Shut one": True}
+    expect(_row(page, "Open one").locator('[data-testid="routine-locked"]')).to_be_hidden()
+
+
+def test_edit_save_follows_the_lock_box_and_sends_only_locked(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    _create(base, agent, "Steady", _daily("09:00"))
+    _open_tab(page, base, agent)
+    _edit(page, "Steady")
+    save, box = _tid(page, "routine-form-save"), _lock_box(page)
+    expect(box).not_to_be_checked()
+    expect(save).to_be_disabled()
+    box.check()
+    expect(save).to_be_enabled()
+    box.uncheck()
+    expect(save).to_be_disabled()
+    box.check()
+    bodies = _put_bodies(page)
+    save.click()
+    expect(page.locator(FORM)).to_have_count(0, timeout=8000)
+    assert bodies == [{"locked": True}], bodies
+    chip = _row(page, "Steady").locator('[data-testid="routine-locked"]')
+    expect(chip).to_be_visible(timeout=8000)
+    assert _list(base, agent)[0]["locked"] is True
+    # Reopened, the box is checked and Save is off; unlocking sends {locked: false}.
+    _edit(page, "Steady")
+    expect(_lock_box(page)).to_be_checked()
+    expect(_tid(page, "routine-form-save")).to_be_disabled()
+    _lock_box(page).uncheck()
+    expect(_tid(page, "routine-form-save")).to_be_enabled()
+    _tid(page, "routine-form-save").click()
+    expect(page.locator(FORM)).to_have_count(0, timeout=8000)
+    assert bodies[-1] == {"locked": False}, bodies
+    expect(chip).to_be_hidden(timeout=8000)
+    assert _list(base, agent)[0]["locked"] is False
+
+
+def test_a_flagged_locked_routines_lock_only_save_also_sends_the_prompt(
+    app_with_data_dir: tuple[str, Path], page: Page
+) -> None:
+    base, data_dir = app_with_data_dir
+    agent = seed_mock_agent(base, seed_mock_provider(base))
+    seed_agent_routine(
+        data_dir, agent, "Flagged", untrusted=True, sources=["web_fetch"], locked=True
+    )
+    _open_tab(page, base, agent)
+    _edit(page, "Flagged")
+    expect(_lock_box(page)).to_be_checked()
+    _lock_box(page).uncheck()
+    bodies = _put_bodies(page)
+    _tid(page, "routine-form-save").click()
+    expect(page.locator(FORM)).to_have_count(0, timeout=8000)
+    assert len(bodies) == 1 and set(bodies[0]) == {"prompt", "locked"}, bodies
+    assert bodies[0]["locked"] is False
+
+
 # ── edit ──────────────────────────────────────────────────────────────────
 
 EDIT_CASES = [
@@ -1273,7 +1412,7 @@ def test_form_model_rules(app_with_agent: SeededApp, page: Page) -> None:
         "current",
         "Every 2 weeks on Tue, Thu at 9:00 AM",
         "09:00",
-        "currentLabel,ends,mode,name,prompt,repeat,startDate,startMode,startTime",
+        "currentLabel,ends,locked,mode,name,prompt,repeat,startDate,startMode,startTime",
     ]
     assert out["untouched"] == {}
     assert out["touched"] == {

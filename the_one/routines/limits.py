@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -32,6 +33,35 @@ MSG_OPEN_CAP = (
     f"This agent already has {ROUTINES_OPEN_MAX} routines that are not done, the most allowed. "
     "Delete some first."
 )
+
+
+# Sortie 28 DD3: the agent's refusal for a locked routine. Names the id only, never stored text.
+MSG_LOCKED = "Your operator has locked routine {id}, so you can't change or cancel it."
+
+
+_proposal_logger = logging.getLogger("the_one.routines.service")
+
+
+def log_proposal(
+    proposal_id: str | None,
+    agent_name: str,
+    action: str,
+    decision: str,
+    flagged: bool,
+    routine_id: str | None,
+) -> None:
+    """One INFO line per proposal decision: ids bare, the agent name repr-quoted, never the
+    payload (a routine's name, prompt or schedule). A leaf so the repository (which cannot
+    import the service) and the service emit the same line on the service's logger."""
+    _proposal_logger.info(
+        "routine proposal=%s agent=%r action=%s decision=%s flagged=%s routine=%s",
+        proposal_id or "none",
+        agent_name,
+        action,
+        decision,
+        flagged,
+        routine_id or "none",
+    )
 
 
 class RoutineScheduleError(ValueError):

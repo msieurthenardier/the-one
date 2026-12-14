@@ -146,7 +146,7 @@ ALLOWED: dict[str, dict[str, frozenset[str]]] = {
     "routines": {
         "list": frozenset(),
         "detail": frozenset({"agent", "routines"}),
-        "nested": frozenset({"name", "schedule", "next_run", "prompt", "enabled"}),
+        "nested": frozenset({"name", "schedule", "next_run", "prompt", "enabled", "locked"}),
     },
     "secrets": {
         "list": _LIST_KEYS_WITH_ID,
@@ -330,6 +330,7 @@ OPERATOR_PATHS: dict[str, frozenset[str]] = {
             "routines.detail.routines[].schedule",
             "routines.detail.routines[].next_run",
             "routines.detail.routines[].enabled",
+            "routines.detail.routines[].locked",
         }
     ),
     "secrets": frozenset(
