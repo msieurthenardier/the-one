@@ -53,17 +53,8 @@ def _log_proposal(
     flagged: bool,
     routine_id: str | None,
 ) -> None:
-    """One INFO line per proposal decision: ids bare, the agent name repr-quoted, never the
-    payload (a routine's name, prompt or schedule)."""
-    logger.info(
-        "routine proposal=%s agent=%r action=%s decision=%s flagged=%s routine=%s",
-        proposal_id or "none",
-        agent_name,
-        action,
-        decision,
-        flagged,
-        routine_id or "none",
-    )
+    """One INFO line per proposal decision (the formatter is ``limits.log_proposal``)."""
+    routine_limits.log_proposal(proposal_id, agent_name, action, decision, flagged, routine_id)
 
 
 MSG_NO_RUNS_LEFT = recurrence.MSG_NO_RUNS_LEFT
@@ -108,6 +99,22 @@ def validate_enabled(value: object) -> bool:
     if not isinstance(value, bool):
         raise RoutineFieldError("enabled", "Enabled must be true or false.")
     return value
+
+
+def validate_locked(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise RoutineFieldError("locked", "Locked must be true or false.")
+    return value
+
+
+def _locked_error(routine_id: str) -> RoutineFieldError:
+    return RoutineFieldError("routine", routine_limits.MSG_LOCKED.format(id=routine_id))
+
+
+def _refuse_locked(row: Routine | None) -> None:
+    """The in-transaction check for an agent write (a precheck on the re-read row)."""
+    if row is not None and row.locked:
+        raise _locked_error(row.id)
 
 
 def validate_schedule(
@@ -202,6 +209,7 @@ async def routine_view(
         "schedule": routine.schedule,
         "schedule_text": schedule_sentence(routine.schedule, routine.anchor_at, zone),
         "enabled": routine.enabled,
+        "locked": routine.locked,
         "finished_at": routine.finished_at,
         "next_run_at": routine.next_run_at,
         "created_by": routine.created_by,
@@ -232,9 +240,11 @@ async def create_routine(
     flag: Flag = None,
     proposal: ProposalRunner | None = None,
     schedule_pair: tuple[Any, datetime | None] | None = None,
+    locked: bool = False,
 ) -> Any:
     """Validate ``data`` and store a new routine. Check order is name, prompt, schedule,
-    enabled, so a body with several bad fields gets the first error.
+    enabled, so a body with several bad fields gets the first error. ``locked`` is a
+    keyword only (never read from ``data``); only the operator routes pass it.
     ``created_by``, ``agent_caps``, ``flag`` and ``proposal`` are for agent writes (the
     operator's callers pass none); the repository applies them in its one transaction.
     ``schedule_pair`` is an already-normalized ``(schedule, anchor)`` (an agent change made
@@ -268,6 +278,7 @@ async def create_routine(
             "next_run_at": nxt.isoformat() if enabled else None,
             "anchor_at": anchor.isoformat() if anchor else None,
             "created_by": created_by,
+            "locked": locked,
         },
         flag=flag,
         proposal=proposal,
@@ -289,8 +300,10 @@ async def update_routine(
     proposal: ProposalRunner | None = None,
     precheck: Callable[[Routine | None], None] | None = None,
     schedule_pair: tuple[Any, datetime | None] | None = None,
+    locked: bool | None = None,
 ) -> Any:
-    """Apply a partial update to ``current``. The zone loader is awaited only on a
+    """Apply a partial update to ``current``. ``locked`` is a keyword only (never read from
+    ``data``); only the operator routes pass it. The zone loader is awaited only on a
     schedule change or a re-enable, so a name-only update never reads time settings.
     ``schedule_pair`` is as for :func:`create_routine` and counts as a schedule change.
     A schedule or a re-enable that leaves no run is refused (``schedule`` / ``enabled``).
@@ -338,6 +351,8 @@ async def update_routine(
         raise RoutineFieldError("enabled", "Set a new time to run it again.")
     if "enabled" in data:
         fields["enabled"] = enabled
+    if locked is not None:
+        fields["locked"] = locked
     if not enabled or finished_at is not None:
         fields["next_run_at"] = None
     elif schedule_changed or reenabled:
@@ -541,6 +556,9 @@ async def agent_change(
     base: dict[str, Any] | None = None
     if action in ("update", "delete"):
         current = await _resolve_routine(repo, props, agent_name, data.get("routine"))
+        if current.locked:
+            # Sortie 28 DD3: refused before any await; the write transaction re-checks.
+            raise _locked_error(current.id)
         base = _base_of(current)
     if action == "create":
         payload["name"] = check_name(data.get("name"))
@@ -628,10 +646,11 @@ async def agent_change(
             flag=flag,
             proposal=op,
             schedule_pair=_payload_pair(payload) if "schedule" in payload else None,
+            precheck=_refuse_locked,
         )
     else:
         assert current is not None
-        await delete_routine(repo, agent_name, current.id, proposal=op)
+        await delete_routine(repo, agent_name, current.id, precheck=_refuse_locked, proposal=op)
     applied_id = routine.id if routine else (current.id if current else None)
     _log_proposal(op.applied_id, agent_name, action, "applied", untrusted, applied_id)
     return AgentChangeResult(

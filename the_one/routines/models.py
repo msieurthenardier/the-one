@@ -26,6 +26,8 @@ class Routine(BaseModel):
     # M33 F2 DD7: set when an agent write was influenced by untrusted content.
     untrusted: bool = False
     untrusted_sources: list[str] = Field(default_factory=list)
+    # Sortie 28 DD1: operator-set; an agent change to a locked routine is refused.
+    locked: bool = False
 
 
 class RoutineRun(BaseModel):

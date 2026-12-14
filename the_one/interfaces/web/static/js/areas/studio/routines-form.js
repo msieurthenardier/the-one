@@ -180,6 +180,17 @@
     });
     root.appendChild(repeatField.el);
 
+    // The operator lock (sortie 28): the agent can see the routine but not change it.
+    var lockedBox = App.ui.checkbox({
+      label: 'Disallow agent self-configuration changes',
+      hint: 'The agent can still see this routine, but it can\'t change, pause or cancel it. ' +
+        'You can still edit it.',
+      testid: 'routine-form-locked',
+      checked: !!fs.locked,
+      onChange: function (checked) { fs.locked = !!checked; refreshSave(); }
+    });
+    root.appendChild(lockedBox.el);
+
     var preview = App.ui.status({ state: 'idle', led: false, testid: 'routine-form-preview' });
     preview.el.classList.add('routine-form-preview');
     preview.el.hidden = true;

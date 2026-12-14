@@ -197,7 +197,8 @@
     var st = defaultStart(nowMs, zoneParts);
     return {
       name: '', prompt: '', startDate: st.date, startTime: st.time,
-      startMode: 'on', mode: 'none', repeat: null, ends: { kind: 'never' }, currentLabel: ''
+      startMode: 'on', mode: 'none', repeat: null, ends: { kind: 'never' }, currentLabel: '',
+      locked: false
     };
   }
 
@@ -223,7 +224,9 @@
     var name = String(state.name || '').trim();
     var prompt = String(state.prompt || '').trim();
     if (mode !== 'edit' || !initial) {
-      return { name: name, prompt: prompt, schedule: scheduleBody(state) };
+      var created = { name: name, prompt: prompt, schedule: scheduleBody(state) };
+      if (state.locked) created.locked = true;
+      return created;
     }
     var body = {};
     if (name !== String(initial.name || '').trim()) body.name = name;
@@ -231,6 +234,7 @@
     // always sent, so the server clears the flag even when the text is unchanged.
     if (ctx.flagged || prompt !== String(initial.prompt || '').trim()) body.prompt = prompt;
     if (!same(scheduleBody(state), scheduleBody(initial))) body.schedule = scheduleBody(state);
+    if (!!state.locked !== !!initial.locked) body.locked = !!state.locked;
     return body;
   }
 
@@ -245,7 +249,8 @@
       name: row.name || '', prompt: row.prompt || '',
       startDate: start.date || null, startTime: start.time || null, startMode: 'on',
       mode: key || 'current', repeat: rep, ends: ends,
-      currentLabel: key ? '' : (row.schedule_text || '')
+      currentLabel: key ? '' : (row.schedule_text || ''),
+      locked: !!row.locked
     };
   }
 

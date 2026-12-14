@@ -18,7 +18,7 @@ from the_one.db._provider_types import PROVIDER_TYPES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = 61
+CURRENT_VERSION = 62
 
 # Render the provider-type CHECK constraint as a comma-separated SQL
 # literal list, sourced from PROVIDER_TYPES. Both SCHEMA_V1 (fresh-DB
@@ -3473,6 +3473,19 @@ PRAGMA foreign_keys=ON;
         await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (61,))
         await conn.commit()
         version = 61
+
+    if version < 62:
+        # Sortie 28 DD1 — agent_routines.locked (operator-set; every existing routine is
+        # unlocked). Guarded and idempotent.
+        async with conn.execute("PRAGMA table_info(agent_routines)") as cursor:
+            routine_cols_62 = {row[1] for row in await cursor.fetchall()}
+        if routine_cols_62 and "locked" not in routine_cols_62:
+            await conn.execute(
+                "ALTER TABLE agent_routines ADD COLUMN locked INTEGER NOT NULL DEFAULT 0"
+            )
+        await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (62,))
+        await conn.commit()
+        version = 62
 
     # Mission 38 F2 DD3 — on every start: create the FTS table when missing and capable.
     await _chat_search.ensure_index(conn)

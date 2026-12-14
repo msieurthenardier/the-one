@@ -969,6 +969,7 @@ def seed_agent_routine(
     sources: list[str] | None = None,
     created_at: str = "2026-01-01T10:00:00+00:00",
     finished_at: str | None = None,
+    locked: bool = False,
 ) -> str:
     """INSERT one ``agent_routines`` row by sync sqlite3 (M33 F2 L5).
 
@@ -986,8 +987,8 @@ def seed_agent_routine(
         conn.execute(
             "INSERT INTO agent_routines (id, agent_name, name, prompt, schedule, enabled,"
             " next_run_at, anchor_at, created_by, created_at, updated_at,"
-            " untrusted, untrusted_sources, finished_at)"
-            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " untrusted, untrusted_sources, finished_at, locked)"
+            " VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 routine_id,
                 agent_name,
@@ -1002,6 +1003,7 @@ def seed_agent_routine(
                 1 if untrusted else 0,
                 json.dumps(sources) if sources else None,
                 finished_at,
+                1 if locked else 0,
             ),
         )
         conn.commit()

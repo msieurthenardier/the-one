@@ -33,8 +33,8 @@ ALLOWANCE: dict[str, int] = {
     "interfaces/web/app.py": 4067,
     # Every repository in one module. 4121 -> 4170 (Sortie 20); lowered to 4098 (M38 F2 L5: chunks).
     "db/repositories.py": 4098,
-    # Schema, append-only. 3778 -> 3467 (M38 F1); raised to 3479 (M38 F2 L1: v61, ensure_index).
-    "db/schema.py": 3479,
+    # Schema, append-only. 3778 -> 3467 (M38 F1); 3479 (M38 F2 L1); 3492 (sortie 28: v62 lock).
+    "db/schema.py": 3492,
     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).
     "diagnostics.py": 1385,
     # The MCP client.
@@ -49,8 +49,8 @@ ALLOWANCE: dict[str, int] = {
     "agent/factory.py": 836,
     # The tool resolver.
     "tools/resolver.py": 826,
-    # The routine service.
-    "routines/service.py": 805,
+    # The routine service; raised to 824 (sortie 28: routine lock).
+    "routines/service.py": 824,
 }
 
 

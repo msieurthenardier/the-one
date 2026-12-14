@@ -236,6 +236,8 @@
       v.expandBtn.setAttribute('aria-controls', v.tile.body.id);
       v.originEl = App.ui.chip({ label: 'Made by the agent', size: 'sm', testid: 'routine-origin' });
       v.nameEl.parentNode.insertBefore(v.originEl, v.nameEl.nextSibling);
+      v.lockedEl = App.ui.chip({ label: 'Locked', size: 'sm', testid: 'routine-locked' });
+      v.originEl.parentNode.insertBefore(v.lockedEl, v.originEl.nextSibling);
       v.tile.body.appendChild(v.details.el);
 
       v.errorLine = shared.buildErrorLine();
@@ -268,6 +270,7 @@
         v.toggleInput.removeAttribute('aria-describedby');
       }
       v.originEl.hidden = r.created_by !== 'agent';
+      v.lockedEl.hidden = !r.locked;
       var flagSig = r.untrusted ? JSON.stringify(r.untrusted_sources || []) : '';
       if (v.flagSig !== flagSig) {
         v.flagSig = flagSig;

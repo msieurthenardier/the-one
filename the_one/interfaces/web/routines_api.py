@@ -163,8 +163,12 @@ async def create_agent_routine(name: str, request: Request) -> dict[str, Any]:
 
     repo, run_repo = await _routines_repos()
     try:
+        # Sortie 28 DD2: only the operator routes pass `locked`; `in`, so null is a 422.
+        lock = (
+            {"locked": routine_service.validate_locked(data["locked"])} if "locked" in data else {}
+        )
         routine = await routine_service.create_routine(
-            repo, name, data, now=time_zones.utcnow(), zone=zone
+            repo, name, data, now=time_zones.utcnow(), zone=zone, **lock
         )
     except NameRuleError as e:
         raise HTTPException(status_code=422, detail=name_rule_detail(e.message))
@@ -201,6 +205,9 @@ async def update_agent_routine(name: str, routine_id: str, request: Request) -> 
         return (await time_zones.load_effective_zone(conn)).tzinfo
 
     try:
+        lock = (
+            {"locked": routine_service.validate_locked(data["locked"])} if "locked" in data else {}
+        )
         routine = await routine_service.update_routine(
             repo,
             name,
@@ -210,6 +217,7 @@ async def update_agent_routine(name: str, routine_id: str, request: Request) -> 
             zone=zone,
             # M33 F2 DD7: an operator prompt edit is the only thing that clears the flag.
             flag="clear" if "prompt" in data else None,
+            **lock,
         )
     except NameRuleError as e:
         raise HTTPException(status_code=422, detail=name_rule_detail(e.message))

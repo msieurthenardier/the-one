@@ -912,3 +912,204 @@ async def test_log_approve_superseded(aenv, caplog):
         f"routine proposal={pid} agent='ag' action=delete decision=superseded flagged=False "
         "routine=none"  # the deleted routine's id is already cleared from the proposal row
     ]
+
+
+# ── the operator lock (sortie 28 L1, AC4-AC7) ─────────────────────────────
+
+LOCKED_SENTENCE = "Your operator has locked routine {id}, so you can't change or cancel it."
+
+
+async def _raw_lock(conn, rid, value=1):
+    """Lock a routine behind the service's back: no supersede, no validation."""
+    await conn.execute("UPDATE agent_routines SET locked = ? WHERE id = ?", (value, rid))
+    await conn.commit()
+
+
+async def _proposal_rows(conn):
+    async with conn.execute("SELECT id, status, action FROM agent_routine_proposals") as cur:
+        return sorted(tuple(r) for r in await cur.fetchall())
+
+
+async def test_locked_is_a_keyword_only_argument_never_read_from_data(env):
+    repo = env
+    r = await svc.create_routine(
+        repo, "ag", body(locked=True), now=NOW, zone=zone_loader()
+    )  # fmt: skip
+    assert r.locked is False
+    locked = await svc.create_routine(
+        repo, "ag", body("Shut"), now=NOW, zone=zone_loader(), locked=True
+    )  # fmt: skip
+    assert locked.locked is True
+    cur = await repo.get("ag", r.id)
+    same = await svc.update_routine(
+        repo, "ag", cur, {"prompt": "x", "locked": True}, now=NOW, zone=zone_loader()
+    )
+    assert same.locked is False and same.prompt == "x"
+    on = await svc.update_routine(repo, "ag", same, {}, now=NOW, zone=zone_loader(), locked=True)
+    assert on.locked is True
+    kept = await svc.update_routine(
+        repo, "ag", on, {"name": "Renamed"}, now=NOW, zone=zone_loader()
+    )  # fmt: skip
+    assert kept.locked is True
+    off = await svc.update_routine(repo, "ag", kept, {}, now=NOW, zone=zone_loader(), locked=False)
+    assert off.locked is False
+    with pytest.raises(RoutineFieldError) as ei:
+        svc.validate_locked("yes")
+    assert ei.value.field == "locked"
+
+
+@pytest.mark.parametrize("approval", [False, True])
+async def test_agent_change_refuses_a_locked_routine(aenv, approval):
+    conn, repo, props, store = aenv
+    await store.set_routines_self_config("ag", requires_approval=approval)
+    shut = await svc.create_routine(
+        repo, "ag", body("Shut"), now=NOW, zone=zone_loader(), locked=True
+    )  # fmt: skip
+    open_ = await svc.create_routine(repo, "ag", body("Open"), now=NOW, zone=zone_loader())
+    want = LOCKED_SENTENCE.format(id=shut.id)
+    attempts = [
+        ("update", {"routine": shut.id, "prompt": "x"}),
+        ("update", {"routine": "SHUT", "enabled": False}),  # by name, any case
+        ("update", {"routine": shut.id, "schedule": every_hours(6)}),
+        ("update", {"routine": shut.id, "name": "Renamed"}),
+        ("delete", {"routine": shut.id}),
+        ("delete", {"routine": "shut"}),
+    ]
+    for action, data in attempts:
+        with pytest.raises(RoutineFieldError) as ei:
+            await change(conn, action, data)
+        assert ei.value.message == want and ei.value.field == "routine"
+    assert await repo.get("ag", shut.id) == shut
+    assert await _proposal_rows(conn) == []
+    # the agent's other routines and a create are unaffected
+    if approval:
+        assert (await change(conn, "update", {"routine": open_.id, "prompt": "y"})).pending
+        assert (await change(conn, "create", body("New"))).pending
+    else:
+        assert (await change(conn, "update", {"routine": open_.id, "prompt": "y"})).routine
+        assert (await change(conn, "create", body("New"))).routine
+
+
+async def test_locking_supersedes_only_that_routines_pending_proposals(aenv, caplog):
+    conn, repo, props, store = aenv
+    r1 = await svc.create_routine(repo, "ag", body("One"), now=NOW, zone=zone_loader())
+    r2 = await svc.create_routine(repo, "ag", body("Two"), now=NOW, zone=zone_loader())
+    await store.set_routines_self_config("ag", requires_approval=True)
+    p1 = (await change(conn, "update", {"routine": r1.id, "prompt": "a"}, taint=DIRTY)).proposal_id
+    p2 = (await change(conn, "update", {"routine": r2.id, "prompt": "b"})).proposal_id
+    pc = (await change(conn, "create", body("Three"))).proposal_id
+    assert await props.pending_count("ag") == 3
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="the_one.routines.service"):
+        await svc.update_routine(repo, "ag", r1, {}, now=NOW, zone=zone_loader(), locked=True)
+    assert (await props.get(p1)).status == "superseded"
+    assert (await props.get(p2)).status == "pending" and (await props.get(pc)).status == "pending"
+    assert await props.pending_count("ag") == 2
+    assert _plines(caplog) == [
+        f"routine proposal={p1} agent='ag' action=update decision=superseded flagged=True "
+        f"routine={r1.id}"
+    ]
+    # re-locking finds nothing pending and logs nothing; unlocking changes no proposal
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="the_one.routines.service"):
+        cur = await repo.get("ag", r1.id)
+        await svc.update_routine(repo, "ag", cur, {}, now=NOW, zone=zone_loader(), locked=True)
+        await svc.update_routine(repo, "ag", cur, {}, now=NOW, zone=zone_loader(), locked=False)
+    assert _plines(caplog) == []
+    assert (await props.get(p1)).status == "superseded"
+    assert (await props.get(p2)).status == "pending"
+    # approving what the lock superseded is the existing state error; dismiss is too
+    with pytest.raises(ProposalStateError, match="That change is superseded."):
+        await approve(conn, p1)
+    with pytest.raises(ProposalStateError, match="That change is superseded."):
+        await svc.dismiss_proposal(conn, "ag", p1)
+
+
+async def test_a_rolled_back_lock_write_supersedes_and_logs_nothing(aenv, caplog):
+    conn, repo, props, store = aenv
+    r1 = await svc.create_routine(repo, "ag", body("One"), now=NOW, zone=zone_loader())
+    await svc.create_routine(repo, "ag", body("Two"), now=NOW, zone=zone_loader())
+    await store.set_routines_self_config("ag", requires_approval=True)
+    p1 = (await change(conn, "update", {"routine": r1.id, "prompt": "a"})).proposal_id
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="the_one.routines.service"):
+        with pytest.raises(RoutineNameTaken):
+            await repo.update("ag", r1.id, {"locked": True, "name": "two"})
+    assert _plines(caplog) == []
+    assert (await props.get(p1)).status == "pending"
+    assert (await repo.get("ag", r1.id)).locked is False
+
+
+async def test_race_update_refused_in_the_transaction_approval_off(aenv):
+    conn, repo, props, _ = aenv
+    r = await svc.create_routine(repo, "ag", body("Shut"), now=NOW, zone=zone_loader())
+    base = zone_loader()
+
+    async def locking_zone():
+        await _raw_lock(conn, r.id)  # past the early check, before the write
+        return await base()
+
+    with pytest.raises(RoutineFieldError) as ei:
+        await change(
+            conn, "update", {"routine": r.id, "schedule": every_hours(6)}, zone=locking_zone
+        )
+    assert ei.value.message == LOCKED_SENTENCE.format(id=r.id)
+    got = await repo.get("ag", r.id)
+    assert got.schedule == r.schedule and got.locked is True
+    assert await _proposal_rows(conn) == []  # no `applied` proposal
+
+
+async def test_race_update_refused_in_the_transaction_approval_on(aenv):
+    conn, repo, props, store = aenv
+    r = await svc.create_routine(repo, "ag", body("Shut"), now=NOW, zone=zone_loader())
+    await store.set_routines_self_config("ag", requires_approval=True)
+    earlier = (await change(conn, "update", {"routine": r.id, "prompt": "first"})).proposal_id
+    base = zone_loader()
+
+    async def locking_zone():
+        await _raw_lock(conn, r.id)
+        return await base()
+
+    with pytest.raises(RoutineFieldError) as ei:
+        await change(
+            conn, "update", {"routine": r.id, "schedule": every_hours(6)}, zone=locking_zone
+        )
+    assert ei.value.message == LOCKED_SENTENCE.format(id=r.id)
+    # no new row, and the rolled-back transaction undid its supersede of the earlier one
+    assert await _proposal_rows(conn) == [(earlier, "pending", "update")]
+
+
+@pytest.mark.parametrize("approval", [False, True])
+async def test_race_delete_refused_in_the_transaction(aenv, monkeypatch, approval):
+    conn, repo, props, store = aenv
+    r = await svc.create_routine(repo, "ag", body("Shut"), now=NOW, zone=zone_loader())
+    earlier = None
+    if approval:
+        await store.set_routines_self_config("ag", requires_approval=True)
+        earlier = (await change(conn, "update", {"routine": r.id, "prompt": "p"})).proposal_id
+    real = svc._resolve_routine
+
+    async def resolve_then_lock(*a, **kw):
+        found = await real(*a, **kw)
+        await _raw_lock(conn, found.id)  # after the resolve, before the write
+        return found
+
+    monkeypatch.setattr(svc, "_resolve_routine", resolve_then_lock)
+    with pytest.raises(RoutineFieldError) as ei:
+        await change(conn, "delete", {"routine": r.id})
+    assert ei.value.message == LOCKED_SENTENCE.format(id=r.id)
+    assert (await repo.get("ag", r.id)) is not None
+    rows = await _proposal_rows(conn)
+    assert rows == ([(earlier, "pending", "update")] if approval else [])
+
+
+async def test_operator_approval_of_a_non_superseded_proposal_still_applies(aenv):
+    conn, repo, props, store = aenv
+    r = await svc.create_routine(repo, "ag", body("One"), now=NOW, zone=zone_loader())
+    await store.set_routines_self_config("ag", requires_approval=True)
+    pid = (await change(conn, "update", {"routine": r.id, "prompt": "agent"})).proposal_id
+    await _raw_lock(conn, r.id)  # a lock that did not supersede (DD8)
+    done = await approve(conn, pid)
+    assert done.status == "applied"
+    got = await repo.get("ag", r.id)
+    assert got.prompt == "agent" and got.locked is True

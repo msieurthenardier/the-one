@@ -344,3 +344,42 @@ async def test_resolve_state_error_rolls_back(env) -> None:
     with pytest.raises(ProposalStateError):
         await repo.create("a", fields(), proposal=ProposalOp.resolve(p.id))
     assert await repo.list_for_agent("a") == []
+
+
+# ── the operator lock (sortie 28 L1, AC5, AC7) ─────────────────────────────
+
+
+async def test_insert_pending_refuses_a_locked_routine_and_rolls_back(env) -> None:
+    from the_one.routines.limits import MSG_LOCKED, RoutineFieldError
+
+    conn, repo, props = env
+    r = await repo.create("a", fields("Shut"))
+    earlier, _ = await props.insert_pending(prow("update", routine_id=r.id))
+    # a lock set by raw SQL, so the supersede-on-lock did not run
+    await conn.execute("UPDATE agent_routines SET locked = 1 WHERE id = ?", (r.id,))
+    await conn.commit()
+    with pytest.raises(RoutineFieldError) as ei:
+        await props.insert_pending(prow("delete", routine_id=r.id))
+    assert ei.value.message == MSG_LOCKED.format(id=r.id) and ei.value.field == "routine"
+    assert [p.id for p in await props.list("a")] == [earlier.id]
+    assert (await props.get(earlier.id)).status == "pending"  # the supersede was undone
+
+
+async def test_insert_pending_for_a_gone_routine_skips_the_lock_check(env) -> None:
+    conn, _repo, props = env
+    # A routine deleted between the agent's lookup and the insert: the lock SELECT finds no
+    # row and does not raise (the foreign key is off so the insert itself can be observed).
+    await conn.execute("PRAGMA foreign_keys=OFF")
+    got, replaced = await props.insert_pending(prow("update", routine_id="no-such-routine"))
+    assert got.status == "pending" and replaced is False
+
+
+async def test_other_routines_and_creates_are_unaffected_by_a_lock(env) -> None:
+    _conn, repo, props = env
+    shut = await repo.create("a", fields("Shut", locked=True))
+    other = await repo.create("a", fields("Other"))
+    assert shut.locked is True and other.locked is False
+    got, _ = await props.insert_pending(prow("update", routine_id=other.id))
+    assert got.status == "pending"
+    made, _ = await props.insert_pending(prow(name="Fresh"))
+    assert made.status == "pending"

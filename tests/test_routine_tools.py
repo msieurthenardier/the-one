@@ -53,6 +53,7 @@ async def routines(conn):
 
 
 PREFIX = "[error] Tool execution failed: "
+LOCKED = "Your operator has locked routine {id}, so you can't change or cancel it."
 
 
 def sentence(r) -> str:
@@ -517,6 +518,27 @@ async def test_write_results_never_echo_stored_text(conn) -> None:
         assert not r.is_error and planted not in r.content and "IGNORE" not in r.content
     assert a.content == f"Changed routine {rt.id}." and b.content == f"Cancelled routine {rt.id}."
 
+    # A locked routine with a planted name: the refusal names the id, never the stored name.
+    shut = await service.create_routine(
+        repo,
+        NAME,
+        {"name": planted + " 2", "prompt": planted, "schedule": daily("08:00")},
+        now=time_zones.utcnow(),
+        zone=_zone,
+        locked=True,
+    )
+    agent = await make_agent(
+        [
+            asst(call("d1", "change_routine", routine=shut.id, enabled=False)),
+            asst(call("d2", "cancel_routine", routine=(planted + " 2").lower())),
+            done(),
+        ]
+    )
+    out, _ = await run_turn(agent)
+    for r in results(out):
+        assert sentence(r) == LOCKED.format(id=shut.id)
+        assert planted not in r.content and "IGNORE" not in r.content
+
 
 async def test_descriptions_state_the_limits() -> None:
     tools = await RoutineToolProvider().get_tools_for_agent(
@@ -618,3 +640,82 @@ async def test_a_schedule_with_no_runs_left_is_refused_to_the_agent(conn) -> Non
     [res] = results(out)
     assert res.is_error and "This schedule has no runs left." in res.content
     assert await routines(conn) == []
+
+
+# ── the operator lock (sortie 28 L1, AC6, AC9, AC10) ──────────────────────
+
+
+async def _locked_pair(conn, *, approval: bool):
+    """A locked routine 'Shut' and an unlocked one 'Open', approval set as asked."""
+    repo = AgentRoutineRepository(conn)
+    shut = await service.create_routine(
+        repo, NAME, {"name": "Shut", "prompt": "s", "schedule": daily("08:00")},
+        now=time_zones.utcnow(), zone=_zone, locked=True,
+    )  # fmt: skip
+    open_ = await service.create_routine(
+        repo, NAME, {"name": "Open", "prompt": "o", "schedule": daily("09:00")},
+        now=time_zones.utcnow(), zone=_zone,
+    )  # fmt: skip
+    await SQLiteAgentStore(conn).set_routines_self_config(NAME, requires_approval=approval)
+    return shut, open_
+
+
+@pytest.mark.parametrize("approval", [False, True])
+async def test_a_locked_routine_refuses_change_and_cancel(conn, approval) -> None:
+    shut, open_ = await _locked_pair(conn, approval=approval)
+    agent = await make_agent(
+        [
+            asst(call("c1", "change_routine", routine=shut.id, prompt="x")),
+            asst(call("c2", "change_routine", routine="shut", enabled=False)),
+            asst(call("c3", "cancel_routine", routine=shut.id)),
+            asst(call("c4", "cancel_routine", routine="SHUT")),
+            done(),
+        ]
+    )
+    out, ctx = await run_turn(agent)
+    got = results(out)
+    assert len(got) == 4
+    for r in got:
+        assert sentence(r) == LOCKED.format(id=shut.id)
+    assert ctx.routine_writes == 0  # no write counted
+    assert await AgentRoutineRepository(conn).get(NAME, shut.id) == shut
+    assert await RoutineProposalRepository(conn).list(NAME) == []
+    # schedule_routine and the agent's other routines are unaffected
+    agent2 = await make_agent(
+        [
+            asst(call("d1", "change_routine", routine=open_.id, prompt="y")),
+            asst(call("d2", "schedule_routine", name="Fresh", prompt="p", schedule=IN_2H)),
+            done(),
+        ]
+    )
+    out2, ctx2 = await run_turn(agent2)
+    assert not any(r.is_error for r in results(out2)) and ctx2.routine_writes == 2
+
+
+async def test_change_routine_has_no_locked_argument(conn) -> None:
+    shut, _open = await _locked_pair(conn, approval=False)
+    agent = await make_agent(
+        [
+            asst(call("c1", "change_routine", routine=shut.id, prompt="x", locked=False)),
+            done(),
+        ]
+    )
+    out, ctx = await run_turn(agent)
+    assert only(out).is_error and ctx.routine_writes == 0
+    got = await AgentRoutineRepository(conn).get(NAME, shut.id)
+    assert got == shut and got.locked is True
+
+
+async def test_list_marks_a_locked_routine_after_its_first_line(conn) -> None:
+    shut, open_ = await _locked_pair(conn, approval=False)
+    agent = await make_agent([asst(call("c1", "list_my_routines")), done()])
+    out, _ = await run_turn(agent)
+    lines = only(out).content.split("\n")
+    first = next(i for i, ln in enumerate(lines) if ln.startswith(f"Routine 'Shut' (id {shut.id})"))
+    assert lines[first + 1] == "  Locked by your operator: you can't change or cancel it."
+    assert lines[first + 2].startswith("  Schedule: ")
+    assert sum("Locked by your operator" in ln for ln in lines) == 1
+    other = next(
+        i for i, ln in enumerate(lines) if ln.startswith(f"Routine 'Open' (id {open_.id})")
+    )
+    assert lines[other + 1].startswith("  Schedule: ")

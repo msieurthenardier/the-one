@@ -305,7 +305,9 @@ async def test_routines_detail(world) -> None:
         "next_run",
         "prompt",
         "enabled",
+        "locked",
     }  # no last_run, no session
+    assert r["locked"] is False
     none, text = await _call(world, "routines", None)
     assert none is None and "agent name" in text and "wide" in text and "plain" in text
 

@@ -81,6 +81,7 @@ factory test id option.
 | `platform-sections` | admin | The Prompts page's mount for the platform prompt blocks (Flight 2 leg 1c, DD8; it replaced `base-prompt-content`) |
 | `routine-flag` | studio | the flag (`App.ui.noteFlag`, subject routine) on a flagged routine row (M33 F2 L5) |
 | `routine-origin` | studio | "Made by the agent" on a routine row whose `created_by` is `agent` (M33 F2 L5) |
+| `routine-locked` | studio | the "Locked" chip on a routine row whose `locked` is true, after `routine-origin` (sortie 28) |
 | `gleepglorp-prompt-content` | admin | The Prompts page's read-only GleepGlorp prompt block, the first layer (M36 F1 L08; `/api/info` `gleepglorp_prompt`) |
 | `rules-prompt-content` | admin | The Prompts page's read-only rules-layer example (M27 F3 L3) |
 | `notes-prompt-content` | admin | The Prompts page's read-only notes-layer example (M27 F3 L3) |
@@ -773,6 +774,7 @@ factory test id option.
 | `routine-form-prompt` | studio | form Prompt textarea (M33 F1 L9) |
 | `routine-form-preview` | studio | the polite preview line under Repeat: the server's sentence, "Next: …" and, when the series ends, "Last: …" (M33 F3 L7) |
 | `routine-form-repeat` | studio | the Repeat `App.ui.select` (presets computed from the start date, an extra option for a recurrence matching no preset, Custom…) (M33 F3 L7) |
+| `routine-form-locked` | studio | the "Disallow agent self-configuration changes" `App.ui.checkbox` after Repeat in the routine form; create sends `locked: true` only when ticked, edit sends it only when changed (sortie 28) |
 | `routine-form-save` | studio | form Save; in edit mode disabled until a field differs from the stored routine (a flagged routine's Save is always enabled) (M33 F1 L9; M33 F4 L03) |
 | `routine-form-schedule-error` | studio | the schedule error line: a missing start, the preview's refusal ("This schedule has no runs left.") or the server's 422 sentence (M33 F1 L9, M33 F3 L7) |
 | `routine-form-schedule-hint` | studio | the Repeat field's hint: the preview's warnings (a month without the start day is skipped), linked to the select by `aria-describedby` (M33 F3 L7) |
