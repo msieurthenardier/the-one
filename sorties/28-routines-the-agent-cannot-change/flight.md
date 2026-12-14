@@ -1,6 +1,6 @@
 # Sortie: Routines the agent can't change
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ On an agent's Routines tab, the operator can lock a routine. The agent can still
 Routine self-configuration is all or nothing per agent. The operator wants some routines (for example, ones they rely on) to be off-limits to the agent while it still manages the rest (operator request, 2026-12-13).
 
 ### Success Criteria
-- [ ] On the Routines tab, the operator can lock and unlock any routine, including one the agent made, through the control "Disallow agent self-configuration changes". The lock is saved, and the card shows a "Locked" chip.
-- [ ] With routine self-configuration on, whether approval is on or off, `change_routine` and `cancel_routine` refuse a locked routine with a plain sentence and create no proposal. `list_my_routines` still lists the routine, marked as locked by the operator.
-- [ ] Locking a routine supersedes the agent's pending proposals for it. The operator's own edits, Run now, on/off switch, delete and GleepGlorp-approved changes still work on a locked routine.
-- [ ] Only the operator can set or clear the lock. No agent tool or agent path can change it.
+- [x] On the Routines tab, the operator can lock and unlock any routine, including one the agent made, through the control "Disallow agent self-configuration changes". The lock is saved, and the card shows a "Locked" chip.
+- [x] With routine self-configuration on, whether approval is on or off, `change_routine` and `cancel_routine` refuse a locked routine with a plain sentence and create no proposal. `list_my_routines` still lists the routine, marked as locked by the operator.
+- [x] Locking a routine supersedes the agent's pending proposals for it. The operator's own edits, Run now, on/off switch, delete and GleepGlorp-approved changes still work on a locked routine.
+- [x] Only the operator can set or clear the lock. No agent tool or agent path can change it. *(Met for every agent routine tool path; an agent with execution tools that reads the local-API credential is the recorded gap in `SECURITY-MODEL.md`; see the debrief.)*
 
 ### Constraints
 - The agent tool descriptions and schemas stay unchanged, because they count as platform prompt text and changing them would need an eval run. The refusal sentence and the locked marker are tool-result text, which needs no eval.
@@ -198,17 +198,17 @@ Leg 2 depends on leg 1 (the REST field).
 
 - [x] `routine-lock-backend` - v62 column, model and repository, the supersede on lock, the keyword-only argument and REST field, the in-transaction agent refusals (approval on and off), the tool list line, GleepGlorp's view and provenance, SECURITY-MODEL, ceilings, tests and pins
 - [x] `routine-lock-ui` - The form checkbox, the "Locked" chip, the guide (word budget), the test-id registry, browser tests
-- [ ] `hat` - Operator-run human acceptance test on a scratch instance; no merge before it passes
+- [x] `hat` - Operator-run human acceptance test on a scratch instance; no merge before it passes
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged (after the operator's HAT)
-- [ ] Tests passing
-- [ ] Documentation updated
+- [x] Tests passing
+- [x] Documentation updated
 
 ### Verification
 - `make test-unit` and `make gate QUERY='Routines gain an operator lock (agent_routines.locked, schema v62): agent routine tools refuse a locked routine in-transaction, locking supersedes its pending proposals, the routine form has a lock checkbox and the card a Locked chip'` green (`THE_ONE_TEST_NETNS=1`).

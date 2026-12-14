@@ -1,6 +1,6 @@
 # Leg: hat
 
-**Status**: ready
+**Status**: completed
 **Flight**: [Routines the agent can't change](../flight.md)
 
 ## Objective
@@ -20,37 +20,37 @@ A guided human acceptance session with the operator over routine locking. It cov
   - The operator opens the instance in their own browser through a one-time handoff link, which is written to a scratchpad file and not printed in chat. A fresh tab or browser needs a new link.
 
 ## Acceptance Criteria (verification steps; run one at a time with the operator)
-- [ ] H1. **[unlocked] Routines tab** Agents → `hat-routines` → Routines.
+- [x] H1. *(Operator: pass, 2026-12-14.)* **[unlocked] Routines tab** Agents → `hat-routines` → Routines.
   - Both routines are listed, with no "Locked" chip and no error line.
   - The ⋯ menu of each reads Run now, Edit, Delete.
-- [ ] H2. **[form]** Open Edit on "Weekly review".
+- [x] H2. *(Operator: pass, 2026-12-14; wording and placement accepted.)* **[form]** Open Edit on "Weekly review".
   - After Repeat and before Save/Cancel, the box "Disallow agent self-configuration changes" is unticked, with the hint "The agent can still see this routine, but it can't change, pause or cancel it. You can still edit it."
   - Save is disabled. Ticking the box enables it; unticking disables it again. Tab reaches the box after Repeat, and Space toggles it.
   - Cancel the edit. The operator judges the wording and placement.
-- [ ] H3. **[create locked]** Create a routine "Locked from the start" with the box ticked.
+- [x] H3. *(Operator: pass, 2026-12-14.)* **[create locked]** Create a routine "Locked from the start" with the box ticked.
   - It saves, and its card shows "Locked". Reopening Edit shows the box ticked.
-- [ ] H4. **[approval on] -> [a waiting change]** In the agent's Self-configuration, turn on "Require approval for routine changes". In a new chat with `hat-routines`, send any message.
+- [x] H4. *(Operator: pass on the second run, 2026-12-14. First run: the approval switch had not been turned on (the server log showed no PUT to the switch route; stored `requires_approval: False`), so the change and cancel applied as designed for approval off and "Daily digest" was deleted. The Flight Director recreated "Daily digest" through the API; the operator turned approval on, confirmed on the server, and re-ran. Not a defect.)* **[approval on] -> [a waiting change]** In the agent's Self-configuration, turn on "Require approval for routine changes". In a new chat with `hat-routines`, send any message.
   - The transcript shows the agent's routine list, then a change and a cancel held for approval.
   - Under "Waiting for approval" there is a change to "Daily digest".
-- [ ] H5. **[waiting] -> [locked: superseded]** Edit "Daily digest", tick the box, Save.
+- [x] H5. *(Operator: pass, 2026-12-14.)* **[waiting] -> [locked: superseded]** Edit "Daily digest", tick the box, Save.
   - The card shows "Locked".
   - The waiting change to "Daily digest" is gone from "Waiting for approval", with nothing left to approve or dismiss for it.
-- [ ] H6. **[locked, approval on] agent refused** In the same chat, send another message.
+- [x] H6. *(Operator: pass, 2026-12-14.)* **[locked, approval on] agent refused** In the same chat, send another message.
   - The list shows "Daily digest" with "Locked by your operator: you can't change or cancel it." under it; the other routines have no such line.
   - The change and the cancel each answer "Your operator has locked routine {id}, so you can't change or cancel it." with the routine's id, not its name.
   - No new item appears under "Waiting for approval".
-- [ ] H7. **[locked, approval off] agent refused** Turn approval off, then send another message.
+- [x] H7. *(Operator: pass, 2026-12-14. Server: `requires_approval: False`; the log has no applied agent write after H4 and shows the waiting delete `superseded` at H5's lock.)* **[locked, approval off] agent refused** Turn approval off, then send another message.
   - The change and the cancel are refused with the same sentence.
   - "Daily digest" is unchanged: same prompt, still listed, still on, still "Locked".
-- [ ] H8. **[operator actions on a locked routine]** On "Daily digest":
+- [x] H8. *(Operator: pass, 2026-12-14.)* **[operator actions on a locked routine]** On "Daily digest":
   - Edit its prompt and Save: the change applies and the chip stays.
   - Switch it off and on: both apply.
   - Run now: it runs and its run shows in the details.
-- [ ] H9. **[unlock] -> [agent allowed]** Edit "Daily digest", untick the box, Save. The chip goes. Send another message in the chat (approval off).
+- [x] H9. *(Operator: pass, 2026-12-14.)* **[unlock] -> [agent allowed]** Edit "Daily digest", untick the box, Save. The chip goes. Send another message in the chat (approval off).
   - The list has no locked line for "Daily digest".
   - The change applies (the new prompt shows in the routine's details), and the cancel removes "Daily digest" from the Routines tab.
-- [ ] H10. **[narrow window and theme]** At a narrow window, "Locked from the start" shows its chip without overflowing its card. In the other theme the chip and the box are readable.
-- [ ] H11. The operator is satisfied, and every inline fix is committed with the standard gate green.
+- [x] H10. *(Operator: pass, 2026-12-14.)* **[narrow window and theme]** At a narrow window, "Locked from the start" shows its chip without overflowing its card. In the other theme the chip and the box are readable.
+- [x] H11. *(Operator: every step passed, 2026-12-14. No inline fixes were needed, so no gate ran in this leg. Instance stopped by its PID and `~/the-one-s28-hat/` removed.)* The operator is satisfied, and every inline fix is committed with the standard gate green.
 
 ## Implementation Guidance
 1. Start the apparatus and seed it. Write the handoff link to a scratchpad file, and give the operator that file's path.

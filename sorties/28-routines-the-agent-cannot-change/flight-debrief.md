@@ -2,9 +2,9 @@
 
 **Date**: 2026-12-13
 **Flight**: [Routines the agent can't change](flight.md)
-**Status**: in-flight at this debrief. Legs 1 and 2 are completed and committed (`28c08f78`, draft PR #436). The operator-run HAT (leg 3) has not run yet. The flight is marked `completed` only after the HAT passes, and nothing merges before it (operator via ATC, 2026-12-13).
+**Status**: in-flight at this debrief (legs 1 and 2 committed, `28c08f78`, draft PR #436; the HAT had not run). **Addendum 2026-12-14:** the operator's HAT passed all ten steps with no inline fixes (H4 re-run once: the approval switch had not been turned on, not a defect), and the flight was marked `completed`.
 **Duration**: 2026-12-13 (planning, both legs, review and commit in one day)
-**Legs Completed**: 2 of 3 (`routine-lock-backend`, `routine-lock-ui`; `hat` pending)
+**Legs Completed**: 3 of 3 (`routine-lock-backend`, `routine-lock-ui`, `hat`)
 **Plugin version**: mission-control 1.2.6
 
 ## Outcome Assessment
@@ -123,7 +123,8 @@ Plugin version 1.2.6 for all of these.
 5. **Keep a schema-version pin checklist** in `the_one/agents.md` (every file that pins `CURRENT_VERSION` or a row-key set), so the next schema flight starts from it.
 
 ## Action Items
-- [ ] HAT (leg 3): operator-run on a scratch instance; mark the flight `completed` and merge only after it passes.
+- [x] HAT (leg 3): passed 2026-12-14; flight marked `completed`.
+- [ ] Sortie candidate (operator, during the HAT): a notification dot on the agent's page and the Self-configuration tab when self-configuration changes are waiting for approval.
 - [ ] Squawk 0505: `CLAUDE.md` unit skip count under `THE_ONE_TEST_NETNS=1` is 17, not 16.
 - [ ] Squawk 0506: falsify the supersede-on-lock test and the `locked`-argument signature tests.
 - [ ] Recommendations 1-3 and 5 for the next routines flight or maintenance; recommendation 4 as sortie candidates.
