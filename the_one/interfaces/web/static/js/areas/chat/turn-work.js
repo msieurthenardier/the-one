@@ -41,12 +41,14 @@
   }
 
   function phraseFor(info) {
-    return info === 'chart' ? 'Drawing a chart' : info === 'widget' ? 'Building a widget' : '';
+    return info === 'chart' ? 'Drawing a chart' : info === 'widget' ? 'Building a widget'
+      : info === 'image' ? 'Adding an image' : '';
   }
 
-  // An info word still being typed ("", "ch", "wid") that may become chart or widget.
+  // An info word still being typed ("", "ch", "wid", "ima") that may become chart, widget or image.
   function mayBecomeVisual(info) {
-    return info === '' || 'chart'.indexOf(info) === 0 || 'widget'.indexOf(info) === 0;
+    return info === '' || 'chart'.indexOf(info) === 0 || 'widget'.indexOf(info) === 0 ||
+      'image'.indexOf(info) === 0;
   }
 
   // The line with leading whitespace, blockquote markers, list markers and a task marker
@@ -81,9 +83,9 @@
     return s.substring(pos);
   }
 
-  // The preview text: the pending text with chart and widget source replaced by a fixed
-  // phrase ("Drawing a chart" / "Building a widget"); raw source never shows. Line endings are
-  // normalised as the renderer does. A fence at column 0 follows the renderer's rules (it
+  // The preview text: the pending text with chart, widget and image source replaced by a fixed
+  // phrase ("Drawing a chart" / "Building a widget" / "Adding an image"); raw source never
+  // shows. Line endings are normalised as the renderer does. A fence at column 0 follows the renderer's rules (it
   // opens on a line starting with three backticks and closes only on a bare fence line). A
   // chart or widget fence found after quote or list markers or indentation hides everything
   // from there on, since its close is not tracked. Hiding too much is accepted; showing

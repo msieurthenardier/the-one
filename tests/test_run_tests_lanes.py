@@ -150,6 +150,8 @@ def test_contracts_chat_lane_is_the_chat_control_files(lanes: dict[str, set[str]
             "visual_notice",
             "turn_work",
             "change_table",
+            "tool_image",
+            "image_viewer",
         )
     }
     assert lanes["contracts-chat"] == chat

@@ -19,7 +19,8 @@ from the_one.llm.base import (
 )
 from the_one.mcp.errors import MCPAuthRequired
 from the_one.secret_store.runtime import WITHHELD_MESSAGE, Prepared, SecretMaskError, SecretResolver
-from the_one.tools.base import ToolRegistry
+from the_one.tool_images import build_tool_result
+from the_one.tools.base import ToolOutput, ToolRegistry
 
 _TOOL_CALL_TIMEOUT_ENV = "THE_ONE_TOOL_CALL_TIMEOUT_SECONDS"
 _TOOL_CALL_TIMEOUT_DEFAULT = 120
@@ -644,6 +645,11 @@ class Agent:
                 # — the guarantee is best-effort on tool cooperation.
                 timeout = _get_tool_call_timeout()
                 output = await asyncio.wait_for(tool.execute(**args), timeout=timeout)
+                if isinstance(output, ToolOutput):
+                    # Sortie 29 DD4: text plus images; the images are prepared off the loop.
+                    text = prepared.safe_mask(output.text) if prepared is not None else output.text
+                    text = self._govern(text, tool.truncation_direction)
+                    return await build_tool_result(tool_call.id, text, output.images, self.messages)
                 if prepared is not None:
                     output = prepared.safe_mask(output)  # before the governor truncates
                 # M16 F08 L01 (DD1 / LOW-3): govern the normal-path output so no

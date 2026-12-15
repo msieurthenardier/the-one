@@ -8,6 +8,7 @@ from the_one.connectors import base
 from the_one.visuals import outbound
 from the_one.visuals.outbound import (
     CHART_MARKER,
+    IMAGE_NOTE,
     MAX_IMAGES,
     WIDGET_NOTE,
     plan_outbound,
@@ -120,6 +121,40 @@ def test_a_chart_and_a_widget_together() -> None:
     assert len(plan.candidates) == 1
     assert plan.render({0}) == f"\U0001f4ca Chart: T (below)\n{WIDGET_NOTE}\n"
     assert plan.fallback_text == _chart("T") + WIDGET_NOTE + "\n"
+
+
+_IMG = "img_0123456789abcdef"
+
+
+def test_an_image_block_becomes_one_line_and_the_id_never_leaves() -> None:
+    plan = plan_outbound(f"look\n```image\n{_IMG}\n```\nbye")
+    assert plan is not None and plan.candidates == ()
+    assert plan.fallback_text == f"look\n{IMAGE_NOTE}\nbye"
+    assert plan.render(set()) == plan.fallback_text
+    assert _IMG not in plan.fallback_text and "```" not in plan.fallback_text
+    assert IMAGE_NOTE == "\U0001f5bc️ Image: open this chat in the app to see it."
+
+
+def test_an_image_only_reply_still_has_a_plan() -> None:
+    plan = plan_outbound(f"```image\n{_IMG}\n```")
+    assert plan is not None
+    assert plan.fallback_text == IMAGE_NOTE
+
+
+def test_an_unclosed_image_block_is_converted_too() -> None:
+    plan = plan_outbound(f"x\n```image\n{_IMG}")
+    assert plan.fallback_text == f"x\n{IMAGE_NOTE}"
+
+
+def test_a_quoted_or_listed_image_fence_is_not_converted() -> None:
+    assert plan_outbound(f"> ```image\n> {_IMG}\n> ```\n") is None
+    assert plan_outbound(f"- ```image\n  {_IMG}\n  ```\n") is None
+
+
+def test_a_chart_a_widget_and_an_image_together() -> None:
+    text = _chart("T") + "```widget\n<i/>\n```\n" + f"```image\n{_IMG}\n```\n"
+    plan = plan_outbound(text)
+    assert plan.render({0}) == f"\U0001f4ca Chart: T (below)\n{WIDGET_NOTE}\n{IMAGE_NOTE}\n"
 
 
 def test_outbound_image_is_the_connector_base_export() -> None:

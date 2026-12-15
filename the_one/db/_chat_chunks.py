@@ -40,6 +40,7 @@ import time
 import aiosqlite
 
 from the_one.db import _chat_search
+from the_one.db import connection as _connection
 from the_one.db._session_changes import notify_sessions_changed
 from the_one.db._write_lock import write_transaction
 
@@ -57,12 +58,17 @@ _OLDER_COND = "agent_name = ? AND updated_at < ? AND id IN (SELECT value FROM js
 
 # Keyset selection (the last two parameters are the last id and the page size); the second column
 # is the chat's size in bytes, the cost predictor.
+# Sortie 29 DD9: the size adds the chat's image bytes (so a heavy chat is a chunk of its own);
+# the third column is the image part alone, which says whether a checkpoint is due.
+_IMG = (
+    "(SELECT COALESCE(SUM(length(data)), 0) FROM chat_images WHERE session_id = chat_sessions.id)"
+)
+_SIZE = f"length(CAST(messages AS BLOB)) + {_IMG}, {_IMG}"
 _AGENT_SELECT = (
-    "SELECT id, length(CAST(messages AS BLOB)) FROM chat_sessions"
-    " WHERE agent_name = ? AND id > ? ORDER BY id LIMIT ?"
+    f"SELECT id, {_SIZE} FROM chat_sessions WHERE agent_name = ? AND id > ? ORDER BY id LIMIT ?"
 )
 _OLDER_SELECT = (
-    "SELECT id, length(CAST(messages AS BLOB)) FROM chat_sessions"
+    f"SELECT id, {_SIZE} FROM chat_sessions"
     " WHERE agent_name = ? AND updated_at < ? AND id > ? ORDER BY id LIMIT ?"
 )
 
@@ -101,13 +107,16 @@ async def delete_chats_chunked(
     *,
     cutoff: str | None = None,
     notify: bool = True,
+    checkpoint: bool = True,
 ) -> int:
     """Delete an agent's chats (only those with ``updated_at < cutoff`` when given) in chunks.
 
     Appends every processed chat id to *ids_out* as its chunk commits and returns the number of
     chat rows actually deleted. ``notify_sessions_changed()`` runs once, in a ``finally``, when
     any chunk committed (``notify=False`` leaves that to the caller). A failure re-raises with
-    the committed ids on ``exc.partial_chat_ids``.
+    the committed ids on ``exc.partial_chat_ids``. When a committed chunk deleted chats that held
+    images, the WAL is checkpointed once at the end (``checkpoint=False`` leaves that to a caller
+    that does it itself; a failure still checkpoints, best effort, for an ``Exception`` only).
     """
     if cutoff is None:
         cond, select, params = _AGENT_COND, _AGENT_SELECT, (agent_name,)
@@ -116,17 +125,19 @@ async def delete_chats_chunked(
     committed = False
     deleted = 0
     last = ""
+    had_images = False  # a committed chunk deleted a chat that held image bytes
     worst_rate = _FLOOR_RATE  # seconds per byte, the largest any chat of this delete has cost
     try:
         while True:
             async with conn.execute(select, (*params, last, CHUNK_MAX_CHATS)) as cur:
-                page = [(row[0], row[1]) for row in await cur.fetchall()]
+                page = [(row[0], row[1], row[2]) for row in await cur.fetchall()]
             if not page:
                 break
             done: list[str] = []
+            chunk_images = 0
             async with write_transaction(conn):
                 started = time.monotonic()
-                for chat_id, size in page:
+                for chat_id, size, image_bytes in page:
                     size = max(size, _MIN_COST_BYTES)
                     began = time.monotonic()
                     # Predict this chat's cost from the worst seconds-per-byte any chat of this
@@ -136,17 +147,23 @@ async def delete_chats_chunked(
                         break
                     deleted += await _delete_one(conn, cond, params, chat_id)
                     done.append(chat_id)
+                    chunk_images += image_bytes
                     now = time.monotonic()
                     worst_rate = max(worst_rate, (now - began) / size)
                     if now - started >= CHUNK_BUDGET_S:
                         break
             # Committed: the chunk's chats are gone and erased from the index.
             committed = True
+            had_images = had_images or chunk_images > 0
             ids_out.extend(done)
             last = done[-1]
             await asyncio.sleep(0)
+        if checkpoint and had_images:
+            await _connection.checkpoint_wal(conn)
     except BaseException as exc:
         attach_partial(exc, ids_out)
+        if isinstance(exc, Exception) and had_images:  # best effort; never on a cancel
+            await _connection.checkpoint_wal(conn)
         raise
     finally:
         if committed and notify:

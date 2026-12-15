@@ -8,6 +8,7 @@ from typing import Any
 
 import anthropic
 
+from the_one.llm import _image_wire
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -330,13 +331,23 @@ class AnthropicProvider(LLMProvider):
             and supports_adaptive_thinking(self.model)
             and enable_thinking is not False
         )
+        # Sortie 29 DD6: replayed thinking never precedes an earlier turn's tool image; a turn
+        # left unclosed after one (step limit, cancel) goes without thinking altogether.
+        had_thinking = thinking_active
+        if thinking_active and _image_wire.unclosed_after_images(messages):
+            thinking_active = False
+        images = _image_wire.window(messages, policy="anthropic")
         system_prompt = ""
         api_messages = []
+        sources = []
         for m in messages:
             if m.role == Role.SYSTEM:
                 system_prompt = m.content
             else:
-                api_messages.append(self._to_api_message(m, thinking_active))
+                api_messages.append(self._to_api_message(m, thinking_active, images))
+                sources.append(m)
+        if had_thinking:
+            api_messages = _image_wire.drop_earlier_thinking(sources, api_messages)
 
         kwargs: dict[str, Any] = {
             "model": self.model,
@@ -436,6 +447,7 @@ class AnthropicProvider(LLMProvider):
         await self._before_request()
         await self._resolve_max_context_tokens_if_needed()
         kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
+        had_images = _image_wire.has_image_blocks(kwargs["messages"])
 
         # Sortie 14 DD5: a bounded attempt loop. Each strip (temperature, a named
         # unexpected kwarg, the cache markers) removes its key and re-runs the whole
@@ -444,6 +456,8 @@ class AnthropicProvider(LLMProvider):
         while True:
             try:
                 response = await self.client.messages.create(**kwargs)
+                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
+                    _image_wire.mark_withheld(messages)
                 break
             except anthropic.BadRequestError as exc:
                 if self._strip_for_bad_request(exc, kwargs):
@@ -506,6 +520,7 @@ class AnthropicProvider(LLMProvider):
         await self._before_request()
         await self._resolve_max_context_tokens_if_needed()
         kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
+        had_images = _image_wire.has_image_blocks(kwargs["messages"])
         yielded_any = False
         # Sortie 14 DD5: same bounded strip loop as complete(), gated by
         # yielded_any - once a chunk has been emitted a retry would duplicate
@@ -515,6 +530,8 @@ class AnthropicProvider(LLMProvider):
                 async for chunk in self._stream_inner(kwargs):
                     yielded_any = True
                     yield chunk
+                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
+                    _image_wire.mark_withheld(messages)
                 return
             except anthropic.BadRequestError as exc:
                 if not yielded_any and self._strip_for_bad_request(exc, kwargs):
@@ -565,7 +582,9 @@ class AnthropicProvider(LLMProvider):
             return True
         if "cache_control" in text:
             return self._strip_cache_markers(kwargs)
-        return False
+        # Sortie 29 DD7: the turn's first request with tool images; retry on their text.
+        # No Anthropic model is remembered as blind (every current one takes images).
+        return _image_wire.strip_image_blocks(kwargs.get("messages", []), text)
 
     def _strip_for_type_error(self, exc: TypeError, kwargs: dict[str, Any]) -> bool:
         """Squawk 0009: SDK signature drift - strip the unexpected kwarg the
@@ -683,7 +702,9 @@ class AnthropicProvider(LLMProvider):
             source = {"type": "url", "url": b.url}
         return {"type": "image", "source": source}
 
-    def _to_api_message(self, msg: Message, thinking_active: bool = False) -> dict[str, Any]:
+    def _to_api_message(
+        self, msg: Message, thinking_active: bool = False, images: dict | None = None
+    ) -> dict[str, Any]:
         if msg.role == Role.TOOL and msg.tool_result:
             # M11 F8 L2: ``ToolResult.__post_init__`` normalizes non-str
             # content to JSON-str at construction, so ``msg.tool_result.content``
@@ -697,7 +718,10 @@ class AnthropicProvider(LLMProvider):
                     {
                         "type": "tool_result",
                         "tool_use_id": msg.tool_result.tool_call_id,
-                        "content": msg.tool_result.content,
+                        "content": _image_wire.anthropic_tool_result_content(
+                            msg.tool_result.content,
+                            (images or {}).get(msg.tool_result.tool_call_id),
+                        ),
                         "is_error": msg.tool_result.is_error,
                     }
                 ],

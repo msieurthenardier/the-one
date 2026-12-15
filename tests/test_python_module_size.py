@@ -31,10 +31,10 @@ ALLOWANCE: dict[str, int] = {
     "interfaces/web/api.py": 5053,
     # App factory. 4171 -> 4057 (M38 F1); raised to 4067 (M38 F2 L2: the chat search backfill task).
     "interfaces/web/app.py": 4067,
-    # Every repository in one module. 4121 -> 4170 (Sortie 20); lowered to 4098 (M38 F2 L5: chunks).
-    "db/repositories.py": 4098,
-    # Schema, append-only. 3778 -> 3467 (M38 F1); 3479 (M38 F2 L1); 3492 (sortie 28: v62 lock).
-    "db/schema.py": 3492,
+    # Every repository. 4170 (S20); 4098 (M38 F2 L5); 4116 (S29 L2: image save, batched deletes).
+    "db/repositories.py": 4116,
+    # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2: the v63 block).
+    "db/schema.py": 3500,
     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).
     "diagnostics.py": 1385,
     # The MCP client.

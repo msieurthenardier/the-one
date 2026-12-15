@@ -4,11 +4,12 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any
 
 import httpx
 
-from the_one.llm import ollama_api
+from the_one.llm import _image_wire, ollama_api
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -29,6 +30,7 @@ from the_one.llm.base import (
     TextContent,
     TokenUsage,
     ToolCall,
+    ToolImage,
     build_user_message_content,
 )
 from the_one.llm.registry import register_provider
@@ -320,9 +322,27 @@ class OllamaProvider(LLMProvider):
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> Message:
         await self._resolve_max_context_tokens_if_needed()
+        return await _image_wire.complete_with_fallback(
+            partial(self._complete_once, messages, tools, temperature, max_tokens),
+            messages,
+            **self._image_fallback(),
+        )
+
+    def _image_fallback(self) -> dict[str, Any]:  # sortie 29 DD7: see _image_wire
+        caps = partial(ollama_api.get_model_capabilities, self.base_url, self.model)
+        return {"key": (f"ollama|{self.base_url}", self.model), "capabilities": caps}
+
+    async def _complete_once(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+        max_tokens: int,
+        images: dict[str, list[ToolImage]],
+    ) -> Message:
         if self.native_api:
-            return await self._complete_native(messages, tools, temperature, max_tokens)
-        api_messages = [self._to_api_message(m) for m in messages]
+            return await self._complete_native(messages, tools, temperature, max_tokens, images)
+        api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,
@@ -410,11 +430,27 @@ class OllamaProvider(LLMProvider):
         accumulated by index and emitted on the final StreamChunk.
         """
         await self._resolve_max_context_tokens_if_needed()
+        async for chunk in _image_wire.stream_with_fallback(
+            partial(self._stream_once, messages, tools, temperature, max_tokens),
+            messages,
+            **self._image_fallback(),
+        ):
+            yield chunk
+
+    async def _stream_once(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+        max_tokens: int,
+        images: dict[str, list[ToolImage]],
+    ) -> AsyncIterator[StreamChunk]:
         if self.native_api:
-            async for chunk in self._stream_native(messages, tools, temperature, max_tokens):
+            native = self._stream_native(messages, tools, temperature, max_tokens, images)
+            async for chunk in native:
                 yield chunk
             return
-        api_messages = [self._to_api_message(m) for m in messages]
+        api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
         body: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,
@@ -529,10 +565,12 @@ class OllamaProvider(LLMProvider):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
+        images: dict[str, list[ToolImage]] | None = None,
     ) -> dict[str, Any]:
+        to_native = self._to_native_message
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": [self._to_native_message(m) for m in messages],
+            "messages": _image_wire.openai_messages(messages, to_native, images, native=True),
             "options": self._native_options(temperature, max_tokens),
         }
         # Native /api/chat accepts the SAME tool schema shape as OpenAI.
@@ -633,10 +671,11 @@ class OllamaProvider(LLMProvider):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
+        images: dict[str, list[ToolImage]] | None = None,
     ) -> Message:
         data = await ollama_api.chat_native(
             self.base_url,
-            self._native_body(messages, tools, temperature, max_tokens),
+            self._native_body(messages, tools, temperature, max_tokens, images),
             headers=self._auth_headers(),
         )
         message = data.get("message", {}) or {}
@@ -655,6 +694,7 @@ class OllamaProvider(LLMProvider):
         tools: list[dict[str, Any]] | None,
         temperature: float,
         max_tokens: int,
+        images: dict[str, list[ToolImage]] | None = None,
     ) -> AsyncIterator[StreamChunk]:
         content = ""
         usage: TokenUsage | None = None
@@ -662,7 +702,7 @@ class OllamaProvider(LLMProvider):
         acc = _StreamAccumulator(bytes_per_token=self.bytes_per_token)
         async for chunk in ollama_api.chat_stream_native(
             self.base_url,
-            self._native_body(messages, tools, temperature, max_tokens),
+            self._native_body(messages, tools, temperature, max_tokens, images),
             headers=self._auth_headers(),
         ):
             message = chunk.get("message", {}) or {}

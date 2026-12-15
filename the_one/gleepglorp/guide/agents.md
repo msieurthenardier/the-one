@@ -16,7 +16,7 @@ You need at least one model provider first. If you have none, add one in the Lib
 - **System prompt**: the instructions that shape how the agent behaves.
 - **Chat history retention (days)**: how long its chats are kept. The default is 30 days. You can set 1 to 365.
 - **Max iterations**: the most steps the agent can take on one message, from 1 to 100. The default is 20. When an agent reaches it, the chat shows a notice with a **Continue** button.
-- **Rich visuals**: when on, the agent is told it can answer with charts and widgets. When off, it isn't told, but any chart or widget it still writes is shown.
+- **Rich visuals**: when on, the agent is told it can answer with charts and widgets. When off, it isn't told, but any chart, widget or tool image it still writes is shown.
 
 Choose **Save** to keep your changes. If you leave with unsaved changes, the app asks first.
 

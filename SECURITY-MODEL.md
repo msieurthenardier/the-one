@@ -1188,6 +1188,17 @@ Job Object fix for the `run_shell` Windows path is planned as a Flight-5 follow-
 It does not affect the PTY backend (which has Job Object teardown) and is consistent
 with the unsandboxed Windows posture.
 
+## Tool images (sortie 29)
+
+An image an MCP tool returns (a browser screenshot, say) is untrusted input that the app decodes, stores and serves back to the operator's browser. The controls, by stage:
+
+- **Untrusted decoding.** `the_one/tool_images.py::prepare` accepts only PNG, JPEG, WebP and GIF (first frame), refusing anything else (SVG included) with a plain sentence. The decoded byte size is bounded (20 MB) and the pixel count is checked from the header before pixels are decoded (a decompression-bomb refusal); the work runs in `asyncio.to_thread`, so a large image does not stall the loop. The image is downscaled (long edge 1568 px, about 1.15 megapixels) and **re-encoded** (PNG, or JPEG when the PNG is large), so only raster bytes the app itself produced are ever stored or served: a polyglot file, metadata, an embedded script or a hostile container never reaches a browser.
+- **Decode memory.** The pixel cap (about 40 megapixels from the header) bounds a decode, not its cost: a 40 MP image decoded as RGBA plus a LANCZOS resize can hold about 300 MB in its thread, and parallel tool calls multiply that. The cap is accepted as is. A server-declared media type is echoed to the model only as a short cleaned slice (40 characters, control and marker characters removed), so an untrusted server cannot push bulk text past the output governor through a refusal line.
+- **The route** (`GET /api/chat/sessions/{session_id}/images/{image_id}`, `chat_read_api.py`). Behind the credential gate like every route (the transcript's `<img>` rides the `SameSite=Strict` session cookie; a tool uses the bearer). It returns the stored bytes with the stored media type and four headers (`IMAGE_HEADERS`, the convention for the next byte-serving route): `Cache-Control: no-store` (a deleted image must not survive in the browser cache), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` and `Cross-Origin-Resource-Policy: same-origin`. The image id must match `img_` plus 16 lowercase hex digits; the SQL scopes the read by `session_id`, so another chat's image is not found. Every miss (an unknown image, another chat's, a malformed id) is the same fixed 404 that echoes no id. The page's own policy (`GET /` sends only the frame policy) has no `img-src`, so the card's `<img>` loads from the same origin.
+- **Images as planted content.** A screenshot can carry text that reads as an instruction (a web page the agent was sent to, an on-screen message), and a vision model may follow it. The posture is the same as for planted text (sortie 11, "Tool exposure and planted content"): the controls that bound the harm are not in the image path. A note or routine written after non-operator content is flagged "Check this", and routine writes can be held for approval. A tool result from an image-returning tool is non-operator content for that flag as for any other tool result. Nothing reads an image to detect an instruction.
+- **What the operator sees.** The agent shows an image only by writing an `image` block with a stored id in its reply (`docs/image-format.md`); the card shows the stored, re-encoded bytes. A platform (Discord, Telegram) never receives the id or the bytes: the block becomes a one-line note (`visuals/outbound.py`).
+- The secret-in-a-screenshot risk, and deletion of stored images, are recorded under "Secrets".
+
 ## Secrets
 
 - **LLM provider API keys**: encrypted at rest via `Encryptor` (Fernet
@@ -1320,13 +1331,19 @@ with the unsandboxed Windows posture.
   page script's base64 alphabet); that corrupts the text the model sees but
   never leaks the value, and the operator chose it over a length floor;
   images are not masked: the masker checks text only (strings, and strings
-  nested in dicts and lists). An MCP image block, such as a browser
-  screenshot tool's PNG, reaches the model and the stored chat only as the
-  `[image: N bytes, mime=...]` text line; the block itself stays in
-  `ToolResult.raw`, which no model or storage path reads, so an image
-  carries no secret today. If image results are ever forwarded to a model,
-  masking will not cover them, and that change must address secrets; a
-  tool the operator allows can send the value anywhere it is designed to send
+  nested in dicts and lists) and cannot redact pixels. An MCP image block,
+  such as a browser screenshot tool's PNG, is forwarded to the agent's LLM
+  provider as an image (sortie 29, accepted by the operator, 2026-12-15), so a
+  screenshot that shows a secret (a filled-in password field, a token on a
+  settings page) sends it to that provider unmasked; allow an image-returning
+  tool only where that is acceptable. The model-facing text carries each
+  image's id and size, never its bytes, and the stored chat's message JSON
+  holds image metadata, never bytes. Stored images (the `chat_images` table,
+  sortie 29) keep whatever they show until their chat is deleted. Every path
+  that deletes a chat removes its images (a foreign-key cascade; Purge, `/reset`
+  and any rewrite delete them explicitly), `secure_delete` zeroes the freed
+  pages and each operation then folds the WAL, so a deleted image's bytes are
+  not left in the database or its `-wal` file; a tool the operator allows can send the value anywhere it is designed to send
   its input (that is the point of `allowed_tools`), so allow only tools you
   trust with it; a result that is not str, dict, list or tuple (a set or a
   custom object that `json.dumps` accepts) is not walked by the masker, which

@@ -454,7 +454,7 @@ real platform, not gated like the stub.
 
 ## Visuals on platforms (Mission 35 Flight 3)
 
-A reply's top-level chart and widget blocks are converted on the way out by one shared helper,
+A reply's top-level chart, widget and image blocks are converted on the way out by one shared helper,
 `delivery.send_reply(client, target, content, *, connector_id)`, used by both send paths
 (`deliver_final_reply` and `send_to_platform_channel`). It returns `(result, images_sent)`; the tool
 appends ` (1 image)` / ` (N images)` to its success line when `images_sent > 0`.
@@ -463,7 +463,10 @@ appends ` (1 image)` / ` (N images)` to its success line when `images_sent > 0`.
   fence rule, held equal to the evals finder by `tests/fixtures/visual-blocks/replies.json`);
   `visuals/outbound.py::plan_outbound` plans the reply. A closed chart `parse_chart` accepts becomes
   a candidate (the first 10; later ones stay as code); every widget block, closed or not, becomes
-  the one-line note "Interactive widget: open this chat in the app to see it."; a drawn chart
+  the one-line note "Interactive widget: open this chat in the app to see it."; every `image`
+  block (a tool image shown in the app, sortie 29) becomes the one-line note "Image: open this chat
+  in the app to see it." (a fence at column 0 only, as for widgets), so a platform never gets the
+  bare id; a drawn chart
   becomes a marker line `Chart: {title} (below)` (or `Chart {n} (below)`). With nothing to convert
   the call is exactly `client.send(target, content)`. The Rich visuals switch is never consulted.
 - **Drawing** runs in one `asyncio.to_thread` call (`chart_image.render_png`); a chart that fails to
@@ -472,7 +475,7 @@ appends ` (1 image)` / ` (N images)` to its success line when `images_sent > 0`.
   images: Sequence[OutboundImage]) -> SendResult` (`details` may carry `images_sent` and
   `images_failed`) and `send_visual_fallback(target, content) -> SendResult` (the text resend under
   the client's clamped 429 policy; `send` is used without it). A client with no `send_visual` gets the
-  fallback text: charts as code, widgets as the note.
+  fallback text: charts as code, widgets and images as their notes.
 - **Error contract.** `send_visual` raises `VisualUploadError` (a `ConnectorClientError`, in `base.py`)
   **only when nothing of the reply was posted** (a 4xx before anything went out); the helper then
   resends the fallback text once. Any later failure of an image is the client's own per-image

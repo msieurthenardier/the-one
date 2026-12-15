@@ -4,11 +4,13 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator
+from functools import partial
 from typing import Any
 
 import httpx
 import openai
 
+from the_one.llm import _image_wire
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -28,6 +30,7 @@ from the_one.llm.base import (
     TextContent,
     TokenUsage,
     ToolCall,
+    ToolImage,
     build_user_message_content,
 )
 from the_one.llm.model_catalog import context_window_for
@@ -143,7 +146,27 @@ class OpenAIProvider(LLMProvider):
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> Message:
         await self._resolve_max_context_tokens_if_needed()
-        api_messages = [self._to_api_message(m) for m in messages]
+        # Sortie 29 DD7: tool images ride one extra user message; a model that rejects
+        # them on the turn's first image request gets one retry without.
+        return await _image_wire.complete_with_fallback(
+            partial(self._complete_once, messages, tools, temperature, max_tokens),
+            messages,
+            key=self._image_key(),
+        )
+
+    def _image_key(self) -> tuple[str, str]:
+        """``(provider identity, model)``: the key of ``_image_wire._NO_IMAGE_MODELS``."""
+        return f"{self.name}|{getattr(self.client, 'base_url', '')}", self.model
+
+    async def _complete_once(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+        max_tokens: int,
+        images: dict[str, list[ToolImage]],
+    ) -> Message:
+        api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,
@@ -196,7 +219,22 @@ class OpenAIProvider(LLMProvider):
         chunk; tool calls remain non-streamed per F4 design.
         """
         await self._resolve_max_context_tokens_if_needed()
-        api_messages = [self._to_api_message(m) for m in messages]
+        async for chunk in _image_wire.stream_with_fallback(
+            partial(self._stream_once, messages, tools, temperature, max_tokens),
+            messages,
+            key=self._image_key(),
+        ):
+            yield chunk
+
+    async def _stream_once(
+        self,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None,
+        temperature: float,
+        max_tokens: int,
+        images: dict[str, list[ToolImage]],
+    ) -> AsyncIterator[StreamChunk]:
+        api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,

@@ -20,7 +20,8 @@ from cryptography.fernet import InvalidToken
 # `_row_to_config`, which imports it locally instead.
 if TYPE_CHECKING:
     from the_one.agent.config import AgentConfig
-from the_one.db import _chat_search
+    from the_one.llm.base import ToolImage
+from the_one.db import _chat_images, _chat_search
 from the_one.db._chat_chunks import attach_partial, delete_chats_chunked
 from the_one.db._kb_types import (
     KB_ITEM_STATUSES,
@@ -470,7 +471,8 @@ class SQLiteAgentStore:
             raise KeyError(f"Agent config not found: {name}")
         chat_ids: list[str] = []
         try:
-            await delete_chats_chunked(self.conn, name, chat_ids, notify=False)
+            # The route checkpoints once after the delete, so the chunker does not.
+            await delete_chats_chunked(self.conn, name, chat_ids, notify=False, checkpoint=False)
             async with write_transaction(self.conn):
                 async with self.conn.execute(
                     "SELECT id FROM chat_sessions WHERE agent_name = ?", (name,)
@@ -3460,8 +3462,13 @@ class ChatSessionRepository:
             await _chat_search.index_chat(self.conn, session.id, extracted)
         notify_sessions_changed()
 
-    async def update(self, session: ChatSession) -> None:
+    async def update(self, session: ChatSession, images: list[ToolImage] | None = None) -> None:
         """Update the mutable session fields (title, messages, updated_at).
+
+        Sortie 29 DD8: ``images`` are the pending tool images
+        (``codec.encode_messages_with_images``), written in the same transaction (only when the
+        UPDATE hit the row); afterwards the chat's images no saved message names are deleted in
+        batches (``_chat_images``).
 
         The seven connector-keyed identity columns (platform,
         connector_id, channel_id, thread_id, peer_id,
@@ -3487,6 +3494,8 @@ class ChatSessionRepository:
             if await cur.fetchone() is None:
                 raise KeyError(f"Chat session not found: {session.id}")
         extracted = _chat_search.extract(session.messages)  # before the write lock (M38 F2 DD4)
+        pending = _chat_images.pending(images)
+        rows = _chat_images.decode_rows(pending)  # base64 off the lock too
         async with write_transaction(self.conn):
             async with self.conn.execute(
                 "UPDATE chat_sessions SET title=?, messages=?, updated_at=? WHERE id=?",
@@ -3495,6 +3504,11 @@ class ChatSessionRepository:
                 changed = cur.rowcount
             if changed == 1:  # a chat deleted after the check above is never re-indexed
                 await _chat_search.index_chat(self.conn, session.id, extracted)
+                if rows:
+                    await _chat_images.insert(self.conn, session.id, rows)
+        if changed == 1:
+            _chat_images.mark_persisted(pending)
+            await _chat_images.delete_unreferenced(self.conn, session.id, session.messages)
         notify_sessions_changed()
 
     async def delete(self, session_id: str) -> None:
@@ -3503,6 +3517,7 @@ class ChatSessionRepository:
         ) as cur:
             if await cur.fetchone() is None:
                 raise KeyError(f"Chat session not found: {session_id}")
+        gone = await _chat_images.delete_for_chat(self.conn, session_id)  # batches, then the row
         async with write_transaction(self.conn):
             await self.conn.execute(
                 "DELETE FROM gleepglorp_proposals WHERE session_id = ?", (session_id,)
@@ -3512,6 +3527,7 @@ class ChatSessionRepository:
             )
             await _chat_search.forget_chats(self.conn, "id = ?", (session_id,))
             await self.conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+        await _chat_images.checkpoint_after(self.conn, gone)
         notify_sessions_changed()
 
     async def delete_all_for_agent(self, agent_name: str) -> int:
@@ -3566,6 +3582,7 @@ class ChatSessionRepository:
         ) as cur:
             if await cur.fetchone() is None:
                 raise KeyError(f"Chat session not found: {session_id}")
+        gone = await _chat_images.delete_for_chat(self.conn, session_id)
         async with write_transaction(self.conn):
             await self.conn.execute(
                 "DELETE FROM gleepglorp_proposals WHERE session_id = ?", (session_id,)
@@ -3579,6 +3596,7 @@ class ChatSessionRepository:
                 " WHERE id=?",
                 (now_iso(), session_id),
             )
+        await _chat_images.checkpoint_after(self.conn, gone)
         notify_sessions_changed()
 
     async def existing_ids(self, ids: Iterable[str]) -> set[str]:

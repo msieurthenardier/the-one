@@ -45,7 +45,7 @@ from the_one.agent.factory import (
 from the_one.agent.factory import (
     set_factory as _set_module_factory,
 )
-from the_one.agent.history_repair import repair_unanswered_tool_calls
+from the_one.agent.history_repair import repair_and_release_images, repair_unanswered_tool_calls
 from the_one.agent.platform_prompt import platform_sections_for_ui
 from the_one.api_credential import IdentifiedCaller, resolve_caller
 from the_one.config import settings
@@ -55,7 +55,7 @@ from the_one.db import _read_state, close_connection, init_db
 from the_one.db import _session_changes as _db_session_changes
 from the_one.db.codec import (
     decode_messages,
-    encode_messages,
+    encode_messages_with_images,
     messages_to_ui_events,
     thinking_display_text,
     truncate_for_event,
@@ -1429,7 +1429,7 @@ def _spawn_proposal_turn(session: Session, prompt: str, turn_info: dict[str, Any
 async def _append_marked_user_message(session: Session, text: str, marks: dict[str, Any]) -> None:
     """Append a marked USER message with no turn, lock-free (the caller holds the session's
     lock): repair, append, history event, save (which notifies the Chats list), send."""
-    repair_unanswered_tool_calls(session.agent.messages)
+    repair_and_release_images(session.agent.messages)
     msg = Message.user(text)  # sets created_at the way every user message does
     msg.proposal_id = marks.get("proposal_id")
     msg.proposal_event = marks.get("proposal_event")
@@ -2234,7 +2234,7 @@ async def _save_session_to_db(session: Session) -> None:
     """Persist current session state to DB."""
     try:
         repo = await _chat_repo()
-        encoded = encode_messages(session.agent.messages)
+        encoded, images = encode_messages_with_images(session.agent.messages)
         try:
             db_session = await repo.get(session.id)
         except KeyError:
@@ -2246,7 +2246,7 @@ async def _save_session_to_db(session: Session) -> None:
                 "messages": encoded,
             }
         )
-        await repo.update(updated)
+        await repo.update(updated, images)
         session.db_fingerprint = _fingerprint(encoded, session.title)
     except Exception:
         logger.warning("Failed to save session %s to DB", session.id, exc_info=True)
@@ -2863,8 +2863,8 @@ async def _process_and_broadcast(
     # tool_result is the only path to visibility=None / peer-
     # visible from this WS write path.
     # Squawk 0353: this new step supersedes any auth pause (Agent.step clears
-    # the deferred calls), so answer calls an earlier cancel or pause left open.
-    repair_unanswered_tool_calls(session.agent.messages)
+    # the deferred calls), so answer calls an earlier cancel or pause left open (and free images).
+    repair_and_release_images(session.agent.messages)
     pre_step_len = len(session.agent.messages)
 
     # M25 F6 L2 (0120): from here a cancel is answered by the `except` below.

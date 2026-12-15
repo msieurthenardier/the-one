@@ -80,8 +80,25 @@ class World:
         assert [sid for sid, _ in (await _chat_search.search(self.conn, VICTIM)).results] == [
             "victim"
         ]
+        # Sortie 29 DD9: each chat holds a stored image row (no message names it).
+        for sid in ("victim", "bystander"):
+            await self.conn.execute(
+                "INSERT INTO chat_images VALUES (?, ?, 'image/png', 1, 1, x'00', ?)",
+                (f"img_{sid}", sid, OLD),
+            )
+        await self.conn.commit()
+
+    async def assert_images(self):
+        async with self.conn.execute("SELECT session_id FROM chat_images") as cur:
+            assert [r[0] for r in await cur.fetchall()] == ["bystander"]
+        async with self.conn.execute(
+            "SELECT count(*) FROM chat_images"
+            " WHERE session_id NOT IN (SELECT id FROM chat_sessions)"
+        ) as cur:
+            assert (await cur.fetchone())[0] == 0
 
     async def assert_victim_erased_bystander_kept(self):
+        await self.assert_images()
         assert_erased(await leftovers(self.conn, "victim", self.victim_doc, VICTIM))
         by_doc = await doc_row(self.conn, "bystander")
         assert by_doc is not None and await fts_rowids(self.conn, by_doc[0])
@@ -89,6 +106,17 @@ class World:
         assert [sid for sid, _ in found.results] == ["bystander"]
         assert await self.route_ids(VICTIM) == []
         assert await self.route_ids(BYSTANDER) == ["bystander"]
+
+    async def put(self, body: dict):
+        """``PUT /api/chat/sessions/victim`` (a rewrite through ``update``, sortie 29)."""
+        with patch("the_one.interfaces.web.api.get_connection", return_value=self.conn):
+            async with AsyncClient(
+                transport=ASGITransport(app=shared_app()),
+                base_url="http://test",
+                headers=auth_headers(),
+            ) as client:
+                r = await client.put("/api/chat/sessions/victim", json=body)
+        assert r.status_code == 200, r.text
 
     async def route_ids(self, word: str) -> list[str]:
         """Chat ids ``GET /api/chat/search`` returns for *word* (M38 F2 L2)."""
@@ -123,6 +151,10 @@ async def _reset(w):
     await w.repo.update(ChatSession(id="victim", title="t", messages=mj(msg("system", "fresh"))))
 
 
+async def _put(w):
+    await w.put({"messages": mj(msg("system", "fresh"))})
+
+
 async def _delete_agent(w):
     assert await w.store.delete("ag-v") == ["victim"]
 
@@ -140,6 +172,7 @@ PATHS = {
     "delete_older_than": (_delete_older, False),
     "purge_messages": (_purge, True),
     "reset_through_update": (_reset, True),
+    "put_rewrite": (_put, True),
     "agent_delete": (_delete_agent, False),
     "retention_sweep": (_sweep, False),
 }
@@ -300,6 +333,10 @@ _REMOVES = (
     re.compile(r"DROP\s+TABLE\s+(IF\s+EXISTS\s+)?chat_sessions\b", re.I),
     # An agent row's delete cascades to its chats through the foreign key.
     re.compile(r"DELETE\s+FROM\s+agents\b", re.I),
+    # Sortie 29: the stored tool images (writes only; CREATE TABLE is the v63 migration).
+    re.compile(r"DELETE\s+FROM\s+chat_images\b", re.I),
+    re.compile(r"(INSERT\s+(OR\s+\w+\s+)?INTO|REPLACE\s+INTO)\s+chat_images\b", re.I),
+    re.compile(r"UPDATE\s+chat_images\b", re.I),
 )
 _UPDATE_SET = re.compile(r"UPDATE\s+chat_sessions\s+SET\b(?P<set>.*?)(\bWHERE\b|$)", re.I | re.S)
 _UPSERT = re.compile(r"ON\s+CONFLICT\b.*?DO\s+UPDATE\s+SET\b.*?\bmessages\s*=", re.I | re.S)
@@ -357,6 +394,8 @@ ALLOWED_RUNTIME = {
     # The bulk paths (delete_all_for_agent, delete_older_than, and the chats of an agent delete)
     # delete in chunks of whole chats here; every chunk forgets each chat before deleting it.
     "db/_chat_chunks.py": {"_delete_one"},
+    # The stored tool images (sortie 29): the save's insert and the batched deletes.
+    "db/_chat_images.py": {"insert", "_delete_batches"},
     # Pre-index migrations: the table rebuilds' strings and the v53/v57 deletes.
     "db/schema.py": {"<module>", "ensure_schema"},
 }

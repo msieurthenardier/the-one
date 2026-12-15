@@ -27,6 +27,7 @@ import re
 from typing import Any
 
 from the_one.db.models import MCPSource
+from the_one.mcp._blocks import binary_placeholder, reference_placeholder
 from the_one.mcp._pool import acquire
 from the_one.mcp.errors import (
     MCPConnectionError,
@@ -35,7 +36,13 @@ from the_one.mcp.errors import (
 )
 from the_one.mcp.types import MCPTool
 from the_one.self_configuration.constants import is_surface_row
-from the_one.tools.base import Tool
+from the_one.tools.base import (
+    RawImage,
+    Tool,
+    ToolOutput,
+    image_marker,
+    strip_marker_chars,
+)
 
 _TOOL_NAME_MAX_LEN = 64
 """LLM-side tool-name ceiling. OpenAI and Anthropic both cap tool names
@@ -59,6 +66,32 @@ def _normalize_source_name(name: str) -> str:
     underscore. Idempotent on already-normalized names.
     """
     return re.sub(r"[^a-zA-Z0-9_-]", "_", name)
+
+
+def _output_with_images(raw: list[dict[str, Any]]) -> ToolOutput:
+    """Rebuild a result's text from its raw blocks, an image marker where each image was.
+
+    Mirrors the client's flattening (text verbatim, audio/resource placeholders, unknown
+    block types dropped); text blocks have the marker characters stripped so tool text
+    cannot forge a marker.
+    """
+    parts: list[str] = []
+    images: list[RawImage] = []
+    for b in raw:
+        kind = b.get("type")
+        if kind == "text":
+            parts.append(strip_marker_chars(b.get("text") or ""))
+        elif kind == "image":
+            parts.append(image_marker(len(images)))
+            images.append(RawImage(media_type=b.get("mimeType") or "", data=b.get("data") or ""))
+        elif kind == "audio":
+            parts.append(binary_placeholder(kind, len(b.get("data") or ""), b.get("mimeType")))
+        elif kind == "resource_link":
+            parts.append(reference_placeholder(kind, strip_marker_chars(str(b.get("uri")))))
+        elif kind == "resource":
+            uri = (b.get("resource") or {}).get("uri")
+            parts.append(reference_placeholder(kind, strip_marker_chars(str(uri))))
+    return ToolOutput(text="".join(parts), images=images)
 
 
 class MCPClientTool(Tool):
@@ -140,8 +173,12 @@ class MCPClientTool(Tool):
         (the marker decides, never the name or the tool-name prefix)."""
         return self._is_platform_surface
 
-    async def execute(self, **kwargs: Any) -> str:
+    async def execute(self, **kwargs: Any) -> str | ToolOutput:
         """Dispatch the tool call through the F4 pool to the MCP server.
+
+        A result with image blocks returns a ``ToolOutput`` (sortie 29 DD2); any other
+        result returns the client's flattened text, unchanged.
+
 
         Returns the ``[error]`` string envelope on failure — matches
         builtin tools' ENVIRONMENTAL-failure pattern (NOT constraint;
@@ -189,4 +226,6 @@ class MCPClientTool(Tool):
         # _execute_tool catches that and translates to metadata. We
         # do NOT catch MCPAuthRequired here; let it propagate.
         result = await client.call_tool(self._original_tool_name, kwargs)
-        return result.text
+        if not any(b.get("type") == "image" for b in result.raw):
+            return result.text
+        return _output_with_images(result.raw)

@@ -1,11 +1,13 @@
-"""Turn a reply's chart and widget blocks into platform text and images (M35 F3 L3).
+"""Turn a reply's chart, widget and image blocks into platform text and images (M35 F3 L3).
 
 Standard library only (imports ``chart_spec`` and ``blocks``). The plan is pure and draws
 nothing; ``the_one/connectors/delivery.py::send_reply`` draws the candidates and sends.
 
 A chart that parses becomes a marker line (when drawn) and an image; any other chart block
-stays as its source. A widget block, closed or not, becomes a one-line note. At most
-``MAX_IMAGES`` charts are candidates.
+stays as its source. A widget block, closed or not, becomes a one-line note; so does an
+``image`` block (a tool image shown in the app, sortie 29), so a platform never receives the
+bare id or the fence. Only a fence at column 0 is converted (``find_blocks``): a quoted or
+listed one stays as written. At most ``MAX_IMAGES`` charts are candidates.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ MAX_IMAGES = 10
 CHART_MARKER = "\U0001f4ca Chart: {title} (below)"
 CHART_MARKER_UNTITLED = "\U0001f4ca Chart {number} (below)"
 WIDGET_NOTE = "\U0001f9e9 Interactive widget: open this chat in the app to see it."
+IMAGE_NOTE = "\U0001f5bc️ Image: open this chat in the app to see it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,7 @@ class ChartCandidate:
 
 @dataclass(frozen=True, slots=True)
 class OutboundPlan:
-    # ("text", str) | ("widget", source) | ("chart", ChartCandidate | None, source)
+    # ("text", str) | ("widget" | "image", source) | ("chart", ChartCandidate | None, source)
     segments: tuple
     candidates: tuple
 
@@ -64,8 +67,9 @@ class OutboundPlan:
             kind = seg[0]
             if kind == "text":
                 out.append(seg[1])
-            elif kind == "widget":
-                out.append(WIDGET_NOTE + ("\n" if seg[1].endswith("\n") else ""))
+            elif kind in ("widget", "image"):
+                note = WIDGET_NOTE if kind == "widget" else IMAGE_NOTE
+                out.append(note + ("\n" if seg[1].endswith("\n") else ""))
             else:
                 cand, source = seg[1], seg[2]
                 if cand is not None and cand.index in drawn:
@@ -89,17 +93,17 @@ def plan_outbound(text: str) -> OutboundPlan | None:
     candidates: list[ChartCandidate] = []
     pos = 0
     chart_number = 0
-    has_widget = False
+    has_note = False
     for block in find_blocks(text):
-        if block.tag not in ("chart", "widget"):
+        if block.tag not in ("chart", "widget", "image"):
             continue
         source = text[block.start : block.end]
         if block.start > pos:
             segments.append(("text", text[pos : block.start]))
         pos = block.end
-        if block.tag == "widget":
-            has_widget = True
-            segments.append(("widget", source))
+        if block.tag in ("widget", "image"):
+            has_note = True
+            segments.append((block.tag, source))
             continue
         chart_number += 1
         cand = None
@@ -115,7 +119,7 @@ def plan_outbound(text: str) -> OutboundPlan | None:
                 )
                 candidates.append(cand)
         segments.append(("chart", cand, source))
-    if not has_widget and not candidates:
+    if not has_note and not candidates:
         return None
     if pos < len(text):
         segments.append(("text", text[pos:]))

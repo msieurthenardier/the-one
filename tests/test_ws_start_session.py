@@ -495,6 +495,29 @@ class TestLeave:
         assert sid not in app_module._sessions
         assert await _row_ids() == set()
 
+    async def test_the_websocket_delete_removes_the_chats_images(self) -> None:
+        """Sortie 29 leg 2 (AC12): ``delete_session`` goes through ``repo.delete``, which
+        deletes the chat's images; another chat's image stays."""
+        from the_one.db.models import ChatSession
+
+        repo = await _repo()
+        conn = await get_connection()
+        for sid in (_sid(7), _sid(8)):
+            await repo.create(ChatSession(id=sid, agent_name="alpha", title="t", messages="[]"))
+            await conn.execute(
+                "INSERT INTO chat_images VALUES (?, ?, 'image/png', 1, 1, x'00', 'now')",
+                (f"img_{sid[-4:]}", sid),
+            )
+        await conn.commit()
+        await _run(FakeWebSocket([{"action": "delete_session", "session_id": _sid(7)}]))
+        async with conn.execute("SELECT session_id FROM chat_images") as cur:
+            assert [r[0] for r in await cur.fetchall()] == [_sid(8)]
+        async with conn.execute(
+            "SELECT count(*) FROM chat_images"
+            " WHERE session_id NOT IN (SELECT id FROM chat_sessions)"
+        ) as cur:
+            assert (await cur.fetchone())[0] == 0
+
 
 # ── AC3: start_session validation ─────────────────────────────────────────
 

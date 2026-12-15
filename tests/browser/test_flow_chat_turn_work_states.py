@@ -406,6 +406,18 @@ _PREVIEW_CORPUS: dict[str, str] = {
         '{"type": "bar", "note": "SECRET_K5_2",\n'
         ' "values": [1, 2, SECRET_K5_3]}\nplain words SECRET_K5_4\n```\nAfter'
     ),
+    # Image fences (sortie 29): the body is an id, hidden like any other visual source.
+    "top image": "Intro\n\n```image\nSECRET_L1_img_0123456789abcdef\n```\n\nAfter",
+    "image crlf": "hi\r\n```image\r\nSECRET_L2\r\n```\r\nbye",
+    "image blockquote": "> ```image\n> SECRET_L3\n> ```\nAfter",
+    "image bullet": "- ```image\n  SECRET_L4\n  ```\n- next",
+    "image ordered": "1. ```image\n   SECRET_L5\n   ```\n2. two",
+    "image info attributes": "```image alt=x\nSECRET_L6\n```\n",
+    "image then chart": "```image\nSECRET_L7\n```\ntext\n```chart\nSECRET_L8\n```",
+    "image indented fence in body": "```image\nSECRET_L9\n  ```\nSECRET_L10\n```\nAfter",
+    "image four backtick wrap": "````\n```image\nSECRET_L11\n```\n````\n",
+    "image upper case": "```Image\nSECRET_L12\n```",
+    "image tilde fence": "~~~image\nSECRET_L13\n~~~",
 }
 
 _PREVIEW_JS = """(corpus) => {
@@ -417,7 +429,7 @@ _PREVIEW_JS = """(corpus) => {
     const text = corpus[name];
     const sources = [];
     const spy = (src) => { sources.push(src); return document.createElement('span'); };
-    App.markdown.render(text, {codeBlockRenderers: {chart: spy, widget: spy}});
+    App.markdown.render(text, {codeBlockRenderers: {chart: spy, widget: spy, image: spy}});
     const full = [];
     const fullLines = [];
     sources.forEach((s) => {
@@ -430,7 +442,7 @@ _PREVIEW_JS = """(corpus) => {
       const prefix = text.slice(0, n);
       const here = [];
       const spy2 = (src) => { here.push(src); return document.createElement('span'); };
-      App.markdown.render(prefix, {codeBlockRenderers: {chart: spy2, widget: spy2}});
+      App.markdown.render(prefix, {codeBlockRenderers: {chart: spy2, widget: spy2, image: spy2}});
       const toks = full.slice();
       here.forEach((s) => tokens(s).forEach((t) => toks.push(t)));
       const p = pf(prefix);
@@ -443,7 +455,8 @@ _PREVIEW_JS = """(corpus) => {
       }));
       lines.forEach((l) => { if (p.indexOf(l) !== -1) bad.push([n, 'line ' + l, p]); });
       if (found + here.length > 0 && p.indexOf('SECRET_') !== -1) bad.push([n, 'partial', p]);
-      const ticks = p.indexOf('```chart') !== -1 || p.indexOf('```widget') !== -1;
+      const ticks = p.indexOf('```chart') !== -1 || p.indexOf('```widget') !== -1 ||
+        p.indexOf('```image') !== -1;
       if (found + here.length > 0 && ticks) {
         bad.push([n, 'opener', p]);
       }
@@ -473,7 +486,9 @@ def test_the_preview_never_shows_source_the_renderer_would_draw_at_any_prefix(
         "indented fence in body", "js fence in body", "template literal body", "two blocks",
         "closed then open", "info attributes", "info trailing spaces", "ordered 30 digits",
         "ordered 200 digits", "marker then 100 spaces", "60 nested quotes",
-        "plain json-like body",
+        "plain json-like body", "top image", "image crlf", "image blockquote", "image bullet",
+        "image ordered", "image info attributes", "image then chart",
+        "image indented fence in body",
     ]  # fmt: skip
     for name in must_draw:
         assert result[name]["found"] >= 1, name
@@ -500,7 +515,9 @@ def test_the_preview_keeps_ordinary_text_visible_and_holds_back_an_unfinished_op
         " prose: pf('Hello there.\\n\\nA second line, with `code`.'),"
         " py: pf('Look:\\n```python\\nx = 1\\n```\\nDone'),"
         " held: pf('Intro\\n```ch'), heldBare: pf('Intro\\n```'),"
-        " onlyChart: pf('```chart\\n{\"a\": 1}'), onlyWidget: pf('```widget\\n<b>x</b>\\n') }; }"
+        " heldIma: pf('Intro\\n```ima'),"
+        " onlyChart: pf('```chart\\n{\"a\": 1}'), onlyWidget: pf('```widget\\n<b>x</b>\\n'),"
+        " onlyImage: pf('```image\\nimg_0123456789abcdef\\n') }; }"
     )
     assert out["prose"] == "Hello there.\n\nA second line, with `code`."
     assert out["py"] == "Look:\n```python\nx = 1\n```\nDone"
@@ -508,3 +525,5 @@ def test_the_preview_keeps_ordinary_text_visible_and_holds_back_an_unfinished_op
     assert out["heldBare"] == "Intro"
     assert out["onlyChart"] == "Drawing a chart"
     assert out["onlyWidget"] == "Building a widget"
+    assert out["heldIma"] == "Intro"
+    assert out["onlyImage"] == "Adding an image"

@@ -290,7 +290,8 @@ chats_transcript_pat=('test_flow_chat_composer.py' 'test_flow_chat_image_attach.
                       'test_flow_chat_time_zone.py' 'test_flow_chat_routine_marker.py' 'test_flow_markdown_chat.py' \
                       'test_flow_streaming.py' 'test_flow_context_overlay_thresholds.py' \
                       'test_flow_usage_restore.py' 'test_flow_chat_transcript_library.py' \
-                      'test_flow_chat_drafts.py' 'test_flow_chat_charts.py' 'test_flow_chat_turn_work.py' 'test_flow_chat_turn_work_states.py')
+                      'test_flow_chat_drafts.py' 'test_flow_chat_charts.py' 'test_flow_chat_turn_work.py' 'test_flow_chat_turn_work_states.py' \
+                      'test_flow_chat_tool_image.py')
 # GleepGlorp lane (M36 F4 L1b): the drawer, fill and proposal-card flow tests, an explicit list.
 # The two chat files (test_flow_chat_gleepglorp.py, test_flow_chat_proposals.py) match the chats
 # globs and sat in `chats-transcript` until now; `chats` and `chats-transcript` no longer carry
@@ -374,7 +375,8 @@ contracts_overlay_pat=('test_ui_modal*' 'test_ui_menu*' 'test_ui_rail*' 'test_ui
 # Contracts-chat (M31 F6 L04, flight DD15): the chat-control contract files, plus the chart
 # contract (M35 F1 L1), the visual notice contract (M35 F2 L2) and the turn work group (sortie 16).
 contracts_chat_pat=('test_ui_composer*' 'test_ui_message*' 'test_ui_thinking*' \
-  'test_ui_telemetry*' 'test_ui_notice*' 'test_ui_chart*' 'test_ui_visual_notice*' 'test_ui_turn_work*' 'test_ui_change_table*')
+  'test_ui_telemetry*' 'test_ui_notice*' 'test_ui_chart*' 'test_ui_visual_notice*' 'test_ui_turn_work*' 'test_ui_change_table*' \
+  'test_ui_tool_image*' 'test_ui_image_viewer*')
 # Contracts-widget (M35 F2 L3): the widget frame and card contract files, split out of
 # contracts-chat because the frame's escape battery, focus, link and pause tests are slow.
 # Contracts-widget-lifecycle (M35 F2 L5): the lifecycle manager and hang guard contract files.
