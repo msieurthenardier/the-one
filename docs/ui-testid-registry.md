@@ -193,6 +193,7 @@ factory test id option.
 | `chat-discarded` | chat | The muted "Queued message discarded." line after "Stopped." when the Stop discarded a held message; never stored (M31 F6 L05c, B9) |
 | `chat-empty-new-btn` | chat | The empty state's New chat (`App.ui.button` primary, square-pen icon), inside `chat-welcome` when setup is complete and no chat is open; opens the agent picker. Absent in the setup-guidance state (M25 F4 L4b) |
 | `chat-header` | chat | The chat header (`<header>`, 48px, hairline; reference spec 5.2): an `h1` with the chat's title (read from the `sessions` store by id, so it follows the auto-title) or "New chat", and `chat-agent-line`. Hidden while idle (M25 F4 L4b) |
+| `chat-image` | chat | A tool image card drawn from an `image` fenced block in an assistant reply (`App.ui.toolImage`, `testid: 'chat-image'`; sortie 29 L3, DD11). The `figure` carries `data-image-id` (the stored image id). Derived from it (see "Tool image card family"): `chat-image-view` (the View button) and `chat-image-missing` (the not-available note) |
 | `chat-image-input` | chat | The composer's hidden `<input type=file accept=image/* multiple>`, named "Attach images" by `aria-label` since M25 F4 L5 (squawk 0110) |
 | `chat-input` | chat | The composer's `<textarea rows=2>` (an `<input>` before M25 F4 L5), labelled by a visually hidden `<label for>` "Message" (no `aria-label`); placeholder "Message {agent}…"; Enter sends, Shift+Enter is a newline, an IME-composing Enter does nothing |
 | `chat-model` | chat | The composer toolbar's model id: the open or pending chat's agent's `llm_model` from the `agents` store, 11px `--font-family-mono` in `--fg-muted`; empty when unknown (M25 F4 L5) |
@@ -373,6 +374,14 @@ factory test id option.
 | `delete-provider-btn` | studio | the provider editor's Delete provider button (Library › Model providers) |
 | `editor-breadcrumb-link` | studio, admin | Item header breadcrumb's link to its root: "Agents" -> `#agents` (agent editor); on a Library editor (knowledge-base detail and `~new` form, MCP server, connector) the header reads `Library / {Group}` and "Library" is the link, to `#library` (the group is plain text; model providers: `Library / Model providers`, sortie 02, DD3); studio routes a plain activation through the router (guarded) and focuses the closed item's row (M25 F3 DD2 refinement, L4b). Settings: "Settings / Built-in tools" -> `#settings/tools` (tool editor; admin routes it the same way, focus: the closed tool's name link). Settings has no provider editor since sortie 02 leg 2 |
 | `editor-unsaved` | studio, admin | Item header "Unsaved changes" caption, a stable `role=status` span at the start of `.form-actions` whose text the editor's dirty report sets or clears: the agent editor (`checkDirty`, M25 F3 DD2, L3), the knowledge-base detail and `~new` form, the MCP and connector editors (L4b), the provider and tool editors (L5b; the tool editor's Cancel re-mount keeps the same span node) |
+| `image-viewer` | chat | The image viewer's `<dialog>` (`App.ui.imageViewer`, a chooser-layout `App.ui.modal`, opened by the tool image card's View; sortie 29 L3, DD11) |
+| `image-viewer-actual` | chat | The viewer's 100% toggle (`aria-pressed`): one stored pixel per CSS pixel |
+| `image-viewer-close` | chat | The viewer's Close button (the modal's `closeButton`) |
+| `image-viewer-fit` | chat | The viewer's Fit toggle (`aria-pressed`): the whole image, never upscaled |
+| `image-viewer-level` | chat | The viewer's zoom level `<output>` (named "Zoom level"; silent, `aria-live="off"`, until the first user action), a percent of the stored pixels |
+| `image-viewer-viewport` | chat | The viewer's focusable `role="group"` viewport holding the image: drag and the keys `+ - 0 1` and the arrows act here |
+| `image-viewer-zoom-in` | chat | The viewer's zoom in button (1.25x steps, up to 400%) |
+| `image-viewer-zoom-out` | chat | The viewer's zoom out button (disabled at Fit) |
 | `jump-to` | shell | The jump-to palette `<dialog>` (`js/jump-to.js`, `App.jumpTo`): an `App.ui.modal` chooser named by `ariaLabel` "Jump to" (no title, no header row), 600 wide at top 96, dismissible, built fresh on every open from Ctrl K (Meta K on macOS) or the rail's `rail-jump-to` (M25 F4 L7, DD9, DD10) |
 | `jump-to-close` | shell | The palette's "Esc" button at the end of its input bar (accessible name "Close (Esc)"; built by the palette in its body, it calls the modal's `close()`; focus returns to the opener) (M25 F4 L7) |
 | `jump-to-input` | shell | The palette's search input (visually hidden label "Jump to", placeholder "Jump to an agent, chat, library item or setting"; the `searchList` `inputTestid`, focused on open) (M25 F4 L7) |
@@ -822,7 +831,7 @@ factory test id option.
 | `tools-load-retry` | admin | M31 F4 L06 — the Retry button beside `tools-load-error` |
 | `tools-loading` | admin | M31 F4 L06 — the "Loading tools…" status shown until the first list response |
 | `turn-work` | chat | Sortie 16 L02 — a chat turn's work group (`App.ui.turnWork`: one collapsed `<details>` for the turn's narration, thinking and tool calls); `data-state` is `working`, `done`, `stopped`, `error`, `step-limit` or `sign-in`; a plain reply has none |
-| `turn-work-preview` | chat | Sortie 16 L02 — the group's muted preview under the work line (the pending text's tail, or "Drawing a chart" / "Building a widget"); `aria-hidden`, visible only while the group is working |
+| `turn-work-preview` | chat | Sortie 16 L02 — the group's muted preview under the work line (the pending text's tail, or "Drawing a chart" / "Building a widget" / "Adding an image"); `aria-hidden`, visible only while the group is working |
 | `ui-confirm-live` | shared | M31 F2 L5 (squawk 0220) — the one shared polite live region `App.ui.confirm` appends to `document.body` on the first arm; announces arm, lapse and commit |
 
 ### Widget card family (`App.ui.widget`, M35 F2 L4)
@@ -832,6 +841,14 @@ The prefix is the caller's `testid` option; chat uses `chat-widget` (leg 6, the 
 `{t}-start` (Start anyway), `{t}-stopped` (the stopped message), `{t}-source-details` (the View
 source disclosure), `{t}-source` (its code block) and `{t}-notice` (+ `{t}-notice-details`) for a
 too-large or cut-off source.
+
+### Tool image card family (`App.ui.toolImage`, sortie 29 L3)
+
+The prefix is the caller's `testid` option; chat uses `chat-image` (the row above). The card emits,
+under its prefix `{t}`: `{t}` (the `figure`, with `data-image-id`), `{t}-view` (the View button,
+`aria-disabled` until the image loads) and `{t}-missing` (the not-available note, `role="note"`, which
+replaces the card's content when the image cannot load). The viewer's ids are the fixed
+`image-viewer*` literals above; inside the viewer the not-available note has no testid.
 
 ## Parametric prefix families
 

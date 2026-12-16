@@ -14,6 +14,7 @@ from the_one.llm.base import (
     ThinkingBlock,
     TokenUsage,
     ToolCall,
+    ToolImage,
     ToolResult,
     content_to_text,
 )
@@ -133,6 +134,19 @@ def _tool_result_to_dict(tr: ToolResult) -> dict[str, Any]:
     # historical rows with an explicit null key.
     if tr.metadata is not None:
         d["metadata"] = tr.metadata
+    # Sortie 29 DD1: image metadata only (never the bytes), and only when there is some, so
+    # a result without images encodes byte-identically to before.
+    if tr.images:
+        d["images"] = [
+            {
+                "id": im.id,
+                "media_type": im.media_type,
+                "width": im.width,
+                "height": im.height,
+                "stored": im.stored,
+            }
+            for im in tr.images
+        ]
     return d
 
 
@@ -248,6 +262,17 @@ def message_from_dict(d: dict[str, Any]) -> Message:
             content=tr["content"],
             is_error=tr.get("is_error", False),
             metadata=tr.get("metadata"),  # F5 L3: None when absent (legacy rows)
+            images=[
+                ToolImage(
+                    id=im["id"],
+                    media_type=im["media_type"],
+                    width=im["width"],
+                    height=im["height"],
+                    stored=im.get("stored", True),
+                    data=None,  # bytes are never in the stored JSON
+                )
+                for im in tr.get("images", [])
+            ],
         )
     usage = None
     if "usage" in d:
@@ -301,6 +326,21 @@ def message_from_dict(d: dict[str, Any]) -> Message:
 def encode_messages(messages: list[Message]) -> str:
     """Serialize a list of Messages to a JSON string."""
     return json.dumps([message_to_dict(m) for m in messages])
+
+
+def encode_messages_with_images(messages: list[Message]) -> tuple[str, list[ToolImage]]:
+    """The JSON plus the images a save must still write (the very objects in the history).
+
+    Sortie 29 DD8: those with ``stored`` and bytes in memory, not yet ``persisted``.
+    """
+    pending = [
+        im
+        for m in messages
+        if m.tool_result is not None
+        for im in m.tool_result.images
+        if im.stored and im.data and not im.persisted
+    ]
+    return encode_messages(messages), pending
 
 
 def decode_messages(data: str) -> list[Message]:

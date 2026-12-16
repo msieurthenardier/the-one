@@ -35,6 +35,7 @@ from mcp.types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSI
 from the_one.db.models import MCPSource
 from the_one.mcp import _era
 from the_one.mcp._arg_coerce import coerce_arguments
+from the_one.mcp._blocks import binary_placeholder, reference_placeholder
 from the_one.mcp._negotiate import DiscoverSignInRequired, NegotiationOutcome, negotiate
 from the_one.mcp._signin_record import (
     MAX_SSE_EVENT_BYTES,
@@ -1136,20 +1137,15 @@ class MCPClient:
             block_type = getattr(block, "type", None)
             if block_type == "text":
                 joined_text_parts.append(block.text)
-            elif block_type == "image":
-                joined_text_parts.append(
-                    f"[image: {len(block.data)} bytes, mime={block.mime_type}]"
-                )
-            elif block_type == "audio":
-                joined_text_parts.append(
-                    f"[audio: {len(block.data)} bytes, mime={block.mime_type}]"
-                )
+            elif block_type in ("image", "audio"):
+                size, mime = len(block.data), block.mime_type
+                joined_text_parts.append(binary_placeholder(block_type, size, mime))
             elif block_type == "resource_link":
-                joined_text_parts.append(f"[resource_link: {block.uri}]")
+                joined_text_parts.append(reference_placeholder(block_type, block.uri))
             elif block_type == "resource":
                 # EmbeddedResource has .resource which has .uri
                 # (TextResourceContents | BlobResourceContents).
-                joined_text_parts.append(f"[resource: {block.resource.uri}]")
+                joined_text_parts.append(reference_placeholder(block_type, block.resource.uri))
             # Unknown block types: silently dropped (forward-compat).
         joined_text = "".join(joined_text_parts)
 

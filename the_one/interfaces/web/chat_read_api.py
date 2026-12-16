@@ -9,15 +9,24 @@ detail is a fixed sentence.
 
 Also holds :func:`strip_read_state`, which the session create and PUT routes call so a client
 value for ``reply_seq`` / ``read_seq`` is never stored or echoed.
+
+``GET /api/chat/sessions/{session_id}/images/{image_id}`` (sortie 29 L3, DD10) serves one stored
+tool image: the app's first byte-serving route, so its headers are the convention for the next
+one (``IMAGE_HEADERS``: ``no-store``, ``nosniff``, a ``default-src 'none'`` CSP and
+``Cross-Origin-Resource-Policy: same-origin``). Behind the credential gate like every route (the
+transcript's ``<img>`` rides the ``SameSite=Strict`` session cookie). Only the image id's shape is
+checked (``img_`` and 16 lowercase hex); the SQL's ``session_id = ?`` scopes ownership, and every
+miss (unknown, another chat's, malformed) is the same fixed 404 that echoes no id.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
-from the_one.db import _read_state
+from the_one.db import _chat_images, _read_state
 
 
 class _ApiModule:
@@ -34,6 +43,16 @@ _api = _ApiModule()
 router = APIRouter()
 
 MAX_READ_ENTRIES = 5000
+
+IMAGE_ID_RE = re.compile(r"img_[0-9a-f]{16}")
+# Byte-serving convention (the next such route copies it): never cached (a deleted image must not
+# survive in the browser), never sniffed, no sub-resource may load from it, same origin only.
+IMAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
 
 
 def strip_read_state(data: dict[str, Any]) -> None:
@@ -74,3 +93,16 @@ async def mark_chats_read(request: Request) -> dict[str, int]:
     pairs = _parse_pairs(await _api._read_json(request))
     conn = await _api.get_connection()
     return {"marked": await _read_state.mark_read(conn, pairs)}
+
+
+@router.get("/chat/sessions/{session_id}/images/{image_id}")
+async def get_chat_image(session_id: str, image_id: str) -> Response:
+    not_found = HTTPException(status_code=404, detail="Image not found.")
+    if not IMAGE_ID_RE.fullmatch(image_id):
+        raise not_found
+    conn = await _api.get_connection()
+    found = await _chat_images.read_image(conn, session_id, image_id)
+    if found is None:
+        raise not_found
+    media_type, data = found
+    return Response(content=data, media_type=media_type, headers=IMAGE_HEADERS)

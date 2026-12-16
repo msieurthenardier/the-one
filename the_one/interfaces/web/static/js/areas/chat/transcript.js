@@ -121,8 +121,22 @@
       widgetHandles.push(handle);
       return handle.el;
     }
+    // An `image` fence whose body is exactly one stored-image id draws the preview card (docs/
+    // image-format.md); any other body, or a fence that never closed, stays a code well (null).
+    var IMAGE_ID_RE = /^img_[0-9a-f]{16}$/;
+    function drawImage(source, meta) {
+      if (meta && meta.closed === false) return null;
+      var id = String(source == null ? '' : source).trim();
+      if (!IMAGE_ID_RE.test(id)) return null;
+      var sid = ctx.chatState.boundId() || ctx.chatState.activeId() || '';
+      return App.ui.toolImage({ sessionId: sid, imageId: id, testid: 'chat-image',
+        onLayout: onChartLayout }).el;
+    }
     function mdOpts() {
-      return { copyLiveEl: ctx.copyLiveEl, codeBlockRenderers: { chart: drawChart, widget: drawWidget } };
+      return {
+        copyLiveEl: ctx.copyLiveEl,
+        codeBlockRenderers: { chart: drawChart, widget: drawWidget, image: drawImage }
+      };
     }
     // The markdown fragment for a turn's narration (charts and widgets draw through the
     // transcript, so the widget key counter stays here).

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -17,6 +18,50 @@ logger = logging.getLogger(__name__)
 # literal is duplicated, not imported, in either direction; the kernel keeps
 # its own identical ``POSITIONAL_ARGS_KEY``.
 POSITIONAL_ARGS_KEY = "__positional_args__"
+
+
+@dataclass
+class RawImage:
+    """An image block as a tool received it: ``data`` is base64, unprocessed."""
+
+    media_type: str
+    data: str
+
+
+@dataclass
+class StoredImage(RawImage):
+    """An image already stored for this chat, shown again (sortie 29 leg 5). Only app code
+    builds it (``view_chat_image``); ``data`` is the stored base64, already prepared."""
+
+    id: str = ""
+    width: int = 0
+    height: int = 0
+
+
+@dataclass
+class ToolOutput:
+    """A tool result with images (sortie 29 DD2). Only MCP tools return this today.
+
+    ``text`` holds one private marker per image (``image_marker``) where the image's
+    placeholder line goes; ``the_one.tool_images.build_tool_result`` replaces them.
+    """
+
+    text: str
+    images: list[RawImage] = field(default_factory=list)
+
+
+# Private-use characters that frame an image's position in ``ToolOutput.text``. A tool's own
+# text has them stripped first (``strip_marker_chars``), so tool text cannot forge a marker.
+MARKER_OPEN = ""
+MARKER_CLOSE = ""
+
+
+def image_marker(index: int) -> str:
+    return f"{MARKER_OPEN}IMG{index}{MARKER_CLOSE}"
+
+
+def strip_marker_chars(text: str) -> str:
+    return text.replace(MARKER_OPEN, "").replace(MARKER_CLOSE, "")
 
 
 class ConstraintError(Exception):
@@ -133,8 +178,10 @@ class Tool(ABC):
         self._agent_name: str | None = agent_name
 
     @abstractmethod
-    async def execute(self, **kwargs: Any) -> str:
-        """Run the tool and return a string result."""
+    async def execute(self, **kwargs: Any) -> str | ToolOutput:
+        """Run the tool and return a string result.
+
+        Only MCP tools return a ``ToolOutput`` (text plus images) today."""
         ...
 
     def bind_positional_args(self, arguments: dict[str, Any]) -> dict[str, Any]:

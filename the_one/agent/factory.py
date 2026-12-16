@@ -669,6 +669,13 @@ class AgentFactory:
             for tool in routine_tools:
                 registry.register(tool)
 
+        # Sortie 29 leg 5: `view_chat_image`, every agent and GleepGlorp, outside the filters.
+        from the_one.tools.image_tools import view_image_tools
+
+        image_tools = view_image_tools(agent_name=name)
+        for tool in image_tools:
+            registry.register(tool)
+
         # DD-5 (Mission 23 Flight 3 Leg 2, mission-owner-amended baseline-
         # visibility carve-out): SEED the containers rather than append
         # inside Agent._compute_visible_schemas — a pre-seeded name is
@@ -724,6 +731,10 @@ class AgentFactory:
         for routine_tool in routine_tools:
             loaded_schemas.append(routine_tool.to_schema())
             loaded_tool_names.add(routine_tool.name)
+
+        for tool in image_tools:  # seeded so the placeholder hint names a visible tool
+            loaded_schemas.append(tool.to_schema())
+            loaded_tool_names.add(tool.name)
 
         # Sortie 11 DD1/DD2: tool exposure. One bounded provider-metadata lookup, run
         # beside the `supports_tools` probe so an unresponsive provider costs one bound.

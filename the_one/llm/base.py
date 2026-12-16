@@ -104,6 +104,28 @@ ContentBlock = TextContent | ImageContent
 
 
 @dataclass
+class ToolImage:
+    """An image a tool returned, downscaled by ``the_one.tool_images`` (sortie 29 DD1).
+
+    ``data`` is base64 of the stored bytes, or ``None`` when they are not in memory (a
+    decoded chat never holds bytes). ``stored`` is False when the chat's image cap kept it
+    out of storage. ``withheld`` is in-memory only (never encoded): a provider sets it when
+    a request carrying the image was rejected and retried without it (DD7). ``persisted`` is
+    likewise in-memory: set once a save has written the image's row, so no later save resends it.
+    """
+
+    id: str
+    media_type: str
+    width: int
+    height: int
+    stored: bool = True
+    data: str | None = None
+    withheld: bool = False
+    # In-memory only (never encoded): the save that wrote this image's row has committed.
+    persisted: bool = False
+
+
+@dataclass
 class ToolResult:
     tool_call_id: str
     # M11 F8 L2: annotation widened from `str` to `str | dict | list[Any]`
@@ -114,6 +136,9 @@ class ToolResult:
     content: str | dict | list[Any]
     is_error: bool = False
     metadata: dict[str, Any] | None = None  # F5 L3: generic cross-provider payload
+    # Sortie 29 DD1: images the tool returned; ``content`` stays a ``str`` and carries
+    # each image's placeholder line.
+    images: list[ToolImage] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Normalize non-str content to JSON-str at construction.

@@ -73,7 +73,8 @@ def _factory(env, **kwargs) -> AgentFactory:
 
 async def test_the_minimal_allowlist(env, monkeypatch) -> None:
     """Whatever the operator's tools, agents, MCP servers or exposure, GleepGlorp has
-    exactly search_tools and current_time, and current_time is in its starting set."""
+    exactly search_tools, current_time and view_chat_image (the platform tools) beside its
+    own, and the last two are in its starting set."""
     # Another agent with a wide toolset and an attachment must not leak into GleepGlorp.
     await SQLiteAgentStore(env.conn).save(
         AgentConfig(
@@ -93,6 +94,7 @@ async def test_the_minimal_allowlist(env, monkeypatch) -> None:
     assert set(agent.tools.tool_names) == {
         "search_tools",
         "current_time",
+        "view_chat_image",
         "read_app_config",
         "get_app_guide",
         "propose_change",
@@ -103,12 +105,13 @@ async def test_the_minimal_allowlist(env, monkeypatch) -> None:
     # Each is in the starting set whatever the exposure decision (exposure is off here).
     assert {s["name"] for s in agent._loaded_schemas} == {
         "current_time",
+        "view_chat_image",
         "read_app_config",
         "get_app_guide",
         "propose_change",
         "fill_form",
     }
-    assert len(agent._loaded_schemas) == 5
+    assert len(agent._loaded_schemas) == 6
     prompt = agent.system_prompt
     assert prompt.startswith(base_prompt(web=False))  # the helper's default: web access off
     assert "current_time" in prompt  # the tool-wording date line
@@ -124,6 +127,7 @@ async def test_the_allowlist_holds_with_current_time_off_app_wide(env) -> None:
     agent = await _factory(env).create("GleepGlorp")
     assert set(agent.tools.tool_names) == {
         "search_tools",
+        "view_chat_image",
         "read_app_config",
         "get_app_guide",
         "propose_change",
@@ -140,6 +144,7 @@ async def test_the_allowlist_holds_when_the_factory_has_a_store_of_none(env) -> 
     assert set(agent.tools.tool_names) == {
         "search_tools",
         "current_time",
+        "view_chat_image",
         "read_app_config",
         "get_app_guide",
         "propose_change",
@@ -208,6 +213,7 @@ async def test_only_the_exact_spelling_is_gleepglorp(env) -> None:
 _BASE = {
     "search_tools",
     "current_time",
+    "view_chat_image",
     "read_app_config",
     "get_app_guide",
     "propose_change",

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 import aiosqlite
 
+import the_one.db._chat_images as _chat_images
 import the_one.db._chat_search as _chat_search
 from the_one.db._migrations_v48_v49 import (
     _v48_rewrite_routines,
@@ -18,7 +19,7 @@ from the_one.db._provider_types import PROVIDER_TYPES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = 62
+CURRENT_VERSION = 63
 
 # Render the provider-type CHECK constraint as a comma-separated SQL
 # literal list, sourced from PROVIDER_TYPES. Both SCHEMA_V1 (fresh-DB
@@ -3486,6 +3487,13 @@ PRAGMA foreign_keys=ON;
         await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (62,))
         await conn.commit()
         version = 62
+
+    if version < 63:
+        # Sortie 29 DD8 — chat_images (tool images, cascade-deleted with their chat).
+        await _chat_images.migrate_v63(conn)
+        await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (63,))
+        await conn.commit()
+        version = 63
 
     # Mission 38 F2 DD3 — on every start: create the FTS table when missing and capable.
     await _chat_search.ensure_index(conn)

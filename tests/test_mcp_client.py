@@ -1560,6 +1560,30 @@ class TestCallToolContentBlockRendering:
         finally:
             await c.disconnect()
 
+    async def test_an_error_result_with_an_image_raises_and_carries_no_image_marker(
+        self, patch_transport, mock_session
+    ) -> None:
+        """Sortie 29: an error result never carries images; MCPCallError raises before any
+        ToolOutput exists, and its message is the flattened text with no marker."""
+        patch_transport(mock_session)
+        mock_session.list_tools = AsyncMock(return_value=_make_list_tools_result([_make_tool("t")]))
+        mock_session.call_tool = AsyncMock(
+            return_value=_make_call_tool_result(
+                content=[_make_text_content("failed"), _make_image_content(data="abc")],
+                structured=None,
+                is_error=True,
+            )
+        )
+        c = MCPClient(_stdio_source())
+        await c.connect()
+        try:
+            with pytest.raises(MCPCallError) as exc_info:
+                await c.call_tool("t", {})
+            assert exc_info.value.server_message == "failed[image: 3 bytes, mime=image/png]"
+            assert "" not in exc_info.value.server_message
+        finally:
+            await c.disconnect()
+
     async def test_audio_block_placeholder(self, patch_transport, mock_session) -> None:
         """AudioContent renders as `[audio: N bytes, mime=...]`."""
         patch_transport(mock_session)

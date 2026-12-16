@@ -14,6 +14,21 @@ from the_one.llm.base import Message, Role, ToolResult
 INTERRUPTED_TOOL_RESULT = "The tool call was interrupted before it returned a result."
 
 
+def repair_and_release_images(messages: list[Message]) -> int:
+    """Repair unanswered tool calls (as ``repair_unanswered_tool_calls``) and release every
+    tool image's bytes (sortie 29 DD5). Call it where a new turn starts: every tool result in
+    the history then precedes the coming user message, so none can still be sent as an image.
+    A long-lived web session would otherwise keep every image it ever saw in memory."""
+    for m in messages:
+        if m.tool_result is not None:
+            for image in m.tool_result.images:
+                # A stored image not yet written (a failed save) keeps its bytes so the
+                # next save can insert it; a cap-excluded one is never written.
+                if image.persisted or not image.stored:
+                    image.data = None
+    return repair_unanswered_tool_calls(messages)
+
+
 def repair_unanswered_tool_calls(messages: list[Message]) -> int:
     """Give every unanswered assistant tool call a synthetic error result.
 

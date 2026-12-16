@@ -3551,6 +3551,135 @@
       border: 0;
     }
   }
+
+  /* Tool image card (sortie 29 L3: App.ui.toolImage, mockup Option B): 320px, never wider than
+     its container; a size container so the caption adapts to the card's own width. The frame
+     reserves a 16:10 box until the image loads (then JS sets the image's own ratio), height
+     capped; --code-block-bg is the well behind the image. */
+  .ui-tool-image {
+    container-type: inline-size;
+    box-sizing: border-box;
+    width: 320px;
+    max-width: 100%;
+    margin: 0.5em 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    overflow: hidden;
+    white-space: normal;
+    font-style: normal;
+  }
+  .ui-tool-image-frame {
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    max-height: 400px;
+    background: var(--code-block-bg);
+    overflow: hidden;
+  }
+  .ui-tool-image-img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .ui-tool-image-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: 8px 10px;
+    border-top: 1px solid var(--border);
+    font-size: var(--font-size-caption);
+    color: var(--fg-muted);
+  }
+  .ui-tool-image-label { min-width: 0; overflow-wrap: anywhere; }
+  .ui-tool-image-size { font-family: var(--font-family-mono); font-variant-numeric: tabular-nums; }
+  .ui-tool-image-view { flex: none; }
+  @container (max-width: 280px) {
+    .ui-tool-image-caption { padding: 6px 8px; }
+  }
+  .ui-tool-image--missing { border: 0; background: none; overflow: visible; }
+  .ui-tool-image-missing {
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-md);
+    color: var(--fg-secondary);
+    font-size: var(--font-size-body-sm);
+    line-height: var(--line-height-normal);
+  }
+  .ui-tool-image-missing > svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+  .ui-tool-image-missing-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ui-tool-image-missing-id {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
+    color: var(--fg-muted);
+    overflow-wrap: anywhere;
+  }
+
+  /* Image viewer (sortie 29 L3: App.ui.imageViewer, mockup "The viewer"): the body of a
+     chooser-layout modal. The modal has no height option, so the viewport sets its own. */
+  .ui-image-viewer { display: flex; flex-direction: column; min-width: 0; }
+  .ui-image-viewer-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .ui-image-viewer-size {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-image-viewer-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .ui-image-viewer-level {
+    min-width: 52px;
+    text-align: center;
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-body-sm);
+    color: var(--fg-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-image-viewer-viewport {
+    position: relative;
+    overflow: hidden;
+    height: clamp(160px, 70vh, 900px);
+    max-height: calc(100vh - 210px);
+    background: var(--code-block-bg);
+    touch-action: none;
+    overscroll-behavior: contain;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ui-image-viewer-viewport:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ui-image-viewer-viewport.is-pannable { cursor: grab; }
+  .ui-image-viewer-viewport.is-dragging { cursor: grabbing; }
+  .ui-image-viewer-img {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    max-width: none;
+    transform-origin: center;
+    pointer-events: none;
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ui-image-viewer-viewport > .ui-tool-image-missing {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: min(320px, calc(100% - 32px));
+    transform: translate(-50%, -50%);
+  }
 }
 
 @layer utilities {

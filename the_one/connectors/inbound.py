@@ -47,7 +47,7 @@ from the_one.connectors.delivery import (  # noqa: F401  (STEP_LIMIT_LINE re-exp
     deliver_final_reply,
     send_step_limit_line,
 )
-from the_one.db.codec import decode_messages, encode_messages
+from the_one.db.codec import decode_messages, encode_messages_with_images
 from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector, now_iso
 from the_one.llm.base import Message, Role, tag_post_step_visibility
@@ -502,9 +502,9 @@ async def dispatch_inbound(
                 await _auto_deliver_reply(
                     agent.messages, pre_step_len, envelope, connector_id, manager
                 )
-                encoded = encode_messages(agent.messages)
+                encoded, images = encode_messages_with_images(agent.messages)
                 updated = db_session.model_copy(update={"messages": encoded})
-                await chat_repo.update(updated)
+                await chat_repo.update(updated, images)
             except Exception:
                 logger.exception(
                     "dispatch_inbound: agent.step failed for session %s", session_row.id

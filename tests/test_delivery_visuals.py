@@ -18,7 +18,7 @@ from the_one.connectors.base import (
 from the_one.llm.base import Message, Role
 from the_one.visuals import chart_image
 from the_one.visuals.chart_image import ChartImageError, RenderedChart
-from the_one.visuals.outbound import WIDGET_NOTE
+from the_one.visuals.outbound import IMAGE_NOTE, WIDGET_NOTE
 
 TARGET = ChannelTarget(connector_id="conn-1", channel_id="ch-1")
 
@@ -106,6 +106,13 @@ async def test_widget_only_sends_the_fallback_text() -> None:
     text = "hi\n```widget\n<p/>\n```\nbye"
     await delivery.send_reply(client, TARGET, text)
     assert client.calls == [("send", TARGET, f"hi\n{WIDGET_NOTE}\nbye")]
+
+
+async def test_image_only_reply_sends_the_note_not_the_id() -> None:
+    client = _Visual()
+    text = "here\n```image\nimg_0123456789abcdef\n```\n"
+    await delivery.send_reply(client, TARGET, text)
+    assert client.calls == [("send", TARGET, f"here\n{IMAGE_NOTE}\n")]
 
 
 # (c)
