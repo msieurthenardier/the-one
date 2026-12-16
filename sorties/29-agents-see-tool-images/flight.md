@@ -1,6 +1,6 @@
 # Sortie: Agents see tool images
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ An agent sees the images its tools return (a goldfinch screenshot, for example) 
 First building block toward computer use (operator, 2026-12-15). Today an MCP image block reaches the model only as the text `[image: N bytes, mime=...]` (`the_one/mcp/client.py::MCPClient.call_tool`, the content-block flattening), and `MCPClientTool.execute` returns only that text, so an agent driving a browser through goldfinch can't check what is on the page. Computer use and voice were discussed and set aside; this sortie is image tool results in isolation.
 
 ### Success Criteria
-- [ ] **The model sees the image.** A Claude agent asked "what's on this page?" takes a goldfinch screenshot and describes what the page shows; so does a vision model on one OpenAI-format provider (for example a local Ollama vision model). When a provider rejects an image for a model, the request is retried with the text placeholder, the turn completes, and the app remembers that model can't see images.
-- [ ] **Images are stored downscaled.** Tool images are saved with the chat at reduced size, up to 50 a chat (operator, 2026-12-15), and survive a server restart. Only the most recent images go to the model as images (the current turn's, DD5); older ones reach it as placeholders that carry the image's id.
-- [ ] **The agent can show an image.** Asked "show me that screenshot", the agent puts the image in its reply in the transcript, and it still shows after a reload. No thumbnail in the tool call's card.
-- [ ] **No orphaned images.** Deleting a chat, clearing a chat's messages (Purge and `/reset`), the retention sweep, deleting an agent's chats, deleting an agent, and GleepGlorp's chats each leave no image of those chats in the database, and deleted image bytes are not left readable on disk (`PRAGMA secure_delete=ON` plus the WAL checkpoint, sortie 20's standard). Tests cover each path plus an orphan check. An image block whose id isn't an image of this chat, or whose image fails to load, shows "Image not available" with the id (charter wording revised by the operator, 2026-12-15: no deletion path removes an image while a reply that shows it remains, so the realistic cause is a wrong id).
+- [x] **The model sees the image.** (Claude live in the HAT; the local-model clause rests on unit tests, the operator skipped its live steps.) A Claude agent asked "what's on this page?" takes a goldfinch screenshot and describes what the page shows; so does a vision model on one OpenAI-format provider (for example a local Ollama vision model). When a provider rejects an image for a model, the request is retried with the text placeholder, the turn completes, and the app remembers that model can't see images.
+- [x] **Images are stored downscaled.** Tool images are saved with the chat at reduced size, up to 50 a chat (operator, 2026-12-15), and survive a server restart. Only the most recent images go to the model as images (the current turn's, DD5); older ones reach it as placeholders that carry the image's id.
+- [x] **The agent can show an image.** Asked "show me that screenshot", the agent puts the image in its reply in the transcript, and it still shows after a reload. No thumbnail in the tool call's card.
+- [x] **No orphaned images.** Deleting a chat, clearing a chat's messages (Purge and `/reset`), the retention sweep, deleting an agent's chats, deleting an agent, and GleepGlorp's chats each leave no image of those chats in the database, and deleted image bytes are not left readable on disk (`PRAGMA secure_delete=ON` plus the WAL checkpoint, sortie 20's standard). Tests cover each path plus an orphan check. An image block whose id isn't an image of this chat, or whose image fails to load, shows "Image not available" with the id (charter wording revised by the operator, 2026-12-15: no deletion path removes an image while a reply that shows it remains, so the realistic cause is a wrong id).
 
 ### Constraints
 - No new dependency (Pillow is already a base dependency).
@@ -128,7 +128,7 @@ Let an image returned by a tool travel the whole way: from the MCP content block
 - **Unreferenced images** (Architect cycle 2, M3) are deleted after the save commits, in DD9's bounded batches (`id NOT IN` the referenced set, re-checked per batch), never inside the save transaction (`/reset` would otherwise delete up to 50 images in one hold). `update` derives the referenced ids itself from the messages it already parses before the lock (`_chat_search.extract`, `repositories.py` ~3488), so a caller can never delete every image by passing no ids.
 - Callers of `update`: `_save_session_to_db` (`app.py`), the connector inbound save (`connectors/inbound.py`) and `PUT /chat/sessions/{id}` (`api.py` ~3626, which passes stored JSON and no pending images: it keeps every image its messages still reference). A helper beside `encode_messages` returns the JSON and the pending images together, so the callers don't grow.
 - The cascade relies on `PRAGMA foreign_keys=ON` (the single shared connection, `connection.py` ~57, and the test template set it). A test pins `PRAGMA foreign_keys` = 1 after `init_db` and `PRAGMA foreign_key_list(chat_images)`. `agents.md` records that a future `DROP TABLE chat_sessions` with foreign keys on cascades every image away, so a rebuild must keep them.
-- The codec stays pure; the current turn's bytes are reloaded after decode by `_chat_images.load_turn_bytes` (DD5).
+- The codec stays pure; the current turn's bytes are reloaded after decode by `_chat_images.load_turn_bytes` (DD5). (SUPERSEDED: no byte reload was built, see the flight-log decision "No byte reload after a restore"; `view_chat_image`, leg 5, is how an agent looks again.)
 
 **DD9. Deletion: every path, no orphans, nothing readable, bounded lock holds.**
 - Paths that delete chat rows lose their images by cascade: one chat (`ChatSessionRepository.delete`, reached by `DELETE /chat/sessions/{id}` and the WebSocket `delete_session`, `app.py` ~3970-3988), an agent's chats (`delete_all_for_agent` through `_chat_chunks.delete_chats_chunked`), the retention sweep (`delete_older_than`, GleepGlorp's window too) and agent delete (`SQLiteAgentStore.delete`).
@@ -239,20 +239,21 @@ Leg 1 makes images reach the model: the types and codec metadata (DD1), MCP pass
 ### Legs
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses.
 
-- [ ] `images-reach-the-model` - DD1-DD7 and DD13's leg 1 part: types and codec metadata, MCP passthrough, processing and the cap, the approved `_execute_tool` branch, the window and budgets, the thinking rule, provider shapes with try-then-fall-back. Risk tier high (shared interface across all providers; replayed thinking; the frozen loop).
-- [ ] `stored-and-deleted` - DD8-DD9 and DD13's leg 2 part: schema v63 and the save transaction, the current turn's byte reload (`load_turn_bytes`), every deletion path with chunk cascades, bounded batches and one WAL step, the erasure guards and the raw-bytes test, and the `agents.md` notes (the foreign-key cascade footgun, the byte-serving headers convention). Risk tier high (schema migration; deletion guarantees).
-- [ ] `shown-in-the-transcript` - DD10-DD12 and DD13's leg 3 part: the image route, the fenced `image` block, `App.ui.toolImage` and `App.ui.imageViewer` (zoom and pan), the streaming preview, the outbound text line, the placeholder's show instruction, `agents.md`, `docs/image-format.md`, the new test ids in `docs/ui-testid-registry.md` and the app guide check. Risk tier medium (a new byte-serving route; two new UI controls).
-- [ ] `hat` - operator-run human acceptance test: a Claude agent and a local vision model on goldfinch screenshots; show, view with zoom and pan, reload, a made-up id, delete.
+- [x] `images-reach-the-model` - DD1-DD7 and DD13's leg 1 part: types and codec metadata, MCP passthrough, processing and the cap, the approved `_execute_tool` branch, the window and budgets, the thinking rule, provider shapes with try-then-fall-back. Risk tier high (shared interface across all providers; replayed thinking; the frozen loop).
+- [x] `stored-and-deleted` - DD8-DD9 and DD13's leg 2 part: schema v63 and the save transaction, the current turn's byte reload (`load_turn_bytes`; superseded, never built), every deletion path with chunk cascades, bounded batches and one WAL step, the erasure guards and the raw-bytes test, and the `agents.md` notes (the foreign-key cascade footgun, the byte-serving headers convention). Risk tier high (schema migration; deletion guarantees).
+- [x] `shown-in-the-transcript` - DD10-DD12 and DD13's leg 3 part: the image route, the fenced `image` block, `App.ui.toolImage` and `App.ui.imageViewer` (zoom and pan), the streaming preview, the outbound text line, the placeholder's show instruction, `agents.md`, `docs/image-format.md`, the new test ids in `docs/ui-testid-registry.md` and the app guide check. Risk tier medium (a new byte-serving route; two new UI controls).
+- [x] `hat` - operator-run human acceptance test: a Claude agent and a local vision model on goldfinch screenshots; show, view with zoom and pan, reload, a made-up id, delete. (Steps 0-5 and 9 passed; the local-model steps 6-7 skipped by the operator; optional step 8 not run.)
+- [x] `look-again` - added during the HAT (fix-vs-feature gate, operator rulings 2026-12-15): `view_chat_image(image_id)`, a platform tool for every agent and GleepGlorp that shows a stored image from the same chat to the model again. Prompt evals waived by the operator.
 
 ---
 
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated
+- [x] Tests passing (every standard gate passed, in both engines from leg 3 on; a pure lane-list edit is not a FULL change, so `make gate-full` was not required)
+- [x] Documentation updated
 
 ### Verification
 - **Automated**: unit tests with a stub MCP tool returning image blocks and `FakeLLM` capturing each provider's request shape (Anthropic, plan, OpenAI, OpenRouter, Ollama `/v1` and native), the window and budgets, the fall-back and its memory, the thinking rule across a reload; `the_one/tool_images.py` bounds (oversize, decompression bomb, SVG refused, RGBA to JPEG) and the cap; codec round trip without bytes; the v63 migration and the foreign-key pins; every deletion path plus the orphan check, the raw-bytes test and the chunk budget; the erasure guard; the route's headers and 404s; browser tests (`chats-transcript`, fixture MCP image tool and the mock provider) for the card when the reply renders, on reload and not available, the viewer's zoom, pan and keys, and the streaming preview hiding the fence. Gate: `make gate QUERY='...'` as the leg-execution crew file directs; `make gate-full` before merge if the selector reports a FULL change.
