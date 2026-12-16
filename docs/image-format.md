@@ -12,12 +12,18 @@ An image a tool returned (an MCP browser screenshot, for example) is stored with
 an id. The tool result's text carries one line per image, which is what the agent reads:
 
 ```
-[image img_0123456789abcdef, 1280×720 PNG. To show it to the user, put a fenced code block with the info word image and this id in your reply.]
+[image img_0123456789abcdef, 1280×720 PNG. To show it to the user, put a fenced code block with the info word image and this id in your reply. To look at it again in a later turn, call view_chat_image with this id.]
 ```
 
 The id is `img_` followed by 16 lowercase hexadecimal digits. An image past the chat's limit (50
-stored images) is not stored; its line says so and carries no show instruction, because it can never
-be shown.
+stored images) is not stored; its line says so and carries neither instruction, because it can never
+be shown or looked at again.
+
+Later turns carry only this line, not the pixels. Every agent (and GleepGlorp) can call
+`view_chat_image` with the id to see a stored image of its chat again; the result is the same image with
+the same id (`[image img_..., 1280×720 PNG, shown again. To show it ...]`), added to no limit a
+second time. An id from another chat, a deleted image or a malformed id gets a short "no stored
+image" sentence.
 
 ## The tag
 

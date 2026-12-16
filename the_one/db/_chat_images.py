@@ -122,6 +122,19 @@ async def read_image(
     return None if row is None else (str(row[0]), bytes(row[1]))
 
 
+async def read_image_with_size(
+    conn: aiosqlite.Connection, session_id: str, image_id: str
+) -> tuple[str, int, int, bytes] | None:
+    """``(media_type, width, height, bytes)`` of one stored image of this chat, or ``None``
+    (same chat scoping as ``read_image``; ``view_chat_image`` uses it)."""
+    async with conn.execute(
+        "SELECT media_type, width, height, data FROM chat_images WHERE id = ? AND session_id = ?",
+        (image_id, session_id),
+    ) as cur:
+        row = await cur.fetchone()
+    return None if row is None else (str(row[0]), int(row[1]), int(row[2]), bytes(row[3]))
+
+
 async def _delete_batches(conn: aiosqlite.Connection, probe: str, where: str, params: tuple) -> int:
     """Delete matching images in batches; each batch is its own transaction."""
     total = 0

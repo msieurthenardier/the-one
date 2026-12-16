@@ -1306,16 +1306,17 @@ class TestSendToolCarveOut:
         # current_time (M28) is not in the carve-out pair's disabled list.
         disabled_schemas = disabled_agent._compute_visible_schemas()
         assert disabled_schemas[:2] == [SEARCH_TOOLS_SCHEMA, CONTINUE_SCHEMA]
-        assert [s["name"] for s in disabled_schemas[2:]] == ["current_time"]
+        assert [s["name"] for s in disabled_schemas[2:]] == ["current_time", "view_chat_image"]
 
         enabled_agent = await builtin_factory.create("enabled-agent")
         schemas = enabled_agent._compute_visible_schemas()
         assert schemas[:2] == [SEARCH_TOOLS_SCHEMA, CONTINUE_SCHEMA]
-        assert len(schemas) == 5
+        assert len(schemas) == 6
         assert {s["name"] for s in schemas[2:]} == {
             SEND_TO_PLATFORM_CHANNEL_TOOL_NAME,
             FIND_PLATFORM_DESTINATION_TOOL_NAME,
             "current_time",
+            "view_chat_image",
         }
 
     async def test_no_search_needed_first_llm_call(
@@ -1352,7 +1353,8 @@ class TestSendToolCarveOut:
             AgentConfig(name="enabled-agent", provider_config_id="test-provider", llm_model="m")
         )
         agent = await builtin_factory.create("enabled-agent")
-        assert len(agent._loaded_schemas) == 3  # pair + current_time seed, pre-search
+        # pair + current_time + view_chat_image seeds, pre-search
+        assert len(agent._loaded_schemas) == 4
 
         search_tool = agent.tools.get("search_tools")
         await search_tool.execute(query="")  # empty query returns every schema

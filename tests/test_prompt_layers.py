@@ -667,7 +667,10 @@ async def test_trimmed_whitelist_keeps_current_time(factory, conn, frozen_clock)
     assert "shell" not in agent.tools.tool_names
     await _save(conn, name="delta", enabled_tools=[])
     empty = await factory.create("delta")
-    assert [n for n in empty.tools.tool_names if n != "search_tools"] == ["current_time"]
+    assert [n for n in empty.tools.tool_names if n != "search_tools"] == [
+        "current_time",
+        "view_chat_image",
+    ]
 
 
 async def test_agent_disabled_current_time_is_absent_and_unmentioned(

@@ -33,7 +33,8 @@ from the_one.tools.base import RawImage, ToolOutput, ToolRegistry, image_marker
 _ID_LINE = re.compile(
     r"\[image img_[0-9a-f]{16}, (\d+)×(\d+) (PNG|JPEG)\. "
     r"To show it to the user, put a fenced code block with the info word image "
-    r"and this id in your reply\.\]"
+    r"and this id in your reply\. "
+    r"To look at it again in a later turn, call view_chat_image with this id\.\]"
 )
 
 
@@ -228,6 +229,7 @@ async def test_only_the_50th_image_is_stored_and_the_51st_is_not() -> None:
     assert im.stored is False and im.data  # still prepared: an open-format model gets it
     assert "image limit is reached" in over.content and "won't be kept" in over.content
     assert "To show it" not in over.content  # never stored, so never showable
+    assert "view_chat_image" not in over.content  # nor can it be looked at again
     assert "To show it" in kept.content
 
 

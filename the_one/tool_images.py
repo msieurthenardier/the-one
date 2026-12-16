@@ -19,7 +19,7 @@ import secrets
 from dataclasses import dataclass
 
 from the_one.llm.base import Message, ToolImage, ToolResult
-from the_one.tools.base import MARKER_CLOSE, MARKER_OPEN, RawImage
+from the_one.tools.base import MARKER_CLOSE, MARKER_OPEN, RawImage, StoredImage
 
 # Bounds (DD3). Tune with a recorded reason; the chat cap is the operator's, not tunable.
 MAX_DECODED_BYTES = 20 * 1024 * 1024
@@ -47,6 +47,7 @@ SHOW_INSTRUCTION = (
     "To show it to the user, put a fenced code block with the info word image "
     "and this id in your reply."
 )
+LOOK_AGAIN = "To look at it again in a later turn, call view_chat_image with this id."
 
 
 @dataclass
@@ -164,15 +165,18 @@ def _prepare(raw: RawImage) -> Prepared:
     return Prepared(base64.b64encode(out).decode("ascii"), media_type, img.width, img.height)
 
 
-def placeholder_line(image: ToolImage) -> str:
+def placeholder_line(image: ToolImage, again: bool = False) -> str:
     """The model-facing line for a prepared image: id, size, format and (for a stored image)
-    how to show it. A cap-excluded image is not stored, so it can never be shown: no show
-    instruction, only the "won't be kept" clause."""
+    how to show it and look at it again. A cap-excluded image is not stored, so it can never
+    be shown or looked at again: only the "won't be kept" clause. ``again`` is a shown-again
+    image (``view_chat_image``): it says so and omits the look-again hint."""
     label = _FORMAT_LABELS.get(image.media_type, image.media_type)
     line = f"[image {image.id}, {image.width}×{image.height} {label}"
     if not image.stored:
         return line + "; this chat's image limit is reached, so it won't be kept]"
-    return line + f". {SHOW_INSTRUCTION}]"
+    if again:
+        return line + f", shown again. {SHOW_INSTRUCTION}]"
+    return line + f". {SHOW_INSTRUCTION} {LOOK_AGAIN}]"
 
 
 def refusal_line(reason: str) -> str:
@@ -180,8 +184,15 @@ def refusal_line(reason: str) -> str:
 
 
 def stored_count(history: list[Message]) -> int:
-    return sum(
-        1 for m in history if m.tool_result is not None for im in m.tool_result.images if im.stored
+    """Distinct stored image ids: a shown-again image counts once."""
+    return len(
+        {
+            im.id
+            for m in history
+            if m.tool_result is not None
+            for im in m.tool_result.images
+            if im.stored
+        }
     )
 
 
@@ -204,6 +215,21 @@ async def build_tool_result(
     lines: list[str] = []
     images: list[ToolImage] = []
     for raw in raw_images:
+        if isinstance(raw, StoredImage):
+            # Shown again (view_chat_image): already prepared and stored; no re-decode, no new id,
+            # no cap count, and persisted so a save never inserts it a second time.
+            shown = ToolImage(
+                id=raw.id,
+                media_type=raw.media_type,
+                width=raw.width,
+                height=raw.height,
+                stored=True,
+                data=raw.data,
+                persisted=True,
+            )
+            images.append(shown)
+            lines.append(placeholder_line(shown, again=True))
+            continue
         try:
             prepared = await asyncio.to_thread(prepare, raw)
         except Refusal as exc:

@@ -92,6 +92,70 @@ Charter agreed 2026-12-15 (operator). Flight design in progress.
   - Fit and 100% do not hand focus off when an image error disables them.
 
   The cycle-2 reviewer flagged the zoom-level arming for VoiceOver on WebKit as a judgment call. The HAT checks it.
+- Committed `348e177d` (fix pass 2 plus the flight; legs 1-3 `completed`). Draft PR #437. `make gate-full` started on the commit (FULL change: the lane lists in `scripts/run-tests.sh`). HAT leg `04-hat.md` designed. HAT setup: the Flight Director pulls `qwen2.5vl:3b` as the local vision model, and `qwen3:4b-instruct` (present, no vision) is the text-only model. The scratch instance runs on port 8490 with data in `$HOME/the-one-s29-hat`.
+- **HAT, steps 1-3 and 2 (2026-12-15).**
+  - Setup: a Claude plan provider on `claude-sonnet-5-5` with thinking on, and goldfinch attached.
+  - Steps 1-3 passed. Claude took a screenshot (`img_ee0f1bfa906e344e`, a 1241×926 PNG of example.com), described it correctly, and showed it. The image route returned 200 and the viewer opened.
+  - The live DD6 check passed: two later turns completed with thinking on, with no thinking or 400 error in the log.
+  - Finding: in a later turn Claude, having only the placeholder line and no earlier reasoning, called its accurate description "invented". The Flight Director checked the stored image: the description was right.
+  - Operator asked why the app can't see a saved screenshot, then ruled for a "look again" tool (`view_image`) over resending recent images or rewording only.
+  - Flight Director call: this is a FEATURE (a new built-in tool, whose description is platform prompt text, so it needs an eval run). It goes through the fix-vs-feature gate to a scoped design review as a new leg, `05-look-again.md`. The HAT continues with the steps it does not touch, and step 2 is re-run after it lands.
+  - Side note for the debrief: goldfinch refused `enumerateWindows` and `captureWindow` as admin-only for the operator's key. The agent recovered with `openTab` and `captureScreenshot`.
+- **HAT step 4 (reload): passed.** The server was restarted by its recorded PID, and the post-restart check was handed to the operator.
+- **Leg 5 design review** (Developer, Sonnet): approve with changes. Folded in:
+  - not a `_TOOL_CLASSES` built-in: a notes-style provider, gated on configured MCP sources, seeded, honouring `disabled_tools`;
+  - a `StoredImage(RawImage)` pass-through;
+  - `stored_count` counting distinct ids;
+  - the miss text covering same-turn images;
+  - eval as `measure-prompt` only, since no scenario has an MCP agent.
+
+  Flight Director calls:
+  - the off switch follows `disabled_tools`;
+  - the `factory.py` ceiling is raised with a reason rather than folding the block into routine tools;
+  - the `load_turn_bytes` absence is the recorded leg-2 decision, not a gap (the DD5 text is annotated).
+
+  No second review: these are clarifications within the same structure.
+- **`make gate-full` on `348e177d` stopped by the Flight Director** after 1615 s, because leg 5 will change the tree and needs its own full gate. At the stop:
+  - the unit tier had passed (14350 passed, 17 skipped);
+  - 7 lanes had finished with rc=0 in both engines: routing, agents, layout, library, agent-tabs, chats, chats-transcript;
+  - the rest were aborted, not failed: the summary's `failed=` list names the unfinished lanes.
+
+  The full gate re-runs after leg 5 and its review.
+- **HAT steps 4 and 5 passed.**
+  - Step 4: the card and View survive a reload and a server restart.
+  - Step 5: a made-up id shows "Image not available" with the id; the agent said it had not created that image. The operator also confirmed that showing the same image again works.
+- **Steps 6-7 (local vision and text-only models) skipped by the operator** (2026-12-15, a HAT keep-or-change call: "we know the functionality works, I can't make them smarter").
+  - The local-provider shapes and the fall-back are covered by the unit tests (`tests/test_image_providers.py`, `tests/test_image_wire.py`).
+  - Charter criterion 1's local-model clause is accepted without a live run.
+  - Found during setup, for the debrief: `qwen2.5vl:3b` reports vision but no tools capability, so it cannot drive goldfinch. The `qwen3-vl:4b` pull was stopped.
+- **HAT step 9 passed.** After the chat was deleted:
+  - the image route returns 404;
+  - the chat row is gone, `chat_images` is empty, and nothing is orphaned;
+  - the id string appears nowhere in the database file or its WAL.
+- **Leg 5 landed** (Developer report): standard gate passed; falsification yes on all five; `measure-prompt` unchanged for non-MCP agents. The schema costs 80 tokens.
+  - Debrief item: `evals/baselines/notes-platform.json`'s prompt fingerprint `1d02c156…` predates the current pin `42dc8534…`.
+- **Operator rulings on the look-again tool (2026-12-15, HAT):**
+  - name `view_chat_image`;
+  - description "Look again at an image a tool returned earlier in this chat by id.";
+  - **always included for every agent**, like `search_tools`/`call_tool`: a generic tool, because later features (image generation) may put images in chats without MCP.
+
+  Flight Director calls:
+  - no per-agent switch and not in the built-in catalogue (it is a platform tool), seeded for every agent;
+  - GleepGlorp is excluded: its tools are curated under its own eval baseline, and its chats never hold tool images. The operator can overrule;
+  - parameter text "The image id, like img_0123456789abcdef.";
+  - the look-again hint is on every stored image's line, which removes the disabled-tool wart.
+
+  Operator overruled the GleepGlorp exclusion (2026-12-15): "we can give it to gleepglorp, no need to treat it differently". GleepGlorp gets `view_chat_image` too, so its eval against `m36f3-gleepglorp.json` is also required.
+
+  Consequence: every agent's tool list and platform prompt change, so the eval run is a real `run` plus `compare` against `notes-platform.json`, using Haiku plan quota. The operator accepted the quota cost when choosing the tool. Fix pass 3 makes the change.
+- **Eval plans for `view_chat_image`** (fix pass 3, `[BLOCKED:eval-plan-needs-approval]`):
+  - Platform: the standard set, 240 Haiku runs plus 480 local.
+  - GleepGlorp: the baseline is stale (23 scenarios against today's 45), so a compliant check needs a re-baseline plus a candidate run, about 1,800 Haiku runs plus local runs.
+  - The operator found that too many. The Flight Director offered ways to cut it: Haiku only, the 23-scenario subset against the old baseline, or a 5-repeat screen.
+  - **Operator ruling (2026-12-15): skip the evals altogether.** This is an operator-waived exception to the "Prompt evals" rule. The prompt pins move with a comment citing the waiver.
+  - Debrief candidate (squawk): re-baseline both eval sets. Both baselines were already stale: `notes-platform.json`'s prompt fingerprint `1d02c156…` against the pin `42dc8534…`, and GleepGlorp's 23 against 45 scenarios. Re-check `view_chat_image` against the new baselines then.
+- **HAT step 2 re-run with `view_chat_image`: passed** (operator, 2026-12-15, scratch instance on leg 5 plus fix pass 3). In a new chat the turn-1 image line ended with the look-again hint; in turn 2 the agent called `view_chat_image`, its line said "shown again", and it described the real screenshot without calling its earlier description invented. No errors. Fix pass 4 (docstrings, `fullmatch`, one test case) is Python-only and came after the instance started; its tests cover it.
+- **HAT complete** (leg 04 `completed`): steps 0-5 and 9 passed, 6-7 skipped by the operator, the optional step 8 not run (lazy loading is covered by the request-counting browser test in leg 3). Leg 05 `completed`. The Flight Director commits leg 5 and fix passes 3-4, then runs `make gate-full` on that commit before marking the PR ready.
 - Planning on `main` at `cf27f581` (fast-forwarded to `origin/main` before numbering; sortie 28's renumbering lesson). The untracked `env.sh` and `ev*ls/` are not ours and are left alone.
 
 ---
@@ -166,6 +230,35 @@ Change: `image-viewer.js` `render()` writes the Zoom level output only when the 
 Test: `test_the_level_output_is_not_rewritten_while_the_zoom_is_unchanged` in `tests/browser/test_ui_image_viewer_contract.py` (MutationObserver on the level output across five arrow-key pans at 100%, expects zero mutations, then `+` produces one). The focus handoff for Fit/100% has no new test (small extension of the existing handoff; the existing handoff test still passes).
 Falsified: yes (fix removed by editing, test failed at the zero-mutation assertion on Chromium; restored).
 Results: viewer contract file 36 passed (chromium and webkit); UI guard/token/a11y/inventory/emitted-classes tests 409 passed; ruff check and format --check clean. The Flight Director runs `make gate-full` on the commit, which covers this pass's gate.
+
+### Leg 05 `look-again` - landed (Developer, 2026-12-15); completed after the HAT step 2 re-run
+**Changes.** New: `the_one/tools/image_tools.py` (75 lines: `ViewImageTool`, `view_image_tools(config, agent_name)`), `tests/test_view_image.py` (184 lines, 16 tests). Changed: `tools/base.py` (`StoredImage(RawImage)`), `tool_images.py` (`LOOK_AGAIN`, `placeholder_line(image, again=False)`, `StoredImage` branch in `build_tool_result`, `stored_count` over distinct ids), `db/_chat_images.py` (`read_image_with_size`), `agent/factory.py` (register and seed, +11 lines, 846; ceiling raised in `tests/test_python_module_size.py` to 846 with the reason), `tests/test_tool_images.py` (line regex and the cap-excluded assertion), `SECURITY-MODEL.md`, `the_one/agents.md`, `docs/image-format.md`, and the flight spec's DD5 `load_turn_bytes` line (annotated superseded). `core.py`, `api.py` (5053) and `app.py` (4067) untouched; no JS or CSS.
+**Eval (AC6).** `make eval ARGS="measure-prompt"` (no model calls): platform text 3176 tokens, prompt fingerprint `42dc8534...0860`, equal to the committed pin in `tests/test_evals_fingerprint.py` (that test passes). Note: `evals/baselines/notes-platform.json` records `fingerprints.prompt` `1d02c156...`, which differs from the pin; it already differed before this leg (no non-MCP prompt text changed here), so it is a baseline-staleness item for the debrief, not a drift this leg caused. The new schema costs 80 tokens (o200k_base over its JSON), paid only by MCP agents. No `run`, `compare` or `cache-probe`.
+**Falsification.**
+- Another chat's id never returns its image (session filter removed from the SQL): yes (`test_another_chats_image_is_never_returned`).
+- Shown-again image adds no row (`persisted=True` removed): yes (two tests). No cap count (`stored_count` back to a list): yes.
+- Non-MCP agent's tool list unchanged (gate forced open): yes (factory test and gate test). `disabled_tools` gate: yes (same run, the disabled cases failed).
+**Notes.** Design differences: none from the review outcome. A second `view_image` of an id already in the current turn adds a second copy to that turn's window (documented). Per-provider wire shapes (Anthropic block, OpenAI extra user message, Ollama images) are asserted off the real loop's result in one test rather than one per provider, since the shown-again image is an ordinary current-turn `ToolImage`; the vision-refusing fall-back (AC5) is the existing one and has no second test. The standard gate's engines line says `chromium,webkit (engine harness changed: scripts/run-tests.sh)`, from the branch's diff against main, not from this leg.
+**Gate.** Query: `a new view_image tool for agents with MCP servers that shows a stored chat image to the model again; the agent factory tool registration and seeding; the image placeholder line wording; the image cap count counting distinct ids`. Lines: `standard gate: capped: 100 item(s) of at most 100 (floor 36, edited 19, change 15, in-file 0, query 30, score 0)`; `standard gate: left out: change 1,013 of 1,028, edited 34 of 53, in-file 4,437 of 4,437`; `standard gate: engines: chromium,webkit (engine harness changed: scripts/run-tests.sh)`; the stale per-test store warning. Unit 14366 passed, 17 skipped; browser lanes rc=0 (`PARALLEL_RESULT rc=0 ... failed=-`). The gate printed no `make gate-full` line, but the tree is a FULL change on this branch (lane lists in `scripts/run-tests.sh`): run `make gate-full` before merge.
+
+### Fix pass 3 (HAT rulings, operator 2026-12-15) - done: evals waived by the operator, standard gate passed (first blocked on the eval plan; see below)
+**Rulings applied.** (1) `view_image` renamed `view_chat_image` everywhere (constant, class, tests, docs, `LOOK_AGAIN`). (2) Description "Look again at an image a tool returned earlier in this chat by id."; `image_id`: "The image id, like img_0123456789abcdef."; miss texts unchanged. (3) A platform tool for **every agent and, by the coordinator's later reversal, GleepGlorp too** (no special treatment): `view_image_tools(agent_name)` has no config gate; the MCP-source and `disabled_tools` gates are gone; no per-agent switch; still outside `_TOOL_CLASSES`, `/api/tools`, the `tool_config` kinds and the builtin count pins (unchanged and passing). It is registered and seeded in the factory's seed block like the notes and routine tools, so it is in `loaded_schemas` from the first call in every exposure mode; a tool-free fallback sends no tools, as for every tool. Connector inbound and routine runs build through the same factory and get it. GleepGlorp chats are ordinary `chat_sessions` rows (app.py sets `current_turn`/`current_chat_session_id` to the row id for every chat), so scoping by chat id holds both ways. (4) Warts about a disabled tool and a detached MCP source removed; leg 5 file has a "HAT revision" note; `SECURITY-MODEL.md` "Tool images", `the_one/agents.md` (Tool images, Tool exposure seeding, GleepGlorp tool set) and `docs/image-format.md` updated (the app guide lists no platform tools; `test_gleepglorp_guide` passes). `factory.py` stays 846 (ceiling unchanged).
+**Tests changed** for the new seeded tool: `test_factory.py` (carve-out counts 3->4, 5->6), `test_search_tools.py` ("Found 4 tools"), `test_tool_exposure.py` (seeds), `test_prompt_layers.py`, `test_gleepglorp_build.py` (exact sets and counts). `tests/test_view_image.py` (18 tests): the non-MCP-unchanged test replaced by "every agent has it registered and seeded" (plain, `disabled_tools`, whitelist, MCP), the tool-text test, "not in the catalogue", and a GleepGlorp-chat/agent-chat cross-scope test. **Falsified: yes** for the every-agent test (gate `if config.mcp_source_ids` restored: failed) and for "GleepGlorp has it" (the `not gleepglorp` exclusion: 35 failures in `test_gleepglorp_build.py`); the cross-scope test not separately falsified (it is the existing session filter, falsified in leg 5).
+**Measure (`measure-prompt`, no model calls).** Before (leg 5 record, HEAD prompt): platform total 3176 tokens, fingerprint `42dc8534...0860`. After: sections 739, tool schemas 2492 (all-on), total 3231 (+55), fingerprint `534eba715be0...e488b26`; bare and tool-free per the output in the run; the new schema `view_chat_image` costs 55 tokens (o200k_base), paid by every agent. GleepGlorp (`--measure-dir evals/gleepglorp/measure`, tools-web-on): sections 591 (unchanged), tools 1024 (was 969), total 1615 (was 1560), fingerprint `156124e9...4534eb`; `m36f3-gleepglorp.json` records `1fad3d60...` and a different scenario set (below).
+**Eval plan (STOPPED before any quota; [BLOCKED:eval-plan-needs-approval]).**
+- Platform set: `evals/scenarios` (12 files, 16 cells) has scenarios fingerprint `fc6050eb...` equal to `notes-platform.json`, so the standard run is comparable: `run` on haiku, qwen3-4b, lfm3 at n=20 = 720 runs, at least 720 model calls (one per user turn; tool loops add more), 0 judge calls; haiku 240 runs on plan quota, the local two slow but free. Then `compare --baseline evals/baselines/notes-platform.json <run>` (no `--same-prompt`; the baseline records prompt `1d02c156...`, the pin was `42dc8534...`, so staleness is already known). The models fingerprint can only be checked at compare time (Ollama digests).
+- GleepGlorp set: NOT the standard run. `evals/gleepglorp/scenarios` now has fingerprint `c10a04a9...`, the baseline `m36f3-gleepglorp.json` has `e8d9886f...` (the set grew from 23 to 45 scenarios in Flights 4 and 5; the README records that no later baseline was set), so `compare` would refuse. Per "Gating a change that moves the prompt and the scenario set together" it needs a same-prompt re-baseline on the unchanged prompt (a scratch worktree of the base commit, `baseline <scratch> ...`, `derive-bars --size-ratio 1.0`) and then the candidate run: haiku and qwen3-4b at n=20 over 45 scenarios = 1800 runs, at least 1800 calls each time, so at least 3600 calls, about 1800 on haiku quota. Operator approval of both plans is needed.
+**WAIVER (operator, 2026-12-15).** The operator waived the eval runs for both sets (an exception to CLAUDE.md "Prompt evals" for this change): no `run`, no `compare`, no quota spent. Numbers on record are the measure-prompt ones above (platform 3176 -> 3231 tokens, +55, fingerprint `42dc8534...` -> `534eba71...`; GleepGlorp tools-web-on 1560 -> 1615, fingerprint `156124e9...`). Both baselines were already stale: `notes-platform.json` records prompt fingerprint `1d02c156...` (the pin was `42dc8534...` before this change), and `m36f3-gleepglorp.json` is a 23-scenario baseline against a 45-scenario set. Pin changed: `tests/test_evals_fingerprint.py::DEFAULT_MEASURE_PROMPT_FINGERPRINT` to `534eba71...` with the waiver comment. No GleepGlorp fingerprint pin exists, and `tests/_platform_prompt_pins.py` needed no change (its pins carry no tool schemas).
+**Gate (after the waiver).** Query: `A view_chat_image tool (renamed from view_image) is now seeded for every agent and GleepGlorp; the agent factory and GleepGlorp tool sets; the image placeholder look-again hint; tool exposure seeding; the prompt fingerprint pins. Could break tool-list pins, exposure tests, GleepGlorp build tests, chat image flows.` Lines: `standard gate: capped: 100 item(s) of at most 100 (floor 36, edited 19, change 15, in-file 0, query 30, score 0)`; `standard gate: left out: change 1,013 of 1,028, edited 34 of 53, in-file 4,437 of 4,437`; `standard gate: engines: chromium,webkit (engine harness changed: scripts/run-tests.sh)`; plus the stale per-test store warning. Unit 14368 passed, 17 skipped; `PARALLEL_RESULT rc=0 ... failed=-`. This is a FULL change: `make gate-full` is needed before merge.
+**Left undone because of the stop (superseded by the waiver above).** Pins: `tests/test_evals_fingerprint.py::DEFAULT_MEASURE_PROMPT_FINGERPRINT` (to `534eba71...`) and, if any, `tests/_platform_prompt_pins.py` (its tests pass unchanged: the pins do not include tool schemas) change only with the eval run. `make test-unit`: 14367 passed, 1 failed (that fingerprint pin), 17 skipped. The standard gate was NOT run (its unit tier fails on that pin by design until the eval lands). Lint and format clean. This is a FULL change, `make gate-full` is needed before merge.
+
+### Fix pass 4 (three small non-blocking review findings) - done (Developer, 2026-12-15; not committed)
+**Changes.**
+1. `the_one/tools/image_tools.py`: the module docstring and the `view_image_tools` docstring now say GleepGlorp gets the tool too (every agent and GleepGlorp).
+2. `the_one/tools/image_tools.py`: `_ID_RE` is matched with `fullmatch` (the `^`/`$` anchors dropped), so a trailing newline no longer passes. `tests/test_view_image.py`: `ID_A + "\n"` added to the malformed-id parametrization.
+3. `tests/test_view_image.py`: the `{"mcp_source_ids": ["gone"]}` case removed from `test_every_agent_has_it_registered_and_seeded` (it repeated `{}`); the GleepGlorp cross-scope test is kept.
+**Falsification** (item 2): yes. With the new case added and the old `match` and `$` still in place, the `ID_A + "\n"` case failed; after the `fullmatch` fix it passes.
+**Tests.** `tests/test_view_image.py tests/test_tool_images.py tests/test_factory.py tests/test_gleepglorp_build.py`: 141 passed. `ruff check` and `ruff format --check` on the_one/, tests/, scripts/, evals/: clean. No gate run (the Flight Director runs `make gate-full`).
 
 ---
 

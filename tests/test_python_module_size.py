@@ -45,8 +45,8 @@ ALLOWANCE: dict[str, int] = {
     "visuals/chart_image.py": 1095,
     # The filesystem tools.
     "tools/filesystem.py": 844,
-    # The agent factory.
-    "agent/factory.py": 836,
+    # The agent factory; raised to 846 (sortie 29 leg 5: view_chat_image registration and seed).
+    "agent/factory.py": 846,
     # The tool resolver.
     "tools/resolver.py": 826,
     # The routine service; raised to 824 (sortie 28: routine lock).

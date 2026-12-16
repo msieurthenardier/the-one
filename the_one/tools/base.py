@@ -29,6 +29,16 @@ class RawImage:
 
 
 @dataclass
+class StoredImage(RawImage):
+    """An image already stored for this chat, shown again (sortie 29 leg 5). Only app code
+    builds it (``view_chat_image``); ``data`` is the stored base64, already prepared."""
+
+    id: str = ""
+    width: int = 0
+    height: int = 0
+
+
+@dataclass
 class ToolOutput:
     """A tool result with images (sortie 29 DD2). Only MCP tools return this today.
 

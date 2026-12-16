@@ -117,8 +117,10 @@ async def test_measured_prompt_fingerprint_is_stable_and_follows_tool_text(
 # operator decision on sortie 23 leg 1 (2026-11-28, eval accepted with no regression) after the
 # connector routing moved onto the agent. A DELIBERATE platform prompt or scenario change moves
 # these: re-record them together with the notes-* baselines.
+# sortie 29 fix pass 3: view_chat_image (55 tokens); eval run waived by the operator
+# 2026-12-15, see the flight log
 DEFAULT_MEASURE_PROMPT_FINGERPRINT = (
-    "42dc853436fb3f4771ac353de81c2c03d031c76b8610e7ab3a791a677eb30860"
+    "534eba715be0f74865d730523816750b1f71a4e887cd1faaab30a3604e488b26"
 )
 OTHER_SETS_SCENARIO_FINGERPRINTS = {
     "scenarios": "fc6050eb85e8d443f0e6e3ea19c5fe666917fec9641aaa68fe3ef9926e8d1595",

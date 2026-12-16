@@ -285,12 +285,13 @@ def _names(schemas: list[dict]) -> list[str]:
 
 
 def _expected_discovery(agent, *, bound: bool) -> list[dict]:
-    seeds = ["current_time"]
+    seeds = ["current_time", "view_chat_image"]
     if bound:
         seeds = [
             SEND_TO_PLATFORM_CHANNEL_TOOL_NAME,
             FIND_PLATFORM_DESTINATION_TOOL_NAME,
             "current_time",
+            "view_chat_image",
         ]
     return [SEARCH_TOOLS_SCHEMA, CONTINUE_SCHEMA] + [
         agent.tools.get(n).to_schema() for n in seeds if n in agent.tools.tool_names
@@ -383,6 +384,7 @@ async def test_a_known_window_exposes_every_enabled_tool_in_registry_order(build
         SEND_TO_PLATFORM_CHANNEL_TOOL_NAME,
         FIND_PLATFORM_DESTINATION_TOOL_NAME,
         "current_time",
+        "view_chat_image",  # a platform tool seeded for every agent
     ]
     rest = [n for n in agent.tools.tool_names if n not in seeds and n != "search_tools"]
     visible = agent._compute_visible_schemas()

@@ -1,6 +1,6 @@
 # Leg: hat
 
-**Status**: ready
+**Status**: completed
 **Flight**: [Agents see tool images](../flight.md)
 
 ## Objective
