@@ -1,0 +1,10 @@
+version = 1
+
+# Browser tests (Playwright, run through scripts/run-tests.sh): costly to run.
+[[tests]]
+paths = ["tests/browser/test_*.py"]
+expensive = true
+
+# Unit and integration tests.
+[[tests]]
+paths = ["tests/test_*.py"]
