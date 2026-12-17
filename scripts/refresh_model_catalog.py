@@ -32,6 +32,11 @@ Usage::
 
     python scripts/refresh_model_catalog.py
     python scripts/refresh_model_catalog.py --out the_one/llm/data/model_catalog.json
+    python scripts/refresh_model_catalog.py --output-only   # only the "output" section
+
+The ``output`` section (sortie 30) holds each model's output-token limit
+(models.dev ``limit.output``); a fetched value always wins, a seed pair upstream
+no longer lists is kept.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from the_one.llm.model_catalog import (
     _OPENAI_FLOOR,
     apply_floor,
     project_raw,
+    project_raw_output,
 )
 
 # Paths resolved repo-relative from this file's location.
@@ -69,26 +75,50 @@ def fetch_and_project(url: str = _MODELS_DEV_URL) -> dict[str, dict[str, int]]:
     Raises ``httpx.HTTPError`` or ``ValueError`` on fetch/parse failure — the
     caller handles these.
     """
+    return project_raw(fetch_raw(url))
+
+
+def fetch_raw(url: str = _MODELS_DEV_URL) -> object:
+    """Fetch the raw models.dev payload synchronously."""
     with httpx.Client(timeout=_FETCH_TIMEOUT, follow_redirects=True) as client:
         resp = client.get(url)
         resp.raise_for_status()
-
-    return project_raw(resp.json())
+        return resp.json()
 
 
 def write_catalog(
     providers: dict[str, dict[str, int]],
     out_path: Path,
     source: str = "models.dev",
+    output: dict[str, dict[str, int]] | None = None,
 ) -> None:
     """Write the catalog JSON with stable key ordering."""
-    catalog = {
+    catalog: dict[str, object] = {
         "generated_at": date.today().isoformat(),
         "source": source,
         "providers": {p: dict(sorted(models.items())) for p, models in sorted(providers.items())},
     }
+    if output is not None:
+        catalog["output"] = {p: dict(sorted(m.items())) for p, m in sorted(output.items())}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(catalog, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def write_output_only(raw: object, seed_path: Path) -> int:
+    """Rewrite only the ``output`` section of the seed at ``seed_path`` (sortie 30 DD7).
+
+    ``providers``, ``generated_at`` and ``source`` are left exactly as they are. A fetched value
+    always wins; a seed pair upstream no longer lists is kept. Returns the pair count written.
+    """
+    seed = json.loads(seed_path.read_text(encoding="utf-8"))
+    output = {p: dict(m) for p, m in project_raw_output(raw).items()}
+    for provider, models in (seed.get("output") or {}).items():
+        section = output.setdefault(provider, {})
+        for model, limit in models.items():
+            section.setdefault(model, limit)
+    seed["output"] = {p: dict(sorted(m.items())) for p, m in sorted(output.items())}
+    seed_path.write_text(json.dumps(seed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return sum(len(m) for m in output.values())
 
 
 def merge_existing_seed(providers: dict[str, dict[str, int]], seed_path: Path) -> int:
@@ -125,11 +155,17 @@ def main(argv: list[str] | None = None) -> int:
         default=_MODELS_DEV_URL,
         help=f"models.dev API URL (default: {_MODELS_DEV_URL})",
     )
+    parser.add_argument(
+        "--output-only",
+        action="store_true",
+        help="Rewrite only the 'output' section of the catalog at --out",
+    )
     args = parser.parse_args(argv)
 
     print(f"Fetching {args.url} …")
     try:
-        providers = fetch_and_project(args.url)
+        raw = fetch_raw(args.url)
+        providers = project_raw(raw)
         source = "models.dev"
     except Exception as exc:
         print(f"ERROR: fetch failed — {exc}", file=sys.stderr)
@@ -140,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    if args.output_only:
+        count = write_output_only(raw, args.out)
+        print(f"Wrote the output section of {args.out} — {count} models")
+        return 0
+
     # Apply no-regression floor for OpenAI.
     providers = apply_floor(providers, _OPENAI_FLOOR, "openai")
 
@@ -149,7 +190,17 @@ def main(argv: list[str] | None = None) -> int:
     if kept:
         print(f"Kept {kept} existing seed pair(s) upstream no longer lists")
 
-    write_catalog(providers, args.out, source=source)
+    output = project_raw_output(raw)
+    existing: dict = {}
+    try:
+        existing = json.loads(args.out.read_text(encoding="utf-8")).get("output") or {}
+    except (OSError, ValueError):
+        pass
+    for provider, models in existing.items():
+        section = output.setdefault(provider, {})
+        for model, limit in models.items():
+            section.setdefault(model, limit)
+    write_catalog(providers, args.out, source=source, output=output)
 
     total = sum(len(m) for m in providers.values())
     print(f"Wrote {args.out} — {len(providers)} providers, {total} models")

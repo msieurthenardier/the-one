@@ -1,10 +1,10 @@
 # Squawk 0367: A thinking-only assistant message may be sent empty when thinking is off
 
-**Status**: open
+**Status**: completed
 **Type**: defect
 **Severity**: routine
 **Reported**: 2026-11-15
-**Completed**: —
+**Completed**: 2026-12-17
 
 ## Report
 When a Claude request is built with thinking inactive, a stored assistant message that has thinking blocks but no text and no tool calls is projected to `{"role": "assistant", "content": ""}`. The API is expected to reject an empty assistant message that is not the last one (a 400), which would end the turn with an agent error.
@@ -24,10 +24,17 @@ Expected: such a message is left out of the request, the same way the strip leav
 - `sorties/17-thinking-follows-the-model/flight-debrief.md`, "Technical" and recommendation 3.
 
 ## Corrective Action
-*(written at completion)*
+Sortie 30 leg 1 (`stop-reasons-and-limits`) adds one "empty assistant" rule and applies it in the three places that build an Anthropic request:
+- `_image_wire.is_empty_assistant_api(api_message)`: an assistant API message whose content is `""`, `[]` or only `thinking` / `redacted_thinking` blocks.
+- First attempt: a post-pass in `AnthropicProvider._build_kwargs`, after `_image_wire.drop_earlier_thinking` (which zips the source and API messages one for one) and on every request, whether or not thinking is on, leaves such a message out. It is not merged into its neighbour.
+- Retry: `_strip_thinking_blocks` uses the same test (it now also drops a message that was already empty, not only one the strip emptied).
+- Image path: `drop_earlier_thinking` uses the same test, and `unclosed_after_images` skips trailing messages that build empty (a `Message`-level twin), so a left-out cut-off reply between a tool image and `continue` keeps thinking off as sortie 29 DD6 requires.
+The OpenAI-format `{"role": "assistant", "content": ""}` is unchanged (not verified to be rejected; follow-up candidate).
 
 ## Verification
-*(written at completion)*
+`tests/test_empty_assistant.py`: the predicate for all three empty shapes and its negatives; the squawk's own case (thinking off, a stored thinking-only reply, no `{"role": "assistant", "content": ""}` sent); the same with thinking on; a normal history builds a request equal to a pinned expected dict; the current user message is never removed; the retry strip; `drop_earlier_thinking`; `unclosed_after_images` and the thinking-off request for the sequence tool image, thinking-only cut-off reply, `continue`. The API's rejection of an empty assistant message was not verified live (no credential); the fix leaves the message out whether or not the API would have rejected it.
 
 ## Sign-Off
-*(written at completion)*
+**Reviewer**: the sortie 30 flight Reviewer (Sonnet), an independent review of the whole flight diff, including the empty-assistant rule's post-pass, the retry strip, `drop_earlier_thinking` and `unclosed_after_images`
+**Verdict**: confirmed (no blocking issues)
+**Commit**: the `sortie/30` commit on branch `sortie/30-replies-that-run-out-of-room` (closed by sortie 30, "Replies that run out of room", DD4)

@@ -159,6 +159,22 @@ def _no_thinking_models_isolation():
 
 
 @pytest.fixture(autouse=True)
+def _output_limits_isolation(monkeypatch):
+    """Sortie 30 AC9: the output-limit caches never leak between tests, and the Anthropic
+    live listing is stubbed to "unknown" so no unit test reaches the network. A test of the
+    live path patches ``output_limits._fetch_live`` (or ``_fetch_live_impl``) itself."""
+    from the_one.llm import output_limits
+
+    async def _unknown(fetch, bound):
+        return None
+
+    output_limits._reset_for_tests()
+    monkeypatch.setattr(output_limits, "_fetch_live", _unknown)
+    yield
+    output_limits._reset_for_tests()
+
+
+@pytest.fixture(autouse=True)
 def _shared_app_isolation():
     """Mission 34 F1 L01 (AC3): after every test, fail if it changed the shared API app.
 

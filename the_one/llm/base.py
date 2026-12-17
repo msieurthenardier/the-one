@@ -214,6 +214,9 @@ class Message:
     # Constant published as ``OPERATOR_VISIBILITY`` (below, this module) —
     # use it at every production set site.
     visibility: str | None = None
+    # Sortie 30 DD1: why a reply stopped, set only when it was cut off ("max_tokens" or
+    # "context_window"); None for every other reply. Emit-when-non-None in the codec.
+    stop_reason: str | None = None
     # M11 F06 L01: peer_name attribution for connector-attached sessions.
     # None = no peer attribution (operator-typed, agent-internal, or
     # non-connector session — the default for every Message constructed
@@ -366,6 +369,7 @@ class Message:
         visibility: str | None = None,
         thinking: list[ThinkingBlock] | None = None,
         created_at: str | None = None,
+        stop_reason: str | None = None,
     ) -> Message:
         return cls(
             role=Role.ASSISTANT,
@@ -373,6 +377,7 @@ class Message:
             tool_calls=tool_calls or [],
             usage=usage,
             visibility=visibility,
+            stop_reason=stop_reason,
             thinking=thinking or [],
             created_at=created_at if created_at is not None else _utcnow_iso(),
         )
@@ -626,6 +631,9 @@ class LLMProvider(ABC):
         # of fetch outcome) to prevent retry storms on metadata-fetch
         # failure. M08 F6.5 L01.
         self._max_context_tokens_resolved: bool = False
+        # Sortie 30 DD7: the output limit a provider's own listing reported (OpenRouter's
+        # ``top_provider.max_completion_tokens``), set by its context-window resolver.
+        self._listed_output_limit: int | None = None
 
     async def _resolve_max_context_tokens(self) -> None:
         """Subclasses override to query provider metadata and set
@@ -660,7 +668,7 @@ class LLMProvider(ABC):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> Message:
@@ -680,7 +688,7 @@ class LLMProvider(ABC):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> AsyncIterator[StreamChunk]:

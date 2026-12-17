@@ -1780,4 +1780,8 @@ def test_plan_wrappers_keep_parent_signature():
         mine = inspect.signature(getattr(AnthropicPlanProvider, name))
         parent = inspect.signature(getattr(AnthropicProvider, name))
         assert list(mine.parameters) == list(parent.parameters)
+        # Sortie 30 AC7: the defaults match too, so a plan wrapper can never pin the limit.
+        for pname, param in mine.parameters.items():
+            assert param.default == parent.parameters[pname].default, pname
+        assert mine.parameters["max_tokens"].default is None
         assert inspect.isasyncgenfunction(AnthropicPlanProvider.stream)

@@ -239,6 +239,12 @@ always, including after a `send_to_platform_channel` turn. With no live client,
 or on a send failure, it is logged and dropped. It is not stored, so the
 persisted messages hold no such line.
 
+**Cut-off line (sortie 30, DD6)**: when the turn's final reply was cut off at
+its output limit or the context window (`turn_cut_off`), `dispatch_inbound`
+sends "(Stopped: the reply ran out of room before it finished.)" the same way,
+after the persist, through `send_cut_off_line` (never raises, not stored). The
+reply itself is delivered as before.
+
 **Delivery primitives (M33 F1 L2).** `connectors/delivery.py` holds the
 envelope-free pieces: `deliver_final_reply(messages, pre_step_len, target,
 connector_id, manager)` (the skip rule and the send above; it returns nothing

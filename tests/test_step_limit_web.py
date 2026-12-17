@@ -63,7 +63,7 @@ async def test_step_path_sends_step_limit_after_save_before_done(sink) -> None:
     assert types.index("<save>") < types.index("step_limit")
     frame = [p for k, p in sink if k == "send" and p["type"] == "step_limit"]
     assert frame == [{"type": "step_limit", "steps": 2}]
-    assert info == {"step_limit": True}
+    assert info == {"step_limit": True, "cut_off": None}
 
 
 async def test_step_limit_is_broadcast_only(sink) -> None:
@@ -80,7 +80,7 @@ async def test_normal_turn_sends_no_step_limit(sink) -> None:
     await _process_and_broadcast(session, "go", turn_info=info)
     assert "step_limit" not in _types(sink)
     assert _types(sink)[-1] == "done"
-    assert info == {"step_limit": False}
+    assert info == {"step_limit": False, "cut_off": None}
 
 
 async def test_agent_error_sends_no_step_limit(sink) -> None:

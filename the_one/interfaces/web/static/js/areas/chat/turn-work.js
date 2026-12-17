@@ -420,8 +420,9 @@
       return lastGroup ? lastGroup.h.el : null;
     }
 
-    function renderTurn(events, trailing, label) {
+    function renderTurn(events, trailing, label, isLastTurn) {
       var live = trailing !== 'closed';
+      var cutOff = null;
       var textIdx = -1;
       var i;
       for (i = events.length - 1; i >= 0; i--) {
@@ -472,6 +473,8 @@
             gr.h.add('tool', transcript().buildToolMsg(ev.content, ev.is_error, ev.tool_call_id));
             flagVis(gr, ev.visibility);
           }
+        } else if (ev.type === 'cut_off') {
+          cutOff = ev;
         } else if (ev.type === 'system' && ev.content !== 'Loading model...' && ev.content !== 'Model loaded.') {
           transcript().addMsg('system', ev.content, null, histOpts);
         }
@@ -481,6 +484,11 @@
       if (live) open = g;
       if (!live && textIdx !== -1) {
         transcript().addMsg('assistant', events[textIdx].content, label, replyOpts);
+      }
+      // Sortie 30 DD5: the cut-off notice follows the reply (or the work group when the reply
+      // had no text). Only the chat's latest turn offers Continue.
+      if (!live && cutOff) {
+        transcript().addCutOffNotice(cutOff.reason, cutOff.output_tokens, { withContinue: !!isLastTurn });
       }
     }
 
@@ -493,7 +501,7 @@
       var turns = splitTurns(history || []);
       for (var t = 0; t < turns.length; t++) {
         var last = t === turns.length - 1;
-        renderTurn(turns[t].events, last ? trailing : 'closed', agentLabel);
+        renderTurn(turns[t].events, last ? trailing : 'closed', agentLabel, last);
       }
       if (trailing === 'closed' && turns.length && hasWork(turns[turns.length - 1])) {
         keptHistory = history;

@@ -20,6 +20,7 @@ from the_one.db.key_reconcile import reconcile_pending_key
 from the_one.db.migration import migrate_json_to_sqlite
 from the_one.db.repositories import SQLiteAgentStore
 from the_one.encryption import get_encryptor
+from the_one.llm._stop_reason import cut_off_reason
 from the_one.llm.base import Role
 
 console = Console()
@@ -39,6 +40,15 @@ def _print_step_limit_notice(agent: Any) -> None:
     """M31 F6 leg 06 (DD8): a dimmed line when the turn ended at the step limit."""
     if getattr(agent, "stopped_at_step_limit", False):
         console.print(f"[dim]{step_limit_text(agent.max_iterations)}[/dim]")
+
+
+CUT_OFF_TEXT = "Stopped: the reply ran out of room before it finished."
+
+
+def _print_cut_off_notice(last_assistant: Any) -> None:
+    """Sortie 30 DD6: a dimmed line when the turn's final reply was cut off at its limit."""
+    if last_assistant is not None and cut_off_reason(last_assistant):
+        console.print(f"[dim]{CUT_OFF_TEXT}[/dim]")
 
 
 async def _run_cli() -> None:
@@ -106,9 +116,11 @@ async def _run_cli() -> None:
 
             # M27 F2 DD5: a fresh notes context per CLI turn (no session, no peer).
             turn_token = current_turn.set(TurnContext())
+            last_assistant = None
             try:
                 async for msg in agent.step(user_input):
                     if msg.role == Role.ASSISTANT:
+                        last_assistant = msg
                         if msg.content:
                             console.print()
                             console.print(Markdown(msg.content))
@@ -126,6 +138,7 @@ async def _run_cli() -> None:
                         style = "red" if msg.tool_result.is_error else "green"
                         console.print(f"  [{style}]{output}[/{style}]")
                 _print_step_limit_notice(agent)
+                _print_cut_off_notice(last_assistant)
             except Exception as e:
                 console.print(f"[red]Error: {e}[/red]")
             finally:

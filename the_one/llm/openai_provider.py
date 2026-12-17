@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import openai
 
-from the_one.llm import _image_wire
+from the_one.llm import _image_wire, output_limits
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -19,6 +19,7 @@ from the_one.llm._request_params import (
     resolve_response_format,
     resolve_stop,
 )
+from the_one.llm._stop_reason import log_cut_off, normalize_openai
 from the_one.llm._streaming import _StreamAccumulator
 from the_one.llm.base import (
     ContentBlock,
@@ -141,18 +142,38 @@ class OpenAIProvider(LLMProvider):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> Message:
         await self._resolve_max_context_tokens_if_needed()
+        clamp = max_tokens is None
+        if max_tokens is None:
+            max_tokens = await self._resolve_output_limit()
         # Sortie 29 DD7: tool images ride one extra user message; a model that rejects
         # them on the turn's first image request gets one retry without.
         return await _image_wire.complete_with_fallback(
-            partial(self._complete_once, messages, tools, temperature, max_tokens),
+            partial(self._complete_once, messages, tools, temperature, max_tokens, clamp=clamp),
             messages,
             key=self._image_key(),
         )
+
+    async def _resolve_output_limit(self) -> int:
+        """This model's own output limit (sortie 30 DD7): the catalog, then 16,384."""
+        return output_limits.openai_limit(self.model)
+
+    def _fit_max_tokens(
+        self, limit: int, api_messages: list[Any], tools_payload: list[Any] | None
+    ) -> int:
+        """Sortie 30 AC10: lower an unrequested limit to what fits beside the prompt in the
+        context window (OpenAI-format APIs refuse prompt + max_tokens over the window). Applies
+        only when the window is known."""
+        if not self.context_window_known:
+            return limit
+        estimate = output_limits.estimate_prompt_tokens(
+            api_messages, tools_payload, self.bytes_per_token
+        )
+        return output_limits.fit_max_tokens(limit, self.max_context_tokens, estimate)
 
     def _image_key(self) -> tuple[str, str]:
         """``(provider identity, model)``: the key of ``_image_wire._NO_IMAGE_MODELS``."""
@@ -165,32 +186,38 @@ class OpenAIProvider(LLMProvider):
         temperature: float,
         max_tokens: int,
         images: dict[str, list[ToolImage]],
+        *,
+        clamp: bool = False,
     ) -> Message:
         api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
+        tools_payload = [self.tool_schema(t) for t in tools] if tools else None
+        if clamp:
+            max_tokens = self._fit_max_tokens(max_tokens, api_messages, tools_payload)
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
-        if tools:
-            kwargs["tools"] = [self.tool_schema(t) for t in tools]
+        if tools_payload:
+            kwargs["tools"] = tools_payload
         kwargs.update(self._a4_request_kwargs())
 
         response = await self.client.chat.completions.create(**kwargs)
         choice = response.choices[0]
         msg = choice.message
 
-        tool_calls = []
-        if msg.tool_calls:
-            for tc in msg.tool_calls:
-                tool_calls.append(
-                    ToolCall(
-                        id=tc.id,
-                        name=tc.function.name,
-                        arguments=json.loads(tc.function.arguments),
-                    )
-                )
+        # Sortie 30 DD2: read finish_reason first; on a cut-off the last tool call is dropped
+        # before any ``json.loads`` (its arguments may be truncated JSON).
+        raw_reason = getattr(choice, "finish_reason", None)
+        reason = normalize_openai(raw_reason)
+        raw_calls = list(msg.tool_calls or [])
+        if reason is not None and raw_calls:
+            raw_calls = raw_calls[:-1]
+        tool_calls = [
+            ToolCall(id=tc.id, name=tc.function.name, arguments=json.loads(tc.function.arguments))
+            for tc in raw_calls
+        ]
 
         usage = None
         if response.usage:
@@ -198,15 +225,21 @@ class OpenAIProvider(LLMProvider):
                 input_tokens=response.usage.prompt_tokens,
                 output_tokens=response.usage.completion_tokens,
             )
+        if reason is not None:
+            log_cut_off(
+                self.name, self.model, raw_reason, reason, usage.output_tokens if usage else None
+            )
 
-        return Message.assistant(content=msg.content or "", tool_calls=tool_calls, usage=usage)
+        return Message.assistant(
+            content=msg.content or "", tool_calls=tool_calls, usage=usage, stop_reason=reason
+        )
 
     async def stream(
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> AsyncIterator[StreamChunk]:
@@ -219,8 +252,11 @@ class OpenAIProvider(LLMProvider):
         chunk; tool calls remain non-streamed per F4 design.
         """
         await self._resolve_max_context_tokens_if_needed()
+        clamp = max_tokens is None
+        if max_tokens is None:
+            max_tokens = await self._resolve_output_limit()
         async for chunk in _image_wire.stream_with_fallback(
-            partial(self._stream_once, messages, tools, temperature, max_tokens),
+            partial(self._stream_once, messages, tools, temperature, max_tokens, clamp=clamp),
             messages,
             key=self._image_key(),
         ):
@@ -233,8 +269,13 @@ class OpenAIProvider(LLMProvider):
         temperature: float,
         max_tokens: int,
         images: dict[str, list[ToolImage]],
+        *,
+        clamp: bool = False,
     ) -> AsyncIterator[StreamChunk]:
         api_messages = _image_wire.openai_messages(messages, self._to_api_message, images)
+        tools_payload = [self.tool_schema(t) for t in tools] if tools else None
+        if clamp:
+            max_tokens = self._fit_max_tokens(max_tokens, api_messages, tools_payload)
         kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": api_messages,
@@ -243,8 +284,8 @@ class OpenAIProvider(LLMProvider):
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if tools:
-            kwargs["tools"] = [self.tool_schema(t) for t in tools]
+        if tools_payload:
+            kwargs["tools"] = tools_payload
         kwargs.update(self._a4_request_kwargs())
 
         stream = await self.client.chat.completions.create(**kwargs)
@@ -259,8 +300,11 @@ class OpenAIProvider(LLMProvider):
         # applies without a parallel ``_bytes_per_token_for_interim`` that can
         # drift.
         acc = _StreamAccumulator(bytes_per_token=self.bytes_per_token)
+        raw_reason: Any = None  # the last non-None finish_reason on a choices-bearing chunk
 
         async for chunk in stream:
+            if chunk.choices and getattr(chunk.choices[0], "finish_reason", None) is not None:
+                raw_reason = chunk.choices[0].finish_reason
             if not chunk.choices:
                 # Final metadata-only chunk with usage (when include_usage=True).
                 if getattr(chunk, "usage", None):
@@ -287,12 +331,20 @@ class OpenAIProvider(LLMProvider):
                         else "",
                     )
 
+        finalized = acc.finalize_tool_calls()
+        reason = normalize_openai(raw_reason)
+        if reason is not None:
+            finalized = finalized[:-1]  # sorted by index: the last is the unfinished call
+            log_cut_off(
+                self.name, self.model, raw_reason, reason, usage.output_tokens if usage else None
+            )
         tool_calls: list[ToolCall] = [
-            ToolCall(id=e["id"], name=e["name"], arguments=e["arguments"])
-            for e in acc.finalize_tool_calls()
+            ToolCall(id=e["id"], name=e["name"], arguments=e["arguments"]) for e in finalized
         ]
 
-        msg = Message.assistant(content=content, tool_calls=tool_calls, usage=usage)
+        msg = Message.assistant(
+            content=content, tool_calls=tool_calls, usage=usage, stop_reason=reason
+        )
         yield StreamChunk(
             content="",
             is_final=True,

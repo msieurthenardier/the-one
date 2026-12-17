@@ -29,6 +29,27 @@ OPEN_MAX_IMAGES = 4
 
 _THINKING_TYPES = ("thinking", "redacted_thinking")
 
+
+def is_empty_assistant_api(api_message: Any) -> bool:
+    """The one "empty assistant" test (sortie 30 DD4, squawk 0367): an assistant API message
+    whose content is an empty string, an empty list or a list of only thinking blocks. The
+    API rejects the first two and a thinking-only list is no turn; such a message is never sent."""
+    if not isinstance(api_message, dict) or api_message.get("role") != "assistant":
+        return False
+    content = api_message.get("content")
+    if isinstance(content, str):
+        return content == ""
+    if isinstance(content, list):
+        return all(isinstance(b, dict) and b.get("type") in _THINKING_TYPES for b in content)
+    return False
+
+
+def builds_empty_assistant(message: Message) -> bool:
+    """``Message``-level twin of ``is_empty_assistant_api``: no text and no tool calls (its
+    thinking, if any, is either dropped or sent alone, and is left out either way)."""
+    return message.role == Role.ASSISTANT and not message.tool_calls and not message.content
+
+
 # ``(provider identity, model)`` pairs a live request showed unable to take images
 # (process-wide, never persisted; the ``_NO_THINKING_MODELS`` pattern).
 _NO_IMAGE_MODELS: set[tuple[str, str]] = set()
@@ -159,6 +180,8 @@ def unclosed_after_images(messages: list[Message]) -> bool:
     if cut < 1 or not has_earlier_images(messages):
         return False
     before = [m for m in messages[:cut] if m.role != Role.SYSTEM]
+    while before and builds_empty_assistant(before[-1]):  # left out of the request (DD4)
+        before.pop()
     return bool(before) and before[-1].role == Role.TOOL
 
 
@@ -179,10 +202,8 @@ def drop_earlier_thinking(
             content = api.get("content")
             if isinstance(content, list):
                 kept = [b for b in content if b.get("type") not in _THINKING_TYPES]
-                if not kept:
-                    continue
                 api = {**api, "content": kept}
-            elif not content:
+            if is_empty_assistant_api(api):
                 continue
         out.append(api)
     return out

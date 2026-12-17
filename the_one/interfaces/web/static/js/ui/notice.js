@@ -14,19 +14,41 @@
   //   tone     'muted' (default) or 'danger'; anything else throws
   //   body     a Node or text (set with textContent, never as HTML); none is allowed
   //   testid   placed on the root (supplied by the caller)
-  // set(body) replaces the contents with a Node or text; set() or set(null) empties it.
+  //   framed   true draws the hairline row (sortie 30): an aria-hidden info icon span
+  //            (`ui-notice-icon`), the body span (`ui-notice-body`) and, with `action`,
+  //            an action span (`ui-notice-action`), with no text nodes between them
+  //   action   a Node (a button) placed at the right of a framed notice; ignored unframed
+  // set(body) replaces the contents (the body span when framed) with a Node or text; set() or
+  // set(null) empties it.
   App.ui.notice = function (opts) {
     opts = opts || {};
     var tone = opts.tone || 'muted';
     if (!TONE_CLASS[tone]) throw new Error('App.ui.notice: unknown tone "' + tone + '"');
-    var root = App.ui.util.el('div', { className: 'ui-notice ' + TONE_CLASS[tone] });
+    var framed = opts.framed === true;
+    var cls = 'ui-notice ' + TONE_CLASS[tone] + (framed ? ' ui-notice--framed' : '');
+    var root = App.ui.util.el('div', { className: cls });
     if (opts.testid) root.setAttribute('data-testid', opts.testid);
 
+    var target = root;
+    if (framed) {
+      var icon = App.ui.util.el('span', { className: 'ui-notice-icon' });
+      icon.setAttribute('aria-hidden', 'true');
+      icon.appendChild(App.ui.icon('info', { size: 'sm' }));
+      target = App.ui.util.el('span', { className: 'ui-notice-body' });
+      root.appendChild(icon);
+      root.appendChild(target);
+      if (opts.action && opts.action.nodeType) {
+        var act = App.ui.util.el('span', { className: 'ui-notice-action' });
+        act.appendChild(opts.action);
+        root.appendChild(act);
+      }
+    }
+
     function fill(body) {
-      root.textContent = '';
+      target.textContent = '';
       if (body === undefined || body === null) return;
-      if (body.nodeType) root.appendChild(body);
-      else root.appendChild(document.createTextNode(String(body)));
+      if (body.nodeType) target.appendChild(body);
+      else target.appendChild(document.createTextNode(String(body)));
     }
     fill(opts.body);
 

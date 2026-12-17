@@ -79,6 +79,7 @@ from the_one.db.repositories import (
 )
 from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
 from the_one.encryption import get_encryptor
+from the_one.interfaces.web._cut_off import send_cut_off
 from the_one.interfaces.web._sessions_push import _SessionsPushListener
 from the_one.interfaces.web.api import read_execution_sandbox
 from the_one.interfaces.web.api import router as api_router
@@ -95,6 +96,7 @@ from the_one.knowledge.manager import set_manager as _set_module_indexing_manage
 from the_one.knowledge.watcher import WatchManager
 from the_one.knowledge.watcher import set_manager as _set_module_watch_manager
 from the_one.llm import ollama_library
+from the_one.llm._stop_reason import cut_off_reason, turn_cut_off
 from the_one.llm.base import (
     OPERATOR_VISIBILITY,
     ContentBlock,
@@ -2803,6 +2805,7 @@ async def _process_and_broadcast(
     chunks_seen = False
     paused = False
     hit_step_limit = False
+    cut_off_msg = None
     # F5 L02: per-turn discriminator. Set when an ASSISTANT message with
     # tool_calls arrives; reused for the subsequent Role.TOOL messages
     # (including the auth_required pause path) until the next assistant
@@ -3095,6 +3098,7 @@ async def _process_and_broadcast(
         # anything else awaits. A pause `break` leaves it False (set only when
         # the iteration budget runs out).
         hit_step_limit = bool(session.agent.stopped_at_step_limit)
+        cut_off_msg = turn_cut_off(session.agent.messages, pre_step_len)
     except asyncio.CancelledError:
         # F7 L03 (cancel-backend): operator cancelled the task (or lifespan
         # shutdown is tearing down). CancelledError is a BaseException — it
@@ -3192,9 +3196,11 @@ async def _process_and_broadcast(
             await _send_to_session(
                 session, {"type": "step_limit", "steps": session.agent.max_iterations}
             )
+        await send_cut_off(_send_to_session, session, cut_off_msg)
         await _send_to_session(session, {"type": "done"})
     if turn_info is not None:
         turn_info["step_limit"] = hit_step_limit
+        turn_info["cut_off"] = cut_off_reason(cut_off_msg) if cut_off_msg else None
     return result_messages
 
 
@@ -3277,6 +3283,9 @@ async def _resume_paused_session(session: Session) -> None:
                     session,
                     {"type": "step_limit", "steps": session.agent.max_iterations},
                 )
+            await send_cut_off(
+                _send_to_session, session, turn_cut_off(session.agent.messages, pre_resume_len)
+            )
             await _send_to_session(session, {"type": "done"})
             settled = True
     except Exception:
@@ -3645,6 +3654,8 @@ async def chat(request: Request) -> dict[str, Any]:
     response: dict[str, Any] = {"session_id": session.id, "messages": result}
     if turn_info.get("step_limit"):
         response["step_limit"] = True
+    if turn_info.get("cut_off"):
+        response["cut_off"] = turn_info["cut_off"]
     return response
 
 

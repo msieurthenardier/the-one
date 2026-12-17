@@ -55,6 +55,7 @@ import importlib.resources
 import json
 import logging
 import os
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -93,6 +94,10 @@ _OPENAI_FLOOR: dict[str, int] = {
 # Module-level memoized catalog.  ``None`` means "not yet loaded"; a dict
 # (possibly empty, if the seed failed to parse) is the loaded state.
 _catalog: dict[str, Any] | None = None
+
+# Separately memoized bundled seed (sortie 30 DD7): the ``output`` read falls back to it when
+# the on-disk cache predates the ``output`` section. ``None`` means "not yet loaded".
+_seed: dict[str, Any] | None = None
 
 
 # ── Shared projection helpers ─────────────────────────────────────────────
@@ -145,7 +150,37 @@ def project_raw(raw: Any) -> dict[str, dict[str, int]]:
     respective fetches.
     """
     providers: dict[str, dict[str, int]] = {}
+    for provider, bare_id, entry in _iter_model_entries(raw):
+        ctx = _extract_context_window(entry)
+        if ctx is not None:
+            providers.setdefault(provider, {})[bare_id] = ctx
+    return providers
 
+
+def _extract_output_limit(model_entry: dict) -> int | None:
+    """The output-token limit of a models.dev entry (``limit.output``), or ``None``."""
+    limit = model_entry.get("limit")
+    if isinstance(limit, dict):
+        val = limit.get("output")
+        if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+            return val
+    return None
+
+
+def project_raw_output(raw: Any) -> dict[str, dict[str, int]]:
+    """Project a raw models.dev payload to ``{provider: {bare_model_id: output_limit}}``
+    (sortie 30 DD7); mirrors :func:`project_raw`, for models that list ``limit.output``."""
+    out: dict[str, dict[str, int]] = {}
+    for provider, bare_id, entry in _iter_model_entries(raw):
+        limit = _extract_output_limit(entry)
+        if limit is not None:
+            out.setdefault(provider, {})[bare_id] = limit
+    return out
+
+
+def _iter_model_entries(raw: Any) -> Iterator[tuple[str, str, dict]]:
+    """Yield ``(provider, bare_model_id, entry)`` for every target-provider model of a raw
+    models.dev payload, in either of its known shapes."""
     # models.dev top-level shape: either a list of model entries (each with a
     # ``provider`` field), or a dict keyed by provider name.  Handle both.
     if isinstance(raw, list):
@@ -162,10 +197,7 @@ def project_raw(raw: Any) -> dict[str, dict[str, int]]:
             model_id = entry.get("id", "")
             if not isinstance(model_id, str) or not model_id:
                 continue
-            bare_id = _strip_provider_prefix(model_id, provider)
-            ctx = _extract_context_window(entry)
-            if ctx is not None:
-                providers.setdefault(provider, {})[bare_id] = ctx
+            yield provider, _strip_provider_prefix(model_id, provider), entry
 
     elif isinstance(raw, dict):
         # Real models.dev shape (as of 2026):
@@ -198,22 +230,14 @@ def project_raw(raw: Any) -> dict[str, dict[str, int]]:
                 for model_id, entry in nested_models.items():
                     if not isinstance(entry, dict):
                         continue
-                    bare_id = _strip_provider_prefix(model_id, provider)
-                    ctx = _extract_context_window(entry)
-                    if ctx is not None:
-                        providers.setdefault(provider, {})[bare_id] = ctx
+                    yield provider, _strip_provider_prefix(model_id, provider), entry
             # Defensive fallback: flat {provider: {model_id: entry}} shape —
             # skip provider-level metadata keys (non-dict values) silently.
             else:
                 for model_id, entry in provider_data.items():
                     if not isinstance(entry, dict):
                         continue  # skip metadata keys (id, env, npm, name, doc)
-                    bare_id = _strip_provider_prefix(model_id, provider)
-                    ctx = _extract_context_window(entry)
-                    if ctx is not None:
-                        providers.setdefault(provider, {})[bare_id] = ctx
-
-    return providers
+                    yield provider, _strip_provider_prefix(model_id, provider), entry
 
 
 def apply_floor(
@@ -313,14 +337,33 @@ def _get_catalog() -> dict[str, Any]:
     return _catalog
 
 
-def _reset_for_tests(catalog: dict[str, Any] | None = None) -> None:
+def _get_seed() -> dict[str, Any]:
+    """The bundled seed, memoized and fail-open (``{}`` when it cannot be loaded)."""
+    global _seed
+    if _seed is None:
+        import the_one.llm.model_catalog as _self
+
+        try:
+            _seed = _self._load_seed()
+        except Exception as exc:
+            logger.warning("model_catalog: failed to load bundled seed output limits: %s", exc)
+            _seed = {}
+    return _seed
+
+
+def _reset_for_tests(
+    catalog: dict[str, Any] | None = None, *, seed: dict[str, Any] | None = None
+) -> None:
     """Replace the memoized catalog instance.
 
     Pass a ``dict`` to inject a test fixture, or ``None`` to force a fresh
-    load from the seed file on the next ``context_window_for`` call.
+    load from the seed file on the next ``context_window_for`` call. ``seed``
+    does the same for the separately memoized seed the ``output`` read falls back
+    to (``{}`` blanks it, so a test never picks up the bundled output unnoticed).
     """
-    global _catalog
+    global _catalog, _seed
     _catalog = catalog
+    _seed = seed
 
 
 def invalidate() -> None:
@@ -417,6 +460,7 @@ async def refresh_catalog_cache(url: str = _MODELS_DEV_URL) -> bool:
             {p: dict(models) for p, models in fetched.items()}, _OPENAI_FLOOR, "openai"
         )
 
+        fetched_output = project_raw_output(raw_payload)
         try:
             seed_data = _load_seed()
             seed_providers: dict[str, Any] = seed_data.get("providers", {})
@@ -454,6 +498,18 @@ async def refresh_catalog_cache(url: str = _MODELS_DEV_URL) -> bool:
             )
         projected_providers = projected  # {provider: {model: ctx}}
 
+        # Output limits (sortie 30 DD7): the same seed floor per pair, but a fetched value
+        # always wins, even a smaller one. The zero-model guard above checks providers only.
+        projected_output = {p: dict(models) for p, models in fetched_output.items()}
+        seed_output = seed_data.get("output", {})
+        for provider, seed_models in (seed_output if isinstance(seed_output, dict) else {}).items():
+            if not isinstance(seed_models, dict):
+                continue
+            section = projected_output.setdefault(provider, {})
+            for model, limit in seed_models.items():
+                if model not in section and isinstance(limit, int):
+                    section[model] = limit
+
         # ── Atomic write ──────────────────────────────────────────────────
         cache_path = settings.data_dir / "model_catalog.json"
         tmp_path = cache_path.with_suffix(".tmp")
@@ -463,6 +519,7 @@ async def refresh_catalog_cache(url: str = _MODELS_DEV_URL) -> bool:
             "providers": {
                 p: dict(sorted(models.items())) for p, models in sorted(projected_providers.items())
             },
+            "output": {p: dict(sorted(m.items())) for p, m in sorted(projected_output.items())},
         }
         tmp_path.write_text(
             json.dumps(catalog_payload, indent=2, sort_keys=True) + "\n",
@@ -525,20 +582,37 @@ def context_window_for(provider: str, model: str) -> int | None:
         absent, the model is not found, or the catalog failed to load.
     """
     catalog = _get_catalog()
-    providers: dict[str, Any] = catalog.get("providers", {})
-    provider_section: dict[str, int] | None = providers.get(provider)
-    if not isinstance(provider_section, dict):
+    return _match(catalog.get("providers", {}).get(provider), model)
+
+
+def _match(section: Any, model: str) -> int | None:
+    """Exact match first, then longest-prefix-wins in ``section`` (``None`` on a miss)."""
+    if not isinstance(section, dict):
         return None
-
-    # Exact match first.
-    if model in provider_section:
-        return provider_section[model]
-
-    # Longest-prefix-wins fallback: sort keys descending by length so a longer
-    # prefix (e.g. ``gpt-4-turbo``) beats a shorter one (e.g. ``gpt-4``) when
-    # both are prefixes of the query string.
-    for key in sorted(provider_section, key=len, reverse=True):
+    if model in section:
+        return section[model]
+    # Keys sorted descending by length so a longer prefix (e.g. ``gpt-4-turbo``) beats a
+    # shorter one (e.g. ``gpt-4``) when both are prefixes of the query string.
+    for key in sorted(section, key=len, reverse=True):
         if model.startswith(key):
-            return provider_section[key]
-
+            return section[key]
     return None
+
+
+def output_limit_for(provider: str, model: str) -> int | None:
+    """The output-token limit for ``provider`` and the bare ``model`` id (exact match, then
+    longest prefix), or ``None`` on a miss or a load failure (sortie 30 DD7).
+
+    Reads the catalog's ``output`` section; a cache written before it existed has none, so the
+    bundled seed's is read instead.
+    """
+    try:
+        output = _get_catalog().get("output")
+        if not isinstance(output, dict):
+            output = _get_seed().get("output")
+        if not isinstance(output, dict):
+            return None
+        value = _match(output.get(provider), model)
+        return value if isinstance(value, int) and value > 0 else None
+    except Exception:
+        return None

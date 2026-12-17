@@ -21,6 +21,7 @@ conformance suite (``tests/test_llm_provider_cross_provider_conformance.py``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import Any, ClassVar
@@ -28,7 +29,7 @@ from typing import Any, ClassVar
 import httpx
 import openai
 
-from the_one.llm import openrouter_api
+from the_one.llm import openrouter_api, output_limits
 from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
 from the_one.llm.openai_provider import DEFAULT_OPENAI_TIMEOUT, OpenAIProvider
 from the_one.llm.registry import register_provider
@@ -176,16 +177,26 @@ class OpenRouterProvider(OpenAIProvider):
         # Override OpenAIProvider's prefix-table resolver — OpenRouter
         # exposes ``context_length`` directly on the /models listing, so
         # we read it there rather than maintain a parallel table.
-        resolved = await openrouter_api.get_model_context_length(
-            self._lookup_base_url,
-            self._lookup_api_key,
-            self.model,
+        # Sortie 30 DD7: one pass reads the context length and the listed output limit,
+        # bounded (the listing is large; a hang must not hold up the turn).
+        resolved, listed = await asyncio.wait_for(
+            openrouter_api.get_model_limits(
+                self._lookup_base_url,
+                self._lookup_api_key,
+                self.model,
+            ),
+            output_limits.OPENROUTER_LISTING_BOUND,
         )
+        self._listed_output_limit = listed
         if resolved is not None and resolved > 0:
             self.max_context_tokens = resolved
             self.context_window_known = True
         # else: leave at class default (128k); the wrapper catches errors
         # from the helper and flips the sentinel either way.
+
+    async def _resolve_output_limit(self) -> int:
+        # Never the ``openai`` catalog: the listed limit, else 16,384 (then the clamp).
+        return output_limits.openrouter_limit(self.model, self._listed_output_limit)
 
     async def supports_tools(self) -> bool:
         """Return False if the OpenRouter model is known not to advertise

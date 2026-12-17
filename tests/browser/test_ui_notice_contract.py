@@ -96,6 +96,91 @@ def test_no_body_and_a_long_unbroken_word_stay_inside(engine_page: Page) -> None
     assert page.evaluate("() => __long.el.scrollWidth <= __frame.clientWidth + 1") is True
 
 
+def test_unframed_dom_is_unchanged_by_the_framed_options(engine_page: Page) -> None:
+    _mount(engine_page, '{"body": "Plain"}')
+    assert engine_page.evaluate("() => __n.el.outerHTML") == (
+        '<div class="ui-notice ui-notice--muted" data-testid="n-root">Plain</div>'
+    )
+    # `action` without `framed` is ignored: the DOM stays the plain one.
+    engine_page.evaluate(
+        "() => { const d = App.ui.notice({body: 'P', action: document.createElement('button')}); window.__d = d; }"
+    )
+    assert engine_page.evaluate("() => __d.el.outerHTML") == (
+        '<div class="ui-notice ui-notice--muted">P</div>'
+    )
+
+
+def _mount_framed(page: Page) -> None:
+    load_harness(page)
+    page.evaluate(
+        """() => {
+          const frame = document.createElement('div');
+          frame.style.cssText = 'display: flex; flex-direction: column; width: 600px;';
+          const btn = document.createElement('button');
+          btn.type = 'button'; btn.textContent = 'Continue';
+          window.__n = App.ui.notice({framed: true, body: 'Ran out of room', action: btn, testid: 'n-root'});
+          frame.appendChild(__n.el);
+          document.getElementById('harness-root').appendChild(frame);
+        }"""
+    )
+
+
+def test_framed_dom_classes_icon_and_action_placement(engine_page: Page) -> None:
+    page = engine_page
+    _mount_framed(page)
+    shape = page.evaluate(
+        """() => ({
+          cls: __n.el.className,
+          kids: Array.from(__n.el.childNodes).map((n) => n.nodeType + ':' + (n.className || '')),
+          iconHidden: __n.el.firstElementChild.getAttribute('aria-hidden'),
+          iconSvg: __n.el.firstElementChild.querySelectorAll('svg').length,
+          body: __n.el.querySelector('.ui-notice-body').textContent,
+          action: __n.el.querySelector('.ui-notice-action > button').textContent,
+          role: __n.el.getAttribute('role'),
+          live: __n.el.getAttribute('aria-live'),
+        })"""
+    )
+    assert shape["cls"] == "ui-notice ui-notice--muted ui-notice--framed"
+    assert shape["kids"] == ["1:ui-notice-icon", "1:ui-notice-body", "1:ui-notice-action"]
+    assert shape["iconHidden"] == "true" and shape["iconSvg"] == 1
+    assert shape["body"] == "Ran out of room" and shape["action"] == "Continue"
+    assert shape["role"] is None and shape["live"] is None
+    # The action sits at the right edge of the row; the row hugs the left (not centred).
+    geo = page.evaluate(
+        """() => {
+          const r = __n.el.getBoundingClientRect();
+          const a = __n.el.querySelector('.ui-notice-action').getBoundingClientRect();
+          return {alignSelf: getComputedStyle(__n.el).alignSelf, rowLeft: r.left,
+                  parentLeft: __n.el.parentElement.getBoundingClientRect().left,
+                  gapToRight: r.right - a.right, border: getComputedStyle(__n.el).borderTopWidth};
+        }"""
+    )
+    assert geo["alignSelf"] != "center"
+    assert abs(geo["rowLeft"] - geo["parentLeft"]) < 1
+    assert geo["gapToRight"] < 16 and geo["border"] == "1px"
+
+
+def test_framed_set_keeps_the_icon_and_the_action(engine_page: Page) -> None:
+    page = engine_page
+    _mount_framed(page)
+    page.evaluate("() => __n.set('Second')")
+    assert page.evaluate("() => __n.el.querySelector('.ui-notice-body').textContent") == "Second"
+    assert page.evaluate("() => __n.el.children.length") == 3
+    page.evaluate("() => __n.set(null)")
+    assert page.evaluate("() => __n.el.querySelector('.ui-notice-body').textContent") == ""
+    assert page.evaluate("() => __n.el.querySelectorAll('svg, button').length") == 2
+
+
+def test_framed_without_action_has_no_action_span(engine_page: Page) -> None:
+    page = engine_page
+    load_harness(page)
+    page.evaluate(
+        "() => { window.__n = App.ui.notice({framed: true, body: 'x'}); document.getElementById('harness-root').appendChild(__n.el); }"
+    )
+    assert page.evaluate("() => __n.el.querySelectorAll('.ui-notice-action').length") == 0
+    assert page.evaluate("() => __n.el.children.length") == 2
+
+
 def test_destroy_is_safe_to_repeat(engine_page: Page) -> None:
     page = engine_page
     _mount(page, '{"body": "Stay"}')

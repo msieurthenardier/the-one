@@ -208,6 +208,8 @@ factory test id option.
 | `chat-row-delete` | chat | A Chats list row's delete action ("Delete chat: {title}"; arm, then confirm through `App.ui.confirm`); never on the pending row (M25 F4 L4a) |
 | `chat-stopped` | chat | The muted "Stopped." line after a `cancelled` frame; never stored, so a re-join shows none (M31 F6 L05c, B9) |
 | `chat-step-limit` | chat | The muted step-limit line after a `step_limit` frame; never stored, so a re-join shows none (M31 F6 L06, DD8) |
+| `chat-cut-off` | chat | The framed notice after a reply that ran out of room (output limit or context window): drawn at `done` from the `cut_off` frame, and on replay from the stored `cut_off` event; sits directly after the reply, or after the turn's work group when the reply has no text (sortie 30, DD5) |
+| `chat-cut-off-continue` | chat | The cut-off notice's Continue button: sends `continue` through `send.sendText`; only the chat's latest turn carries one, a new user message or log wipe removes it (sortie 30, DD5) |
 | `chat-step-limit-link` | chat | Its "max iterations" link to `#agents/{name}`; absent for the default or a deleted agent (M31 F6 L06) |
 | `proposal-card` | chat | The GleepGlorp proposal card, a `<section>` with `data-proposal-id`, `data-state` (`pending`, `applying`, `applied`, `dismissed`, `failed`, `stale`, `withdrawn`) and `aria-label` "Proposed change: {title}"; `aria-busy` on its `.chat-proposal-body` (never the root, which holds the status node) while applying. Placed after the turn that made it (M36 F2 L6, DD6). Part of the behavior tests' contract (DD14): a change here re-authors `tests/behavior/gleepglorp-proposal-*.md` |
 | `proposal-title` | chat | The card's title `h3` ("Create agent “X”", "Change rule N of “X”", ...) |

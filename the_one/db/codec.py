@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from the_one.llm._stop_reason import cut_off_reason
 from the_one.llm.base import (
     ContentBlock,
     ImageContent,
@@ -204,6 +205,9 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
     # storage efficiency. Mirrors the tool_result.metadata pattern above.
     if msg.visibility is not None:
         d["visibility"] = msg.visibility
+    # Sortie 30 DD1: stop_reason only when non-None (a cut-off reply); legacy rows unchanged.
+    if msg.stop_reason is not None:
+        d["stop_reason"] = msg.stop_reason
     # M11 F06 L01: emit peer_name only when non-None. Pre-F6 rows had no
     # peer_name key; preserve that shape for back-compat and storage
     # efficiency. Mirrors the visibility pattern above and the
@@ -301,6 +305,7 @@ def message_from_dict(d: dict[str, Any]) -> Message:
         usage=usage,
         # M10 F03 L02: visibility — None on legacy rows without the key.
         visibility=d.get("visibility"),
+        stop_reason=d.get("stop_reason") if isinstance(d.get("stop_reason"), str) else None,
         # M11 F06 L01: peer_name — None on pre-F6 rows without the key.
         peer_name=d.get("peer_name"),
         # M11 F07 L02: channel_id — None on pre-F7 rows without the key.
@@ -363,6 +368,20 @@ def thinking_display_text(blocks: list[ThinkingBlock]) -> str:
     if any(tb.type == "redacted_thinking" for tb in blocks):
         return "[reasoning redacted]"
     return ""
+
+
+def cut_off_event(msg: Message) -> dict[str, Any]:
+    """The ``cut_off`` UI event for a reply cut off at its limit (sortie 30 DD5).
+
+    The same payload is sent live at the settle point (broadcast-only) and emitted by
+    ``messages_to_ui_events`` after the reply's own events.
+    """
+    return {
+        "type": "cut_off",
+        "reason": cut_off_reason(msg),
+        "output_tokens": msg.usage.output_tokens if msg.usage else None,
+        **({"visibility": msg.visibility} if msg.visibility is not None else {}),
+    }
 
 
 def messages_to_ui_events(
@@ -528,4 +547,6 @@ def messages_to_ui_events(
                         **vis,
                     }
                 )
+        if cut_off_reason(msg):
+            events.append(cut_off_event(msg))
     return events
