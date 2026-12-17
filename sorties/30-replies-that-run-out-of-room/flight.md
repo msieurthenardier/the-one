@@ -1,6 +1,6 @@
 # Sortie: Replies that run out of room
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -214,7 +214,7 @@ Two legs, then the HAT (operator, 2026-12-16). Leg 1 is the provider layer and s
 
 - [x] `stop-reasons-and-limits` - `Message.stop_reason`, its codec pair and `cut_off_reason`; `_stop_reason.py` (normalization, WARNING, the dropped tool call, `message_from_sdk`); Anthropic, OpenAI and OpenRouter capture it; the mock scripts it and `output_tokens`; the empty-assistant rule in all three places and `unclosed_after_images` (closes 0367); the output-limit lookup in `complete()`/`stream()` (live listing, the catalog's `output` section via the script's `--output-only` mode, the older-model `min` rule, OpenRouter's per-request clamp, 16,384) with its cache, timeout, INFO line and offline test fixture; every signature default; the non-streaming clamp. Unit tests. Risk tier high (a shared interface across every provider, both Anthropic block loops replaced at once, a lookup awaited before the first token, a post-pass on every request).
 - [x] `the-cut-off-notice` - the `cut_off` event (codec builder, settle-point live send at both sites, replay after the reply), the REST field, `App.ui.notice`'s frame and action, `transcript.addCutOffNotice` with the shared Continue, the connector line, the routine reason, the CLI line; inventory, test-id registry, `the_one/agents.md` and the app guide. Unit and browser tests (mock provider), both engines for the notice contract.
-- [ ] `uat-and-alignment` *(optional)* - HAT on a dedicated dev instance with a scratch data directory: re-check the external prerequisites; the scripted cut-off (mock provider) live, after a reload, under the reply, Continue on the latest turn only, an older turn without it, in both themes; one real Anthropic turn on the operator's scratch provider showing the INFO line with 128,000 from the live listing; the plan provider's line if it is signed in; one real OpenRouter request on a worst-ratio model (a listed limit close to its context, for example `x-ai/grok-4.7`) with a prompt larger than context minus the listed limit, which succeeds because of the per-request clamp; a routine run's reason and a CLI turn with the mock.
+- [ ] `uat-and-alignment` *(optional; **skipped** by the operator on 2026-12-17. The real Anthropic listing, the plan provider's lookup and the OpenRouter clamp are verified only against stubs)* - HAT on a dedicated dev instance with a scratch data directory: re-check the external prerequisites; the scripted cut-off (mock provider) live, after a reload, under the reply, Continue on the latest turn only, an older turn without it, in both themes; one real Anthropic turn on the operator's scratch provider showing the INFO line with 128,000 from the live listing; the plan provider's line if it is signed in; one real OpenRouter request on a worst-ratio model (a listed limit close to its context, for example `x-ai/grok-4.7`) with a prompt larger than context minus the listed limit, which succeeds because of the per-request clamp; a routine run's reason and a CLI turn with the mock.
 
 ---
 

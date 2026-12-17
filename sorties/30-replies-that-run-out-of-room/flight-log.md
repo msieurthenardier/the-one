@@ -164,6 +164,25 @@ Charter agreed 2026-12-16 (operator). Flight designed and reviewed (two Architec
   - Both legs set `completed`, and both checked off in the spec.
   - Squawk 0367 set `completed`, with its Sign-Off naming this flight's Reviewer.
   - The flight stays `in-flight`: the optional HAT and `make gate-full` remain.
+- Committed `e95d4b92` ("sortie/30: Replies that run out of room": 53 files, pre-commit hook passed). The Flight Director checked that no secret or local file was in it. Pushed, with the pushed head equal to `e95d4b92`. Draft PR #440 opened, with both autonomous legs checked off.
+- `make gate-full` started in the background on 2026-12-17 (`THE_ONE_TEST_NETNS=1`, `TEST_TIMEOUT=3600`). No other test process was running; the load was about 4.6, from other sessions. **Result: passed** (exit 0).
+  - Unit tier: 14,512 passed and 17 skipped (the root-only skips explained above).
+  - Browser: 26 lanes in Chromium and WebKit, all rc=0, every lane under its budget, total wall 2,083 s (`PARALLEL_RESULT rc=0 ... failed=-`).
+  - Merge is no longer waiting on the full gate.
+- Operator ruling, 2026-12-17: **the optional HAT is skipped**; go to the debrief. Consequences:
+  - The real Anthropic `models.retrieve` lookup (API key and plan), the plan token's permission to list models, and the OpenRouter per-request clamp on a real worst-ratio model are verified only against stubs.
+  - The external prerequisites (the two real model-list requests and the "Claude MAX" re-sign-in) stay unverified.
+  - The lookup fails open to the catalog and then 16,384, so a wrong premise costs the raise, never the request.
+- Flight landed (2026-12-17):
+  - Both autonomous legs `completed`, and the HAT skipped.
+  - The docs were updated within the legs: `the_one/agents.md`, the connectors README, the app guide, the UI inventory and the test-id registry. No new command, endpoint or configuration needs a `CLAUDE.md` or README change.
+  - Status `landed`. Next: `/mission-control:flight-debrief sortie 30`.
+- Debrief (Flight Director, 2026-12-17):
+  - The Developer interview included a fresh `make test-unit`: 14,517 passed, 12 skipped, no flakes. The Architect also ran a debrief design review. The operator interview was skipped: the log is complete, and the one open call (the HAT) was the operator's.
+  - Charter criteria 1 and 3 are met. Criterion 2 is met in code; its named real-provider verification is open because the HAT was skipped.
+  - Squawks logged under the "fewer check-ins" rule: 0511 (older Claude output limits), 0512 (log the clamp's inputs) and 0513 (OpenAI's deprecated `max_tokens` key). Squawk 0505 is already open.
+  - The refit-and-retry on a context-length error needs design, so it stays a debrief recommendation.
+  - Flight set `completed`. Debrief: [flight-debrief.md](flight-debrief.md).
 - Gate note: leg 1's standard gate reported a FULL change (`tests/conftest.py`). `make gate-full` runs before merge, once the flight's code is complete.
 - Follow-up candidates noted: Ollama cut-off reporting (once a local Ollama can run a model); `refusal` as another way a reply can end with no text; OpenAI's `max_tokens` wire key on newer models (unverified, predates this flight).
 
