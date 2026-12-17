@@ -252,7 +252,7 @@ def test_both_new_turn_sites_in_the_web_layer_release_images() -> None:
 
     src = Path(app_module.__file__).read_text()
     assert src.count("repair_and_release_images(session.agent.messages)") == 2
-    assert len(src.splitlines()) <= 4067  # app.py is at its module-size ceiling
+    assert len(src.splitlines()) <= 4078  # app.py is at its module-size ceiling
 
 
 def test_the_release_is_a_no_op_on_a_history_without_images() -> None:

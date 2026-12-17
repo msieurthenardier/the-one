@@ -171,6 +171,8 @@ def classify(
         return "failed", NO_TURN_REASON
     if turn_info.get("step_limit"):
         return "ok", "Stopped at the step limit."
+    if turn_info.get("cut_off"):
+        return "ok", "The reply ran out of room."
     return "ok", None
 
 

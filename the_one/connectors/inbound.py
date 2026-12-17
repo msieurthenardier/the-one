@@ -42,14 +42,17 @@ from the_one.connectors.base import (
     SendTarget,
 )
 from the_one.connectors.bot_replies import BOT_REPLY_CAP
-from the_one.connectors.delivery import (  # noqa: F401  (STEP_LIMIT_LINE re-exported)
+from the_one.connectors.delivery import (  # noqa: F401  (the line constants re-exported)
+    CUT_OFF_LINE,
     STEP_LIMIT_LINE,
     deliver_final_reply,
+    send_cut_off_line,
     send_step_limit_line,
 )
 from the_one.db.codec import decode_messages, encode_messages_with_images
 from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector, now_iso
+from the_one.llm._stop_reason import turn_cut_off
 from the_one.llm.base import Message, Role, tag_post_step_visibility
 from the_one.sessions import broadcast_to_session, track_turn
 
@@ -479,6 +482,7 @@ async def dispatch_inbound(
             turn.ran = True
             pre_step_len = len(agent.messages)
             hit_step_limit = False
+            cut_off = False
             token = current_chat_session_id.set(session_row.id)
             # M27 F2 DD5: the peer whose message starts this turn (notes taint/origin).
             turn_token = current_turn.set(
@@ -497,6 +501,7 @@ async def dispatch_inbound(
                     pass
                 # DD8 F2: capture once, right after the turn's own loop.
                 hit_step_limit = bool(agent.stopped_at_step_limit)
+                cut_off = turn_cut_off(agent.messages, pre_step_len) is not None
                 _bind_peer_name(agent.messages, pre_step_len, envelope.peer_name)
                 tag_post_step_visibility(agent.messages, pre_step_len)
                 await _auto_deliver_reply(
@@ -513,6 +518,10 @@ async def dispatch_inbound(
                 # After the persist, so a send failure can never cost the turn.
                 if hit_step_limit:
                     await _send_step_limit_line(envelope, connector_id, manager)
+                if cut_off:
+                    await send_cut_off_line(
+                        _reply_target(envelope, connector_id), connector_id, manager
+                    )
             finally:
                 current_turn.reset(turn_token)
                 current_chat_session_id.reset(token)

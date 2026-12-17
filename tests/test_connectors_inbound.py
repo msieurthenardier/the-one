@@ -1399,6 +1399,61 @@ async def test_step_limit_line_with_no_live_client_is_dropped(conn_repo, chat_re
     assert len(sessions) == 1
 
 
+# ── Sortie 30 (DD6): the cut-off line ────────────────────────────────────
+
+_CUT_OFF_LINE = "(Stopped: the reply ran out of room before it finished.)"
+
+
+def _cut_off_reply(text: str = "partial") -> Message:
+    return Message.assistant(content=text, stop_reason="max_tokens")
+
+
+async def test_cut_off_line_sent_after_the_reply_and_not_stored(conn_repo, chat_repo) -> None:
+    await _run_one_turn(conn_repo, [_cut_off_reply()], max_iterations=2)
+    assert [c for _, c in StubPlugin.outbound_records] == ["partial", _CUT_OFF_LINE]
+    sessions = await chat_repo.list()
+    assert "ran out of room" not in _persisted_text(sessions)
+
+
+async def test_cut_off_line_send_failure_keeps_the_persisted_turn(conn_repo, chat_repo) -> None:
+    StubPlugin.send_should_raise = ConnectorClientError("platform unreachable")
+    await _run_one_turn(conn_repo, [_cut_off_reply()], max_iterations=2)  # must not raise
+    sessions = await chat_repo.list()
+    assert "partial" in _persisted_text(sessions)
+
+
+async def test_no_cut_off_line_for_a_normal_turn(conn_repo, chat_repo) -> None:
+    await _run_one_turn(conn_repo, [Message.assistant(content="fine")], max_iterations=2)
+    assert [c for _, c in StubPlugin.outbound_records] == ["fine"]
+
+
+async def test_no_cut_off_line_for_an_errored_turn(conn_repo, chat_repo) -> None:
+    class Boom(FakeLLM):
+        async def complete(self, *a, **k):
+            raise RuntimeError("provider down")
+
+        async def stream(self, *a, **k):
+            raise RuntimeError("provider down")
+            yield  # pragma: no cover
+
+    connector = _connector()
+    await conn_repo.create(connector)
+    await _own(conn_repo, peers=["peer-1"])
+    registry.register_for_test("stub", StubPlugin())
+    await LLMProviderRepository(conn_repo.conn, conn_repo.encryptor).create(
+        LLMProviderConfig(id="prov-1", name="p", type="ollama", base_url="http://x")
+    )
+    store = SQLiteAgentStore(conn_repo.conn)
+    await store.save(AgentConfig(name="bot", provider_config_id="prov-1"))
+    envelope = _envelope(is_dm=True, peer_id="peer-1", channel_id="dm-peer-1", text="go")
+    with patch("the_one.agent.factory.get_provider", lambda name, **kw: Boom(responses=[])):
+        set_factory(AgentFactory(store=store))
+        mgr = ConnectorManager(poll_interval=0.01)
+        set_manager(mgr)
+        await dispatch_inbound("conn-1", envelope, manager=mgr)
+    assert all(c != _CUT_OFF_LINE for _, c in StubPlugin.outbound_records)
+
+
 # ── Sortie 23: per-entry routing (DD4, DD5) ──────────────────────────────
 
 

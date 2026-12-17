@@ -1123,6 +1123,49 @@ def test_a_replaced_proposal_folds_its_card_live_without_a_reload(
     expect(_in(new, "proposal-approve")).to_be_visible()
 
 
+def test_a_cut_off_notice_sits_before_the_held_proposal_card(
+    app_with_data_dir: tuple[str, Any], page: Page
+) -> None:
+    """Sortie 30 DD5: the cut-off notice is drawn at `done` before the held card lands, and
+    `card-order.place` walks past it, so the card follows the notice (live and after a reload)."""
+    propose = {
+        "content": "Let me propose that.",
+        "tool_calls": [
+            {
+                "id": "mock-call",
+                "name": "propose_change",
+                "arguments": {
+                    "kind": "agent",
+                    "action": "change",
+                    "agent": "plain",
+                    "changes": {"description": "Cut off words"},
+                },
+            }
+        ],
+    }
+    cut = {"content": "Review the car", "stop_reason": "max_tokens", "output_tokens": 4096}
+    w = _world(app_with_data_dir, provider_config={"responses": [propose, cut]})
+    _open(page, w)
+    _chats.send_first(page, "Change plain's description.")
+    expect(page.locator(CARD)).to_have_count(1, timeout=15000)
+    expect(page.locator('[data-testid="chat-cut-off"]')).to_have_count(1, timeout=15000)
+
+    def notice_precedes_card() -> bool:
+        return page.evaluate(
+            """() => {
+              const n = document.querySelector('[data-testid="chat-cut-off"]');
+              const c = document.querySelector('[data-testid="proposal-card"]');
+              return !!(n.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);
+            }"""
+        )
+
+    assert notice_precedes_card()
+    page.reload()
+    expect(page.locator(CARD)).to_have_count(1, timeout=15000)
+    expect(page.locator('[data-testid="chat-cut-off"]')).to_have_count(1)
+    assert notice_precedes_card()
+
+
 def test_a_pushed_fold_of_the_focused_card_moves_focus_off_the_body(
     app_with_data_dir: tuple[str, Any], page: Page
 ) -> None:

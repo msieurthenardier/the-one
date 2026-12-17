@@ -258,6 +258,7 @@
     // emptied. The three wipe sites (a pending chat, a deleted chat, a history replay) call it.
     function clearLog() {
       state.pendingPageBubble = null;
+      state.pendingCutOff = null;
       dropContinue();
       dropModelLoading();
       if (ctx.turnWork) ctx.turnWork.reset();
@@ -431,11 +432,15 @@
     function setContinueEnabled(enabled) {
       if (liveContinue && !liveContinue.busy) liveContinue.btn.disabled = !enabled;
     }
-    function buildContinue() {
+    // Sortie 30: the step-limit notice and the cut-off notice each offer one Continue.
+    // `cutOff` picks the cut-off notice's testid and wrapper class; each id stays a literal in
+    // its own object so the testid guard (tests/test_ui_guards.py) can see it.
+    function buildContinue(cutOff) {
       var wrap = document.createElement('span');
-      wrap.className = 'chat-step-limit-actions';
-      var btn = App.ui.button({
-        variant: 'secondary', size: 'sm', label: 'Continue', testid: 'chat-step-limit-continue',
+      wrap.className = cutOff ? 'chat-cut-off-actions' : 'chat-step-limit-actions';
+      var ids = cutOff ? { testid: 'chat-cut-off-continue' } : { testid: 'chat-step-limit-continue' };
+      var btn = App.ui.button(Object.assign({}, ids, {
+        variant: 'secondary', size: 'sm', label: 'Continue',
         onClick: function () {
           if (!liveContinue || liveContinue.busy) return;
           var mine = liveContinue;
@@ -450,7 +455,7 @@
             btn.disabled = !!(state.bannerActive || ctx.composer.input.disabled);
           }
         }
-      });
+      }));
       wrap.appendChild(btn);
       liveContinue = { wrap: wrap, btn: btn, busy: false };
       return wrap;
@@ -463,9 +468,7 @@
       // M36 F1 L04: through App.chat.agentKind; GleepGlorp's link goes to its settings page.
       var kindInfo = agentName ? App.chat.agentKind(agentName) : { kind: 'unknown' };
       var hasRecord = kindInfo.kind === 'agent' || kindInfo.kind === 'gleepglorp';
-      var sid = ctx.chatState.activeId();
-      var canContinue = !state.bannerActive && !ctx.composer.input.disabled && !!sid &&
-        ctx.holdQueue.count(sid) === 0;
+      var canContinue = canContinueNow();
       var body = document.createDocumentFragment();
       body.appendChild(document.createTextNode('Stopped: this agent ' + used + ' for this message. ' +
         (canContinue ? 'Click Continue or raise ' : 'Send another message to continue, or raise ')));
@@ -479,8 +482,41 @@
         body.appendChild(document.createTextNode('max iterations'));
       }
       body.appendChild(document.createTextNode(' in its settings.'));
-      if (canContinue) body.appendChild(buildContinue());
+      if (canContinue) body.appendChild(buildContinue(false));
       messagesEl.appendChild(App.ui.notice({ tone: 'muted', body: body, testid: 'chat-step-limit' }).el);
+      scrollToBottomIfPinned();
+    }
+
+    function canContinueNow() {
+      var sid = ctx.chatState.activeId();
+      return !state.bannerActive && !ctx.composer.input.disabled && !!sid &&
+        ctx.holdQueue.count(sid) === 0;
+    }
+
+    // Sortie 30 DD5: the reply ran out of room. A framed row under the turn's reply (or its
+    // work group when it had no text) with Continue at the right. Never stored: drawn live at
+    // `done` from the `cut_off` frame, and on replay from the stored `cut_off` event.
+    // opts.withContinue offers Continue (the chat's latest turn only); opts.gated also applies
+    // the live-send test (composer free, nothing held), as the step-limit notice does. A replay
+    // builds it ungated: setContinueEnabled settles it once the composer state is applied.
+    function addCutOffNotice(reason, outputTokens, opts) {
+      opts = opts || {};
+      dropContinue();
+      var text = 'The reply ran out of room before it finished: ';
+      if (reason === 'context_window') {
+        text += "the conversation filled the model's context window.";
+      } else if (typeof outputTokens === 'number') {
+        text += 'it used all ' + String(outputTokens).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + ' output tokens it was allowed.';
+      } else {
+        text += 'it used all the output tokens it was allowed.';
+      }
+      var action = null;
+      if (opts.withContinue && (!opts.gated || canContinueNow())) {
+        action = buildContinue(true);
+      }
+      messagesEl.appendChild(App.ui.notice({
+        tone: 'muted', framed: true, body: text, action: action, testid: 'chat-cut-off'
+      }).el);
       scrollToBottomIfPinned();
     }
 
@@ -505,6 +541,7 @@
       addStoppedNotice: addStoppedNotice,
       addDiscardedNotice: addDiscardedNotice,
       addStepLimitNotice: addStepLimitNotice,
+      addCutOffNotice: addCutOffNotice,
       setContinueEnabled: setContinueEnabled,
       cssEscape: cssEscape
     };

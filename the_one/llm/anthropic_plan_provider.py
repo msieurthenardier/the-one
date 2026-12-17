@@ -33,6 +33,7 @@ from typing import Any
 
 import anthropic
 
+from the_one.llm import output_limits
 from the_one.llm.anthropic_provider import AnthropicProvider
 from the_one.llm.base import Message, StreamChunk
 from the_one.llm.registry import register_provider
@@ -136,6 +137,14 @@ class AnthropicPlanProvider(AnthropicProvider):
         source = get_credential_source(self.provider_config_id)
         self.client.auth_token = await source.get_access_token()
 
+    def _output_cache_key(self) -> tuple:
+        """Output-limit cache key (sortie 30 DD7): the OAuth token rotates, so a plan provider
+        keys on its config id (the token's fingerprint only when it has none)."""
+        who = self.provider_config_id or output_limits.fingerprint(
+            self._access_token or getattr(self.client, "auth_token", None)
+        )
+        return (self.name, who, self.model)
+
     def _translate_plan_error(self, exc: anthropic.AnthropicError) -> Exception | None:
         """Map a plan-specific SDK error to a clearer one, or ``None``.
 
@@ -161,7 +170,7 @@ class AnthropicPlanProvider(AnthropicProvider):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> Message:
@@ -180,7 +189,7 @@ class AnthropicPlanProvider(AnthropicProvider):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> AsyncIterator[StreamChunk]:

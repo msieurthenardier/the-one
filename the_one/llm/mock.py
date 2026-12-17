@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
+from the_one.llm._stop_reason import CONTEXT_WINDOW, MAX_TOKENS, log_cut_off
 from the_one.llm.base import (
     LLMProvider,
     Message,
@@ -79,6 +80,11 @@ class MockProvider(LLMProvider):
     ``response`` applies unchanged. Dev-mode only by documentation: the provider
     type itself is already dev-mode gated.
 
+    A response dict may also carry ``"stop_reason"`` (``"max_tokens"`` or
+    ``"context_window"``, set on the Message and logged as a real cut-off is) and
+    ``"output_tokens"`` (overriding the word count in the usage), in ``complete()`` and
+    in the ``stream_chunks`` path of ``stream()``.
+
     If ``response`` is not set, returns a fixed default content.
     If ``stream_chunks`` is unset/empty, ``stream`` falls back to the default
     one-chunk-equals-complete-output path (mirrors the base class default impl
@@ -115,7 +121,7 @@ class MockProvider(LLMProvider):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> Message:
@@ -131,22 +137,33 @@ class MockProvider(LLMProvider):
             ToolCall(id=tc["id"], name=tc["name"], arguments=tc.get("arguments", {}))
             for tc in response.get("tool_calls", [])
         ]
+        output_tokens = response.get("output_tokens", len(content.split()))
         return Message.assistant(
             content=content,
             tool_calls=tool_calls,
             thinking=_thinking_from_response(response),
             usage=TokenUsage(
                 input_tokens=self.config.get("input_tokens", 0),
-                output_tokens=len(content.split()),
+                output_tokens=output_tokens,
             ),
+            stop_reason=self._scripted_stop_reason(response, output_tokens),
         )
+
+    def _scripted_stop_reason(self, response: dict[str, Any], output_tokens: int) -> str | None:
+        """Sortie 30 AC5: the response's scripted ``stop_reason`` (``"max_tokens"`` or
+        ``"context_window"``), logged as the real providers log a cut-off; else ``None``."""
+        reason = response.get("stop_reason")
+        if reason not in (MAX_TOKENS, CONTEXT_WINDOW):
+            return None
+        log_cut_off(self.name, self.model, reason, reason, output_tokens)
+        return reason
 
     async def stream(
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,  # M16 F10 L02 (DD5): accepted, ignored.
     ) -> AsyncIterator[StreamChunk]:
@@ -191,11 +208,13 @@ class MockProvider(LLMProvider):
             input_tokens=self.config.get("input_tokens", 0),
             output_tokens=len(accumulated.split()),
         )
+        usage.output_tokens = response.get("output_tokens", usage.output_tokens)
         msg = Message.assistant(
             content=accumulated,
             tool_calls=tool_calls,
             thinking=_thinking_from_response(response),
             usage=usage,
+            stop_reason=self._scripted_stop_reason(response, usage.output_tokens),
         )
         yield StreamChunk(
             content="",

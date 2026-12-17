@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STEP_LIMIT_LINE = "(Stopped: reached its step limit for this message.)"
+CUT_OFF_LINE = "(Stopped: the reply ran out of room before it finished.)"
 
 # See the layering note in ``inbound.py``: inlined, not imported from
 # ``the_one/tools/connector_send.py``. Agreement is pinned by
@@ -168,6 +169,30 @@ async def send_reply(
     return result, sent
 
 
+async def _send_stop_line(
+    line: str, what: str, target: SendTarget, connector_id: str, manager: "ConnectorManager"
+) -> None:
+    """Send one neutral plain line to the target. NEVER raises; dropped and logged on failure."""
+    try:
+        client = manager.client_for(connector_id)
+        if client is None:
+            logger.warning(
+                "dispatch_inbound: %s line skipped for connector %s (no live client)",
+                what,
+                connector_id,
+            )
+            return
+        await client.send(target, line)
+    except ConnectorClientError:
+        logger.exception("dispatch_inbound: %s line failed for connector %s", what, connector_id)
+    except Exception:
+        logger.exception(
+            "dispatch_inbound: unexpected error sending %s line for connector %s",
+            what,
+            connector_id,
+        )
+
+
 async def send_step_limit_line(
     target: SendTarget, connector_id: str, manager: "ConnectorManager"
 ) -> None:
@@ -176,22 +201,14 @@ async def send_step_limit_line(
     A neutral plain line to the given target; with no client or on a send
     failure it is logged and dropped. Not stored.
     """
-    try:
-        client = manager.client_for(connector_id)
-        if client is None:
-            logger.warning(
-                "dispatch_inbound: step-limit line skipped for connector %s (no live client)",
-                connector_id,
-            )
-            return
-        await client.send(target, STEP_LIMIT_LINE)
-    except ConnectorClientError:
-        logger.exception("dispatch_inbound: step-limit line failed for connector %s", connector_id)
-    except Exception:
-        logger.exception(
-            "dispatch_inbound: unexpected error sending step-limit line for connector %s",
-            connector_id,
-        )
+    await _send_stop_line(STEP_LIMIT_LINE, "step-limit", target, connector_id, manager)
+
+
+async def send_cut_off_line(
+    target: SendTarget, connector_id: str, manager: "ConnectorManager"
+) -> None:
+    """Tell the peer the reply ran out of room (sortie 30 DD6). NEVER raises; not stored."""
+    await _send_stop_line(CUT_OFF_LINE, "cut-off", target, connector_id, manager)
 
 
 async def deliver_final_reply(

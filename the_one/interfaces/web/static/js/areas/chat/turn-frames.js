@@ -161,12 +161,23 @@
         ctx.proposalCards.turnEnded();
         ctx.fillReceipts.turnEnded();
       }
+      else if (data.type === 'cut_off') {
+        // Sortie 30 DD5: arrives immediately before `done`. Held, and drawn at `done` after the
+        // reply so the notice sits directly under it. Broadcast-only; a re-join replays it.
+        state.pendingCutOff = data;
+      }
       else if (data.type === 'done') {
         state.pendingPageBubble = null;
         ctx.transcript.dropModelLoading();
         // End of agent step: the reply lands now (only from "working"), before a held
         // message is sent, so it sits above the queued message's bubble.
         ctx.turnWork.onDone();
+        // Sortie 30: the cut-off notice follows the reply, before held cards and receipts.
+        if (state.pendingCutOff) {
+          ctx.transcript.addCutOffNotice(state.pendingCutOff.reason, state.pendingCutOff.output_tokens,
+            { withContinue: true, gated: true });
+          state.pendingCutOff = null;
+        }
         // M36 F2 L6: held proposal cards land after the reply.
         ctx.proposalCards.turnEnded();
         ctx.fillReceipts.turnEnded();
@@ -207,6 +218,7 @@
         // The work group folds its pending text and reads "Stopped" (no reply bubble; with no
         // open group nothing changes and only the notices are added).
         state.pendingPageBubble = null;
+        state.pendingCutOff = null;
         ctx.transcript.dropModelLoading();
         ctx.turnWork.onCancelled();
         var cancelledActive = chatState.activeId();

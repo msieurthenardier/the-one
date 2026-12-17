@@ -29,8 +29,8 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
 ALLOWANCE: dict[str, int] = {
     # Route table. 5126 -> 5040 (S22); 5048 (M38 F2 L5); 5053 (sortie 26: About router attach).
     "interfaces/web/api.py": 5053,
-    # App factory. 4171 -> 4057 (M38 F1); raised to 4067 (M38 F2 L2: the chat search backfill task).
-    "interfaces/web/app.py": 4067,
+    # App factory. 4171 -> 4057 (M38 F1); 4067 (M38 F2 L2); 4078 (S30: cut-off settle send).
+    "interfaces/web/app.py": 4078,
     # Every repository. 4170 (S20); 4098 (M38 F2 L5); 4116 (S29 L2: image save, batched deletes).
     "db/repositories.py": 4116,
     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2: the v63 block).

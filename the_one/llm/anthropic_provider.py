@@ -8,7 +8,7 @@ from typing import Any
 
 import anthropic
 
-from the_one.llm import _image_wire
+from the_one.llm import _image_wire, output_limits
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -18,6 +18,10 @@ from the_one.llm._request_params import (
     resolve_stop,
 )
 from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
+from the_one.llm._stop_reason import (  # noqa: F401 (``_usage_from_sdk``: convenience re-export)
+    _usage_from_sdk,
+    message_from_sdk,
+)
 from the_one.llm._streaming import _StreamAccumulator
 from the_one.llm.base import (
     ContentBlock,
@@ -28,14 +32,21 @@ from the_one.llm.base import (
     StreamChunk,
     TextContent,
     ThinkingBlock,
-    TokenUsage,
-    ToolCall,
     build_user_message_content,
 )
 from the_one.llm.model_catalog import context_window_for
 from the_one.llm.registry import register_provider
 
+try:
+    from anthropic._constants import MODEL_NONSTREAMING_TOKENS
+except ImportError:  # pragma: no cover - SDKs before the map existed
+    MODEL_NONSTREAMING_TOKENS: dict[str, int] = {}
+
 logger = logging.getLogger(__name__)
+
+# Sortie 30 DD8: the SDK refuses a non-streaming call above 21,333 tokens (default timeout)
+# and above a per-model entry of its own map.
+_NONSTREAMING_MAX = 21_333
 
 # DD6: Anthropic schema-validation 400s name the offending tool by *index*
 # (e.g. "tools.1.custom.input_schema: ..."). This regex pulls that index so
@@ -56,33 +67,6 @@ _UNEXPECTED_KWARG_RE = re.compile(r"unexpected keyword argument '([^']+)'")
 # Anthropic 400s a longer-TTL entry that comes after a shorter one. Copied per
 # request so no caller can mutate the shared dict.
 _CACHE_CONTROL: dict[str, str] = {"type": "ephemeral"}
-
-
-def _cache_int(value: Any) -> int:
-    """A cache count counts only when it is a real ``int``; None, missing or a test
-    ``MagicMock`` count as 0 (sortie 14 DD2)."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def _usage_from_sdk(u: Any) -> TokenUsage:
-    """Map an SDK ``usage`` to ``TokenUsage`` (sortie 14 DD2).
-
-    With caching on, the SDK's ``input_tokens`` is only the uncached remainder, so
-    ``TokenUsage.input_tokens`` (the whole prompt, as every consumer reads it) is
-    ``input + cache_creation + cache_read``. When both cache counts are 0 the SDK's
-    raw ``input_tokens`` object is returned unchanged.
-    """
-    write = _cache_int(getattr(u, "cache_creation_input_tokens", None))
-    read = _cache_int(getattr(u, "cache_read_input_tokens", None))
-    raw_input = u.input_tokens
-    if write == 0 and read == 0:
-        return TokenUsage(input_tokens=raw_input, output_tokens=u.output_tokens)
-    return TokenUsage(
-        input_tokens=_cache_int(raw_input) + write + read,
-        output_tokens=u.output_tokens,
-        cache_read_tokens=read,
-        cache_write_tokens=write,
-    )
 
 
 def _unexpected_kwarg_name(exc: TypeError) -> str | None:
@@ -167,6 +151,16 @@ _MODEL_VERSION_RE = re.compile(r"^claude-[a-z]+-(\d+)(?:-(\d{1,3}))?(?:-(?:\d{8}
 _LEGACY_MODEL_RE = re.compile(r"^claude-\d")
 
 
+def _is_older_model(model: str) -> bool:
+    """True for a Claude model older than 4.5 (sortie 30 DD7): ``claude-<digit>`` ids and ids
+    ``_MODEL_VERSION_RE`` parses below (4, 5). They keep ``min(16_384, their limit)``; an id
+    this cannot parse trusts the live listing."""
+    if _LEGACY_MODEL_RE.match(model):
+        return True
+    m = _MODEL_VERSION_RE.match(model)
+    return m is not None and (int(m.group(1)), int(m.group(2) or 0)) < (4, 5)
+
+
 def _clear_no_thinking_models() -> None:
     """Forget every model id found unable to think (tests)."""
     _NO_THINKING_MODELS.clear()
@@ -207,9 +201,9 @@ def _strip_thinking_blocks(kwargs: dict[str, Any]) -> None:
                 if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))
             ]
             if len(filtered) != len(content):
-                if not filtered:
-                    continue
                 msg["content"] = filtered
+        if _image_wire.is_empty_assistant_api(msg):
+            continue
         kept.append(msg)
     if "messages" in kwargs:
         kwargs["messages"] = kept
@@ -307,6 +301,32 @@ class AnthropicProvider(LLMProvider):
                 self.max_context_tokens,
             )
 
+    def _output_cache_key(self) -> tuple:
+        """Output-limit cache key (sortie 30 DD7): never the credential itself."""
+        client = self.client
+        return (
+            self.name,
+            str(getattr(client, "base_url", "")),
+            output_limits.fingerprint(getattr(client, "api_key", None)),
+            self.model,
+        )
+
+    async def _resolve_output_limit(self) -> int:
+        """This model's own output limit (sortie 30 DD7), resolved per request after
+        ``_before_request`` (a plan provider's token is set). Never raises, never blocks."""
+
+        async def fetch() -> Any:
+            info = await self.client.models.retrieve(self.model)
+            return getattr(info, "max_tokens", None)
+
+        return await output_limits.anthropic_limit(
+            self.name,
+            self._output_cache_key(),
+            self.model,
+            older=_is_older_model(self.model),
+            fetch=fetch,
+        )
+
     async def aclose(self) -> None:
         """Release the persistent Anthropic HTTP client.
 
@@ -348,6 +368,9 @@ class AnthropicProvider(LLMProvider):
                 sources.append(m)
         if had_thinking:
             api_messages = _image_wire.drop_earlier_thinking(sources, api_messages)
+        # Sortie 30 DD4 (squawk 0367): a stored reply with no text and no tool calls is never
+        # sent, whatever the thinking setting. After the zip above, never before it.
+        api_messages = [m for m in api_messages if not _image_wire.is_empty_assistant_api(m)]
 
         kwargs: dict[str, Any] = {
             "model": self.model,
@@ -440,12 +463,19 @@ class AnthropicProvider(LLMProvider):
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> Message:
         await self._before_request()
         await self._resolve_max_context_tokens_if_needed()
+        if max_tokens is None:
+            # Sortie 30 DD8: an unrequested limit stays under the SDK's non-streaming ceilings.
+            max_tokens = min(
+                await self._resolve_output_limit(),
+                _NONSTREAMING_MAX,
+                MODEL_NONSTREAMING_TOKENS.get(self.model, _NONSTREAMING_MAX),
+            )
         kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
         had_images = _image_wire.has_image_blocks(kwargs["messages"])
 
@@ -470,42 +500,14 @@ class AnthropicProvider(LLMProvider):
                     continue
                 raise
 
-        content = ""
-        tool_calls = []
-        # M16 F10 L02 (DD1/DD2): capture signed thinking / redacted_thinking
-        # blocks in content order (Anthropic emits thinking before tool_use;
-        # Leg 04 replay preserves that ordering on the next request).
-        thinking_blocks: list[ThinkingBlock] = []
-        for block in response.content:
-            if block.type == "text":
-                content += block.text
-            elif block.type == "tool_use":
-                tool_calls.append(ToolCall(id=block.id, name=block.name, arguments=block.input))
-            elif block.type == "thinking":
-                thinking_blocks.append(
-                    ThinkingBlock(
-                        type="thinking",
-                        thinking=block.thinking,
-                        signature=block.signature,
-                    )
-                )
-            elif block.type == "redacted_thinking":
-                thinking_blocks.append(ThinkingBlock(type="redacted_thinking", data=block.data))
-
-        usage = None
-        if response.usage:
-            usage = _usage_from_sdk(response.usage)
-
-        return Message.assistant(
-            content=content, tool_calls=tool_calls, usage=usage, thinking=thinking_blocks
-        )
+        return message_from_sdk(response, provider_name=self.name, model=self.model)
 
     async def stream(
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
         temperature: float = 0.0,
-        max_tokens: int = 16384,
+        max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> AsyncIterator[StreamChunk]:
@@ -519,6 +521,8 @@ class AnthropicProvider(LLMProvider):
         """
         await self._before_request()
         await self._resolve_max_context_tokens_if_needed()
+        if max_tokens is None:
+            max_tokens = await self._resolve_output_limit()
         kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
         had_images = _image_wire.has_image_blocks(kwargs["messages"])
         yielded_any = False
@@ -620,40 +624,16 @@ class AnthropicProvider(LLMProvider):
                         yield interim
             final = await stream.get_final_message()
 
-        content = ""
-        tool_calls: list[ToolCall] = []
         # M16 F10 L02 (DD2): thinking is read WHOLE from the final message — the
         # ``text_stream`` loop above stays untouched, so no thinking text leaks
-        # into the streamed content deltas. Same capture as ``complete()``.
-        thinking_blocks: list[ThinkingBlock] = []
-        for block in final.content:
-            if block.type == "text":
-                content += block.text
-            elif block.type == "tool_use":
-                tool_calls.append(ToolCall(id=block.id, name=block.name, arguments=block.input))
-            elif block.type == "thinking":
-                thinking_blocks.append(
-                    ThinkingBlock(
-                        type="thinking",
-                        thinking=block.thinking,
-                        signature=block.signature,
-                    )
-                )
-            elif block.type == "redacted_thinking":
-                thinking_blocks.append(ThinkingBlock(type="redacted_thinking", data=block.data))
-
-        usage = None
-        if final.usage:
-            usage = _usage_from_sdk(final.usage)
-
-        msg = Message.assistant(
-            content=content, tool_calls=tool_calls, usage=usage, thinking=thinking_blocks
-        )
+        # into the streamed content deltas. Sortie 30 AC3: the one builder, and the chunk's
+        # tool calls and usage come from the built Message so a dropped call cannot ride it.
+        msg = message_from_sdk(final, provider_name=self.name, model=self.model)
         yield StreamChunk(
             content="",
             is_final=True,
-            tool_calls=tool_calls,
-            usage=usage,
+            tool_calls=msg.tool_calls,
+            usage=msg.usage,
             message=msg,
         )
 

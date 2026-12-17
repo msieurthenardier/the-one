@@ -174,6 +174,21 @@ async def get_model_context_length(
     Reuses the cached ``list_models`` lookup so chip + telemetry resolution
     share a single round-trip when both fire for the same provider.
     """
+    return (await get_model_limits(base_url, api_key, model))[0]
+
+
+def _positive_int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+async def get_model_limits(
+    base_url: str,
+    api_key: str | None,
+    model: str,
+) -> tuple[int | None, int | None]:
+    """Return ``(context_length, top_provider.max_completion_tokens)`` for ``model`` from one
+    ``list_models`` pass (sortie 30 DD7). Either is ``None`` when unlisted; both are on any
+    fetch failure. ``top_provider`` rides ``extra='allow'`` as a dict and may be absent."""
     try:
         models = await list_models(base_url, api_key)
     except (httpx.HTTPError, ValueError) as e:
@@ -184,12 +199,17 @@ async def get_model_context_length(
             e,
             exc_info=True,
         )
-        return None
+        return None, None
 
     for entry in models:
         if entry.id == model:
-            return entry.context_length if isinstance(entry.context_length, int) else None
-    return None
+            context = entry.context_length if isinstance(entry.context_length, int) else None
+            top = getattr(entry, "top_provider", None)  # an ``extra='allow'`` dict, or absent
+            listed = (
+                _positive_int(top.get("max_completion_tokens")) if isinstance(top, dict) else None
+            )
+            return context, listed
+    return None, None
 
 
 async def get_model_capabilities(

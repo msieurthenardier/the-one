@@ -26,6 +26,20 @@ def test_step_limit_ok():
     assert c(info={"started": True, "step_limit": True}) == ("ok", "Stopped at the step limit.")
 
 
+def test_cut_off_ok_with_a_reason():
+    assert c(info={"started": True, "cut_off": "max_tokens"}) == (
+        "ok",
+        "The reply ran out of room.",
+    )
+
+
+def test_cut_off_loses_to_error_pause_and_cancel():
+    base = {"started": True, "cut_off": "max_tokens"}
+    assert c(info={**base, "error": "kaput"}) == ("failed", "kaput")
+    assert c(info={**base, "paused": "Notion"})[0] == "failed"
+    assert c(info={**base, "cancelled": True})[0] == "stopped"
+
+
 def test_paused():
     assert c(info={"paused": "Notion"}) == (
         "failed",

@@ -49,6 +49,25 @@ async def test_normal_turn_prints_nothing(monkeypatch) -> None:
     assert console.export_text() == ""
 
 
+async def test_cut_off_final_reply_prints_the_line(monkeypatch) -> None:
+    console = _capture(monkeypatch)
+    cli._print_cut_off_notice(Message.assistant("part", stop_reason="max_tokens"))
+    assert console.export_text().strip() == (
+        "Stopped: the reply ran out of room before it finished."
+    )
+
+
+async def test_normal_or_missing_reply_prints_no_cut_off_line(monkeypatch) -> None:
+    console = _capture(monkeypatch)
+    cli._print_cut_off_notice(Message.assistant("fine"))
+    cli._print_cut_off_notice(None)
+    # a cut-off message that still carries tool calls is not a cut-off reply
+    cli._print_cut_off_notice(
+        Message.assistant("", tool_calls=[ToolCall(id="c", name="t", arguments={})])
+    )
+    assert console.export_text() == ""
+
+
 def test_count_is_left_out_below_one() -> None:
     assert cli.step_limit_text(0).startswith(
         "Stopped: this agent reached its step limit for this message."

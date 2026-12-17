@@ -292,7 +292,8 @@ async def test_new_instance_starts_without_thinking_after_remembered(monkeypatch
 
 async def test_thinking_only_assistant_message_is_dropped(monkeypatch):
     """A thinking-only assistant message has no content left after the strip; the
-    API rejects an empty content list, so the message is dropped."""
+    API rejects an empty content list, so the message is dropped. Since sortie 30
+    (squawk 0367) the first attempt leaves it out too, so the two attempts match."""
     history = [
         Message.user("a"),
         Message.assistant(
@@ -302,7 +303,7 @@ async def test_thinking_only_assistant_message_is_dropped(monkeypatch):
     ]
     prov, rec = _prov(monkeypatch, side_effects=[make_bad_request(SQUAWK_400)])
     await prov.complete(history)
-    assert [m["role"] for m in rec.calls[0]["messages"]] == ["user", "assistant", "user"]
+    assert [m["role"] for m in rec.calls[0]["messages"]] == ["user", "user"]
     assert [m["role"] for m in rec.calls[1]["messages"]] == ["user", "user"]
     assert all(m["content"] != [] for m in rec.calls[1]["messages"])
 

@@ -165,6 +165,9 @@
       // client sends one turn at a time). Cleared on done, cancelled, a turn-ending system
       // frame, start_failed, a log wipe and a page_line for another session.
       pendingPageBubble: null,
+      // Sortie 30: the `cut_off` frame held until `done` draws it after the reply. Cleared on
+      // cancelled and on a log wipe.
+      pendingCutOff: null,
       currentAgentName: null,
       // M27 F3 L2: live tool_call_id -> tool name (tool_result events carry no
       // name), so a note tool's result can refresh the agent panel's notes.
