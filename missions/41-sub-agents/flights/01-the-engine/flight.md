@@ -1,6 +1,6 @@
 # Flight: The engine
 
-**Status**: landed
+**Status**: completed
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria
@@ -373,7 +373,7 @@ A HAT change that adds or alters behaviour goes through the fix-vs-feature gate.
 - [x] Leg 6: a turn's every ending stops its sub-agents; delete, purge, reset, restart and shutdown are wired; the browser flow passes; `make gate` green, and `make gate-full` if its last line asks
 - [x] Leg 7: the eval harness runs and scores sub-agent scenarios on scripted providers; the scenario set and measured config exist; `make gate` green
 - [x] Leg 8: the eval run recorded and its baseline committed; the default-prompt pins unchanged
-- [ ] Flight review, commit, draft PR, debrief
+- [x] Flight review, commit, draft PR, debrief (the debrief ran after the HAT, 2026-12-18: [`flight-debrief.md`](flight-debrief.md))
 - [x] Leg 9: operator HAT passed (2026-12-18; steps 4 and 9 skipped by the operator; two changes made in it: the drawer's Sub-agents line and the sub-agent prompt on Settings › Prompts); the merge is the operator's and follows the debrief
 
 ### Adaptation Criteria
