@@ -1,6 +1,6 @@
 # Sortie: Leaner gates, picked by doodlebug
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -222,12 +222,12 @@ Checked 2026-12-17 and 2026-12-18 by the Flight Director's survey (a read-only S
 - [x] Mission 41 Flight 1's pull request (#443) is merged, or the sortie branch is rebased over it; the branch is cut from current `main` after a fetch (merged 2026-12-18 as `8cec1e34`; branch `sortie/31-leaner-gates-picked-by-doodlebug` cut from it)
 - [x] doodlebug 0.2.0 or later answers on the host with a usable model (`doodlebug status`: `model.usable` true); `dbug index` has been run (re-verified at each leg: the index belongs to the host, not the repo) (2026-12-18: 0.2.0, model usable, 261 tests in scope, 256 with vectors, 5 without)
 - [x] The test map and the per-test store are usable on the host (the selector prints no "no usage map" line); their freshness is read at leg 1 and the store's hash recorded for the survey and DD12's check. No rebuild is planned, since this sortie changes tooling only; a stale-store warning is recorded, not acted on (2026-12-18: both files present; per-test store sha256 `a38ac264…e03d6`, the Mission 40 pin; the selector's own lines are read at leg 1's first command)
-- [ ] Host quiet before any gate (one gate at a time, at most 3 lanes); re-checked at each leg
+- [x] Host quiet before any gate (one gate at a time, at most 3 lanes); re-checked at each leg (the load before each gate is in the flight log; other projects' sessions loaded the host, so no run of this sortie is a lane budget reading)
 
 ### Pre-Flight Checklist
 - [x] All open questions resolved
 - [x] Design decisions documented
-- [ ] Prerequisites verified
+- [x] Prerequisites verified
 - [x] Validation approach defined
 - [x] Legs defined
 
@@ -252,13 +252,14 @@ Two legs. Leg 1 brings doodlebug in beside the old ranker's code and measures it
 - The leg's own gate with a sortie-level sentence, then (after the flight review and its fixes) the Developer-run `make gate-release`.
 
 ### Checkpoints
-- [ ] Leg 1: the cap stage's output is byte-identical after the mechanical cleanup
-- [ ] Leg 1: with a fake `dbug`, the query slots follow the settled rule and the candidate order follows the ranking in both tiers; every pin of DD1 is tested; every fallback prints `picker: none (<reason>)` and the gate passes
-- [ ] Leg 1: the survey's displacement counts, `replay` (NOT BLIND) and the select-only check recorded before and after; a real gate shows the picker line and its record carries `gate=standard`, the cap and the query
-- [ ] Leg 2: `search`, `search-check`, `search.py` and `vectors.py` are gone and nothing imports them; `replay` and the survey still run; the doc pins pass
-- [ ] Leg 2: a FULL change ends on the reason-worded line and asks for nothing; a selector failure of either kind exits non-zero; `make gate-full` prints the pointer and exits 2; `make gate-release` runs every lane in both engines
-- [ ] Leg 2: no copy of the rules names `gate-full` as a gate, "DD10", or the Flight Director's flight gate; the crew file has the Run Gate prompt and the definition of "nothing changed"
-- [ ] Flight review, fixes, then one Developer-run `make gate-release`; commit; draft PR
+*(The checkpoints below use the spec's original two-leg numbering; execution split the first into `cap-cleanup-and-baselines` and `doodlebug-picks`.)*
+- [x] Leg 1: the cap stage's output is byte-identical after the mechanical cleanup
+- [x] Leg 1: with a fake `dbug`, the query slots follow the settled rule and the candidate order follows the ranking in both tiers; every pin of DD1 is tested; every fallback prints `picker: none (<reason>)` and the gate passes
+- [x] Leg 1: the survey's displacement counts, `replay` (NOT BLIND) and the select-only check recorded before and after; a real gate shows the picker line and its record carries `gate=standard`, the cap and the query
+- [x] Leg 2: `search`, `search-check`, `search.py` and `vectors.py` are gone and nothing imports them; `replay` and the survey still run; the doc pins pass
+- [x] Leg 2: a FULL change ends on the reason-worded line and asks for nothing; a selector failure of either kind exits non-zero; `make gate-full` prints the pointer and exits 2; `make gate-release` runs every lane in both engines
+- [x] Leg 2: no copy of the rules names `gate-full` as a gate, "DD10", or the Flight Director's flight gate; the crew file has the Run Gate prompt and the definition of "nothing changed" (its evidence became a tree fingerprint at the flight review; other flights' own DD10s in `the_one/agents.md` stay)
+- [x] Flight review, fixes, then one Developer-run `make gate-release`; commit; draft PR (three review cycles, two fix passes; release gate passed, 26 lanes in both engines; commit `4d9b9957`; PR #444)
 
 ### Adaptation Criteria
 
@@ -292,11 +293,11 @@ No HAT leg: the surface is developer tooling, and its acceptance is the gates it
 ## Post-Flight
 
 ### Completion Checklist
-- [ ] All legs completed
-- [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated
-- [ ] Squawk 0505 marked completed with this sortie's commit
+- [x] All legs completed
+- [ ] Code merged (the operator's call; PR #444)
+- [x] Tests passing
+- [x] Documentation updated
+- [x] Squawk 0505 marked completed with this sortie's commit
 
 ### Verification
 - Criterion 1: unit tests with a fake `dbug` show the query slots and the candidate order following the ranking, and each fallback; a real gate's output shows `picker: doodlebug …`; with `DBUG` pointed at nothing the same gate shows `picker: none (…)` and passes.
