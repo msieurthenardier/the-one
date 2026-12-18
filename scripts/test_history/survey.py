@@ -20,11 +20,20 @@ import statistics
 import sys
 import time
 from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from scripts.test_history import cap, cap_render, cap_rule, classify, common, search, store
+from scripts.test_history import (
+    cap,
+    cap_render,
+    cap_rule,
+    classify,
+    common,
+    describe,
+    store,
+    survey_displace,
+)
 from scripts.test_map import per_test_resolve, select, testfiles
 from scripts.test_map import store as map_store
 
@@ -39,7 +48,6 @@ PER_FILE = (1, 2)
 EDITED_SHARE = (4, 5)  # the smallest EDITED_MAX admitting 4/5 of the ranges with edits
 DIVERT_SECONDS = 15.0
 SAMPLE_PER_FILE, SAMPLE_RESERVE = 1, 30
-QUERY_DOWN = "query ranking unavailable"  # the cap stage's warning when the query cannot rank
 
 
 @dataclass(frozen=True)
@@ -79,12 +87,15 @@ class RangeResult:
     narrow: dict[int, int] = field(default_factory=dict)  # line -> narrow-tier size
     edited_functions: int = 0
     edited_items: int = 0
-    old_no_query: Cell = field(default_factory=Cell)
-    old_query: Cell = field(default_factory=Cell)
+    old_no_query: Cell = field(default_factory=Cell)  # the old rule (legacy rule, no query)
     grid: dict[tuple[int, int, int, int], Cell] = field(default_factory=dict)  # E, R, L, C
     units: list[tuple[str, str, int]] = field(default_factory=list)  # top 5 by breadth
     hits_error: str | None = None
     all_areas: str = ""
+    # the cap stage's picker object (name, version, mode, ranked, without_vectors, reason)
+    picker: dict[str, Any] = field(default_factory=dict)
+    # None: the picker gave no ranking for this range (it is in neither displacement sum)
+    displacement: survey_displace.Displacement | None = None
     inp: cap.Inputs | None = field(default=None, repr=False)
 
     @property
@@ -112,6 +123,19 @@ class Summary:
     old_change: float | None = None  # median change picks, the old rule with the query
     spread: dict[int, tuple[float | None, float | None]] = field(default_factory=dict)
     query_unavailable: int = 0
+    # sortie 31 DD3: the picker's mode and "without vectors" per ranked range, the ranges it did
+    # not rank (commit, reason: in neither displacement sum) and the two displacement figures
+    ranked_ranges: int = 0
+    modes: dict[str, int] = field(default_factory=dict)
+    without_vectors: list[int] = field(default_factory=list)
+    unranked: list[tuple[str, str]] = field(default_factory=list)
+    cap_bound_ranges: int = 0
+    order_displaced: int = 0
+    order_picked: int = 0
+    literal_displaced: int = 0
+    literal_picked: int = 0
+    broad_displaced: int = 0
+    broad_picked: int = 0
 
 
 @dataclass
@@ -208,34 +232,55 @@ def edited_cost(inp: cap.Inputs) -> tuple[int, int]:
 
 
 def analyse_light(
-    rng: Range, inp: cap.Inputs, seconds: float = 0.0, query_ok: bool = True
+    rng: Range,
+    inp: cap.Inputs,
+    seconds: float = 0.0,
+    query_ok: bool = True,
+    picker: dict[str, Any] | None = None,
 ) -> RangeResult:
-    """What the blind checks read: the old rule's two cells, the overflow flag and the edited
-    cost, without the candidate-parameter grid."""
-    result = RangeResult(rng, full=inp.by_score, seconds=seconds, query_ok=query_ok, inp=inp)
+    """What the blind checks read: the old rule's cells, the overflow flag and the edited cost,
+    without the candidate-parameter grid. The old rule is the legacy rule with no query."""
+    result = RangeResult(
+        rng,
+        full=inp.by_score,
+        seconds=seconds,
+        query_ok=query_ok,
+        picker=dict(picker or {}),
+        inp=inp,
+    )
     order = cap.step2_items(inp)
-    result.old_no_query = old_cell(replace(inp, similarity={}))
-    result.old_query = old_cell(inp)
+    result.old_no_query = old_cell(inp)
     result.overflow = len(order) > result.old_no_query.change
     result.edited_functions, result.edited_items = edited_cost(inp)
     return result
 
 
 def analyse(
-    rng: Range, inp: cap.Inputs, seconds: float = 0.0, query_ok: bool = True
+    rng: Range,
+    inp: cap.Inputs,
+    seconds: float = 0.0,
+    query_ok: bool = True,
+    picker: dict[str, Any] | None = None,
 ) -> RangeResult:
-    """Rank *inp* (built with the query) under the old rule with and without it and under every
-    candidate parameter set."""
-    result = RangeResult(rng, full=inp.by_score, seconds=seconds, query_ok=query_ok, inp=inp)
+    """Rank *inp* (built with the query's doodlebug ranking) under the old rule (no query) and
+    under every candidate parameter set, and measure what the rank displaces (sortie 31 DD3)."""
+    result = RangeResult(
+        rng,
+        full=inp.by_score,
+        seconds=seconds,
+        query_ok=query_ok,
+        picker=dict(picker or {}),
+        inp=inp,
+    )
     result.run_floors = inp.run_floors
     result.floor_items = sum(len(items) for _k, _n, items in inp.floors)
     order = cap.step2_items(inp)
     result.f_candidates = sum(1 for _i, mark, _n in order if mark == "f")
     result.file_candidates = len(order) - result.f_candidates
-    bare = replace(inp, similarity={})
-    result.old_no_query = old_cell(bare)
-    result.old_query = old_cell(inp)
+    result.old_no_query = old_cell(inp)
     result.overflow = len(order) > result.old_no_query.change
+    if inp.file_rank:
+        result.displacement = survey_displace.displacement(inp)
     for line in LINES:
         probe = cap_rule.Params(line, 1, 0, 0)
         result.narrow[line] = sum(1 for s in cap_rule.step2_order(inp, probe) if s.tier == 0)
@@ -284,6 +329,27 @@ def broad_line_rule(
     return (max(fitting) if fitting else LINES[0]), budget, medians
 
 
+def _displacement_totals(out: Summary, results: list[RangeResult]) -> None:
+    """The picker's modes, "without vectors" and the two displacement sums over the ranges it
+    ranked; the ranges it did not rank are listed with their reason and left out of every sum."""
+    for r in results:
+        d = r.displacement
+        if d is None:
+            out.unranked.append((r.rng.commit, str(r.picker.get("reason") or "no ranking")))
+            continue
+        out.ranked_ranges += 1
+        mode = str(r.picker.get("mode") or "-")
+        out.modes[mode] = out.modes.get(mode, 0) + 1
+        out.without_vectors.append(int(r.picker.get("without_vectors") or 0))
+        out.cap_bound_ranges += d.cap_bound
+        out.order_displaced += d.displaced
+        out.order_picked += d.picked
+        out.literal_displaced += d.literal_displaced
+        out.literal_picked += d.literal_picked
+        out.broad_displaced += d.broad_displaced
+        out.broad_picked += d.broad_picked
+
+
 def summarize(results: list[RangeResult], passed: int) -> Summary:
     out = Summary(passed_records=passed)
     out.full_floor = full_floor_size(results)
@@ -294,8 +360,9 @@ def summarize(results: list[RangeResult], passed: int) -> Summary:
         out.broad_lines[r], out.budgets[r], out.narrow_medians[r] = broad_line_rule(
             results, out.full_floor, out.edited_max, r
         )
-    over = [r for r in results if r.overflow and r.inp is not None and r.inp.similarity]
-    out.old_change = median([r.old_query.change for r in over])
+    _displacement_totals(out, results)
+    over = [r for r in results if r.overflow and r.inp is not None and r.inp.file_rank]
+    out.old_change = median([r.old_no_query.change for r in over])
     for r in RESERVES:
         key = (out.edited_max, r, out.broad_lines[r], 1)
         out.gives_up[r] = median([x.grid[key].change for x in over])
@@ -392,17 +459,16 @@ def run_survey(
     for n, rng in enumerate(ranges):
         sel = select.select(repo, rng.spec)
         change, files = cap.change_and_files(repo, rng.spec)
-        query = search.strip_title(rng.subject)
+        query = describe.strip_title(rng.subject)
         args = dict(query=query, directory=history, engines=engines, files=files, cutoff=rng.cutoff)
-        if n == 0:  # a cold start (the embedding model) is not a gate's cost
-            cap.inputs(repo, sel, change, **args)
         t0 = time.monotonic()
+        # the picker ranks at the range's own revision (``change.new_rev``), once per range
         out, inp = cap.inputs(repo, sel, change, **args)
         cap.rank(inp, [])
         seconds = time.monotonic() - t0
-        ok = not any(w.startswith(QUERY_DOWN) for w in out.warnings)
+        ok = not any(w.startswith(cap.PICKER_DOWN) for w in out.warnings)
         make = analyse_light if light else analyse
-        results.append(make(rng, inp, round(seconds, 2), ok))
+        results.append(make(rng, inp, round(seconds, 2), ok, out.picker))
         if progress:
             progress(n + 1, len(ranges), rng, seconds)
     return results
@@ -439,9 +505,9 @@ def check_reserve(results: list[RangeResult]) -> Check:
     """On every overflowing range whose query ranked, the reserve is honoured: ``reserve ==
     min(QUERY_RESERVE, free - edited items)`` and 3b picked at least that many."""
     check = Check("the reserve is honoured", None)
-    ranges = [r for r in results if r.overflow and r.inp is not None and r.inp.similarity]
+    ranges = [r for r in results if r.overflow and r.inp is not None and r.inp.file_rank]
     if not ranges:
-        check.lines.append("no ranges (no overflowing range had a query similarity)")
+        check.lines.append("no ranges (no overflowing range had a doodlebug ranking)")
         return check
     bad: list[str] = []
     short = 0
@@ -476,7 +542,7 @@ def check_specificity(results: list[RangeResult]) -> Check:
     for r in results:
         if not r.overflow or r.inp is None:
             continue
-        before = r.old_query.median_narrowest
+        before = r.old_no_query.median_narrowest
         after = rule_cell(r.inp, cap.PARAMS).median_narrowest
         if before is not None and after is not None:
             old.append(before)

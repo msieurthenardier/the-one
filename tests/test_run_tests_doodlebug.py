@@ -28,6 +28,7 @@ if [[ "${1:-}" == "--version" ]]; then
   exit 0
 fi
 printf '%s\n' "$*" >> "${FAKE_DBUG_LOG:?}"
+if [[ "$1" == record ]]; then printf '%s\0' "$@" > "${FAKE_DBUG_LOG}.argv"; fi
 if [[ "$1" == begin ]]; then
   while [[ $# -gt 0 ]]; do
     if [[ "$1" == --out-state ]]; then printf '{}' > "$2"; fi
@@ -345,8 +346,90 @@ def test_help_documents_the_hook_and_every_knob() -> None:
     out = subprocess.run(
         ["bash", str(SCRIPT), "--help"], capture_output=True, text=True, timeout=30
     ).stdout
-    for needle in ("DOODLEBUG_RECORD=0", "DOODLEBUG_TIMEOUT", "DOODLEBUG_RUN_LABEL", "DBUG"):
+    knobs = ("DOODLEBUG_RECORD=0", "DOODLEBUG_TIMEOUT", "DOODLEBUG_RUN_LABEL", "DBUG")
+    for needle in (*knobs, "THE_ONE_GATE_KIND"):
         assert needle in out
+
+
+# --- a gate says so (sortie 31, DD6) --------------------------------------------------------
+
+
+def _record_argv(rig: Rig) -> list[str]:
+    """The one-argument-per-element argv of the `record` call (the fake writes it NUL-split)."""
+    raw = Path(str(rig.log) + ".argv").read_bytes().decode()
+    return raw.split("\0")[:-1]
+
+
+def _selections(rig: Rig) -> list[str]:
+    return [a for a in _record_argv(rig) if a.startswith("--selection=")]
+
+
+def _capped_run(rig: Rig, header: list[str], **env: str) -> subprocess.CompletedProcess[str]:
+    sel = rig.root / "gate-capped.txt"
+    sel.write_text(
+        "\n".join(["# capped", "# engines: chromium", *header, "# child 1"])
+        + "\ntests/browser/test_flow_picker.py::test_a\n"
+    )
+    proc = rig.run("--parallel", "3", "--select", str(sel), **env)
+    assert proc.returncode == 0, proc.stderr
+    return proc
+
+
+def test_a_standard_gate_record_carries_its_kind_cap_and_query(rig: Rig) -> None:
+    _capped_run(rig, ["# cap: 100", "# query: the chat composer"], THE_ONE_GATE_KIND="standard")
+    assert _selections(rig) == [
+        "--selection=--engines=chromium",
+        "--selection=gate=standard",
+        "--selection=cap=100",
+        "--selection=query=the chat composer",
+    ]
+
+
+def test_a_standard_gate_with_no_query_records_no_query(rig: Rig) -> None:
+    _capped_run(rig, ["# cap: 100", "# query:"], THE_ONE_GATE_KIND="standard")
+    assert _selections(rig)[1:] == ["--selection=gate=standard", "--selection=cap=100"]
+
+
+def test_a_release_gate_record_carries_the_release_kind(rig: Rig) -> None:
+    assert rig.run("--lane", "routing", THE_ONE_GATE_KIND="release").returncode == 0
+    assert _selections(rig) == ["--selection=--engines=chromium,webkit", "--selection=gate=release"]
+
+
+def test_with_the_kind_unset_the_record_arguments_are_exactly_the_old_ones(rig: Rig) -> None:
+    _capped_run(rig, ["# cap: 100", "# query: the chat composer"])
+    assert _selections(rig) == ["--selection=--engines=chromium"]
+    args = _record_argv(rig)
+    assert args[0] == "record" and "--label" in args and "--state" in args
+    assert not [a for a in args if a.startswith(("--selection=gate", "--selection=cap"))]
+
+
+def test_the_kind_is_passed_whatever_the_value_holds(rig: Rig) -> None:
+    """The opposite of the unset case: a set variable always shows up, as its own argument."""
+    _capped_run(rig, ["# cap: 7", "# query: q"], THE_ONE_GATE_KIND="anything at all")
+    assert "--selection=gate=anything at all" in _selections(rig)
+
+
+def test_a_query_with_spaces_quotes_and_a_leading_dash_is_one_argument_intact(rig: Rig) -> None:
+    query = '-x it\'s "quoted" $HOME `ls` ; a   b'
+    _capped_run(rig, ["# cap: 100", f"# query: {query}"], THE_ONE_GATE_KIND="standard")
+    assert f"--selection=query={query}" in _record_argv(rig)
+
+
+def test_a_query_over_200_characters_is_clipped_to_200(rig: Rig) -> None:
+    query = "".join(str(n % 10) for n in range(300))
+    _capped_run(rig, ["# cap: 100", f"# query: {query}"], THE_ONE_GATE_KIND="standard")
+    [got] = [s for s in _selections(rig) if s.startswith("--selection=query=")]
+    assert got == "--selection=query=" + query[:200] and len(got.split("=", 2)[2]) == 200
+
+
+def test_a_capped_file_with_no_cap_line_records_no_cap(rig: Rig) -> None:
+    _capped_run(rig, ["# query: q"], THE_ONE_GATE_KIND="standard")
+    assert _selections(rig)[1:] == ["--selection=gate=standard", "--selection=query=q"]
+
+
+def test_a_run_that_is_not_capped_records_the_kind_alone(rig: Rig) -> None:
+    assert rig.run("--lane", "routing", THE_ONE_GATE_KIND="standard").returncode == 0
+    assert _selections(rig)[1:] == ["--selection=gate=standard"]
 
 
 # --- never changes the run ------------------------------------------------------------------

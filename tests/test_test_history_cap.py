@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from scripts.test_history import cap, catalog, classify, freshness, report, search, store
+from scripts.test_history import (
+    cap,
+    cap_render,
+    catalog,
+    classify,
+    freshness,
+    picker,
+    report,
+    store,
+)
 from scripts.test_map import diff
 from scripts.test_map.select import Selection
 
@@ -200,14 +210,6 @@ def test_by_score_runs_on_full_only_and_adds_the_other_engine_twin() -> None:
 # --- the query orders (L3 A2-A6) ------------------------------------------------------------
 
 
-def test_step2_hits_order_ignores_similarity():
-    a, b, c = (fn(F, n) for n in "abc")
-    kw = {"function_hits": {a: 5, b: 1, c: 1}, "similarity": {a: 0.2, b: 0.9, c: 0.9}}
-    got = cap.rank(inputs(**kw, scores={c: 3}))
-    assert picked(got)[0] == (a, "change:0/5f")  # most hits first, though the least similar
-    assert "/0.20" not in picked(got)[0][1]
-
-
 def test_step2_hits_order_keeps_function_level_before_file_level_hits() -> None:
     a, b = fn(F, "a"), fn(F, "b")
     got = cap.rank(inputs(function_hits={a: 1}, file_hits={b: 9}))
@@ -220,90 +222,18 @@ def test_step2_items_gives_the_whole_order_with_levels_for_the_diagnostics() -> 
     assert got == [(b, "f", 3), (a, "f", 1), (c, "F", 2)]
 
 
-def test_in_file_picks_by_query_files_by_best_function_then_functions_by_similarity() -> None:
-    funcs = {fn(F, f"f{i}"): [fn(F, f"f{i}")] for i in range(2)}
-    funcs.update({fn(G, f"g{i}"): [fn(G, f"g{i}")] for i in range(2)})
-    sim = {fn(F, "f0"): 0.3, fn(F, "f1"): 0.5, fn(G, "g0"): 0.1, fn(G, "g1"): 0.6}
-    got = cap.rank(inputs(functions=funcs, files=[F, G], similarity=sim))
-    assert picked(got) == [
-        (fn(G, "g1"), "in-file:1/0.60"),  # file G's best function leads (file rank 1)
-        (fn(G, "g0"), "in-file:1/0.10"),
-        (fn(F, "f1"), "in-file:2/0.50"),
-        (fn(F, "f0"), "in-file:2/0.30"),
-    ]
-
-
-def test_in_file_by_query_keeps_the_edited_first_and_the_per_file_pass_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cap, "INFILE_PER_FILE", 2)
-    funcs = {fn(F, f"f{i}"): [fn(F, f"f{i}")] for i in range(4)}
-    funcs.update({fn(G, "g0"): [fn(G, "g0")]})
-    sim = {fn(F, f"f{i}"): 0.9 - i / 10 for i in range(4)} | {fn(G, "g0"): 0.5}
-    got = cap.rank(inputs(functions=funcs, files=[F, G], similarity=sim, edited=[fn(F, "f3")]))
-    assert [i.split("::")[1] for i, _ in picked(got)] == ["f3", "f0", "f1", "g0", "f2"]
-    assert picked(got)[0][1] == "in-file:edited"
-
-
-def test_in_file_by_query_ties_break_by_path_and_id() -> None:
-    funcs = {fn(G, "b"): [fn(G, "b")], fn(G, "a"): [fn(G, "a")], fn(F, "z"): [fn(F, "z")]}
-    got = cap.rank(inputs(functions=funcs, files=[F, G], similarity=dict.fromkeys(funcs, 0.5)))
-    assert [i for i, _ in picked(got)] == [fn(F, "z"), fn(G, "a"), fn(G, "b")]
-
-
-def test_query_picks_run_after_in_file_few_a_file_best_files_first_with_a_total_limit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(cap, "QUERY_PER_FILE", 2)
-    monkeypatch.setattr(cap, "QUERY_MAX_ITEMS", 3)
-    funcs = {fn(F, f"f{i}"): [fn(F, f"f{i}")] for i in range(3)}
-    funcs.update({fn(G, f"g{i}"): [fn(G, f"g{i}")] for i in range(3)})
-    sim = {fn(F, f"f{i}"): 0.4 - i / 100 for i in range(3)} | {fn(G, "g0"): 0.1, fn(G, "g1"): 0.8}
-    sim[fn(G, "g2")] = 0.7
-    got = cap.rank(inputs(functions=funcs, function_hits={fn(F, "f2"): 1}, similarity=sim))
-    assert picked(got) == [
-        (fn(F, "f2"), "change:0/1f"),
-        (fn(G, "g1"), "query:1/0.80"),
-        (fn(G, "g2"), "query:1/0.70"),  # at most 2 a file
-        (fn(F, "f0"), "query:2/0.40"),  # the third item; then the total limit stops it
-    ]
-    assert got[1]["query"] == 3
-
-
-def test_query_picks_run_on_full_and_take_the_representative_items() -> None:
-    a = fn(F, "a")
-    funcs = {a: eng(a, "chromium", "webkit"), fn(G, "b"): [fn(G, "b")]}
-    got = cap.rank(
-        inputs(
-            functions=funcs, by_score=True, run_floors=True, similarity={a: 0.5, fn(G, "b"): 0.4}
-        )
-    )
-    assert picked(got) == [
-        (a + "[chromium]", "query:1/0.50"),
-        (a + "[webkit]", "query:1/0.50"),
-        (fn(G, "b"), "query:2/0.40"),
-    ]
-
-
-def test_no_similarities_means_no_query_picks_and_the_no_query_in_file_order() -> None:
+def test_the_legacy_in_file_step_orders_by_score_and_needs_a_picked_file() -> None:
     assert picked(cap.rank(inputs(functions={fn(F, "a"): [fn(F, "a")]}, by_score=True))) == []
     got = cap.rank(inputs(files=[F], scores={fn(F, "b"): 2}))
     assert picked(got)[0] == (fn(F, "b"), "in-file:score")
 
 
-def test_a_query_alone_picks_nothing_when_the_change_triggers_nothing() -> None:
-    sim = {fn(F, n): 0.9 for n in "abc"}
-    inp = inputs(similarity=sim)
+def test_nothing_triggered_picks_nothing_and_every_trigger_counts() -> None:
+    inp = inputs()
     assert inp.triggered is False and cap.rank(inp)[0] == []
-    assert inputs(similarity=sim, files=["tests/browser/none.py"]).triggered is True
+    assert inputs(files=["tests/browser/none.py"]).triggered is True
     for trigger in ({"run_floors": True}, {"by_score": True}, {"function_hits": {"x": 1}}):
         assert inputs(**trigger).triggered is True
-
-
-def test_a_zero_vector_query_ranks_by_the_tie_breaks_without_a_crash() -> None:
-    sim = {fn(F, n): 0.0 for n in "abc"}
-    got = cap.rank(inputs(similarity=sim, files=[F]))
-    assert [i for i, _ in picked(got)] == [fn(F, n) for n in "abc"]
 
 
 def test_children_are_balanced_longest_first_and_a_file_stays_in_one() -> None:
@@ -434,11 +364,8 @@ def test_change_and_files_applies_source_only_and_only(monkeypatch: pytest.Monke
 # --- the stage -----------------------------------------------------------------------------
 
 
-_DIAG = {"fallback_lines": 0, "fallback_paths": [], "added": []}  # the resolver's diagnostics
-
-
-def _no_model():
-    raise OSError("no model in unit tests")
+# the resolver's diagnostics
+_DIAG = {"fallback_lines": 0, "fallback_paths": [], "added": [], "unmeasured": [], "units": []}
 
 
 def _record(test: str, items: list[str], *, lane: str | None = "chats", marks=()) -> dict:
@@ -466,8 +393,16 @@ def stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         hits=SimpleNamespace(error=None, function={}, file={}, **_DIAG),
         calls=[],
     )
-    # No model: a query's ranking degrades unless a test installs a fake session.
-    monkeypatch.setattr(search, "LOAD_BACKEND", _no_model)
+    # No real doodlebug in a unit test: a fake picker answers (default: no ranking) and keeps
+    # its calls; a test sets ``state.answer`` to a ``picker.Ranking`` to rank.
+    state.answer = picker.none("no picker in unit tests")
+    state.picker_calls = []
+
+    def fake_rank_files(repo, query, rev, files):
+        state.picker_calls.append((repo, query, rev, set(files)))
+        return state.answer
+
+    monkeypatch.setattr(cap.picker, "rank_files", fake_rank_files)
     monkeypatch.setattr(cap.catalog, "sync", lambda repo, directory=None: state.result)
     monkeypatch.setattr(cap.freshness, "default_base", lambda repo: "main-base")
     monkeypatch.setattr(
@@ -578,6 +513,57 @@ def test_a_change_with_no_base_has_no_hits_and_says_so(stage) -> None:
     assert got.counts["floor"] == 2  # floors run on FULL
 
 
+def _sync_result(before: int | None, after: int | None) -> catalog.SyncResult:
+    return catalog.SyncResult(
+        catalog.Catalog({}, {}), collected=after is not None, items_before=before, items_after=after
+    )
+
+
+def test_a_collect_that_finds_fewer_items_warns_with_both_numbers() -> None:
+    warning = cap.collected_count_warning(_sync_result(120, 90))
+    assert warning is not None and "120" in warning and "90" in warning
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (None, 90),  # a first catalog: nothing to compare with
+        (90, 90),  # unchanged
+        (90, 120),  # higher
+        (120, None),  # no collect ran
+        (None, None),
+    ],
+)
+def test_no_collected_count_warning_on_a_first_catalog_a_steady_or_higher_count_or_no_collect(
+    before: int | None, after: int | None
+) -> None:
+    assert cap.collected_count_warning(_sync_result(before, after)) is None
+
+
+def test_the_stage_adds_the_collected_count_warning_to_its_warnings(stage) -> None:
+    stage.result.items_before, stage.result.items_after = 50, 40
+    got = cap.run(Path("."), Selection(base="b" * 40), stage.change, directory=Path("."))
+    assert [w for w in got.warnings if "fell from 50 to 40" in w]
+    stage.result.items_after = 50
+    got = cap.run(Path("."), Selection(base="b" * 40), stage.change, directory=Path("."))
+    assert not [w for w in got.warnings if "fell from" in w]
+
+
+@pytest.mark.parametrize("kind", ["harness", "unmapped", "change", "map", "error"])
+def test_the_capped_selection_carries_the_full_kind_to_its_json(stage, kind: str) -> None:
+    sel = Selection()
+    sel.set_full(f"because {kind}", kind)
+    got = cap.run(Path("."), sel, stage.change, directory=Path("."))
+    assert got.full_kind == kind and got.full_reason == f"because {kind}"
+    assert json.loads(cap_render.as_json(got, {}))["full_kind"] == kind
+
+
+def test_a_selection_that_is_not_full_has_no_full_kind_in_the_capped_json(stage) -> None:
+    got = cap.run(Path("."), Selection(base="b" * 40), stage.change, directory=Path("."))
+    assert got.full_kind is None
+    assert json.loads(cap_render.as_json(got, {}))["full_kind"] is None
+
+
 def test_history_off_works_in_memory_and_says_so(stage, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("THE_ONE_TEST_HISTORY", "0")
     got = cap.run(Path("."), Selection(), stage.change, directory=Path("."))
@@ -590,7 +576,9 @@ def test_a_change_that_triggers_nothing_picks_nothing(
     monkeypatch.setattr(
         cap.code_match,
         "measured",
-        lambda *a, **k: SimpleNamespace(function_hits={}, file_hits={}, warnings=[]),
+        lambda *a, **k: SimpleNamespace(
+            function_hits={}, file_hits={}, warnings=[], breadths={}, reached={}
+        ),
     )
     got = cap.run(Path("."), Selection(base="b" * 40), stage.change, directory=Path("."))
     assert got.picks == [] and got.children == [[], [], []]
@@ -608,98 +596,131 @@ def test_the_no_query_warning_is_given_only_with_picked_files(
     assert cap.NO_QUERY_WARNING not in with_query.warnings and with_query.query == "x"
 
 
-class _FakeSession:
-    """Stands in for ``search.Session``: remembers how it was built and ranks as told."""
-
-    made: list = []
-    sims: dict = {}
-
-    def __init__(self, repo, directory, *, prepared=None):
-        self.args = (repo, directory, prepared)
-        _FakeSession.made.append(self)
-
-    def rank(self, query):
-        _FakeSession.queries.append(query)
-        return [({"test": t}, s) for t, s in self.sims.items()]
-
-    queries: list = []
-
-
-@pytest.fixture
-def fake_session(monkeypatch: pytest.MonkeyPatch):
-    _FakeSession.made, _FakeSession.queries = [], []
-    monkeypatch.setattr(search, "Session", _FakeSession)
-    return _FakeSession
-
-
-def test_a_query_ranks_once_from_the_stage_s_own_prepared_state(stage, fake_session) -> None:
-    fake_session.sims = {stage.b: 0.7, stage.a: 0.2}
+def test_a_query_asks_the_picker_once_for_the_changes_revision_and_the_collected_files(
+    stage,
+) -> None:
+    stage.answer = picker.Ranking(version="0.2.0", mode="fused", paths=(F,), without_vectors=2)
     sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
-    got = cap.run(
-        Path("."),
-        sel,
-        stage.change,
-        query="the\ncomposer",
-        directory=Path("/d"),
-    )
-    (session,) = fake_session.made
-    repo, directory, prepared = session.args
-    assert directory == Path("/d") and prepared.directory == Path("/d")
-    assert prepared.result is stage.result and prepared.records  # no second sync or annotate
-    assert fake_session.queries == ["the composer"]
+    got = cap.run(Path("."), sel, stage.change, query="the\ncomposer", directory=Path("/d"))
+    # one call: the sanitized query, the change's new revision (None: the working tree) and the
+    # files of the collected functions (c is in no lane, but its file is a's)
+    assert stage.picker_calls == [(Path("."), "the composer", None, {F})]
+    assert got.picker == {
+        "name": "doodlebug",
+        "version": "0.2.0",
+        "mode": "fused",
+        "ranked": 1,
+        "without_vectors": 2,
+        "reason": "",
+        "quota": [],
+    }
     # the rule's reason: score/hits, level and the narrow tier with its narrowest breadth
     assert [p.reason for p in got.picks if p.step == "change"] == ["change:0/2f/n1"]
     assert got.step2 == [(stage.b, "f", 2)] and got.step2_functions == 1 and got.step2_files == 0
 
 
-def test_the_vectors_directory_is_the_history_store_when_history_is_on(
-    stage, fake_session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(cap.store, "store_dir", lambda *, repo: Path("/store"))
-    sel = Selection(floor_trigger=True, base="b" * 40)
-    cap.run(Path("."), sel, stage.change, query="q")
-    assert fake_session.made[0].args[2].directory == Path("/store")
-    monkeypatch.setenv("THE_ONE_TEST_HISTORY", "0")
-    cap.run(Path("."), sel, stage.change, query="q")
-    assert fake_session.made[1].args[2].directory is None
+def test_the_inputs_hold_the_file_rank(stage) -> None:
+    stage.answer = picker.Ranking(version="0.2.0", mode="fused", paths=(F,))
+    sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
+    _out, inp = cap.inputs(Path("."), sel, stage.change, query="q", directory=Path("."))
+    assert inp.file_rank == {F: 1}
 
 
-def test_a_failing_search_degrades_to_the_no_query_order_with_a_warning(stage) -> None:
+def test_the_picker_is_asked_for_the_revision_the_change_names(stage) -> None:
+    change = diff.Change(base="b" * 40, new_rev="abc123", files=[diff.FileChange(F, "M")])
+    sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
+    cap.inputs(Path("."), sel, change, query="q", directory=Path("."), new_rev="zzz")
+    assert [call[2] for call in stage.picker_calls] == ["abc123"]  # not inputs' own new_rev
+
+
+def test_a_failed_picker_degrades_to_the_no_query_order_with_a_warning(stage) -> None:
+    stage.answer = picker.none("exit 2")
     sel = Selection(floor_trigger=True, base="b" * 40, engines=["chromium"])
     got = cap.run(Path("."), sel, stage.change, query="q", directory=Path("."))
-    warning = next(w for w in got.warnings if w.startswith("query ranking unavailable:"))
-    assert "no model in unit tests" in warning and warning.endswith("using the no-query order")
+    assert "doodlebug ranking unavailable: exit 2; using the no-query order" in got.warnings
+    assert got.picker == picker.none("exit 2").info()
     assert [(p.item, p.reason) for p in got.picks if p.step == "change"] == [
         (stage.b, "change:0/2f/n1")
     ]
 
 
-def test_a_search_session_that_raises_anything_never_crashes_the_stage(
-    stage, fake_session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def boom(self, query):
-        raise ValueError("matrix mismatch")
+def test_a_missing_doodlebug_never_crashes_the_stage(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the real picker, pointed at nothing: no process is started
+    monkeypatch.setenv("DBUG", "/nonexistent/dbug")
+    picker.clear_cache()
+    out = cap.Capped(query="q")
+    inp = cap.Inputs({F + "::a": [F + "::a"]})
+    cap._rank_by_picker(Path("."), out, inp, None, "q")
+    assert out.picker["name"] == "none" and out.picker["reason"] == "dbug not found"
+    assert out.warnings == [
+        "doodlebug ranking unavailable: dbug not found; using the no-query order"
+    ]
+    assert inp.file_rank == {}
+    picker.clear_cache()
 
-    monkeypatch.setattr(_FakeSession, "rank", boom)
-    got = cap.run(Path("."), Selection(floor_trigger=True), stage.change, query="q")
-    assert any("matrix mismatch" in w for w in got.warnings) and got.picks
 
-
-def test_a_query_alone_opens_no_session_for_a_change_that_triggers_nothing(
-    stage, fake_session, monkeypatch: pytest.MonkeyPatch
+def test_a_query_alone_asks_the_picker_nothing_for_a_change_that_triggers_nothing(
+    stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         cap.code_match,
         "measured",
-        lambda *a, **k: SimpleNamespace(function_hits={}, file_hits={}, warnings=[]),
+        lambda *a, **k: SimpleNamespace(
+            function_hits={}, file_hits={}, warnings=[], breadths={}, reached={}
+        ),
     )
     got = cap.run(Path("."), Selection(base="b" * 40), stage.change, query="anything")
-    assert got.picks == [] and fake_session.made == []
+    assert got.picks == [] and stage.picker_calls == []
+    assert got.picker == picker.none("nothing to rank").info()
+    assert not any(w.startswith(cap.PICKER_DOWN) for w in got.warnings)
 
 
-def test_no_query_opens_no_session(stage, fake_session) -> None:
-    cap.run(Path("."), Selection(floor_trigger=True), stage.change)
-    assert fake_session.made == []
+def test_no_query_asks_the_picker_nothing(stage) -> None:
+    got = cap.run(Path("."), Selection(floor_trigger=True), stage.change)
+    assert stage.picker_calls == [] and got.picker == picker.none("no query").info()
+
+
+def test_the_passage_function_is_read_at_the_ranked_revision_and_outside_a_function_is_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = (
+        '"""docstring"""\n'  # 1
+        "\n"
+        "def helper():\n"  # 3
+        "    return 1\n"
+        "\n"
+        "def test_one():\n"  # 6
+        "    assert 1\n"  # 7
+        "\n"
+        "class TestG:\n"  # 9
+        "    def test_two(self):\n"  # 10
+        "        assert 2\n"  # 11
+    )
+    made: list = []
+
+    class Sources:
+        def __init__(self, repo, rev):
+            made.append((repo, rev))
+
+        def read(self, path):
+            return source
+
+    monkeypatch.setattr(cap.testfiles, "Sources", Sources)
+    c, d = "tests/browser/test_c.py", "tests/browser/test_d.py"
+    functions = {fn(F, "test_one"): [], fn(G, "test_one"): [], fn(c, "test_one"): []}
+    ranking = picker.Ranking(
+        paths=(F, G, c, d),
+        spans={
+            F: (6, 7),  # inside test_one
+            G: (5, 7),  # starts before the function
+            c: (1, 1),  # the docstring: no function
+            d: (10, 11),  # inside TestG::test_two, which is not collected there
+        },
+    )
+    got = cap._passage_functions(Path("r"), "abc", ranking, functions)
+    assert got == {F: fn(F, "test_one")} and made == [(Path("r"), "abc")]
+    cap._passage_functions(Path("r"), None, ranking, functions)
+    assert made[-1] == (Path("r"), None)  # the working tree
 
 
 def test_the_replay_seams_skip_the_floor_and_reach_the_resolver(
@@ -727,6 +748,8 @@ def test_the_resolver_diagnostics_reach_capped_and_the_json(stage) -> None:
         fallback_lines=3,
         fallback_paths=["x.js"],
         added=["new.js"],
+        unmeasured=[],
+        units=[],
     )
     got = cap.run(Path("."), Selection(floor_trigger=True), stage.change)
     assert (got.fallback_lines, got.fallback_paths, got.added) == (3, ["x.js"], ["new.js"])

@@ -29,6 +29,21 @@ _ROUTE_ARG = {"goto": (2, "route"), "goto_settled": (2, "route"), "open_destinat
 _TESTID = re.compile(r"""data-testid=["']?([\w-]+)""")
 _API = re.compile(r"/api/[\w\-/.]*")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+TITLE_LABELS = ("Mission", "Sortie", "Flight")
+_COMMIT_LABEL = re.compile(r"^flight/\d+(\s+leg \d+)?: ")
+
+
+def strip_title(title: str) -> str:
+    """A title without its leading ``Mission|Sortie|Flight ...: `` label (up to the first
+    ``": "``, only when the title starts with one of those words) or its ``flight/N: `` /
+    ``flight/N leg M: `` commit-subject label (frozen for the replay, M40 F3 DD14)."""
+    commit_label = _COMMIT_LABEL.match(title)
+    if commit_label:
+        return title[commit_label.end() :].strip()
+    words = title.split(None, 1)
+    if words and words[0] in TITLE_LABELS and ": " in title:
+        return title.split(": ", 1)[1].strip()
+    return title.strip()
 
 
 @dataclass

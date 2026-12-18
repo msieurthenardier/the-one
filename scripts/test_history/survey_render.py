@@ -6,11 +6,14 @@ from __future__ import annotations
 import json
 
 from scripts.test_history import survey as sv
+from scripts.test_history import survey_displace as dis
 
 SETTINGS = (
     "Chromium only (forced, even where the selector asks for both engines); a scratch copy of "
     "the frozen history snapshot; the per-test store pinned by its hash; the query is "
-    "`strip_title` of the merge subject; each range is `<merge>^1..<merge>` with its cutoff at "
+    "`strip_title` of the merge subject, ranked by doodlebug at the merge's own revision (the "
+    "picker's refresh budget and time limit are the caller's `THE_ONE_GATE_PICKER_*`); each "
+    "range is `<merge>^1..<merge>` with its cutoff at "
     "the merge's committer date; the base and `new_rev` are the selection's own and automatic. "
     "The store is newer than every survey base, so freshness is ignored and every mapped hit "
     "counts (DD1's stated bias: the survey usually overstates pools slightly, and can "
@@ -59,9 +62,83 @@ def summary_text(s: sv.Summary) -> str:
         )
     if s.query_unavailable:
         lines.append(
-            f"  WARNING: the query ranking was unavailable on {s.query_unavailable} ranges"
+            f"  WARNING: the doodlebug ranking was unavailable on {s.query_unavailable} ranges"
         )
+    lines.extend(f"  {line}" for line in displacement_lines(s))
     return "\n".join(lines)
+
+
+def _spread(values: list[int]) -> str:
+    if not values:
+        return "-"
+    mid = _n(sv.median([float(v) for v in values]), 1)
+    return f"min {min(values)}, median {mid}, max {max(values)}"
+
+
+def displacement_lines(s: sv.Summary) -> list[str]:
+    """The threshold line the leg reads, the literal figure beside it, the cap-bound count, the
+    picker's mode and "without vectors" over the ranked ranges, and the unranked ranges."""
+    modes = ", ".join(f"{m} {n}" for m, n in sorted(s.modes.items())) or "none"
+    lines = [
+        dis.threshold_line(s.order_displaced, s.order_picked),
+        f"displacement (literal, rank fields empty against ranked; for information): "
+        f"{dis.share(s.literal_displaced, s.literal_picked)}",
+        f"displacement (broad tier, order only; for information): "
+        f"{dis.share(s.broad_displaced, s.broad_picked)}",
+        f"ranges with a cap-bound change step: {s.cap_bound_ranges} of {s.ranked_ranges} ranked",
+        f"picker mode over the ranked ranges: {modes}; without vectors per range: "
+        f"{_spread(s.without_vectors)}",
+    ]
+    if s.unranked:
+        lines.append(
+            f"ranges the picker did not rank ({len(s.unranked)}; in neither sum): "
+            + "; ".join(f"{commit} ({reason})" for commit, reason in s.unranked)
+        )
+    else:
+        lines.append("ranges the picker did not rank: none")
+    return lines
+
+
+def _displacement_section(results: list[sv.RangeResult], s: sv.Summary) -> list[str]:
+    out = ["## Displacement by the doodlebug rank (sortie 31 DD3)", ""]
+    out += [
+        "Function-level narrow-tier change picks (the change step, Chromium, `cap.PARAMS`). "
+        "**Order only** (the figure the divert threshold reads): the picks with the ranking "
+        "present but the rank key left out of the order's tail, that the ranked order no longer "
+        "picks. **Literal**: the same against the rank fields empty (it also counts the query "
+        "reserve's own squeeze of the change step). The query step shares the two sides only "
+        "approximately.",
+        "",
+    ]
+    out += [f"- {line}" for line in displacement_lines(s)]
+    out.append("")
+    rows = []
+    for r in results:
+        d = r.displacement
+        if d is None:
+            rows.append([r.rng.commit, "-", "-", "-", "-", "not ranked", "-"])
+            continue
+        rows.append(
+            [
+                r.rng.commit,
+                str(r.picker.get("mode") or "-"),
+                str(r.picker.get("ranked", "-")),
+                str(r.picker.get("without_vectors", "-")),
+                "yes" if d.cap_bound else "",
+                dis.share(d.displaced, d.picked),
+                dis.share(d.literal_displaced, d.literal_picked),
+            ]
+        )
+    head = [
+        "commit",
+        "mode",
+        "files ranked",
+        "without vectors",
+        "cap-bound",
+        "order only",
+        "literal",
+    ]
+    return [*out, *_table(head, rows)]
 
 
 def _header(meta: dict, s: sv.Summary, command: str) -> list[str]:
@@ -176,7 +253,7 @@ def _range_tables(results: list[sv.RangeResult], s: sv.Summary) -> list[str]:
                 str(r.edited_functions),
                 str(r.edited_items),
                 _n(r.admitted_by()) if r.edited_functions else "-",
-                f"{r.old_no_query.change}/{r.old_query.change}",
+                str(r.old_no_query.change),
                 str(c25.change),
                 str(c30.change),
                 str(c25.query),
@@ -217,7 +294,7 @@ def _range_tables(results: list[sv.RangeResult], s: sv.Summary) -> list[str]:
                     for line in sv.LINES
                 ),
                 r.all_areas or "",
-                _n(r.old_query.median_narrowest, 1),
+                _n(r.old_no_query.median_narrowest, 1),
                 _n(c1.median_narrowest, 1),
                 str(c1.files),
                 _n(None if c1.top_share is None else 100 * c1.top_share)
@@ -268,6 +345,7 @@ def markdown(
     slow = [r for r in results if r.seconds > sv.DIVERT_SECONDS]
     out = _header(meta, summary, command)
     out += _summary_section(summary)
+    out += _displacement_section(results, summary)
     out += ["## Timing", ""]
     out.append(
         "Over 15 s warm: "

@@ -17,7 +17,7 @@ The order (``RULE_STEPS``): floors, edited, change, in-file, query, score.
    pass, then what is left goes back to step 2, then 3a, then 3b (DD5).
 5. **score**, FULL only.
 
-``cap`` constants (``INFILE_PER_FILE``, ``QUERY_PER_FILE``, ``QUERY_MAX_ITEMS``) are read from
+``cap`` constants (``INFILE_PER_FILE``, ``QUERY_MAX_ITEMS``) are read from
 the ``cap`` module at call time, never copied, so a test or a later tuning moves both rules.
 """
 
@@ -27,12 +27,14 @@ import math
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from scripts.test_history import cap, classify
+from scripts.test_history import cap, cap_quota, cap_types, classify
 from scripts.test_map import testfiles
 
-Params = cap.Params  # canonical in ``cap`` (its default needs it); re-exported here
-STEP_EDITED = cap.STEP_EDITED
-RULE_STEPS = cap.STEPS
+# ``cap`` imports this module at its top, so nothing here reads ``cap`` at import time: the shared
+# types come from ``cap_types``; the tunables and helpers are read from ``cap`` at call time.
+Params = cap_types.Params  # canonical in ``cap_types``; re-exported here
+STEP_EDITED = cap_types.STEP_EDITED
+RULE_STEPS = cap_types.STEPS
 EDITED = "edited:"
 INF = float("inf")
 _LEVEL_RANK = {"f": 0, "F": 1}
@@ -67,11 +69,17 @@ def _breadths(inp: cap.Inputs, item: str) -> list[int]:
     return inp.breadths.get(item) or []
 
 
-def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
-    """Step 2's whole order under *params* (DD3): (tier, level, pass, narrowest, -narrow hits,
-    -hits, -score, -churn, seconds, id), narrow tier before broad, ``f`` before ``F`` in a tier,
-    a pass being ``ceil(k / change_per_file)`` for the k-th item of a (tier, level, file)
-    group under the tail key. An item with no breadths (an upstream defect) is broad."""
+def step2_order(inp: cap.Inputs, params: Params, *, use_rank: bool = True) -> list[Step2]:
+    """Step 2's whole order under *params* (DD3): (tier, level, pass, *tail), narrow tier before
+    broad, ``f`` before ``F`` in a tier, a pass being ``ceil(k / change_per_file)`` for the k-th
+    item of a (tier, level, file) group under the tail key. An item with no breadths (an upstream
+    defect) is broad.
+
+    The tail is ``(rank, narrowest, -narrow hits, -hits, -score, -churn, seconds, id)`` in the
+    broad tier and ``(narrowest, rank, ...)`` in the narrow tier (sortie 31 DD3), the rank being
+    the item's file's doodlebug rank (infinity when unranked, so with no ranking the tail is the
+    old one). The rank is the same for every item of a group, so passes do not change. *use_rank*
+    ``False`` leaves the rank out (the survey's order-only measure; the gate never passes it)."""
     line = params.broad_line
     candidates = {i for items in inp.functions.values() for i in items}
     fn = {i: n for i, n in inp.function_hits.items() if i in candidates}
@@ -83,8 +91,8 @@ def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
             widths = _breadths(inp, item)
             narrowest = min(widths) if widths else INF
             narrow_hits = sum(1 for b in widths if b <= line)
-            tail = (
-                narrowest,
+            tier = 0 if narrowest <= line else 1
+            rest = (
                 -narrow_hits,
                 -hits,
                 -inp.scores.get(base, 0),
@@ -92,7 +100,8 @@ def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
                 inp.seconds.get(item, inp.default_seconds),
                 item,
             )
-            tier = 0 if narrowest <= line else 1
+            rank = cap_quota.rank_of(inp, classify.file_of(item)) if use_rank else INF
+            tail = (narrowest, rank, *rest) if tier == 0 else (rank, narrowest, *rest)
             rows.append((Step2(item, mark, hits, tier, narrowest, narrow_hits), tail))
     groups: dict[tuple, list[tuple[Step2, tuple]]] = {}
     for row in rows:
@@ -184,24 +193,38 @@ def _candidates(inp: cap.Inputs, order: list[Step2], total: int, ran: int) -> di
     }
 
 
-def rank(inp: cap.Inputs, params: Params, warnings: list[str] | None = None) -> Ranked:
+def rank(
+    inp: cap.Inputs,
+    params: Params,
+    warnings: list[str] | None = None,
+    *,
+    use_rank: bool = True,
+) -> Ranked:
     """The picks under *params* (DD3-DD5, DD7); a group skipped for want of slots is appended
-    to *warnings*."""
+    to *warnings*. With ``inp.file_rank`` set the query slots and the in-file step follow the
+    doodlebug ranking (``cap_quota``, Rule B); with none they are the legacy ``cap`` functions,
+    exactly as before. *use_rank* ``False`` leaves the rank out of ``step2_order``'s tail only
+    (the survey's order-only measure)."""
     fill = cap._Filler(inp.cap, RULE_STEPS)
     ran = _floor_picks(inp, fill, params)
     free = fill.cap - len(fill.picks)
     _edited_picks(inp, fill, params)
     edited = fill.counts[STEP_EDITED]
     reserve = 0
-    if inp.similarity and inp.triggered:
+    if inp.file_rank and inp.triggered:
         reserve = max(0, min(params.query_reserve, free - edited))
-    order = step2_order(inp, params)
+    order = step2_order(inp, params, use_rank=use_rank)
+    ledger = cap_quota.Ledger(inp, order) if inp.file_rank and inp.triggered else None
     cursor = _change_picks(inp, fill, order, 0, free - edited - reserve)
-    if reserve > 0:
-        cap._query_picks(inp, fill, limit=min(reserve, cap.QUERY_MAX_ITEMS))
+    if reserve > 0 and ledger is not None:
+        ledger.run(fill, min(reserve, cap.QUERY_MAX_ITEMS))
     _change_picks(inp, fill, order, cursor, None)  # the give-back: step 2, then 3a, then 3b
-    cap._infile_picks(inp, fill)
-    cap._query_picks(inp, fill)
+    if inp.file_rank:
+        cap_quota.infile_picks(inp, fill)
+    else:
+        cap._infile_picks(inp, fill)
+    if ledger is not None:
+        ledger.run(fill, cap.QUERY_MAX_ITEMS)
     cap._score_picks(inp, fill)
     if warnings is not None:
         warnings.extend(fill.skipped)

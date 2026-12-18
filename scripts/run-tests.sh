@@ -140,6 +140,10 @@ into .doodlebug/results/ with doodlebug 0.2.0 or later (dbug begin before pytest
 THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY=0 does not. DOODLEBUG_RUN_LABEL says who ran it (for
 example agent:developer), DBUG names the executable and DOODLEBUG_TIMEOUT bounds each dbug call
 (seconds, default 30; a hung dbug costs at most twice that). It never changes the exit code.
+THE_ONE_GATE_KIND (standard or release) marks the record as a gate's: the record then carries
+--selection=gate=<kind> and, for a capped --select file, cap=<N> and query=<text> (clipped to
+200 characters) from the file's header. make gate sets standard and gate-release sets release
+for its browser run; a caller's own export reaches a plain run too. Unset, nothing is added.
 In a --parallel run that includes WebKit the contracts-* lanes and layout start with
 THE_ONE_REQUIRE_WEBKIT=1 unless the caller's environment already sets it (any value,
 including empty, wins); with WebKit out of the engines nothing sets it. --plan and the
@@ -643,6 +647,13 @@ dbug_record() {
   fi
   local args=(record "${listed[@]}" --label "${DOODLEBUG_RUN_LABEL:-runner}" --repo "$repo_root")
   if [[ "$engines" != "-" ]]; then args+=("--selection=--engines=$engines"); fi
+  # A gate says so (THE_ONE_GATE_KIND set by standard_gate.sh and the gate-release recipe); the
+  # cap and the query come from the capped file's header. doodlebug clips a value at 200 chars.
+  if [[ -n "${THE_ONE_GATE_KIND:-}" ]]; then
+    args+=("--selection=gate=$THE_ONE_GATE_KIND")
+    if [[ -n "$cap_value" ]]; then args+=("--selection=cap=$cap_value"); fi
+    if [[ -n "$cap_query" ]]; then args+=("--selection=query=${cap_query:0:200}"); fi
+  fi
   if [[ -s "$dbug_tmp/state.json" ]]; then args+=(--state "$dbug_tmp/state.json"); fi
   if [[ "$complete" -eq 1 ]]; then args+=(--complete); fi
   dbug_run "${args[@]}"
@@ -696,13 +707,16 @@ is_capped_file() {
   return 1
 }
 cap_engines=""
+cap_value=""   # the file's `# cap:` number (empty: none), recorded with a gate
+cap_query=""   # the file's `# query:` text (empty: none), recorded with a gate
 cap_floor=0
 cap_items_1=()
 cap_items_2=()
 cap_items_3=()
 parse_capped() {
   local line cur=0
-  cap_engines=""; cap_floor=0; cap_items_1=(); cap_items_2=(); cap_items_3=()
+  cap_engines=""; cap_value=""; cap_query=""
+  cap_floor=0; cap_items_1=(); cap_items_2=(); cap_items_3=()
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
@@ -711,6 +725,10 @@ parse_capped() {
       case "$line" in
         "# engines:"*) cap_engines="${line#"# engines:"}"
           cap_engines="${cap_engines#"${cap_engines%%[![:space:]]*}"}" ;;
+        "# cap:"*) cap_value="${line#"# cap:"}"
+          cap_value="${cap_value#"${cap_value%%[![:space:]]*}"}" ;;
+        "# query:"*) cap_query="${line#"# query:"}"
+          cap_query="${cap_query#"${cap_query%%[![:space:]]*}"}" ;;
         "# floor-cases") cap_floor=1 ;;
         "# child "*)
           cur="${line#"# child "}"

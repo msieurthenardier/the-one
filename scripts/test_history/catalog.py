@@ -56,6 +56,10 @@ class SyncResult:
     wrote: bool = False
     aliases: list[dict[str, Any]] = field(default_factory=list)
     collect_error: str | None = None  # why this sync's collect failed, when it ran and failed
+    # Collected browser items before and after a collect that ran (the cap stage warns when the
+    # count falls); None before when there was no previous catalog, None after when none ran.
+    items_before: int | None = None
+    items_after: int | None = None
 
     def cost_line(self) -> str:
         return (
@@ -375,6 +379,7 @@ def sync(
         empty = Catalog({"schema": SCHEMA, "inputs": {}, "tombstones": []})
         return SyncResult(empty, notes=notes, seconds=time.monotonic() - t0)
     fresh = cat is None
+    items_before = None if fresh else len(universe_of(cat))
     if cat is None:
         cat = _bootstrap(repo, worktree, notes)
 
@@ -542,6 +547,8 @@ def sync(
         wrote=wrote,
         aliases=aliases,
         collect_error=collect_error,
+        items_before=items_before,
+        items_after=len(universe_of(out)) if collected else None,
     )
 
 

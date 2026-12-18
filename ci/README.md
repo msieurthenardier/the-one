@@ -1,5 +1,10 @@
 # the-one CI on local Concourse
 
+**Status:** Concourse has not run since about 4 December 2026, by the operator's choice.
+Until it returns, the release gate (`make gate-release`, run before a release tag) is the
+only full run of the browser suite and of WebKit; the standard gate (`make gate`) is capped.
+This document describes what runs when the pipeline is on.
+
 CI runs on the **local Concourse** instance (`http://localhost:8080`, team `the-one`)
 instead of GitHub Actions, to conserve GitHub Actions minutes. GitHub Actions
 `lint.yml` and `test.yml` are disabled (manual `workflow_dispatch` only — break-glass
@@ -33,7 +38,7 @@ job. The browser task is a single task that runs `scripts/run-tests.sh --paralle
 every canonical browser lane, one after another (no lane list lives in CI, so it cannot
 drift from the local lanes; `tests/test_run_tests_lanes.py` pins that). Its CI time is
 **unmeasured until the first post-merge build**; locally the first eight lanes sum to about
-2240 s sequential (a ninth lane, `providers`, joined in sortie 02). On Concourse the full browser suite runs on **every push to `main`** — the
+2240 s sequential (a ninth lane, `providers`, joined in sortie 02). When the pipeline is on, the full browser suite runs on **every push to `main`** — the
 path-filter that rationed it on GitHub Actions (minutes cost) is gone (DD5). None of
 these five lanes run on GitHub Actions PR triggers — `pr-lint.yml` (lint + pip-audit
 only) is the only pre-merge GH Actions gate; the heavy lanes stay post-merge on
@@ -63,7 +68,7 @@ task runs the browsers from a copy under `/opt/pw`. The task also forces apt to 
 (the workers have no IPv6 route; one build failed with "Network is unreachable").
 
 **Concurrency policy.** CI runs ONE browser task, whose lanes run one after another, so
-at most one browser lane runs at a time. A local gate (`make gate-full` and `make gate-release` run three
+at most one browser lane runs at a time. A local gate (`make gate-release` runs three
 lanes at once; the standard `make gate` runs fewer) and a CI build never run at the same time on this host. **There are no
 `container_limits` on any task, on purpose:** the local Concourse workers reject them
 (runc: `cannot enter cgroupv2 "/sys/fs/cgroup/garden" with domain controllers -- it is
@@ -158,7 +163,7 @@ fly -t the-one execute -p -c ci/tasks/bwrap.yml      -i repo=.
 
 ### 2. Automatic CI on every push to `main`
 
-The `ci` job has a `git` resource on `main` (`trigger: true`) and runs all five tasks
+While the pipeline is on, the `ci` job has a `git` resource on `main` (`trigger: true`) and runs all five tasks
 in parallel. Watch it at `http://localhost:8080/teams/the-one/pipelines/the-one`.
 
 The `build-windows-installer` job auto-triggers after `ci` passes (`trigger: true` +

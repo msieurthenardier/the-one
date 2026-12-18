@@ -1,0 +1,67 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t182123z-6cb165f9",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T18:21:23Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "06ff52758d1f1ec1cb45ffd3d9e81bd323d48da722d33243ca4fce20af52f310",
+      "counts": {
+        "cases": 345,
+        "passed": 345,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 6,
+        "hash": "b87ba82b7df294d0af09fa803eecc6cc30839e8de478df5cd3e3e84c49b53c89",
+        "ids": [
+          "tests/test_standard_gate.py",
+          "tests/test_test_history_cap.py",
+          "tests/test_test_history_cap_rule.py",
+          "tests/test_test_history_catalog.py",
+          "tests/test_test_map_backtest.py",
+          "tests/test_test_map_select.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "c8a83ecda0e7ee986cb20282dfdc78551cb0c2fd",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "c8a83ecda0e7ee986cb20282dfdc78551cb0c2fd",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null
+}

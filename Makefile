@@ -228,9 +228,10 @@ UNIT_TEST_TIMEOUT ?= 120
 
 # Browser engines (M39 F4 DD1; see CLAUDE.md "Testing"). A plain Make variable, NOT exported:
 # only the browser recipes below hand it to their runner, so `make test-unit` never sees it
-# (tests/test_run_tests_lanes.py strips it anyway). The local gates run Chromium only; `make
-# gate-release` (and, for now, `make gate-full`, DD10) overrides it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES`
-# in the shell beats this default (and `make gate` still runs both engines when the selector asks).
+# (tests/test_run_tests_lanes.py strips it anyway). The standard gate (closes every leg, flight,
+# sortie and squawk) runs Chromium only; `make gate-release` (run before a release tag) overrides
+# it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES` in the shell beats this
+# default (and `make gate` still runs both engines when the selector asks).
 THE_ONE_TEST_ENGINES ?= chromium
 # A pool-on, Chromium-only --parallel junit directory for `make test-map` to take per-file
 # durations from (M39 F4 DD7); empty records the map's own timings.
@@ -266,21 +267,19 @@ GATE_SELECT_ARGS ?=
 # export, so the raw text is copied to GATE_QUERY and the recipe sets QUERY from it inline.
 GATE_QUERY := $(value QUERY)
 export GATE_QUERY
-gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change says to run gate-full before merge
+gate: ## Standard gate, closes every leg, flight, sortie and squawk; Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change closes on this capped set too
 	$(MAKE) test-unit
 	@$(MAKE) --no-print-directory _ensure-playwright
 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" QUERY="$$GATE_QUERY" bash scripts/standard_gate.sh
 
 .PHONY: gate-full
-gate-full: ## Full gate, both engines for now: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (Chromium only once CI's browser job runs again; a release, a mission's last flight and budget readings use gate-release)
-	$(MAKE) test-unit
-# DD10, Mission 39 Flight 4: until Concourse runs the browser job again; then drop this override so gate-full is Chromium-only.
-	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
+gate-full: ## Retired (sortie 31): gate-full is now gate-release; prints that and exits 2 without running anything
+	@echo "gate-full is now gate-release (sortie 31)"; exit 2
 
 .PHONY: gate-release
-gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (a release, a mission's last flight, lane budget readings)
+gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time; run before a release tag only (the standard gate closes every leg, flight, sortie and squawk)
 	$(MAKE) test-unit
-	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
+	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit THE_ONE_GATE_KIND=release
 
 .PHONY: test-pixel
 test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — local regen only)

@@ -1,0 +1,1453 @@
+diff --git a/Makefile b/Makefile
+index 50ec4785..d1a908c0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -280,7 +280,7 @@ gate-full: ## Full gate, both engines for now: unit tests, then every browser la
+ .PHONY: gate-release
+ gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (a release, a mission's last flight, lane budget readings)
+ 	$(MAKE) test-unit
+-	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
++	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit THE_ONE_GATE_KIND=release
+ 
+ .PHONY: test-pixel
+ test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — local regen only)
+diff --git a/scripts/standard_gate.sh b/scripts/standard_gate.sh
+index 29fd5002..1d3814bb 100755
+--- a/scripts/standard_gate.sh
++++ b/scripts/standard_gate.sh
+@@ -17,7 +17,8 @@
+ # Env: PYTHON (interpreter), GATE_SELECT_ARGS (passed to `select`, e.g. "--range A..B"),
+ # QUERY (what the change is about; passed as one argument, never interpolated), RUN_TESTS
+ # (path of the runner; overridable so a test can stub it), TEST_TIMEOUT, THE_ONE_TEST_NETNS
+-# (read by the runner).
++# (read by the runner). The runner calls carry THE_ONE_GATE_KIND=standard, which makes the
++# doodlebug record say it was a gate (with the capped file's cap and query).
+ set -u
+ 
+ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+@@ -62,6 +63,14 @@ else:
+     print(f"standard gate: engines: {joined}")
+ if query:
+     print(f"standard gate: query: {query}")
++picker = d.get("picker")
++if isinstance(picker, dict):  # an older or stubbed selector has none: no line, no failure
++    pv, pm, pr = picker.get("version"), picker.get("mode"), picker.get("reason")
++    pn, pw = picker.get("ranked", 0), picker.get("without_vectors", 0)
++    if picker.get("name") == "doodlebug":
++        print(f"standard gate: picker: doodlebug {pv} ({pm}), {pn} files ranked, {pw} without vectors")
++    else:
++        print(f"standard gate: picker: none ({pr})")
+ for name, value in (
+     ("count", str(len(picks))),
+     ("engines", joined),
+@@ -81,7 +90,8 @@ if [[ $rc -ne 0 ]]; then
+     echo "standard gate: the floor fallback failed (exit $frc)"
+     exit "$frc"
+   fi
+-  PYTHON="$PYTHON" THE_ONE_FLOOR_CASES=1 THE_ONE_TEST_ENGINES=chromium,webkit \
++  PYTHON="$PYTHON" THE_ONE_GATE_KIND=standard THE_ONE_FLOOR_CASES=1 \
++    THE_ONE_TEST_ENGINES=chromium,webkit \
+     bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+   floor_rc=$?
+   # The gate cannot know whether this change was FULL, so it says what the floor alone proves.
+@@ -108,7 +118,7 @@ if [[ "$count" -eq 0 ]]; then
+   exit 0
+ fi
+ 
+-PYTHON="$PYTHON" THE_ONE_TEST_ENGINES="$engines" \
++PYTHON="$PYTHON" THE_ONE_GATE_KIND=standard THE_ONE_TEST_ENGINES="$engines" \
+   bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+ runner_rc=$?
+ if [[ "$full" == 1 ]]; then
+diff --git a/scripts/test_history/cap.py b/scripts/test_history/cap.py
+index 9ae753cf..f8515b13 100644
+--- a/scripts/test_history/cap.py
++++ b/scripts/test_history/cap.py
+@@ -32,40 +32,57 @@ import os
+ import re
+ import statistics
+ import time
+-from dataclasses import dataclass, field
+ from pathlib import Path
+ from typing import Any
+ 
+ from scripts.test_history import (
++    cap_rule,
+     catalog,
+     classify,
+     code_match,
+     common,
+     freshness,
++    picker,
+     record,
+     report,
+     store,
+ )
++
++# The shared types and step constants live in ``cap_types``; every name is re-exported here, and
++# ``cap`` stays their public spelling (``cap.Inputs``, ``cap.Pick``, ``cap.CAP``, ...).
++from scripts.test_history.cap_types import (
++    BOTH_ENGINES,
++    CAP,
++    LEGACY_STEPS,
++    STEP_CHANGE,
++    STEP_EDITED,  # noqa: F401
++    STEP_FLOOR,
++    STEP_INFILE,
++    STEP_QUERY,
++    STEP_SCORE,
++    STEPS,  # noqa: F401
++    CapError,
++    Capped,
++    Inputs,
++    Params,
++    Pick,
++)
+ from scripts.test_map import diff, per_test_resolve, rules, testfiles
+ from scripts.test_map.select import Selection
+ 
+-CAP = 100  # the most items a gate runs; raising it is an operator decision
+ # 3a: at most this many functions a file per pass (DD8; tuned at the checkpoint)
+ INFILE_PER_FILE = 5
+ QUERY_PER_FILE = 3  # 3b: at most this many functions a file (DD8; tuned at the checkpoint)
+ QUERY_MAX_ITEMS = 40  # 3b: at most this many items in all (DD8; tuned at the checkpoint)
+ CHILDREN = 3
+-BOTH_ENGINES = ("chromium", "webkit")
+-
+ 
+-@dataclass(frozen=True)
+-class Params:
+-    """The four parameters of the ranking rule (``cap_rule``; M40 F4 DD6)."""
+-
+-    broad_line: int  # store items: a unit run by at most this many is narrow
+-    change_per_file: int  # step-2 picks per test file in each pass
+-    edited_max: int  # items the edited step may take
+-    query_reserve: int  # items 3b is guaranteed
++# 3b under a doodlebug ranking (``cap_quota``, DD2 Rule B): functions a file may give, by the
++# file's position among the files that still have one to give; read at call time. A function
++# costs two items under both engines, so that sequence is the first one halved, rounded up. The
++# tail is the quota of every later file (never 0).
++QUERY_QUOTA = (8, 6, 4, 3, 2, 2)
++QUERY_QUOTA_BOTH = (4, 3, 2, 2, 1, 1)
++QUERY_QUOTA_TAIL = 1
+ 
+ 
+ # Each value: approved by the operator at the Leg 1b checkpoint, 2026-12-10 (survey.md); changing
+@@ -76,20 +93,10 @@ BROAD_LINE = 50
+ CHANGE_PER_FILE = 1
+ PARAMS = Params(BROAD_LINE, CHANGE_PER_FILE, EDITED_MAX, QUERY_RESERVE)
+ 
+-# The steps, in order, and the reason prefixes (DD12's --explain contract).
+-STEP_FLOOR, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE = (
+-    "floor",
+-    "change",
+-    "in-file",
+-    "query",
+-    "score",
+-)
+-STEP_EDITED = "edited"
+-STEPS = (STEP_FLOOR, STEP_EDITED, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE)
+-LEGACY_STEPS = (STEP_FLOOR, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE)
+ FLOOR_AREA, FLOOR_SECURITY = "floor:area:", "floor:security:"
+ CHANGE, IN_FILE, QUERY, SCORE = "change:", "in-file:", "query:", "score:"
+ NO_QUERY_WARNING = "no query given: in-file picks ordered by score and duration"
++PICKER_DOWN = "doodlebug ranking unavailable"  # the warning's prefix (survey and replay match it)
+ HISTORY_OFF_WARNING = (
+     "THE_ONE_TEST_HISTORY=0: the cap stage works in memory (a cold embed, about 12 s)"
+ )
+@@ -97,84 +104,6 @@ _BROWSER_TEST = "tests/browser/test_*.py"
+ _SELECTION_BASE: Any = object()  # base= default: the selection's own base
+ 
+ 
+-class CapError(RuntimeError):
+-    """The cap stage cannot run (the catalog sync's collect failed): the CLI exits non-zero and
+-    the gate falls back to the floor (DD12)."""
+-
+-
+-@dataclass
+-class Pick:
+-    item: str
+-    step: str
+-    reason: str
+-
+-
+-@dataclass
+-class Capped:
+-    picks: list[Pick] = field(default_factory=list)
+-    counts: dict[str, int] = field(default_factory=dict)  # step -> items
+-    engines: list[str] = field(default_factory=list)
+-    query: str = ""
+-    warnings: list[str] = field(default_factory=list)
+-    children: list[list[str]] = field(default_factory=list)  # three groups of item ids
+-    child_seconds: list[float] = field(default_factory=list)
+-    seconds: float = 0.0  # the stage's own time
+-    cap: int = CAP
+-    full: bool = False
+-    full_reason: str = ""
+-    ranked: Any = None  # the rule's ``cap_rule.Ranked`` (the explain and the survey read it)
+-    # Diagnostics the replay reads (no copied logic): step 2's whole order, then the resolver's.
+-    step2: list[tuple[str, str, int]] = field(default_factory=list)  # item, "f"|"F", hits
+-    step2_functions: int = 0
+-    step2_files: int = 0
+-    fallback_lines: int = 0
+-    fallback_paths: list[str] = field(default_factory=list)
+-    added: list[str] = field(default_factory=list)
+-
+-    @property
+-    def items(self) -> list[str]:
+-        return [p.item for p in self.picks]
+-
+-
+-@dataclass
+-class Inputs:
+-    """Everything ``rank`` needs, already resolved to catalog items under the gate engines."""
+-
+-    functions: dict[str, list[str]]  # function id -> its candidate items
+-    engines: tuple[str, ...] = BOTH_ENGINES
+-    scores: dict[str, int] = field(default_factory=dict)
+-    churn: dict[str, int] = field(default_factory=dict)
+-    catch_items: dict[str, list[str]] = field(default_factory=dict)
+-    seconds: dict[str, float] = field(default_factory=dict)
+-    default_seconds: float = 1.0
+-    floors: list[tuple[str, str, list[str]]] = field(default_factory=list)  # kind, name, items
+-    function_hits: dict[str, int] = field(default_factory=dict)
+-    file_hits: dict[str, int] = field(default_factory=dict)
+-    files: list[str] = field(default_factory=list)  # the selector's picked files, in order
+-    edited: list[str] = field(default_factory=list)  # functions a changed test file edits
+-    run_floors: bool = False
+-    by_score: bool = False  # FULL
+-    cap: int = CAP
+-    similarity: dict[str, float] = field(default_factory=dict)  # function id -> query cosine
+-    # The new rule's inputs (``cap_rule``; the old path reads none of them):
+-    breadths: dict[str, list[int]] = field(default_factory=dict)  # item -> unit breadths
+-    reached: dict[str, int] = field(default_factory=dict)  # function id -> least breadth
+-    area_functions: dict[str, set[str]] = field(default_factory=dict)  # area name -> floor ids
+-    area_names: tuple[str, ...] = ()  # the fixed ``AREAS``, in order
+-    all_areas: str = ""  # "" or why every area runs: full, error, no-base, unmeasured
+-    # The resolver's diagnostics, for the survey:
+-    units: list[tuple[str, str, int]] = field(default_factory=list)  # (label, level, n items)
+-    hits_error: str | None = None
+-
+-    @property
+-    def triggered(self) -> bool:
+-        """The one trigger (A0): floors run, a measured hit, picked files or FULL. A change that
+-        triggers nothing picks nothing, a query alone included."""
+-        return bool(
+-            self.run_floors or self.function_hits or self.file_hits or self.files or self.by_score
+-        )
+-
+-
+ def sanitize_query(query: str | None) -> str:
+     """CR, LF and tabs become spaces, then stripped and cut to 500 characters (DD11)."""
+     return re.sub(r"[\r\n\t]", " ", query or "").strip()[: record.QUERY_MAX]
+@@ -405,8 +334,6 @@ def rank(
+     skipped for want of slots (a floor's included) is appended to *warnings*. With *params* the
+     parameterized rule ranks instead; none is Flight 3's legacy rule (the gate uses ``run``)."""
+     if params is not None:
+-        from scripts.test_history import cap_rule  # imported here: cap_rule imports this module
+-
+         ranked = cap_rule.rank(inp, params, warnings)
+         return ranked.picks, ranked.counts
+     fill = _Filler(inp.cap)
+@@ -549,7 +476,7 @@ def _all_areas(sel: Selection, change: diff.Change, hits: per_test_resolve.Hits
+         return "no-base"
+     if hits is not None and hits.error:
+         return "error"
+-    unmeasured = hits is not None and (getattr(hits, "unmeasured", []) or hits.added)
++    unmeasured = hits is not None and (hits.unmeasured or hits.added)
+     if sel.unmeasured_trigger or unmeasured:
+         return "unmeasured"
+     return ""
+@@ -583,6 +510,38 @@ def _similarities(
+         out.warnings.append(f"query ranking unavailable: {exc}; using the no-query order")
+ 
+ 
++def _passage_functions(
++    repo: Path, rev: str | None, ranking: picker.Ranking, functions: dict[str, list[str]]
++) -> dict[str, str]:
++    """File -> the collected test function whose span holds the file's passage, read from the
++    source at the ranked revision (the working tree when *rev* is ``None``). A passage outside
++    every test function (the docstring, a helper) gives no entry. Only line numbers are read."""
++    sources = testfiles.Sources(repo, rev)
++    out: dict[str, str] = {}
++    for path, (first, last) in ranking.spans.items():
++        for tail, lo, hi in _test_spans(sources.read(path)):
++            if lo <= first and last <= hi and f"{path}::{tail}" in functions:
++                out[path] = f"{path}::{tail}"
++                break
++    return out
++
++
++def _rank_by_picker(repo: Path, out: Capped, inp: Inputs, rev: str | None, query: str) -> None:
++    """Ask doodlebug for the file ranking (``picker``, DD1) and fill ``Inputs.file_rank`` and
++    ``Inputs.passage_function``. No ranking is a warning and the no-query order, never a crash."""
++    files = {classify.file_of(f) for f in inp.functions}
++    ranking = picker.rank_files(repo, query, rev, files)
++    out.picker = ranking.info()
++    if not ranking.ok:
++        out.warnings.append(f"{PICKER_DOWN}: {ranking.reason}; using the no-query order")
++        return
++    try:
++        inp.passage_function = _passage_functions(repo, rev, ranking, inp.functions)
++    except Exception:  # a passage is a hint; losing it never loses the ranking
++        inp.passage_function = {}
++    inp.file_rank = ranking.file_rank
++
++
+ def inputs(
+     repo: Path,
+     sel: Selection,
+@@ -663,12 +622,10 @@ def inputs(
+             out.warnings.extend(measured.warnings)
+             inp.function_hits = {i: n for i, n in measured.function_hits.items() if i in candidates}
+             inp.file_hits = {i: n for i, n in measured.file_hits.items() if i in candidates}
+-            # (getattr: the stage tests stub ``measured`` and the hits with partial shapes)
+-            widths = getattr(measured, "breadths", {})
+-            inp.breadths = {i: b for i, b in widths.items() if i in candidates}
+-            inp.reached = dict(getattr(measured, "reached", {}))
++            inp.breadths = {i: b for i, b in measured.breadths.items() if i in candidates}
++            inp.reached = dict(measured.reached)
+     if hits is not None:
+-        inp.units, inp.hits_error = list(getattr(hits, "units", [])), hits.error
++        inp.units, inp.hits_error = list(hits.units), hits.error
+     inp.all_areas = _all_areas(sel, change, hits)
+     if sel.files:
+         only = None if files is None else {f.path for f in files}
+@@ -677,9 +634,10 @@ def inputs(
+         ]
+         if not out.query:
+             out.warnings.append(NO_QUERY_WARNING)
++    out.picker = picker.none("nothing to rank" if out.query else "no query").info()
+     if inp.triggered:
+         if out.query:
+-            _similarities(repo, directory, out, inp, result, fresh, records)
++            _rank_by_picker(repo, out, inp, change.new_rev, out.query)
+         universe = catalog.universe_of(cat)
+         rows = report.scores(
+             repo, directory, universe=universe, aliases=result.aliases, until=cutoff
+@@ -731,8 +689,6 @@ def run(
+         floors=floors,
+         leak_added=leak_added,
+     )
+-    from scripts.test_history import cap_rule  # imported here: cap_rule imports this module
+-
+     ranked = cap_rule.rank(inp, params, out.warnings)
+     out.ranked = ranked
+     out.picks, out.counts = ranked.picks, ranked.counts
+diff --git a/scripts/test_history/cap_quota.py b/scripts/test_history/cap_quota.py
+new file mode 100644
+index 00000000..18db217c
+--- /dev/null
++++ b/scripts/test_history/cap_quota.py
+@@ -0,0 +1,181 @@
++"""The query slots and the in-file step under a doodlebug ranking (sortie 31 DD2, Rule B).
++
++New code, reached only when ``Inputs.file_rank`` is set: ``cap_rule.rank`` calls the legacy
++``cap._query_picks`` and ``cap._infile_picks`` unchanged otherwise. Files are visited in
++doodlebug's rank order (a file it did not rank sorts after every ranked file, ties by path).
++Each file gets a *quota* of functions that shrinks with its position (``cap.QUERY_QUOTA``: 8, 6,
++4, 3, 2, 2, then ``cap.QUERY_QUOTA_TAIL`` for every later file; halved and rounded up under both
++engines, where a function costs two items: ``cap.QUERY_QUOTA_BOTH``). The sequences and the tail
++are read from ``cap`` at call time.
++
++One ``Ledger`` survives both query passes (the reserve's, then the give-back's):
++
++- a file gets its position at its **first visit**, and only if it then has an unpicked function;
++  a file empty at its first visit takes no position and no quota;
++- a file that gives fewer functions than its allowance because it has no more to give passes the
++  rest to the next file visited for the first time (the carry), and on down;
++- a function that does not fit the items left is skipped and uses no quota (an allowance a file
++  could not spend for that reason stays with it);
++- pass 1 ends when the reserve's item limit is reached or the files run out; pass 2 does not
++  renumber: it first spends the unspent allowance of the files already visited (in rank order),
++  then goes on to files not visited yet, up to ``cap.QUERY_MAX_ITEMS``.
++
++Inside a file the order is: functions with function-level evidence, then those with file-level
++evidence only (each by the smallest index of the function's items in ``step2_order``'s list),
++then the passage function, then the no-query order (``cap._fkey``). The reason is
++``query:<file rank>/<hit|passage|order>``; an unranked file's rank prints as ``-``.
++"""
++
++from __future__ import annotations
++
++from scripts.test_history import cap, classify
++from scripts.test_map import testfiles
++
++INF = float("inf")
++HIT, PASSAGE, ORDER = "hit", "passage", "order"
++
++
++def quota_head(engines: tuple[str, ...]) -> tuple[int, ...]:
++    """The shrinking part of the sequence under *engines* (read from ``cap`` now)."""
++    return tuple(cap.QUERY_QUOTA_BOTH if len(engines) == 2 else cap.QUERY_QUOTA)
++
++
++def quota_at(position: int, engines: tuple[str, ...]) -> int:
++    """The functions the file at 1-based *position* may give; never 0."""
++    head = quota_head(engines)
++    value = head[position - 1] if position <= len(head) else cap.QUERY_QUOTA_TAIL
++    return max(1, value)
++
++
++def quota_list(engines: tuple[str, ...]) -> list[int]:
++    """The sequence including one tail entry, for ``--json``."""
++    head = list(quota_head(engines))
++    return [*head, max(1, cap.QUERY_QUOTA_TAIL)]
++
++
++def quota_text(engines: tuple[str, ...]) -> str:
++    """``8,6,4,3,2,2,1…`` (the sequence in use; the last number repeats)."""
++    return ",".join(str(n) for n in quota_list(engines)) + "\u2026"
++
++
++def rank_of(inp: cap.Inputs, path: str) -> float:
++    return inp.file_rank.get(path, INF)
++
++
++def label(inp: cap.Inputs, path: str) -> str:
++    return str(inp.file_rank[path]) if path in inp.file_rank else "-"
++
++
++def file_order(inp: cap.Inputs, paths: set[str] | list[str]) -> list[str]:
++    """*paths* in doodlebug's rank order, unranked last, ties by path."""
++    return sorted(paths, key=lambda p: (rank_of(inp, p), p))
++
++
++class Ledger:
++    """The state both query passes share (see the module docstring)."""
++
++    def __init__(self, inp: cap.Inputs, order: list) -> None:
++        self.inp = inp
++        self.files = file_order(inp, {classify.file_of(f) for f in inp.functions})
++        self.next = 0  # the next file not visited yet
++        self.visited: list[str] = []  # files with a position, in position order
++        self.allow: dict[str, int] = {}  # file -> its unspent allowance
++        self.carry = 0
++        self._queues: dict[str, list[tuple[str, str]]] = {}
++        self._first_f: dict[str, int] = {}  # function -> smallest step-2 index, function level
++        self._first_file: dict[str, int] = {}  # the same, file-level-only evidence
++        owner = {i: f for f, items in inp.functions.items() for i in items}
++        for k, s in enumerate(order):
++            function = owner.get(s.item)
++            if function is not None:
++                target = self._first_f if s.level == "f" else self._first_file
++                target.setdefault(function, k)
++
++    def _queue(self, path: str) -> list[tuple[str, str]]:
++        """The file's functions in this rule's order, each with its reason tail."""
++        if path not in self._queues:
++            inp = self.inp
++            passage = inp.passage_function.get(path)
++            rows = []
++            for function in inp.functions:
++                if classify.file_of(function) != path:
++                    continue
++                tie = cap._fkey(inp, function)
++                if function in self._first_f:
++                    key, why = (0, self._first_f[function]), HIT
++                elif function in self._first_file:
++                    key, why = (1, self._first_file[function]), HIT
++                elif function == passage:
++                    key, why = (2, 0), PASSAGE
++                else:
++                    key, why = (3, 0), ORDER
++                rows.append(((*key, tie), function, why))
++            rows.sort(key=lambda r: r[0])
++            self._queues[path] = [(function, why) for _k, function, why in rows]
++        return self._queues[path]
++
++    def _left(self, fill: cap._Filler, path: str) -> bool:
++        return any(cap._unpicked(self.inp, fill, f) for f, _w in self._queue(path))
++
++    def _stop(self, fill: cap._Filler, limit: int) -> bool:
++        return fill.full or fill.counts[cap.STEP_QUERY] >= limit
++
++    def _spend(self, fill: cap._Filler, path: str, allowance: int, limit: int) -> None:
++        inp, gave = self.inp, 0
++        for function, why in self._queue(path):
++            if gave >= allowance or self._stop(fill, limit):
++                break
++            if not cap._unpicked(inp, fill, function):
++                continue
++            items = testfiles.floor_items(inp.functions[function], None)
++            if fill.add(cap.STEP_QUERY, f"{cap.QUERY}{label(inp, path)}/{why}", items, limit=limit):
++                gave += 1  # a function that did not fit gave nothing and costs no quota
++        left = allowance - gave
++        if left > 0 and not self._left(fill, path):
++            self.carry += left  # nothing more to give: the rest passes down
++            left = 0
++        self.allow[path] = left
++
++    def run(self, fill: cap._Filler, limit: int) -> None:
++        """One pass, up to *limit* items in the query step."""
++        for path in list(self.visited):
++            if self._stop(fill, limit):
++                return
++            if self.allow.get(path, 0) > 0:
++                self._spend(fill, path, self.allow[path], limit)
++        while self.next < len(self.files) and not self._stop(fill, limit):
++            path = self.files[self.next]
++            self.next += 1
++            if not self._left(fill, path):
++                continue  # nothing to give at its first visit: no position, no quota
++            self.visited.append(path)
++            allowance = quota_at(len(self.visited), self.inp.engines) + self.carry
++            self.carry = 0
++            self._spend(fill, path, allowance, limit)
++
++
++def infile_picks(inp: cap.Inputs, fill: cap._Filler) -> None:
++    """3a under a ranking: the edited functions first (as the legacy step), then the picked
++    files' other functions, files in rank order (unranked last), functions in the no-query
++    order, ``cap.INFILE_PER_FILE`` a file a pass; reason ``in-file:<file rank>``."""
++    for function in inp.edited:
++        if function in inp.functions and cap._unpicked(inp, fill, function) and not fill.full:
++            items = testfiles.floor_items(inp.functions[function], None)
++            fill.add(cap.STEP_INFILE, f"{cap.IN_FILE}edited", items)
++    picked_files = set(inp.files)
++    queues: dict[str, list[str]] = {}
++    for function in inp.functions:
++        path = classify.file_of(function)
++        if path in picked_files and cap._unpicked(inp, fill, function):
++            queues.setdefault(path, []).append(function)
++    for queue in queues.values():
++        queue.sort(key=lambda f: cap._fkey(inp, f))
++    order = file_order(inp, set(queues))
++    while any(queues.values()) and not fill.full:
++        for path in order:
++            batch = queues[path][: cap.INFILE_PER_FILE]
++            queues[path] = queues[path][cap.INFILE_PER_FILE :]
++            for function in batch:
++                if cap._unpicked(inp, fill, function) and not fill.full:
++                    items = testfiles.floor_items(inp.functions[function], None)
++                    fill.add(cap.STEP_INFILE, f"{cap.IN_FILE}{label(inp, path)}", items)
+diff --git a/scripts/test_history/cap_render.py b/scripts/test_history/cap_render.py
+index 9dd10546..1a0a6caa 100644
+--- a/scripts/test_history/cap_render.py
++++ b/scripts/test_history/cap_render.py
+@@ -5,6 +5,7 @@ The capped file (UTF-8, ``run-tests.sh --parallel N --select FILE`` reads it; it
+ 
+     # capped
+     # engines: chromium            (the gate engines, a comma list)
++    # cap: <N>                     (the cap the stage ran under)
+     # query: <the sanitized query, or empty>
+     # candidates: change=M in-file=M edited=M area=N/T   (only when the rule ranked)
+     # full: <reason>               (only when the selector said FULL)
+@@ -21,6 +22,7 @@ from __future__ import annotations
+ 
+ import json
+ 
++from scripts.test_history import cap_quota
+ from scripts.test_history.cap import CHILDREN, STEPS, Capped
+ 
+ 
+@@ -28,6 +30,7 @@ def capped_text(capped: Capped) -> str:
+     lines = [
+         "# capped",
+         f"# engines: {','.join(capped.engines)}",
++        f"# cap: {capped.cap}",
+         f"# query: {capped.query}",
+     ]
+     counts = candidate_counts(capped.ranked)
+@@ -79,6 +82,27 @@ def left_out_line(ranked) -> str | None:  # ranked: a ``cap_rule.Ranked``
+     return "left out: " + ", ".join(parts) if parts else None
+ 
+ 
++def picker_object(capped: Capped) -> dict:
++    """The ``picker`` object of ``--json``: the same keys whether or not doodlebug ranked; the
++    quota sequence in use (DD2) is in it when a ranking exists."""
++    info = dict(capped.picker)
++    ranked = info.get("name") != "none"
++    info["quota"] = cap_quota.quota_list(tuple(capped.engines)) if ranked else []
++    return info
++
++
++def picker_line(capped: Capped) -> str:
++    """``picker: doodlebug 0.2.0 (fused), 261 files ranked, 5 without vectors`` or
++    ``picker: none (<reason>)``: the words the gate prints after ``standard gate: ``."""
++    info = capped.picker
++    if info.get("name") == "none":
++        return f"picker: none ({info.get('reason', '')})"
++    return (
++        f"picker: {info['name']} {info['version']} ({info['mode']}), "
++        f"{info['ranked']} files ranked, {info['without_vectors']} without vectors"
++    )
++
++
+ def summary(capped: Capped) -> list[str]:
+     """The lines ``--explain`` prints after the selection's own header."""
+     counts = ", ".join(f"{step} {capped.counts.get(step, 0)}" for step in STEPS)
+@@ -86,6 +110,12 @@ def summary(capped: Capped) -> list[str]:
+         f"cap: {len(capped.picks)} item(s) of at most {capped.cap}  ({counts})",
+         f"gate engines: {','.join(capped.engines)}",
+         f"query: {capped.query}" if capped.query else "query: (none)",
++        picker_line(capped),
++        *(
++            [f"query quota: {cap_quota.quota_text(tuple(capped.engines))}"]
++            if capped.picker.get("name") != "none"
++            else []
++        ),
+         f"measured hits: {capped.step2_functions} function-level, {capped.step2_files} "
+         f"file-level; resolver fallback lines {capped.fallback_lines}, "
+         f"added files {len(capped.added)}",
+@@ -116,6 +146,7 @@ def as_json(capped: Capped, selection: dict) -> str:
+             "cap": capped.cap,
+             "engines": capped.engines,
+             "query": capped.query,
++            "picker": picker_object(capped),
+             "full": capped.full,
+             "full_reason": capped.full_reason,
+             "counts": capped.counts,
+diff --git a/scripts/test_history/cap_rule.py b/scripts/test_history/cap_rule.py
+index 41673be5..7c464043 100644
+--- a/scripts/test_history/cap_rule.py
++++ b/scripts/test_history/cap_rule.py
+@@ -27,12 +27,14 @@ import math
+ from dataclasses import dataclass, field
+ from typing import NamedTuple
+ 
+-from scripts.test_history import cap, classify
++from scripts.test_history import cap, cap_quota, cap_types, classify
+ from scripts.test_map import testfiles
+ 
+-Params = cap.Params  # canonical in ``cap`` (its default needs it); re-exported here
+-STEP_EDITED = cap.STEP_EDITED
+-RULE_STEPS = cap.STEPS
++# ``cap`` imports this module at its top, so nothing here reads ``cap`` at import time: the shared
++# types come from ``cap_types``; the tunables and helpers are read from ``cap`` at call time.
++Params = cap_types.Params  # canonical in ``cap_types``; re-exported here
++STEP_EDITED = cap_types.STEP_EDITED
++RULE_STEPS = cap_types.STEPS
+ EDITED = "edited:"
+ INF = float("inf")
+ _LEVEL_RANK = {"f": 0, "F": 1}
+@@ -67,11 +69,17 @@ def _breadths(inp: cap.Inputs, item: str) -> list[int]:
+     return inp.breadths.get(item) or []
+ 
+ 
+-def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
+-    """Step 2's whole order under *params* (DD3): (tier, level, pass, narrowest, -narrow hits,
+-    -hits, -score, -churn, seconds, id), narrow tier before broad, ``f`` before ``F`` in a tier,
+-    a pass being ``ceil(k / change_per_file)`` for the k-th item of a (tier, level, file)
+-    group under the tail key. An item with no breadths (an upstream defect) is broad."""
++def step2_order(inp: cap.Inputs, params: Params, *, use_rank: bool = True) -> list[Step2]:
++    """Step 2's whole order under *params* (DD3): (tier, level, pass, *tail), narrow tier before
++    broad, ``f`` before ``F`` in a tier, a pass being ``ceil(k / change_per_file)`` for the k-th
++    item of a (tier, level, file) group under the tail key. An item with no breadths (an upstream
++    defect) is broad.
++
++    The tail is ``(rank, narrowest, -narrow hits, -hits, -score, -churn, seconds, id)`` in the
++    broad tier and ``(narrowest, rank, ...)`` in the narrow tier (sortie 31 DD3), the rank being
++    the item's file's doodlebug rank (infinity when unranked, so with no ranking the tail is the
++    old one). The rank is the same for every item of a group, so passes do not change. *use_rank*
++    ``False`` leaves the rank out (the survey's order-only measure; the gate never passes it)."""
+     line = params.broad_line
+     candidates = {i for items in inp.functions.values() for i in items}
+     fn = {i: n for i, n in inp.function_hits.items() if i in candidates}
+@@ -83,8 +91,8 @@ def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
+             widths = _breadths(inp, item)
+             narrowest = min(widths) if widths else INF
+             narrow_hits = sum(1 for b in widths if b <= line)
+-            tail = (
+-                narrowest,
++            tier = 0 if narrowest <= line else 1
++            rest = (
+                 -narrow_hits,
+                 -hits,
+                 -inp.scores.get(base, 0),
+@@ -92,7 +100,8 @@ def step2_order(inp: cap.Inputs, params: Params) -> list[Step2]:
+                 inp.seconds.get(item, inp.default_seconds),
+                 item,
+             )
+-            tier = 0 if narrowest <= line else 1
++            rank = cap_quota.rank_of(inp, classify.file_of(item)) if use_rank else INF
++            tail = (narrowest, rank, *rest) if tier == 0 else (rank, narrowest, *rest)
+             rows.append((Step2(item, mark, hits, tier, narrowest, narrow_hits), tail))
+     groups: dict[tuple, list[tuple[Step2, tuple]]] = {}
+     for row in rows:
+@@ -184,24 +193,44 @@ def _candidates(inp: cap.Inputs, order: list[Step2], total: int, ran: int) -> di
+     }
+ 
+ 
+-def rank(inp: cap.Inputs, params: Params, warnings: list[str] | None = None) -> Ranked:
++def rank(
++    inp: cap.Inputs,
++    params: Params,
++    warnings: list[str] | None = None,
++    *,
++    use_rank: bool = True,
++) -> Ranked:
+     """The picks under *params* (DD3-DD5, DD7); a group skipped for want of slots is appended
+-    to *warnings*."""
++    to *warnings*. With ``inp.file_rank`` set the query slots and the in-file step follow the
++    doodlebug ranking (``cap_quota``, Rule B); with none they are the legacy ``cap`` functions,
++    exactly as before. *use_rank* ``False`` leaves the rank out of ``step2_order``'s tail only
++    (the survey's order-only measure)."""
+     fill = cap._Filler(inp.cap, RULE_STEPS)
+     ran = _floor_picks(inp, fill, params)
+     free = fill.cap - len(fill.picks)
+     _edited_picks(inp, fill, params)
+     edited = fill.counts[STEP_EDITED]
+     reserve = 0
+-    if inp.similarity and inp.triggered:
++    if (inp.file_rank or inp.similarity) and inp.triggered:
+         reserve = max(0, min(params.query_reserve, free - edited))
+-    order = step2_order(inp, params)
++    order = step2_order(inp, params, use_rank=use_rank)
++    ledger = cap_quota.Ledger(inp, order) if inp.file_rank and inp.triggered else None
+     cursor = _change_picks(inp, fill, order, 0, free - edited - reserve)
+     if reserve > 0:
+-        cap._query_picks(inp, fill, limit=min(reserve, cap.QUERY_MAX_ITEMS))
++        limit = min(reserve, cap.QUERY_MAX_ITEMS)
++        if ledger is not None:
++            ledger.run(fill, limit)
++        else:
++            cap._query_picks(inp, fill, limit=limit)
+     _change_picks(inp, fill, order, cursor, None)  # the give-back: step 2, then 3a, then 3b
+-    cap._infile_picks(inp, fill)
+-    cap._query_picks(inp, fill)
++    if inp.file_rank:
++        cap_quota.infile_picks(inp, fill)
++    else:
++        cap._infile_picks(inp, fill)
++    if ledger is not None:
++        ledger.run(fill, cap.QUERY_MAX_ITEMS)
++    else:
++        cap._query_picks(inp, fill)
+     cap._score_picks(inp, fill)
+     if warnings is not None:
+         warnings.extend(fill.skipped)
+diff --git a/scripts/test_history/cap_types.py b/scripts/test_history/cap_types.py
+new file mode 100644
+index 00000000..cd624e58
+--- /dev/null
++++ b/scripts/test_history/cap_types.py
+@@ -0,0 +1,125 @@
++"""The types the cap stage's modules share (M40 F3, F4; ``cap`` and ``cap_rule`` both read them).
++
++Definitions only, no logic beyond a property: ``Params`` (the ranking rule's four parameters),
++``Pick``, ``Capped`` (the stage's result), ``Inputs`` (everything ``rank`` needs), ``CapError``,
++and the constants their defaults and the two rules' step lists need. ``cap`` re-exports every name
++here, so ``cap.Inputs``, ``cap.Pick`` and the rest are the public spelling; ``cap_rule`` reads the
++types from here so it can be imported by ``cap`` at module level.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++from typing import Any
++
++from scripts.test_history import picker
++
++CAP = 100  # the most items a gate runs; raising it is an operator decision
++BOTH_ENGINES = ("chromium", "webkit")
++
++# The steps, in order, and the reason prefixes (DD12's --explain contract).
++STEP_FLOOR, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE = (
++    "floor",
++    "change",
++    "in-file",
++    "query",
++    "score",
++)
++STEP_EDITED = "edited"
++STEPS = (STEP_FLOOR, STEP_EDITED, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE)
++LEGACY_STEPS = (STEP_FLOOR, STEP_CHANGE, STEP_INFILE, STEP_QUERY, STEP_SCORE)
++
++
++@dataclass(frozen=True)
++class Params:
++    """The four parameters of the ranking rule (``cap_rule``; M40 F4 DD6)."""
++
++    broad_line: int  # store items: a unit run by at most this many is narrow
++    change_per_file: int  # step-2 picks per test file in each pass
++    edited_max: int  # items the edited step may take
++    query_reserve: int  # items 3b is guaranteed
++
++
++class CapError(RuntimeError):
++    """The cap stage cannot run (the catalog sync's collect failed): the CLI exits non-zero and
++    the gate falls back to the floor (DD12)."""
++
++
++@dataclass
++class Pick:
++    item: str
++    step: str
++    reason: str
++
++
++@dataclass
++class Capped:
++    picks: list[Pick] = field(default_factory=list)
++    counts: dict[str, int] = field(default_factory=dict)  # step -> items
++    engines: list[str] = field(default_factory=list)
++    query: str = ""
++    warnings: list[str] = field(default_factory=list)
++    children: list[list[str]] = field(default_factory=list)  # three groups of item ids
++    child_seconds: list[float] = field(default_factory=list)
++    seconds: float = 0.0  # the stage's own time
++    cap: int = CAP
++    full: bool = False
++    full_reason: str = ""
++    ranked: Any = None  # the rule's ``cap_rule.Ranked`` (the explain and the survey read it)
++    # The picker's report (``picker.picker_info``: the same keys whether or not it ranked)
++    picker: dict = field(default_factory=lambda: picker.none("no query").info())
++    # Diagnostics the replay reads (no copied logic): step 2's whole order, then the resolver's.
++    step2: list[tuple[str, str, int]] = field(default_factory=list)  # item, "f"|"F", hits
++    step2_functions: int = 0
++    step2_files: int = 0
++    fallback_lines: int = 0
++    fallback_paths: list[str] = field(default_factory=list)
++    added: list[str] = field(default_factory=list)
++
++    @property
++    def items(self) -> list[str]:
++        return [p.item for p in self.picks]
++
++
++@dataclass
++class Inputs:
++    """Everything ``rank`` needs, already resolved to catalog items under the gate engines."""
++
++    functions: dict[str, list[str]]  # function id -> its candidate items
++    engines: tuple[str, ...] = BOTH_ENGINES
++    scores: dict[str, int] = field(default_factory=dict)
++    churn: dict[str, int] = field(default_factory=dict)
++    catch_items: dict[str, list[str]] = field(default_factory=dict)
++    seconds: dict[str, float] = field(default_factory=dict)
++    default_seconds: float = 1.0
++    floors: list[tuple[str, str, list[str]]] = field(default_factory=list)  # kind, name, items
++    function_hits: dict[str, int] = field(default_factory=dict)
++    file_hits: dict[str, int] = field(default_factory=dict)
++    files: list[str] = field(default_factory=list)  # the selector's picked files, in order
++    edited: list[str] = field(default_factory=list)  # functions a changed test file edits
++    run_floors: bool = False
++    by_score: bool = False  # FULL
++    cap: int = CAP
++    similarity: dict[str, float] = field(default_factory=dict)  # function id -> query cosine
++    # The picker's ranking (sortie 31): browser test file -> 1-based rank over the files that
++    # survived its filter, and file -> the function whose span holds the file's passage. Empty
++    # means no ranking (``cap_rule`` then ranks exactly as it did with no query).
++    file_rank: dict[str, int] = field(default_factory=dict)
++    passage_function: dict[str, str] = field(default_factory=dict)
++    # The new rule's inputs (``cap_rule``; the old path reads none of them):
++    breadths: dict[str, list[int]] = field(default_factory=dict)  # item -> unit breadths
++    reached: dict[str, int] = field(default_factory=dict)  # function id -> least breadth
++    area_functions: dict[str, set[str]] = field(default_factory=dict)  # area name -> floor ids
++    area_names: tuple[str, ...] = ()  # the fixed ``AREAS``, in order
++    all_areas: str = ""  # "" or why every area runs: full, error, no-base, unmeasured
++    # The resolver's diagnostics, for the survey:
++    units: list[tuple[str, str, int]] = field(default_factory=list)  # (label, level, n items)
++    hits_error: str | None = None
++
++    @property
++    def triggered(self) -> bool:
++        """The one trigger (A0): floors run, a measured hit, picked files or FULL. A change that
++        triggers nothing picks nothing, a query alone included."""
++        return bool(
++            self.run_floors or self.function_hits or self.file_hits or self.files or self.by_score
++        )
+diff --git a/scripts/test_history/picker.py b/scripts/test_history/picker.py
+new file mode 100644
+index 00000000..4d5b1621
+--- /dev/null
++++ b/scripts/test_history/picker.py
+@@ -0,0 +1,275 @@
++"""The gate's one call to doodlebug: which browser test files best match the change's query
++(sortie 31 DD1, DD4).
++
++``rank_files`` asks ``dbug query`` once per (query, revision) per process, with everything pinned:
++the call is bounded (``THE_ONE_GATE_PICKER_TIMEOUT``, default 60 s, the child's whole process
++group killed on expiry), reads no standard input, never downloads a model and never starts a
++background index. The answer is treated as data: it is validated field by field, and anything
++unexpected is "no ranking" with a short reason a person can act on. The function never raises.
++
++What is read from the answer: each test's ``id.path``, ``rank`` and ``passage.start_line`` /
++``passage.end_line``, ``query.mode`` and ``index.without_vectors``. A passage's text is repository
++content and untrusted (doodlebug's README): it is never read into a variable, stored, logged or
++printed here.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++import re
++import signal
++import subprocess
++from dataclasses import dataclass, field
++from pathlib import Path
++
++SCHEMA = "doodlebug.query/1"
++MIN_VERSION = (0, 2, 0)
++TIMEOUT_ENV = "THE_ONE_GATE_PICKER_TIMEOUT"  # seconds
++REFRESH_ENV = "THE_ONE_GATE_PICKER_REFRESH"  # seconds doodlebug may spend embedding new files
++DEFAULT_TIMEOUT = 60.0
++DEFAULT_REFRESH = 20.0
++NAME = "doodlebug"
++
++
++@dataclass(frozen=True)
++class Ranking:
++    """The picker's answer, or why there is none (``reason`` set, ``paths`` empty)."""
++
++    reason: str = ""
++    version: str = ""
++    mode: str = ""  # "fused" or "keyword"
++    paths: tuple[str, ...] = ()  # browser test files in rank order, best first
++    spans: dict[str, tuple[int, int]] = field(default_factory=dict)  # path -> passage lines
++    without_vectors: int = 0
++
++    @property
++    def ok(self) -> bool:
++        return not self.reason
++
++    @property
++    def file_rank(self) -> dict[str, int]:
++        """Path -> 1-based rank over the files this ranking holds."""
++        return {p: n for n, p in enumerate(self.paths, 1)}
++
++    def info(self) -> dict:
++        """The ``picker`` object the stage reports (the same keys whether or not it ranked)."""
++        return picker_info(
++            NAME if self.ok else "none",
++            version=self.version,
++            mode=self.mode,
++            ranked=len(self.paths),
++            without_vectors=self.without_vectors,
++            reason=self.reason,
++        )
++
++
++def picker_info(
++    name: str,
++    *,
++    version: str = "",
++    mode: str = "",
++    ranked: int = 0,
++    without_vectors: int = 0,
++    reason: str = "",
++    quota: list[int] | None = None,
++) -> dict:
++    return {
++        "name": name,
++        "version": version,
++        "mode": mode,
++        "ranked": ranked,
++        "without_vectors": without_vectors,
++        "reason": reason,
++        "quota": list(quota or []),
++    }
++
++
++def none(reason: str) -> Ranking:
++    return Ranking(reason=reason)
++
++
++_CACHE: dict[tuple, Ranking] = {}
++
++
++def clear_cache() -> None:
++    _CACHE.clear()
++
++
++def _seconds(env: str, default: float) -> float:
++    try:
++        value = float(os.environ.get(env, ""))
++    except ValueError:
++        return default
++    return value if value >= 0 else default
++
++
++def _fmt(value: float) -> str:
++    return f"{value:g}"
++
++
++class _TimeoutError(Exception):
++    pass
++
++
++def _run(argv: list[str], env: dict[str, str], timeout: float) -> tuple[int, str]:
++    """Run *argv* in its own session with standard input closed; on timeout kill its whole
++    process group. Returns (exit code, standard output)."""
++    proc = subprocess.Popen(
++        argv,
++        stdin=subprocess.DEVNULL,
++        stdout=subprocess.PIPE,
++        stderr=subprocess.DEVNULL,
++        env=env,
++        start_new_session=True,
++    )
++    try:
++        out, _err = proc.communicate(timeout=timeout)
++    except subprocess.TimeoutExpired:
++        try:
++            os.killpg(proc.pid, signal.SIGKILL)
++        except OSError:
++            proc.kill()
++        proc.communicate()
++        raise _TimeoutError from None
++    return proc.returncode, out.decode("utf-8", errors="replace")
++
++
++def _environment() -> dict[str, str]:
++    env = {k: v for k, v in os.environ.items() if k != "DOODLEBUG_CONFIG"}
++    env["HF_HUB_OFFLINE"] = "1"
++    env["DOODLEBUG_AUTO_INDEX"] = "0"
++    return env
++
++
++def _version(dbug: str, env: dict[str, str], timeout: float) -> tuple[str, str]:
++    """(version text, reason): the reason is set when the version is unusable."""
++    code, out = _run([dbug, "--version"], env, timeout)
++    found = re.search(r"(\d+)\.(\d+)\.(\d+)", out) if code == 0 else None
++    if not found:
++        return "", "dbug version unreadable"
++    parts = tuple(int(g) for g in found.groups())
++    text = ".".join(found.groups())
++    if parts < MIN_VERSION:
++        return text, f"dbug {text} is older than {'.'.join(map(str, MIN_VERSION))}"
++    return text, ""
++
++
++def _line(value: object) -> int | None:
++    return value if isinstance(value, int) and not isinstance(value, bool) else None
++
++
++def _parse(raw: str, version: str) -> Ranking:
++    """Validate the answer; only the fields named in the module docstring are read."""
++    try:
++        answer = json.loads(raw)
++    except ValueError:
++        return none("answer is not JSON")
++    if not isinstance(answer, dict):
++        return none("malformed answer")
++    schema = answer.get("schema")
++    if not isinstance(schema, str):
++        return none("malformed answer")
++    if schema != SCHEMA:  # the string is the answer's own: echoed only when it looks like a schema
++        return none(
++            f"schema {schema}"
++            if re.fullmatch(r"doodlebug\.query/\d{1,3}", schema)
++            else "schema unrecognized"
++        )
++    tests = answer.get("tests")
++    if not isinstance(tests, list):
++        return none("malformed answer")
++    rows: list[tuple[int, int, str, tuple[int, int] | None]] = []
++    for n, test in enumerate(tests):
++        ident = test.get("id") if isinstance(test, dict) else None
++        path = ident.get("path") if isinstance(ident, dict) else None
++        rank = _line(test.get("rank")) if isinstance(test, dict) else None
++        if not isinstance(path, str) or rank is None:
++            return none("malformed answer")
++        passage = test.get("passage")
++        span = None
++        if isinstance(passage, dict):
++            first, last = _line(passage.get("start_line")), _line(passage.get("end_line"))
++            if first is not None and last is not None:
++                span = (first, last)
++        rows.append((rank, n, path, span))
++    rows.sort(key=lambda r: (r[0], r[1]))
++    query = answer.get("query")
++    mode = query.get("mode") if isinstance(query, dict) else None
++    index = answer.get("index")
++    missing = index.get("without_vectors") if isinstance(index, dict) else None
++    paths: list[str] = []
++    spans: dict[str, tuple[int, int]] = {}
++    for _rank, _n, path, span in rows:
++        if path in spans or path in paths:
++            continue
++        paths.append(path)
++        if span is not None:
++            spans[path] = span
++    return Ranking(
++        version=version,
++        mode="fused" if mode == "fused" else "keyword",
++        paths=tuple(paths),
++        spans=spans,
++        without_vectors=_line(missing) or 0,
++    )
++
++
++def _ask(repo: Path, query: str, rev: str | None) -> Ranking:
++    dbug = os.environ.get("DBUG") or "dbug"
++    env = _environment()
++    timeout = _seconds(TIMEOUT_ENV, DEFAULT_TIMEOUT) or DEFAULT_TIMEOUT
++    refresh = _seconds(REFRESH_ENV, DEFAULT_REFRESH)
++    try:
++        version, reason = _version(dbug, env, timeout)
++        if reason:
++            return none(reason)
++        argv = [
++            dbug,
++            "query",
++            "--repo",
++            str(repo),
++            "--config",
++            str(repo / "doodlebug.toml"),
++            "--budget",
++            "100%",
++            "--shape",
++            "a",
++            "--refresh-budget",
++            _fmt(refresh),
++        ]
++        if rev is not None:
++            argv += ["--rev", rev]
++        argv += ["--", query]
++        code, out = _run(argv, env, timeout)
++    except _TimeoutError:
++        return none(f"timed out after {_fmt(timeout)}s")
++    except OSError:
++        return none("dbug not found")
++    if code != 0:
++        return none(f"exit {code}")
++    return _parse(out, version)
++
++
++def rank_files(repo: Path, query: str, rev: str | None, files: set[str]) -> Ranking:
++    """The browser test files of *files* in doodlebug's rank order for *query* at *rev* (``None``:
++    the working tree), re-numbered over the files that survive the filter; or a ranking with a
++    ``reason`` and no files. Never raises; asks doodlebug once per (query, revision)."""
++    try:
++        repo = Path(repo)
++        key = (str(repo), query, rev, os.environ.get("DBUG") or "dbug")
++        if key not in _CACHE:
++            _CACHE[key] = _ask(repo, query, rev)
++        got = _CACHE[key]
++        if not got.ok:
++            return got
++        kept = tuple(p for p in got.paths if p in files)
++        return Ranking(
++            version=got.version,
++            mode=got.mode,
++            paths=kept,
++            spans={p: s for p, s in got.spans.items() if p in files},
++            without_vectors=got.without_vectors,
++        )
++    except Exception as exc:  # the stage must never crash on its ranking
++        return none(f"unexpected {type(exc).__name__}")
+diff --git a/scripts/test_history/replay.py b/scripts/test_history/replay.py
+index 726eb396..43bf73e8 100644
+--- a/scripts/test_history/replay.py
++++ b/scripts/test_history/replay.py
+@@ -41,7 +41,7 @@ NOT_BLIND = "NOT BLIND: Flight 3 published every target's rank"
+ BACKTEST = Path("scripts/test_map/backtest_cases.json")
+ BACKTEST_KINDS = ("recorded", "derived")
+ EXPECTED_WARNING = "is not an ancestor of the base"
+-SEARCH_DOWN = "query ranking unavailable"
++SEARCH_DOWN = cap.PICKER_DOWN  # the cap stage's warning when doodlebug cannot rank the query
+ 
+ 
+ @dataclass(frozen=True)
+diff --git a/scripts/test_history/replay_render.py b/scripts/test_history/replay_render.py
+index bf3fcc20..7a3e213d 100644
+--- a/scripts/test_history/replay_render.py
++++ b/scripts/test_history/replay_render.py
+@@ -59,8 +59,8 @@ def render(data: dict[str, Any]) -> str:
+     lines = [replay.NOT_BLIND]
+     if data["search_unavailable"]:
+         lines.append(
+-            "WARNING: the query ranking was unavailable: every case ran the NO-QUERY order, so "
+-            "this result is measured without the query"
++            "WARNING: the doodlebug ranking was unavailable: every case ran the NO-QUERY order, "
++            "so this result is measured without the query"
+         )
+     b = data["breadth"]
+     lines += ["frozen rules (DD14):", *(f"  - {rule}" for rule in data["rules"])]
+diff --git a/scripts/test_history/survey.py b/scripts/test_history/survey.py
+index 31a8ea1c..213a317d 100644
+--- a/scripts/test_history/survey.py
++++ b/scripts/test_history/survey.py
+@@ -24,7 +24,16 @@ from dataclasses import dataclass, field, replace
+ from pathlib import Path
+ from typing import Any
+ 
+-from scripts.test_history import cap, cap_render, cap_rule, classify, common, search, store
++from scripts.test_history import (
++    cap,
++    cap_render,
++    cap_rule,
++    classify,
++    common,
++    search,
++    store,
++    survey_displace,
++)
+ from scripts.test_map import per_test_resolve, select, testfiles
+ from scripts.test_map import store as map_store
+ 
+@@ -39,7 +48,7 @@ PER_FILE = (1, 2)
+ EDITED_SHARE = (4, 5)  # the smallest EDITED_MAX admitting 4/5 of the ranges with edits
+ DIVERT_SECONDS = 15.0
+ SAMPLE_PER_FILE, SAMPLE_RESERVE = 1, 30
+-QUERY_DOWN = "query ranking unavailable"  # the cap stage's warning when the query cannot rank
++QUERY_DOWN = cap.PICKER_DOWN  # the cap stage's warning when doodlebug cannot rank the query
+ 
+ 
+ @dataclass(frozen=True)
+@@ -85,6 +94,10 @@ class RangeResult:
+     units: list[tuple[str, str, int]] = field(default_factory=list)  # top 5 by breadth
+     hits_error: str | None = None
+     all_areas: str = ""
++    # the cap stage's picker object (name, version, mode, ranked, without_vectors, reason)
++    picker: dict[str, Any] = field(default_factory=dict)
++    # None: the picker gave no ranking for this range (it is in neither displacement sum)
++    displacement: survey_displace.Displacement | None = None
+     inp: cap.Inputs | None = field(default=None, repr=False)
+ 
+     @property
+@@ -112,6 +125,19 @@ class Summary:
+     old_change: float | None = None  # median change picks, the old rule with the query
+     spread: dict[int, tuple[float | None, float | None]] = field(default_factory=dict)
+     query_unavailable: int = 0
++    # sortie 31 DD3: the picker's mode and "without vectors" per ranked range, the ranges it did
++    # not rank (commit, reason: in neither displacement sum) and the two displacement figures
++    ranked_ranges: int = 0
++    modes: dict[str, int] = field(default_factory=dict)
++    without_vectors: list[int] = field(default_factory=list)
++    unranked: list[tuple[str, str]] = field(default_factory=list)
++    cap_bound_ranges: int = 0
++    order_displaced: int = 0
++    order_picked: int = 0
++    literal_displaced: int = 0
++    literal_picked: int = 0
++    broad_displaced: int = 0
++    broad_picked: int = 0
+ 
+ 
+ @dataclass
+@@ -208,34 +234,58 @@ def edited_cost(inp: cap.Inputs) -> tuple[int, int]:
+ 
+ 
+ def analyse_light(
+-    rng: Range, inp: cap.Inputs, seconds: float = 0.0, query_ok: bool = True
++    rng: Range,
++    inp: cap.Inputs,
++    seconds: float = 0.0,
++    query_ok: bool = True,
++    picker: dict[str, Any] | None = None,
+ ) -> RangeResult:
+-    """What the blind checks read: the old rule's two cells, the overflow flag and the edited
+-    cost, without the candidate-parameter grid."""
+-    result = RangeResult(rng, full=inp.by_score, seconds=seconds, query_ok=query_ok, inp=inp)
++    """What the blind checks read: the old rule's cells, the overflow flag and the edited cost,
++    without the candidate-parameter grid. The old rule is the legacy rule with no query (the gate
++    sets no ``similarity``), so its two cells are the same ranking."""
++    result = RangeResult(
++        rng,
++        full=inp.by_score,
++        seconds=seconds,
++        query_ok=query_ok,
++        picker=dict(picker or {}),
++        inp=inp,
++    )
+     order = cap.step2_items(inp)
+     result.old_no_query = old_cell(replace(inp, similarity={}))
+-    result.old_query = old_cell(inp)
++    result.old_query = result.old_no_query
+     result.overflow = len(order) > result.old_no_query.change
+     result.edited_functions, result.edited_items = edited_cost(inp)
+     return result
+ 
+ 
+ def analyse(
+-    rng: Range, inp: cap.Inputs, seconds: float = 0.0, query_ok: bool = True
++    rng: Range,
++    inp: cap.Inputs,
++    seconds: float = 0.0,
++    query_ok: bool = True,
++    picker: dict[str, Any] | None = None,
+ ) -> RangeResult:
+-    """Rank *inp* (built with the query) under the old rule with and without it and under every
+-    candidate parameter set."""
+-    result = RangeResult(rng, full=inp.by_score, seconds=seconds, query_ok=query_ok, inp=inp)
++    """Rank *inp* (built with the query's doodlebug ranking) under the old rule (no query) and
++    under every candidate parameter set, and measure what the rank displaces (sortie 31 DD3)."""
++    result = RangeResult(
++        rng,
++        full=inp.by_score,
++        seconds=seconds,
++        query_ok=query_ok,
++        picker=dict(picker or {}),
++        inp=inp,
++    )
+     result.run_floors = inp.run_floors
+     result.floor_items = sum(len(items) for _k, _n, items in inp.floors)
+     order = cap.step2_items(inp)
+     result.f_candidates = sum(1 for _i, mark, _n in order if mark == "f")
+     result.file_candidates = len(order) - result.f_candidates
+-    bare = replace(inp, similarity={})
+-    result.old_no_query = old_cell(bare)
+-    result.old_query = old_cell(inp)
++    result.old_no_query = old_cell(replace(inp, similarity={}))
++    result.old_query = result.old_no_query
+     result.overflow = len(order) > result.old_no_query.change
++    if inp.file_rank:
++        result.displacement = survey_displace.displacement(inp)
+     for line in LINES:
+         probe = cap_rule.Params(line, 1, 0, 0)
+         result.narrow[line] = sum(1 for s in cap_rule.step2_order(inp, probe) if s.tier == 0)
+@@ -284,6 +334,27 @@ def broad_line_rule(
+     return (max(fitting) if fitting else LINES[0]), budget, medians
+ 
+ 
++def _displacement_totals(out: Summary, results: list[RangeResult]) -> None:
++    """The picker's modes, "without vectors" and the two displacement sums over the ranges it
++    ranked; the ranges it did not rank are listed with their reason and left out of every sum."""
++    for r in results:
++        d = r.displacement
++        if d is None:
++            out.unranked.append((r.rng.commit, str(r.picker.get("reason") or "no ranking")))
++            continue
++        out.ranked_ranges += 1
++        mode = str(r.picker.get("mode") or "-")
++        out.modes[mode] = out.modes.get(mode, 0) + 1
++        out.without_vectors.append(int(r.picker.get("without_vectors") or 0))
++        out.cap_bound_ranges += d.cap_bound
++        out.order_displaced += d.displaced
++        out.order_picked += d.picked
++        out.literal_displaced += d.literal_displaced
++        out.literal_picked += d.literal_picked
++        out.broad_displaced += d.broad_displaced
++        out.broad_picked += d.broad_picked
++
++
+ def summarize(results: list[RangeResult], passed: int) -> Summary:
+     out = Summary(passed_records=passed)
+     out.full_floor = full_floor_size(results)
+@@ -294,7 +365,8 @@ def summarize(results: list[RangeResult], passed: int) -> Summary:
+         out.broad_lines[r], out.budgets[r], out.narrow_medians[r] = broad_line_rule(
+             results, out.full_floor, out.edited_max, r
+         )
+-    over = [r for r in results if r.overflow and r.inp is not None and r.inp.similarity]
++    _displacement_totals(out, results)
++    over = [r for r in results if r.overflow and r.inp is not None and r.inp.file_rank]
+     out.old_change = median([r.old_query.change for r in over])
+     for r in RESERVES:
+         key = (out.edited_max, r, out.broad_lines[r], 1)
+@@ -394,15 +466,14 @@ def run_survey(
+         change, files = cap.change_and_files(repo, rng.spec)
+         query = search.strip_title(rng.subject)
+         args = dict(query=query, directory=history, engines=engines, files=files, cutoff=rng.cutoff)
+-        if n == 0:  # a cold start (the embedding model) is not a gate's cost
+-            cap.inputs(repo, sel, change, **args)
+         t0 = time.monotonic()
++        # the picker ranks at the range's own revision (``change.new_rev``), once per range
+         out, inp = cap.inputs(repo, sel, change, **args)
+         cap.rank(inp, [])
+         seconds = time.monotonic() - t0
+         ok = not any(w.startswith(QUERY_DOWN) for w in out.warnings)
+         make = analyse_light if light else analyse
+-        results.append(make(rng, inp, round(seconds, 2), ok))
++        results.append(make(rng, inp, round(seconds, 2), ok, out.picker))
+         if progress:
+             progress(n + 1, len(ranges), rng, seconds)
+     return results
+@@ -439,9 +510,9 @@ def check_reserve(results: list[RangeResult]) -> Check:
+     """On every overflowing range whose query ranked, the reserve is honoured: ``reserve ==
+     min(QUERY_RESERVE, free - edited items)`` and 3b picked at least that many."""
+     check = Check("the reserve is honoured", None)
+-    ranges = [r for r in results if r.overflow and r.inp is not None and r.inp.similarity]
++    ranges = [r for r in results if r.overflow and r.inp is not None and r.inp.file_rank]
+     if not ranges:
+-        check.lines.append("no ranges (no overflowing range had a query similarity)")
++        check.lines.append("no ranges (no overflowing range had a doodlebug ranking)")
+         return check
+     bad: list[str] = []
+     short = 0
+diff --git a/scripts/test_history/survey_displace.py b/scripts/test_history/survey_displace.py
+new file mode 100644
+index 00000000..db3ef008
+--- /dev/null
++++ b/scripts/test_history/survey_displace.py
+@@ -0,0 +1,87 @@
++"""The survey's displacement figures (sortie 31 DD3): how many function-level narrow-tier change
++picks doodlebug's file rank takes away from the order the measured evidence alone would give.
++
++Two figures for one range, both over the function-level narrow-tier items (``Step2.level == "f"``,
++``tier == 0``) the change step picks:
++
++- **order only** (the divert figure): the picks with the ranking present but DD3's rank key left
++  out of ``step2_order``'s tail (``use_rank=False``), that the full ranked order no longer picks.
++  The reserve, the query step and the in-file step are the same on both sides, so the figure
++  isolates the order. The two sides share the query step only approximately (the query step skips
++  what the change step took).
++- **literal** (for information): DD3's own wording, the rank fields empty against the ranked
++  order. With no ranking the query reserve is also 0, so this figure includes the reserve's own
++  squeeze of the change step, which today's gate already has with any query.
++
++The divert threshold reads the order-only figure, summed over the ranges the picker ranked. Pure:
++it ranks hand-built or surveyed ``Inputs`` and starts no process."""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, replace
++
++from scripts.test_history import cap, cap_rule
++
++DIVERT_ONE_IN = 10  # more than one in ten, summed over the ranked ranges, stops the leg
++
++
++@dataclass
++class Displacement:
++    picked: int = 0  # function-level narrow-tier change picks, the rank key left out (denominator)
++    displaced: int = 0  # of those, not picked with the key in (the divert figure)
++    literal_picked: int = 0  # the same, with the rank fields empty (DD3's literal wording)
++    literal_displaced: int = 0
++    cap_bound: bool = False  # the ranked change step left a candidate unpicked
++    broad_picked: int = 0  # broad-tier change picks, the rank key left out (information only)
++    broad_displaced: int = 0  # of those, not picked with the key in
++
++
++def broad_picks(ranked: cap_rule.Ranked) -> set[str]:
++    """The broad-tier items the change step picked (the tier the rank key leads)."""
++    broad = {s.item for s in ranked.step2 if s.tier == 1}
++    return {p.item for p in ranked.picks if p.step == cap.STEP_CHANGE and p.item in broad}
++
++
++def narrow_function_picks(ranked: cap_rule.Ranked) -> set[str]:
++    """The function-level narrow-tier items the change step picked."""
++    narrow = {s.item for s in ranked.step2 if s.level == "f" and s.tier == 0}
++    return {p.item for p in ranked.picks if p.step == cap.STEP_CHANGE and p.item in narrow}
++
++
++def displacement(inp: cap.Inputs, params: cap_rule.Params | None = None) -> Displacement:
++    """Both figures for one range whose picker ranked (``inp.file_rank`` set)."""
++    params = params or cap.PARAMS
++    ranked = cap_rule.rank(inp, params, [])
++    without_key = cap_rule.rank(inp, params, [], use_rank=False)
++    bare = cap_rule.rank(replace(inp, file_rank={}, passage_function={}), params, [])
++    new = narrow_function_picks(ranked)
++    order_only = narrow_function_picks(without_key)
++    literal = narrow_function_picks(bare)
++    taken = {p.item for p in ranked.picks}
++    broad_out = broad_picks(without_key)
++    return Displacement(
++        broad_picked=len(broad_out),
++        broad_displaced=len(broad_out - broad_picks(ranked)),
++        picked=len(order_only),
++        displaced=len(order_only - new),
++        literal_picked=len(literal),
++        literal_displaced=len(literal - new),
++        cap_bound=any(s.item not in taken for s in ranked.step2),
++    )
++
++
++def share(displaced: int, picked: int) -> str:
++    """``N of M (P%)``."""
++    pct = f"{100 * displaced / picked:.1f}%" if picked else "-"
++    return f"{displaced} of {picked} ({pct})"
++
++
++def diverts(displaced: int, picked: int) -> bool:
++    """More than one in ten (exact: no float)."""
++    return displaced * DIVERT_ONE_IN > picked
++
++
++def threshold_line(displaced: int, picked: int) -> str:
++    """The order-only total and the verdict the leg reads."""
++    verdict = "over 10%: DIVERT" if diverts(displaced, picked) else "at or under 10%: ok"
++    return f"displacement (order only): {share(displaced, picked)} - {verdict}"

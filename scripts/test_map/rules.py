@@ -101,9 +101,23 @@ HARNESS = (
     "scripts/run-tests.sh",
     "scripts/standard_gate.sh",
     "scripts/test_map/**",
+    # The cap stage (sortie 31 DD7): `select --cap` imports most of this directory and
+    # `doodlebug.toml` sets the picker's scope, so a change to either shapes every gate.
+    "scripts/test_history/**",
+    "doodlebug.toml",
     "Makefile",
     "pyproject.toml",
     "uv.lock",
+)
+
+# The offline tools of the history directory: the gate imports none of them, so they stay out
+# of HARNESS (the harness rule's `exclude`) and fall through to the "test-history" rule.
+OFFLINE_TOOLS = (
+    "scripts/test_history/replay*.py",
+    "scripts/test_history/survey*.py",
+    "scripts/test_history/squawks.py",
+    "scripts/test_history/catalog_cli.py",
+    "scripts/test_history/__main__.py",
 )
 
 # The engine harness (M39 F4 DD9): paths whose change can break WebKit with nothing in a
@@ -134,7 +148,7 @@ def engine_harness_match(path: str) -> bool:
 
 
 RULES: tuple[Rule, ...] = (
-    Rule("full-suite-harness", HARNESS, (("full",),)),
+    Rule("full-suite-harness", HARNESS, (("full",),), exclude=OFFLINE_TOOLS),
     Rule(
         "css-global",
         _css("components", "base", "tokens", "fonts"),
@@ -203,9 +217,11 @@ RULES: tuple[Rule, ...] = (
         ),
         (("none",),),
     ),
-    # The history tooling (M40): no browser test runs it, and the gate imports none of it (the
-    # selector's map code under ``scripts/test_map`` stays HARNESS).
-    Rule("test-history", ("scripts/test_history/**",), (("none",),)),
+    # The offline history tools (M40): no browser test runs them (the rest of the directory is
+    # HARNESS since sortie 31, as is ``scripts/test_map``). The doodlebug records are data the
+    # runner writes: no browser test depends on them.
+    Rule("test-history", OFFLINE_TOOLS, (("none",),)),
+    Rule("doodlebug-records", (".doodlebug/**",), (("none",),)),
     Rule(
         "dev-scripts",
         ("scripts/*.py", "scripts/*.sh", "scripts/probe/**"),

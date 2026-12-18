@@ -52,8 +52,8 @@ This narrows the flight-debrief skill's "run the full suite once" instruction fo
 this project (Mission 33 Flight 2 debrief, Methodology Observation 1). Before
 briefing the Developer, the Flight Director decides:
 
-- **Reuse** the flight's last gate (standard `make gate`, `make gate-full` or `make gate-release`; say which
-  tier it was) for counts when it was a unit run plus a browser run on the same commit and
+- **Reuse** the flight's last gate (the standard `make gate` or `make gate-release`, the two
+  gates that remain; say which tier it was) for counts when it was a unit run plus a browser run on the same commit and
   `git diff <gate commit>..HEAD` touches nothing under `the_one/`, `tests/` or
   `scripts/` except the lane-budget table in `scripts/run-tests.sh` and Markdown
   under `the_one/` (`the_one/agents.md` and other developer docs; a closing
@@ -73,7 +73,8 @@ briefing the Developer, the Flight Director decides:
   flight), reuse the gate's counts and record its timings as reference only,
   citing the deferral.
 - **Lane budgets:** compare them only against a `make gate-release` (both-engine) reading on a quiet host.
-  When the flight had no full gate, report budgets as "not measured this flight".
+  A flight with no release gate reports lane budgets and full-suite metrics as "not measured
+  this flight": the release gate is the only full run.
 - **Either way,** say which run each number came from.
 - **Waiting on a fresh run (squawk 0501):** start it in the background and wait for its
   completion notification, or on a PID recorded at launch with `kill -0`. Never a

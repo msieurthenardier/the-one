@@ -1,0 +1,71 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t174418z-4adb1f4d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:44:18Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "edbfb61741bf6702089125192b7f709ab7b26a62728b68678270eabbf05a001f",
+      "counts": {
+        "cases": 454,
+        "passed": 454,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 10,
+        "hash": "5b7af0606bd6ad725f844fcb1247c4e051cb4a1a7a37ddeab7e71a1e75bf8404",
+        "ids": [
+          "tests/test_run_tests_doodlebug.py",
+          "tests/test_standard_gate.py",
+          "tests/test_test_history_cap.py",
+          "tests/test_test_history_cap_quota.py",
+          "tests/test_test_history_cap_rule.py",
+          "tests/test_test_history_picker.py",
+          "tests/test_test_history_replay.py",
+          "tests/test_test_history_survey.py",
+          "tests/test_test_history_survey_displace.py",
+          "tests/test_test_map_select.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "e5af4d65df18803708ef14baffcd771572c28b6e",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "e5af4d65df18803708ef14baffcd771572c28b6e",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null
+}

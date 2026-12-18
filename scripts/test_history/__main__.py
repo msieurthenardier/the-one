@@ -10,10 +10,6 @@ catalog           the per-worktree test catalog (Flight 2):
                     catalog [summary]        sync, then totals, lanes, engines, cost, notes
                     catalog sync [--collect] sync (``--collect`` forces a collect), print the cost
                     catalog show <id>        one record with its seconds and report row
-search            rank the collected tests by meaning, offline:
-                    search "<change>" [-k 25] [--files] [--json]
-search-check      replay recorded catches as queries and report where their tests rank
-                  (history catches and Mission 39's backtest cases; reported, no bar)
 replay            the frozen real catches through the gate's cap stage, scored against the
                   bar (7 of 10): replay [--json] [--write-capped DIR]
 survey            step 2 across past changes under the candidate rule parameters (the Flight 4
@@ -145,22 +141,6 @@ def _emit(code: int, out: str, err: str) -> int:
     return code
 
 
-def _search(args: argparse.Namespace) -> int:
-    from scripts.test_history import search
-
-    return _emit(
-        *search.run_search(
-            store.REPO, None, args.query, k=args.k, files=args.files, as_json=args.json
-        )
-    )
-
-
-def _search_check(args: argparse.Namespace) -> int:
-    from scripts.test_history import search
-
-    return _emit(*search.run_check(store.REPO, None, as_json=args.json))
-
-
 def _replay(args: argparse.Namespace) -> int:
     from scripts.test_history import replay_render
 
@@ -221,17 +201,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     cat.add_argument("id", nargs="?", help="a test id (show)")
     cat.add_argument("--collect", action="store_true", help="sync: force a collect")
     cat.set_defaults(func=_catalog)
-
-    sea = sub.add_parser("search", help="rank the collected tests by meaning (offline)")
-    sea.add_argument("query", help="a description of the change")
-    sea.add_argument("-k", type=int, default=25, help="rows to print (default 25)")
-    sea.add_argument("--files", action="store_true", help="roll up to test files")
-    sea.add_argument("--json", action="store_true")
-    sea.set_defaults(func=_search)
-
-    chk = sub.add_parser("search-check", help="report where recorded catches rank")
-    chk.add_argument("--json", action="store_true")
-    chk.set_defaults(func=_search_check)
 
     rpl = sub.add_parser("replay", help="replay the frozen catches through the cap stage")
     rpl.add_argument("--json", action="store_true")

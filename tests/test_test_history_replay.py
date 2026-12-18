@@ -182,7 +182,7 @@ def test_the_result_counts_a_missing_target_as_a_miss_and_credits_the_floor(wire
     no_floor = data["result"]["without the floor"]
     assert [r["caught"] for r in no_floor] == [True, False, False]
     assert data["breadth"] == {"fixing_commits": 1, "fix_events": 1, "areas": ["chats"]}
-    assert data["bar"] == 7 and data["search_unavailable"] is False
+    assert data["bar"] == 7 and data["ranking_unavailable"] is False
 
 
 def test_a_pass_that_holds_only_with_the_floor_is_printed_as_not_earned(
@@ -198,17 +198,19 @@ def test_a_pass_that_holds_only_with_the_floor_is_printed_as_not_earned(
     assert "NOT EARNED" not in replay_render.render(replay.run_replay(wired.repo))
 
 
-def test_a_search_failure_is_said_at_the_top_of_the_report(
+def test_a_ranking_failure_is_said_at_the_top_of_the_report(
     wired, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def down(repo, sel, change, **kw):
-        return capped(pick(HIT), warnings=["query ranking unavailable: boom; using the no-query"])
+        warning = f"{cap.PICKER_DOWN}: dbug not found; using the no-query order"
+        return capped(pick(HIT), warnings=[warning])
 
     monkeypatch.setattr(replay.cap, "run", down)
     text = replay_render.render(replay.run_replay(wired.repo))
     lines = text.splitlines()
+    assert replay.run_replay(wired.repo)["ranking_unavailable"] is True
     assert lines[0] == replay.NOT_BLIND  # the header leads; the warning follows at once
-    assert lines[1].startswith("WARNING: the query ranking was unavailable")
+    assert lines[1].startswith("WARNING: the doodlebug ranking was unavailable")
 
 
 def test_the_report_has_every_table_and_the_json_the_same_data(wired) -> None:

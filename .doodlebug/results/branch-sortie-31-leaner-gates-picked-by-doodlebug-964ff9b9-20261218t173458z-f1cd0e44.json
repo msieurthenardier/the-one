@@ -1,0 +1,364 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t173458z-f1cd0e44",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:34:58Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "7217074b59eeeb2098814101619e518438c1c22b42fd4926e4be8987ed4b94ee",
+      "counts": {
+        "cases": 142,
+        "passed": 128,
+        "failed": 14,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "23b7de4e8acd2e1d300c1b797f85e6460ee51237dd53d61c201ef3f5d04d1987",
+        "ids": [
+          "tests/test_test_map_select.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "ef583fd94fa304095d19838f6948ef990d2552c9",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_doodlebug_record_change_runs_no_browser_test[.doodlebug/results/branch-x-1.json]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.056,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_doodlebug_record_change_runs_no_browser_test[.doodlebug/results/changes/a.diff]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.062,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/__main__.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.029,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/catalog_cli.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/replay.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.03,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/replay_render.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.031,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/squawks.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.03,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/survey.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/survey_displace.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_test_history_offline_tool_change_runs_no_browser_test[scripts/test_history/survey_render.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_rule_matching_and_precedence[doodlebug-records-.doodlebug/results/branch-x-1.json]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_rule_matching_and_precedence[doodlebug-records-.doodlebug/results/changes/a.diff]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_rule_matching_and_precedence[full-suite-harness-doodlebug.toml]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_rule_matching_and_precedence[test-history-scripts/test_history/replay.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "ef583fd94fa304095d19838f6948ef990d2552c9",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "8df0cfecc8d4532489ff681eb4f965715437ec2a8219d276a46825b80833c975",
+    "bytes": 64240,
+    "files": 12,
+    "withheld": 1,
+    "cut": 18,
+    "against": "head"
+  }
+}

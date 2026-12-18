@@ -57,10 +57,10 @@ def render(data: dict[str, Any]) -> str:
     total = len(data["cases"])
     result = data["result"]
     lines = [replay.NOT_BLIND]
-    if data["search_unavailable"]:
+    if data["ranking_unavailable"]:
         lines.append(
-            "WARNING: the query ranking was unavailable: every case ran the NO-QUERY order, so "
-            "this result is measured without the query"
+            "WARNING: the doodlebug ranking was unavailable: every case ran the NO-QUERY order, "
+            "so this result is measured without the query"
         )
     b = data["breadth"]
     lines += ["frozen rules (DD14):", *(f"  - {rule}" for rule in data["rules"])]

@@ -145,6 +145,19 @@ def test_embed_text_appends_the_lane_and_falls_back_to_the_name():
     assert len(describe.description_sha(bare)) == 32
 
 
+def test_strip_title_rule():
+    assert (
+        describe.strip_title("Mission 38 Flight 2 leg 3: the note: changed") == "the note: changed"
+    )
+    assert describe.strip_title("Sortie 10 leg 3 part A: a fifth group") == "a fifth group"
+    assert describe.strip_title("Flight 2: x") == "x"
+    assert describe.strip_title("flight/3: batch A — chat factory") == "batch A — chat factory"
+    assert describe.strip_title("flight/12 leg 4: the drawer: kept") == "the drawer: kept"
+    assert describe.strip_title("flight/x: not a label") == "flight/x: not a label"
+    assert describe.strip_title("Plain title: kept whole") == "Plain title: kept whole"
+    assert describe.strip_title("Mission without a colon") == "Mission without a colon"
+
+
 def test_the_ids_match_the_bodies_ids():
     tree = ast.parse(SOURCE)
     assert set(describe.describe_tree(tree, "p.py")) == set(bodies.functions(SOURCE, "p.py", tree))

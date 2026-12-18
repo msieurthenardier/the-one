@@ -475,7 +475,13 @@ def test_js_new_script_not_in_the_map_triggers_the_floor(repo, tmp_path) -> None
 # -- hand rules (one test per rule) -----------------------------------------------------
 
 RULE_PATHS = {
-    "full-suite-harness": ["tests/browser/conftest.py", "scripts/test_map/select.py", "uv.lock"],
+    "full-suite-harness": [
+        "tests/browser/conftest.py",
+        "scripts/test_map/select.py",
+        "uv.lock",
+        "doodlebug.toml",
+        "scripts/test_history/cap_rule.py",
+    ],
     "css-global": [f"{STATIC}/css/components.css", f"{STATIC}/css/tokens.css"],
     "css-chat": [f"{STATIC}/css/chat.css"],
     "css-studio": [f"{STATIC}/css/studio.css"],
@@ -489,7 +495,11 @@ RULE_PATHS = {
     "data-embeddings": ["the_one/embeddings/data/potion/m.bin"],
     "data-model-catalog": ["the_one/llm/data/model_catalog.json"],
     "no-browser-docs": ["the_one/agents.md", "docs/x.md", "README.md", "evals/a.py", "ci/x.yml"],
-    "test-history": ["scripts/test_history/x.py"],
+    "test-history": ["scripts/test_history/replay.py"],
+    "doodlebug-records": [
+        ".doodlebug/results/branch-x-1.json",
+        ".doodlebug/results/changes/a.diff",
+    ],
     "test-file": ["tests/browser/test_x.py"],
     "helper-browser": ["tests/browser/_nav.py", "tests/browser/seeders.py"],
     "helper-browser-asset": ["tests/browser/_probe.js"],
@@ -517,8 +527,58 @@ def test_glob_semantics() -> None:
     assert not rules.glob_match("*.md", "docs/R.md")
 
 
-def test_a_test_history_only_change_runs_no_browser_test(repo, tmp_path) -> None:
-    sel = pick(repo, {"scripts/test_history/x.py": "x = 1\n"}, tmp_path)
+OFFLINE_HISTORY_TOOLS = [
+    "scripts/test_history/replay.py",
+    "scripts/test_history/replay_render.py",
+    "scripts/test_history/survey.py",
+    "scripts/test_history/survey_displace.py",
+    "scripts/test_history/survey_render.py",
+    "scripts/test_history/squawks.py",
+    "scripts/test_history/catalog_cli.py",
+    "scripts/test_history/__main__.py",
+]
+GATE_HISTORY_MODULES = [
+    "scripts/test_history/cap.py",
+    "scripts/test_history/cap_rule.py",
+    "scripts/test_history/cap_quota.py",
+    "scripts/test_history/picker.py",
+    "scripts/test_history/catalog.py",
+    "scripts/test_history/cap_render.py",
+    "scripts/test_history/cap_types.py",
+    "scripts/test_history/classify.py",
+    "scripts/test_history/code_match.py",
+    "scripts/test_history/common.py",
+    "scripts/test_history/freshness.py",
+    "scripts/test_history/record.py",
+    "scripts/test_history/report.py",
+]
+
+
+@pytest.mark.parametrize("path", OFFLINE_HISTORY_TOOLS)
+def test_a_test_history_offline_tool_change_runs_no_browser_test(repo, tmp_path, path) -> None:
+    assert rules.match(path).name == "test-history"
+    sel = pick(repo, {path: "x = 1\n"}, tmp_path)
+    assert not sel.full and sel.files == {} and not sel.floor_trigger
+    assert sel.smoke_reasons == []
+
+
+@pytest.mark.parametrize("path", GATE_HISTORY_MODULES)
+def test_a_change_to_a_module_the_gate_imports_is_harness(repo, tmp_path, path) -> None:
+    assert rules.match(path).name == "full-suite-harness"
+    sel = pick(repo, {path: "x = 1\n"}, tmp_path)
+    assert sel.full and path in sel.reason
+
+
+def test_doodlebug_toml_is_harness(repo, tmp_path) -> None:
+    sel = pick(repo, {"doodlebug.toml": "# edit\n"}, tmp_path)
+    assert sel.full and "doodlebug.toml" in sel.reason
+
+
+@pytest.mark.parametrize(
+    "path", [".doodlebug/results/branch-x-1.json", ".doodlebug/results/changes/a.diff"]
+)
+def test_a_doodlebug_record_change_runs_no_browser_test(repo, tmp_path, path) -> None:
+    sel = pick(repo, {path: "{}\n"}, tmp_path)
     assert not sel.full and sel.files == {} and not sel.floor_trigger
     assert sel.smoke_reasons == []
 
@@ -578,7 +638,7 @@ def test_an_edited_file_the_map_never_measured_sets_the_unmeasured_trigger(repo,
 
 def test_set_full_clears_the_unmeasured_trigger() -> None:
     sel = select.Selection(floor_trigger=True, unmeasured_trigger=True)
-    sel.set_full("because")
+    sel.set_full("because", "harness")
     assert sel.unmeasured_trigger is False
 
 
@@ -586,13 +646,15 @@ def test_a_full_selection_never_has_floor_trigger(repo, tmp_path) -> None:
     sel = pick(repo, {"tests/browser/conftest.py": "x = 1\n", MOD: MOD_SRC + "# e\n"}, tmp_path)
     assert sel.full and sel.floor_trigger is False
     sel = select.Selection(floor_trigger=True)
-    sel.set_full("because")
+    sel.set_full("because", "harness")
     assert sel.floor_trigger is False
 
 
 def test_harness_change_selects_the_full_suite(repo, tmp_path) -> None:
     sel = pick(repo, {"tests/browser/conftest.py": "x = 1\n"}, tmp_path)
     assert sel.full and "conftest.py" in sel.reason
+    assert sel.full_kind == "harness"
+    assert json.loads(render.as_json(sel))["full_kind"] == "harness"
     assert render.selection_text(sel).splitlines()[-1].startswith("FULL ")
 
 
@@ -721,6 +783,8 @@ def test_a_browser_asset_selects_the_tests_that_name_it(repo, tmp_path) -> None:
 def test_an_unclaimed_path_selects_the_full_suite(repo, tmp_path) -> None:
     sel = pick(repo, {"tools/odd.txt": "x\n"}, tmp_path)
     assert sel.full and "tools/odd.txt" in sel.reason
+    assert sel.full_kind == "unmapped"
+    assert json.loads(render.as_json(sel))["full_kind"] == "unmapped"
 
 
 # -- always selected, fail-safes, warnings ----------------------------------------------
@@ -767,6 +831,7 @@ def test_not_instrumented_files_are_selected_when_js_changes_only(repo, tmp_path
 def test_a_missing_map_is_full(repo, tmp_path) -> None:
     sel = select.select(repo.root, f"{repo.base}..{repo.base}", str(tmp_path / "none.json.gz"))
     assert sel.full and "no usage map" in sel.reason
+    assert sel.full_kind == "map"
 
 
 def test_an_unreadable_map_is_full(repo, tmp_path) -> None:
@@ -774,12 +839,14 @@ def test_an_unreadable_map_is_full(repo, tmp_path) -> None:
     bad.write_bytes(b"not gzip")
     sel = select.select(repo.root, f"{repo.base}..{repo.base}", str(bad))
     assert sel.full and "unreadable" in sel.reason
+    assert sel.full_kind == "map"
 
 
 def test_an_unknown_schema_is_full(repo, tmp_path) -> None:
     mp = build_map(repo, tmp_path, schema=2)
     sel = select.select(repo.root, f"{repo.base}..{repo.base}", mp)
     assert sel.full and "schema 2" in sel.reason
+    assert sel.full_kind == "map"
 
 
 def test_an_exception_inside_the_selector_is_full(repo, tmp_path, monkeypatch) -> None:
@@ -791,6 +858,27 @@ def test_an_exception_inside_the_selector_is_full(repo, tmp_path, monkeypatch) -
     monkeypatch.setattr(select, "Usage", boom)
     sel = select.select(repo.root, f"{repo.base}..{repo.base}", mp)
     assert sel.full and sel.reason == "selector error: RuntimeError: kaput"
+    assert sel.full_kind == "error"
+
+
+def test_a_change_with_no_base_is_full_of_kind_change(repo, tmp_path) -> None:
+    mp = build_map(repo, tmp_path)
+    run(repo.root, "branch", "-m", "other")  # no main or origin/main to take the merge-base with
+    sel = select.select(repo.root, None, mp)
+    assert sel.full and sel.full_kind == "change"
+    assert sel.reason == diff.compute_change(repo.root, None).full_reason
+
+
+def test_every_full_kind_is_one_of_the_five_and_a_selection_that_is_not_full_has_none(
+    repo, tmp_path
+) -> None:
+    assert select.FULL_KINDS == ("harness", "unmapped", "change", "map", "error")
+    assert select.Selection().full_kind is None
+    with pytest.raises(ValueError):
+        select.Selection().set_full("because", "whatever")
+    sel = pick(repo, {"docs/a.md": "x\n"}, tmp_path)
+    assert not sel.full and sel.full_kind is None
+    assert json.loads(render.as_json(sel))["full_kind"] is None
 
 
 def test_no_main_branch_is_full(tmp_path) -> None:

@@ -1,0 +1,585 @@
+diff --git a/.flightops/agent-crews/flight-debrief.md b/.flightops/agent-crews/flight-debrief.md
+index 35b077a7..ab4d8dd3 100644
+--- a/.flightops/agent-crews/flight-debrief.md
++++ b/.flightops/agent-crews/flight-debrief.md
+@@ -52,8 +52,8 @@ This narrows the flight-debrief skill's "run the full suite once" instruction fo
+ this project (Mission 33 Flight 2 debrief, Methodology Observation 1). Before
+ briefing the Developer, the Flight Director decides:
+ 
+-- **Reuse** the flight's last gate (standard `make gate`, `make gate-full` or `make gate-release`; say which
+-  tier it was) for counts when it was a unit run plus a browser run on the same commit and
++- **Reuse** the flight's last gate (the standard `make gate` or `make gate-release`, the two
++  gates that remain; say which tier it was) for counts when it was a unit run plus a browser run on the same commit and
+   `git diff <gate commit>..HEAD` touches nothing under `the_one/`, `tests/` or
+   `scripts/` except the lane-budget table in `scripts/run-tests.sh` and Markdown
+   under `the_one/` (`the_one/agents.md` and other developer docs; a closing
+@@ -73,7 +73,8 @@ briefing the Developer, the Flight Director decides:
+   flight), reuse the gate's counts and record its timings as reference only,
+   citing the deferral.
+ - **Lane budgets:** compare them only against a `make gate-release` (both-engine) reading on a quiet host.
+-  When the flight had no full gate, report budgets as "not measured this flight".
++  A flight with no release gate reports lane budgets and full-suite metrics as "not measured
++  this flight": the release gate is the only full run.
+ - **Either way,** say which run each number came from.
+ - **Waiting on a fresh run (squawk 0501):** start it in the background and wait for its
+   completion notification, or on a PID recorded at launch with `kill -0`. Never a
+diff --git a/.flightops/agent-crews/leg-execution.md b/.flightops/agent-crews/leg-execution.md
+index 6cb9b4ec..03abe4fd 100644
+--- a/.flightops/agent-crews/leg-execution.md
++++ b/.flightops/agent-crews/leg-execution.md
+@@ -11,7 +11,7 @@ The Flight Director (Mission Control) orchestrates this phase using the
+ - **Model**: Sonnet
+ - **Role**: Implements code changes. Also performs design reviews against real
+   codebase to validate leg specs before implementation.
+-- **Actions**: implement, fix-review-issues, commit, review-leg-design
++- **Actions**: implement, fix-review-issues, run-gate, commit, review-leg-design
+ 
+ ### Reviewer
+ - **Context**: project root (current working directory)
+@@ -68,22 +68,34 @@ The Flight Director (Mission Control) orchestrates this phase using the
+ 1. Flight Director spawns **Developer** to commit the whole flight
+ 2. Developer commits code + artifacts in one commit, reports the commit ref
+ 
+-### Gate tiers (M39; squawk 0478)
+-1. A leg, a fix pass (review fix, HAT fix, post-gate change), a flight (before its commit)
+-   and a squawk close on the standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`:
+-   the unit tier in full, then at most 100 browser tests (the floors, the change's own edited
+-   tests, the code the change touches, and 30 slots reserved for the query). It never runs the
+-   full suite by itself: on a FULL change (harness paths, no map) it runs a capped set and its
+-   last line says to run `make gate-full` before merge. The query is one plain sentence the
+-   author writes first: what the leg or fix changed and what could break (the Flight
+-   Director's flight gate writes it from the legs' objectives). The query has reserved slots,
+-   so a specific query decides real picks: name the pages, controls and behaviours the change
+-   touches.
+-2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
+-   unit" rule). The flight log records the gate's query and its `standard gate: capped: ...`
+-   and `standard gate: left out: ...` lines.
+-3. `make gate-release` (both engines) runs only for a mission's last flight, a release and lane
+-   budget readings. `make gate-full` runs both engines for now (DD10, while CI's browser job is down; Chromium only once CI runs again). The standard gate runs both engines by
++### Gate tiers (M39; squawk 0478; sortie 31)
++1. A Developer runs every gate; the Flight Director starts no gate and no test run, and reads the
++   result. A leg, a fix pass (review fix, HAT fix, post-gate change) and a squawk close on the
++   standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, run by the Developer who made
++   the change: the unit tier in full, then at most 100 browser tests (the floors, the change's
++   own edited tests, the code the change touches, and 30 slots reserved for the query, ranked
++   by doodlebug). It never runs the full suite by itself. On a FULL change (harness paths, an
++   unmapped path, no map) it runs the capped set and its last line says what ran and asks for
++   nothing more; copy that line like the others. A `the selector failed` line means the gate
++   did not pass (it exits non-zero): fix the selector and run the gate again. The query is one
++   plain sentence the author writes first: what the leg or fix changed and what could break.
++   The query has reserved slots, so a specific query decides real picks: name the pages,
++   controls and behaviours the change touches.
++2. A HAT leg's inline fixes close on the standard gate. The flight log records the gate's query
++   and its `standard gate:` lines (`capped:`, `left out:`, `engines:`, `query:`, `picker:`).
++3. The last leg's gate, and the last fix pass's, carries a flight-level sentence that the Flight
++   Director writes into the spawn prompt from the flight's legs, because the query orders every
++   candidate of the flight's whole diff. A flight, a sortie or a squawk closes on that gate
++   when nothing changed after it. "Nothing changed" means no change outside `missions/**`,
++   `sorties/**`, `squawks/**` and `.doodlebug/**` since the gate, shown by the
++   `git status --short` the Developer records at gate time against the one at commit time. A
++   root document (`CLAUDE.md`, `the_one/agents.md`, `README.md`) counts as a change: unit doc
++   pins read them. Otherwise the Flight Director spawns a Developer with the "Developer: Run
++   Gate" prompt to run the gate again.
++4. `make gate-release` (the unit tier, then every browser lane in both engines) runs before a
++   release tag only, and for a lane budget reading on a quiet host; a Developer spawned for it
++   runs it, with the same prompt. A mission's last flight closes on the standard gate like any
++   flight. `make gate-full` is a stub that points here. The standard gate runs both engines by
+    itself when the selector names the engine harness or a dependency change (M39 F4).
+ 
+ ### Outward steps (workflow dispatch, tag push, release)
+@@ -100,7 +112,7 @@ A release closes on `make gate-release` before the tag.
+ The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
+ run in planned batches with a checkpoint commit at each batch end, and one HAT
+ closes the flight.
+-1. Each leg runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
++1. Each leg's Developer runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
+    test-unit` plus a hand-picked lane is allowed only for quick iteration before it.
+ 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
+    deleted selector, class, testid and moved path, and for exact pins of any response
+@@ -122,6 +134,11 @@ The Flight Director substitutes these variables in prompts at runtime:
+ | `{working-directory}` | Resolved working directory for the agent (project root for branch strategy, worktree path for worktree strategy) | All prompts |
+ | `{reviewer-issues}` | Full text of reviewer feedback (dynamic) | fix-review-issues |
+ 
++The "Developer: Run Gate" prompt has no variable of its own and no signal of its own: the
++gate kind (`make gate` or `make gate-release`) and the query come in the spawn prompt. A gate
++that passed ends in the Developer's report alone; a gate that failed or could not run ends in
++`[BLOCKED:reason]`.
++
+ ## Prompts
+ 
+ ### Developer: Review Leg Design
+@@ -256,7 +273,8 @@ QUERY='...'` with the query in single quotes (the gate runs at most 100 browser
+ floors, the change's own edited tests, the code the change touches, and 30 slots reserved
+ for the query). Copy the query and the gate's `standard gate: capped: ...` and
+ `standard gate: left out: ...` lines (when present) into your flight log entry. On a FULL change the gate's
+-last line says to run `make gate-full` before merge: state that in your report.
++last line says what ran and asks for nothing more: copy it like the others. A
++`the selector failed` line means the gate did not pass: report it.
+ 
+ When done, update leg status to landed and report what you implemented and how you
+ verified it. Do not commit. Signal [LAND:leg].
+@@ -378,13 +396,50 @@ Before signalling, write one plain-language query that says what the fix changed
+ what could break, and run `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (the standard
+ gate, the query in single quotes; `make test-unit` plus a hand-picked lane is for quick
+ iteration only). Copy the query and the gate's `standard gate: capped: ...` and
+-`standard gate: left out: ...` lines (when present) into your flight log entry and report them with the result; on a FULL change, state that
+-`make gate-full` is needed before merge. This
++`standard gate: left out: ...` lines (when present) into your flight log entry and report them with the result; on a FULL change the
++last line is copied like the others, and a `the selector failed` line means the gate did not
++pass. This
+ applies to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31:
+ in Flights 4, 5 and 6 an untested late change failed the next gate). Signal
+ [HANDOFF:review-needed] when fixes are complete.
+ ```
+ 
++### Developer: Run Gate
++
++```
++role: developer
++phase: gate
++project: {project-slug}
++flight: {flight-number}
++action: run-gate
++
++Run the gate the Flight Director names in this prompt: the standard gate,
++`THE_ONE_TEST_NETNS=1 DOODLEBUG_RUN_LABEL=agent:developer make gate QUERY='...'` with the
++query given here in single quotes (or in a file under the scratchpad, passed as
++`QUERY="$(cat <file>)"`), or `THE_ONE_TEST_NETNS=1 DOODLEBUG_RUN_LABEL=agent:developer make
++gate-release`. Do not change the query, and do not edit any file.
++
++Before it: read `uptime` and record the 1-minute load; record `git status --short`.
++
++Run it in the background with its output to a log in the session scratchpad (the directory
++the Flight Director names in the spawn prompt), never in the repo or `$HOME` (squawk 0410),
++and wait for its completion notification. One gate at a time. Do NOT start `sleep` timers,
++`while` or `until` wait loops or `pgrep` polls (squawk 0501). Kill only PIDs or PGIDs you
++recorded yourself (or the `.pgids` files `scripts/run-tests.sh --parallel` writes), never by
++name or pattern. Never add CPU, memory or I/O load to the host on purpose. Leave the
++`.doodlebug/results/` records in place, untracked.
++
++A gate that fails, or a `the selector failed` line, does not pass: re-run each failing test
++in isolation (gate-flake triage), report both results, and never act on a failing gate by
++editing code. Report; do not fix.
++
++Report: the query, every `standard gate:` line (copied exactly, the last line included), the
++unit tier's pass and skip counts, the `PARALLEL_RESULT` line, the exit code, the load before
++the run, the `git status --short` taken at gate time, and the selection of the newest
++`.doodlebug/results/` record. If the gate passed, end in the report alone: no signal. If it
++failed or could not run, signal [BLOCKED:reason] with what you found.
++```
++
+ ### Developer: Commit
+ 
+ ```
+diff --git a/.github/pull_request_template.md b/.github/pull_request_template.md
+index 56065212..d5eb7d09 100644
+--- a/.github/pull_request_template.md
++++ b/.github/pull_request_template.md
+@@ -7,5 +7,5 @@ Read [CONTRIBUTING.md](https://github.com/msieurthenardier/the-one/blob/main/CON
+   - Flight or sortie: `flight.md`, `legs/`, `flight-log.md`, `flight-briefing.md`, `flight-debrief.md`
+   - Squawk: the completed squawk file with its sign-off
+ - [ ] Independent Reviewer sign-off recorded (not the implementing agent)
+-- [ ] `make gate` (standard, Chromium only; the tooling runs both engines or the full suite when the change needs it, so a harness change needs only `make gate`; `make gate-release` for a release) run on Linux or WSL2. Result:
++- [ ] `make gate` (standard, Chromium only; the tooling runs both engines when the change needs it, and a harness change closes on its capped set, so it needs only `make gate`; `make gate-release` before a release tag) run on Linux or WSL2. Result:
+ - [ ] `ruff check` and `ruff format --check` clean
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 86776bb4..1c395e6b 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -46,7 +46,7 @@ ruff check the_one/ tests/ scripts/ evals/
+ ruff format the_one/ tests/ scripts/ evals/
+ ```
+ 
+-**Lint/format gate.** Run `pre-commit install` once to activate the pre-commit hook (`pipx install pre-commit` first if needed; it is also in the `[dev]` extra). CI runs the same `ruff check the_one/ tests/ scripts/ evals/` and `ruff format --check the_one/ tests/ scripts/ evals/` on every push to `main` (Concourse, `ci/tasks/lint.yml`; the GitHub Actions workflows are `workflow_dispatch`-only break-glass fallbacks; see `ci/README.md`).
++**Lint/format gate.** Run `pre-commit install` once to activate the pre-commit hook (`pipx install pre-commit` first if needed; it is also in the `[dev]` extra). CI runs the same `ruff check the_one/ tests/ scripts/ evals/` and `ruff format --check the_one/ tests/ scripts/ evals/` on every push to `main` while Concourse is on (`ci/tasks/lint.yml`; it has not run since about 4 December 2026; the GitHub Actions workflows are `workflow_dispatch`-only break-glass fallbacks; see `ci/README.md`).
+ 
+ ## Local dev (host-native)
+ 
+@@ -61,9 +61,9 @@ make reset-db CONFIRM=1     # wipe the host data dir + restart (gated: data loss
+ make test                   # default tests (unit tier under pyproject addopts)
+ make test-unit              # unit tests only
+ make test-browser           # all browser lanes, 3 at a time (run-tests.sh --parallel 3)
+-make gate QUERY='...'       # STANDARD gate (M40): test-unit in full, then at most 100 browser tests (floors, edited tests, the code the change touches, 30 slots for the query); a FULL change says to run gate-full before merge (scripts/standard_gate.sh); GATE_SELECT_ARGS="--range A..B" gates a range
+-make gate-full              # FULL gate, both engines for now (DD10; Chromium only once CI runs again): test-unit, then test-browser (never concurrent)
+-make gate-release           # RELEASE gate, both engines (THE_ONE_TEST_ENGINES=chromium,webkit): test-unit, then every lane in Chromium and WebKit (a release, a mission's last flight, lane budget readings)
++make gate QUERY='...'       # STANDARD gate (M40): test-unit in full, then at most 100 browser tests (floors, edited tests, the code the change touches, 30 slots for the query, ranked by doodlebug); closes every leg, fix pass, flight, sortie and squawk, a FULL change included (scripts/standard_gate.sh); GATE_SELECT_ARGS="--range A..B" gates a range
++make gate-full              # a stub: prints "gate-full is now gate-release (sortie 31)" and exits 2
++make gate-release           # RELEASE gate, both engines (THE_ONE_TEST_ENGINES=chromium,webkit): test-unit, then every lane in Chromium and WebKit; before a release tag only (and lane budget readings)
+ make test-map               # record the local test map the standard gate selects from (about an hour; see Testing)
+ make test-map-per-test      # record per-test usage into the per-test store (about an hour; the map is untouched)
+ make lint                   # ruff check
+@@ -132,9 +132,9 @@ For UI-heavy flights, structure HAT steps as **state transition sequences**, not
+ 
+ ## Testing
+ 
+-**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests), `make gate-full` (unit, then every browser lane, both engines for now (DD10), Chromium only once CI runs again; never concurrent) and `make gate-release` (the same in both engines), `make test-bwrap`; ad-hoc single-file runs with `python -m pytest tests/...` in the project venv are fine. On this WSL host every browser run and gate needs `THE_ONE_TEST_NETNS=1` (see below).
++**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests) and `make gate-release` (unit, then every browser lane in both engines; never concurrent; before a release tag only), `make test-bwrap`; ad-hoc single-file runs with `python -m pytest tests/...` in the project venv are fine. On this WSL host every browser run and gate needs `THE_ONE_TEST_NETNS=1` (see below).
+ 
+-- **The unit tier runs in parallel** (`make test-unit` passes pytest-xdist `-n $(UNIT_WORKERS) --dist load`; `make gate`, `make gate-full` and `make gate-release` inherit it). `make test-unit UNIT_WORKERS=0` runs it serially, which is how to debug one failure without workers. Each worker gets its own `THE_ONE_DATA_DIR` (`tests/conftest.py`); `make test` and CI stay serial, and the unit tier is still never run concurrently with browser lanes.
++- **The unit tier runs in parallel** (`make test-unit` passes pytest-xdist `-n $(UNIT_WORKERS) --dist load`; `make gate` and `make gate-release` inherit it). `make test-unit UNIT_WORKERS=0` runs it serially, which is how to debug one failure without workers. Each worker gets its own `THE_ONE_DATA_DIR` (`tests/conftest.py`); `make test` and CI stay serial, and the unit tier is still never run concurrently with browser lanes.
+ - **Always pass `-x` and a timeout** to autonomous pytest runs (`-x --timeout N`): pytest-asyncio loop teardown can hang after a failure, and `-x` exits before that surfaces.
+ - **Browser tests MUST go through `scripts/run-tests.sh`** (that is, `make test-browser`), never bare `python -m pytest -m browser`: each test spawns a uvicorn subprocess plus a Playwright driver and Chromium, and bare pytest does not group-kill them on interruption, so they orphan and peg a CPU core, starving later tests into false timeouts. `run-tests.sh` puts pytest in its own process group and SIGKILLs it at `TEST_TIMEOUT` (default 1200 s a lane, 2400 s for `--parallel`; set `TEST_TIMEOUT=3600` for a full run under load). Always pass `PYTHON=.venv/bin/python`.
+ - **`THE_ONE_TEST_NETNS=1`** (WSL2 mirrored networking): Windows' rotating IPv6 addresses make Chromium abort in-flight requests (`net::ERR_NETWORK_CHANGED`), so `run-tests.sh` runs pytest in a loopback-only network namespace (`unshare -rn`); it exits 2 rather than fall back if unavailable.
+@@ -143,12 +143,12 @@ For UI-heavy flights, structure HAT steps as **state transition sequences**, not
+ - **A check under another Python version must not touch the project environment**: use `uv run --no-project ...` or a scratch `UV_PROJECT_ENVIRONMENT`, never `uv run --python 3.11 --with-editable .` (it rebuilt the repo `.venv` and produced false failures). A rebuilt venv is resynced with `uv sync --all-extras --frozen` before its results count.
+ - **Test databases come from the session template**: build a fresh current-schema database through `tests/_schema_template.py` (`connect_template_db`, `copy_template`, `connect_template_memory`), never `ensure_schema(` or `init_db(` directly (`tests/test_schema_template.py` fails on it; migration-replay files are allowlisted). API-client fixtures use `tests/_api_app.py::shared_app()` instead of building an app (`tests/test_api_app_guard.py`). See `the_one/agents.md` "Test databases come from the session template" and "The shared API app".
+ - **Warm app pool (M39 F3)**: `app_clean` and `app_with_data_dir` take a warm, fresh server from a per-lane pool, on by default at depth 2; `THE_ONE_TEST_APP_POOL=0` turns it off (so does `THE_ONE_TEST_MAP_RAW`); a failure that passes pool-off is a pool defect. `the_one/agents.md` "Warm app pool (M39 F3)".
+-- **Test history (M40)**: a top-level `--parallel` or `--lane` run records its failures and what fixed them into `<git common dir>/the-one-test-history/`; `THE_ONE_TEST_HISTORY=0` opts out, `THE_ONE_TEST_HISTORY_DIR` redirects the store (CI and `_clean_env` opt out). `python -m scripts.test_history report` scores the suite; `catalog` syncs the per-worktree test catalog, `search "<change>"` ranks tests by meaning (offline) and `search-check` reports how recorded catches rank (no bar). `the_one/agents.md` "Test history (M40 F1)" and "Test catalog and search (M40 F2)".
++- **Test history (M40)**: a top-level `--parallel` or `--lane` run records its failures and what fixed them into `<git common dir>/the-one-test-history/`; `THE_ONE_TEST_HISTORY=0` opts out, `THE_ONE_TEST_HISTORY_DIR` redirects the store (CI and `_clean_env` opt out). `python -m scripts.test_history report` scores the suite; `catalog` syncs the per-worktree test catalog. `the_one/agents.md` "Test history (M40 F1)" and "Test catalog (M40 F2)".
+ - **doodlebug records**: `scripts/run-tests.sh` writes each run's results record to `.doodlebug/results/` (doodlebug v0.2.0+); commit it with your work; `DOODLEBUG_RECORD=0` turns it off, `DOODLEBUG_RUN_LABEL` (e.g. `agent:developer`) says who ran it; see `run-tests.sh --help`.
+-- **Gates (M39, M40)**: `make gate QUERY='<one plain sentence: what changed and what could break>'` (standard: unit tier plus at most 100 browser tests: the floor, the change's own edited tests, the code the change touches, and 30 slots reserved for the query) is the gate for legs, fix passes, flights and squawks; it prints `capped:` and `left out:` lines, and `make gate-full` before merge is required only when its last line asks for it (`FULL change`, or the selector-failure line; the line decides, not the diff, so a lane-definition-only edit of `scripts/run-tests.sh` is not FULL, see `the_one/agents.md` "Gate tiers") (the cap is a ceiling that can miss on a broad change); a selector crash runs the floor alone, never the full suite; `make gate-release` (both engines) is for a mission's last flight, a release and lane budget readings (squawk 0259). **Engines (M39 F4):** `THE_ONE_TEST_ENGINES` (comma list of `chromium`, `webkit`; unset means both) picks the browser engines; the Makefile defaults it to `chromium` per browser recipe (never exported), so `make gate` and the test-map recorders run Chromium only (`make gate-full` overrides it with both engines for now, DD10, until CI's browser job runs again), and the selector asks for both when the engine harness or a dependency changes (`make gate` then runs both, whatever you exported); WebKit also runs in CI on `main` and at `make gate-release`. Rebuild the local map with `make test-map` on `main` only when merged changes touch measured app code (`*.py` or static `*.js` under `the_one/`), or when the selector warns that the map is over 200 commits behind or that a file is not in it. A mission that changed only tooling, tests or docs needs no rebuild. The rebuild loads the host for about an hour, so ask the operator before starting it. Tier rules and map upkeep: `the_one/agents.md` "Gate tiers (M39 F1)".
+-- **Optional test search**: doodlebug's `search_tests` MCP tool (from the separate doodlebug tool; config in `doodlebug.toml`) ranks the browser tests for a change described in words or diff text; use it beside `make gate` to choose extra tests, never instead of it.
++- **Gates (M39, M40; sortie 31)**: a Developer runs every gate; the Flight Director starts none. `make gate QUERY='<one plain sentence: what changed and what could break>'` (standard: unit tier plus at most 100 browser tests: the floor, the change's own edited tests, the code the change touches, and 30 slots reserved for the query) closes every leg, fix pass, flight, sortie and squawk; it prints `capped:` and `left out:` lines. On a FULL change it runs the capped set and its last line says what ran and asks for nothing more; a `the selector failed` line means it did not pass (the cap is a ceiling that can miss on a broad change; a lane-definition-only edit of `scripts/run-tests.sh` is not a FULL change, see `the_one/agents.md` "Gate tiers"). `make gate-release` (both engines) runs before a release tag only (squawk 0259); `make gate-full` is a stub that points to it. **Engines (M39 F4):** `THE_ONE_TEST_ENGINES` (comma list of `chromium`, `webkit`; unset means both) picks the browser engines; the Makefile defaults it to `chromium` per browser recipe (never exported), so `make gate` and the test-map recorders run Chromium only, and the selector asks for both when the engine harness or a dependency changes (`make gate` then runs both, whatever you exported). Rebuild the local map with `make test-map` on `main` only when merged changes touch measured app code (`*.py` or static `*.js` under `the_one/`), or when the selector warns that the map is over 200 commits behind or that a file is not in it. A mission that changed only tooling, tests or docs needs no rebuild. The rebuild loads the host for about an hour, so ask the operator before starting it. Tier rules and map upkeep: `the_one/agents.md` "Gate tiers (M39 F1)".
++- **doodlebug in the gate**: the standard gate asks doodlebug (`dbug`, config in `doodlebug.toml`) once to rank the browser test files for the query, falls back to the no-query order when it is missing, and records each run (`the_one/agents.md` "Capped gate (M40 F3)").
+ - **Sandbox tests**: `@requires_bwrap` workspaces use `home_workspace()` from `tests/_sandbox_fixtures.py` (never `/tmp`, bwrap mounts a fresh tmpfs there); see "Sandbox testing footguns". Patterns: `FakeLLM` and `StubTool` in `tests/conftest.py`, no mock libraries.
+-- **Expected unit skip count** is normally 12 on Linux (16 under `THE_ONE_TEST_NETNS=1`); read `-rs` before treating another count as drift. The chat search index tests (`requires_chat_search`, `tests/_chat_search_fixtures.py`) skip on SQLite below 3.45, so the Concourse image (3.40.1) skips them and shows a higher skip count; this host (3.45.1) does not.
++- **Expected unit skip count** is normally 12 on Linux (17 under `THE_ONE_TEST_NETNS=1`: five root-only permission tests); read `-rs` before treating another count as drift. The chat search index tests (`requires_chat_search`, `tests/_chat_search_fixtures.py`) skip on SQLite below 3.45, so the Concourse image (3.40.1) skips them and shows a higher skip count; this host (3.45.1) does not.
+ 
+ ### Per-area browser test lanes
+ 
+@@ -231,7 +231,7 @@ This project uses [Flight Control](https://github.com/msieurthenardier/mission-c
+ 3. `.flightops/ARTIFACTS.md` — Where all artifacts are stored
+ 4. `.flightops/agent-crews/` — Project crew definitions for each phase (read the relevant crew file)
+ 
+-**Flight Director role.** This session — the one the human talks to — is the Flight Director: it runs the Flight Control skills, plans directly, and orchestrates spawned crew, and never edits source itself. Spawned agents are crew, never the Flight Director. When a human says a leg is ready to implement, invoke `/mission-control:agentic-workflow`. Do not read the leg spec, plan execution steps, or execute commands directly — the skill orchestrates separate Developer and Reviewer agents and emits `[HANDOFF:...]` and `[COMPLETE:...]` signals. Planning skills (`/mission-control:mission`, `/mission-control:sortie`, `/mission-control:flight`, debriefs, `/mission-control:routine-maintenance`) produce artifacts only and never modify source files.
++**Flight Director role.** This session — the one the human talks to — is the Flight Director: it runs the Flight Control skills, plans directly, and orchestrates spawned crew, and never edits source or starts a gate or test run itself (a Developer runs each one). Spawned agents are crew, never the Flight Director. When a human says a leg is ready to implement, invoke `/mission-control:agentic-workflow`. Do not read the leg spec, plan execution steps, or execute commands directly — the skill orchestrates separate Developer and Reviewer agents and emits `[HANDOFF:...]` and `[COMPLETE:...]` signals. Planning skills (`/mission-control:mission`, `/mission-control:sortie`, `/mission-control:flight`, debriefs, `/mission-control:routine-maintenance`) produce artifacts only and never modify source files.
+ 
+ **ATC has the operator's authority (operator rule, 2026-11-27; Mission 37 debrief action item).** ATC is the operator's automated helper, a peer session. It may make decisions, answer this project's prompts and merge PRs in the operator's place. **The one exception is secrets management**: ATC cannot create, read, rotate, grant or delete secrets, tokens or credentials (Library secrets, provider keys, the API credential, the eval plan token, OAuth tokens). Any such step waits for the operator directly. **Fewer check-ins (operator, Mission 38 debrief):**
+ - The Flight Director decides two kinds of thing itself and reports them in its summary:
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 53c71610..851494b4 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -46,15 +46,15 @@ Open a [GitHub issue](https://github.com/msieurthenardier/the-one/issues) before
+ 
+ ## Host and gate
+ 
+-Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser`, `make gate`, `make gate-full` and `make gate-release`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
++Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser`, `make gate` and `make gate-release`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
+ 
+ ```bash
+ pip install -e ".[all-llms,dev]"
+ pre-commit install
+ make gate            # standard gate: unit tests, then at most 100 browser tests (floors, your change's own edited tests, the code it touches, and 30 slots reserved for QUERY='...' describing the change)
+-make gate-full       # full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
+-make gate-release    # release gate, both engines (a release): unit tests, then every lane in Chromium and WebKit
+-# A harness change gets a capped set under both engines, and the gate says so: run `make gate-full` before merge.
++make gate-full       # a stub: it prints "gate-full is now gate-release" and exits 2
++make gate-release    # release gate, before a release tag: unit tests, then every lane in Chromium and WebKit
++# A harness change gets a capped set, and the gate says what ran and asks for nothing more; a "the selector failed" line means the gate did not pass.
+ ```
+ 
+ On WSL2 with mirrored networking, browser runs need `THE_ONE_TEST_NETNS=1`; see "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
+diff --git a/Makefile b/Makefile
+index 50ec4785..8f60a4f0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -228,9 +228,10 @@ UNIT_TEST_TIMEOUT ?= 120
+ 
+ # Browser engines (M39 F4 DD1; see CLAUDE.md "Testing"). A plain Make variable, NOT exported:
+ # only the browser recipes below hand it to their runner, so `make test-unit` never sees it
+-# (tests/test_run_tests_lanes.py strips it anyway). The local gates run Chromium only; `make
+-# gate-release` (and, for now, `make gate-full`, DD10) overrides it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES`
+-# in the shell beats this default (and `make gate` still runs both engines when the selector asks).
++# (tests/test_run_tests_lanes.py strips it anyway). The standard gate (closes every leg, flight,
++# sortie and squawk) runs Chromium only; `make gate-release` (run before a release tag) overrides
++# it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES` in the shell beats this
++# default (and `make gate` still runs both engines when the selector asks).
+ THE_ONE_TEST_ENGINES ?= chromium
+ # A pool-on, Chromium-only --parallel junit directory for `make test-map` to take per-file
+ # durations from (M39 F4 DD7); empty records the map's own timings.
+@@ -266,21 +267,19 @@ GATE_SELECT_ARGS ?=
+ # export, so the raw text is copied to GATE_QUERY and the recipe sets QUERY from it inline.
+ GATE_QUERY := $(value QUERY)
+ export GATE_QUERY
+-gate: ## Standard gate, Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change says to run gate-full before merge
++gate: ## Standard gate, closes every leg, flight, sortie and squawk; Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change closes on this capped set too
+ 	$(MAKE) test-unit
+ 	@$(MAKE) --no-print-directory _ensure-playwright
+ 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" QUERY="$$GATE_QUERY" bash scripts/standard_gate.sh
+ 
+ .PHONY: gate-full
+-gate-full: ## Full gate, both engines for now: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (Chromium only once CI's browser job runs again; a release, a mission's last flight and budget readings use gate-release)
+-	$(MAKE) test-unit
+-# DD10, Mission 39 Flight 4: until Concourse runs the browser job again; then drop this override so gate-full is Chromium-only.
+-	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
++gate-full: ## Retired (sortie 31): gate-full is now gate-release; prints that and exits 2 without running anything
++	@echo "gate-full is now gate-release (sortie 31)"; exit 2
+ 
+ .PHONY: gate-release
+-gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time (a release, a mission's last flight, lane budget readings)
++gate-release: ## Release gate, both engines: unit tests, then every browser lane in Chromium and WebKit, 3 at a time; run before a release tag only (the standard gate closes every leg, flight, sortie and squawk)
+ 	$(MAKE) test-unit
+-	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit
++	$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit THE_ONE_GATE_KIND=release
+ 
+ .PHONY: test-pixel
+ test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — local regen only)
+diff --git a/README.md b/README.md
+index 3ae17373..97b77746 100644
+--- a/README.md
++++ b/README.md
+@@ -224,9 +224,9 @@ pip install -e ".[all-llms,dev]"
+ pre-commit install   # ruff on every commit
+ make up              # run the server in the background on 127.0.0.1:8484
+ make test-unit       # unit tests
+-make gate            # the standard gate: unit tests, then the browser tests your change touches (the full suite on a clone with no test map)
+-make gate-full       # the full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
+-make gate-release    # the release gate, both engines: unit tests, then every lane in Chromium and WebKit
++make gate            # the standard gate: unit tests, then at most 100 browser tests your change touches (a capped set on a clone with no test map)
++make gate-full       # a stub: it prints "gate-full is now gate-release" and exits 2
++make gate-release    # the release gate, before a release tag: unit tests, then every lane in Chromium and WebKit
+ make lint            # ruff check
+ ```
+ 
+diff --git a/ci/README.md b/ci/README.md
+index 259c7e39..dabde9d8 100644
+--- a/ci/README.md
++++ b/ci/README.md
+@@ -1,5 +1,10 @@
+ # the-one CI on local Concourse
+ 
++**Status:** Concourse has not run since about 4 December 2026, by the operator's choice.
++Until it returns, the release gate (`make gate-release`, run before a release tag) is the
++only full run of the browser suite and of WebKit; the standard gate (`make gate`) is capped.
++This document describes what runs when the pipeline is on.
++
+ CI runs on the **local Concourse** instance (`http://localhost:8080`, team `the-one`)
+ instead of GitHub Actions, to conserve GitHub Actions minutes. GitHub Actions
+ `lint.yml` and `test.yml` are disabled (manual `workflow_dispatch` only — break-glass
+@@ -33,7 +38,7 @@ job. The browser task is a single task that runs `scripts/run-tests.sh --paralle
+ every canonical browser lane, one after another (no lane list lives in CI, so it cannot
+ drift from the local lanes; `tests/test_run_tests_lanes.py` pins that). Its CI time is
+ **unmeasured until the first post-merge build**; locally the first eight lanes sum to about
+-2240 s sequential (a ninth lane, `providers`, joined in sortie 02). On Concourse the full browser suite runs on **every push to `main`** — the
++2240 s sequential (a ninth lane, `providers`, joined in sortie 02). When the pipeline is on, the full browser suite runs on **every push to `main`** — the
+ path-filter that rationed it on GitHub Actions (minutes cost) is gone (DD5). None of
+ these five lanes run on GitHub Actions PR triggers — `pr-lint.yml` (lint + pip-audit
+ only) is the only pre-merge GH Actions gate; the heavy lanes stay post-merge on
+@@ -63,7 +68,7 @@ task runs the browsers from a copy under `/opt/pw`. The task also forces apt to
+ (the workers have no IPv6 route; one build failed with "Network is unreachable").
+ 
+ **Concurrency policy.** CI runs ONE browser task, whose lanes run one after another, so
+-at most one browser lane runs at a time. A local gate (`make gate-full` and `make gate-release` run three
++at most one browser lane runs at a time. A local gate (`make gate-release` runs three
+ lanes at once; the standard `make gate` runs fewer) and a CI build never run at the same time on this host. **There are no
+ `container_limits` on any task, on purpose:** the local Concourse workers reject them
+ (runc: `cannot enter cgroupv2 "/sys/fs/cgroup/garden" with domain controllers -- it is
+@@ -158,7 +163,7 @@ fly -t the-one execute -p -c ci/tasks/bwrap.yml      -i repo=.
+ 
+ ### 2. Automatic CI on every push to `main`
+ 
+-The `ci` job has a `git` resource on `main` (`trigger: true`) and runs all five tasks
++While the pipeline is on, the `ci` job has a `git` resource on `main` (`trigger: true`) and runs all five tasks
+ in parallel. Watch it at `http://localhost:8080/teams/the-one/pipelines/the-one`.
+ 
+ The `build-windows-installer` job auto-triggers after `ci` passes (`trigger: true` +
+diff --git a/scripts/standard_gate.sh b/scripts/standard_gate.sh
+index 29fd5002..4479d928 100755
+--- a/scripts/standard_gate.sh
++++ b/scripts/standard_gate.sh
+@@ -6,9 +6,14 @@
+ #
+ # Fails safe: when `select --cap` exits non-zero or its JSON cannot be read, the gate runs the
+ # floor alone (`python -m scripts.test_map floor`, both engines, one case each), never the full
+-# suite and never an empty file read as "nothing to run". A FULL change (a harness or
+-# dependency edit, an unmapped path) still runs a capped set; the gate then says, last, that
+-# `make gate-full` is needed before merge.
++# suite and never an empty file read as "nothing to run", and it exits non-zero (the runner's
++# code, otherwise 1): what ran does not gate the change. A FULL change (a harness or dependency
++# edit, an unmapped path, no usable map) closes on the capped set: the last line says what ran
++# and asks for nothing more (the full suite runs only at the release gate, `make gate-release`).
++# The line is chosen by the JSON's `full_kind` (never by the reason's words): `harness`,
++# `unmapped`, `change` and `map` end on a FULL line; `error` (the selector's own failure) runs the
++# capped set it gave and ends on the selector-failure line. A FULL change that selects no
++# browser test exits 1 without calling the runner (the floor is missing).
+ #
+ # Engines: the capped file's `# engines:` line wins over the environment, so the gate exports
+ # THE_ONE_TEST_ENGINES equal to the selection's engines (the cap stage reads the same variable
+@@ -17,7 +22,8 @@
+ # Env: PYTHON (interpreter), GATE_SELECT_ARGS (passed to `select`, e.g. "--range A..B"),
+ # QUERY (what the change is about; passed as one argument, never interpolated), RUN_TESTS
+ # (path of the runner; overridable so a test can stub it), TEST_TIMEOUT, THE_ONE_TEST_NETNS
+-# (read by the runner).
++# (read by the runner). The runner calls carry THE_ONE_GATE_KIND=standard, which makes the
++# doodlebug record say it was a gate (with the capped file's cap and query).
+ set -u
+ 
+ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2
+@@ -36,9 +42,11 @@ fi
+ # shellcheck disable=SC2086  # GATE_SELECT_ARGS is a word list on purpose
+ "$PYTHON" -m scripts.test_map select "${select_args[@]}" ${GATE_SELECT_ARGS:-} >"$json"
+ rc=$?
++fail_reason=""
++[[ $rc -ne 0 ]] && fail_reason="exit $rc"
+ 
+ # One block reads the JSON: it prints the gate's lines and writes the values the shell needs
+-# (item count, engines, FULL flag and reason) to files; the shell never evals them.
++# (item count, engines, FULL flag, kind and reason) to files; the shell never evals them.
+ if [[ $rc -eq 0 ]]; then
+   "$PYTHON" -c '
+ import json, sys
+@@ -62,56 +70,92 @@ else:
+     print(f"standard gate: engines: {joined}")
+ if query:
+     print(f"standard gate: query: {query}")
++picker = d.get("picker")
++if isinstance(picker, dict):  # an older or stubbed selector has none: no line, no failure
++    pv, pm, pr = picker.get("version"), picker.get("mode"), picker.get("reason")
++    pn, pw = picker.get("ranked", 0), picker.get("without_vectors", 0)
++    if picker.get("name") == "doodlebug":
++        print(f"standard gate: picker: doodlebug {pv} ({pm}), {pn} files ranked, {pw} without vectors")
++    else:
++        print(f"standard gate: picker: none ({pr})")
+ for name, value in (
+     ("count", str(len(picks))),
+     ("engines", joined),
+     ("full", "1" if d["full"] else "0"),
+     ("full_reason", d.get("full_reason") or ""),
++    # a FULL JSON with no kind (an older selector, a stub) is worded like a harness change
++    ("full_kind", (d.get("full_kind") or "harness") if d["full"] else ""),
+ ):
+     with open(work + "/" + name, "w", encoding="utf-8") as fh:
+         fh.write(value)
+-' "$json" "$work" || rc=$?
++' "$json" "$work" || fail_reason="selection JSON unreadable"
+ fi
+ 
+-if [[ $rc -ne 0 ]]; then
+-  echo "standard gate: the selector failed (exit $rc); running the floor alone"
++# The selector failed (a crash, or JSON that cannot be read): the floor alone, and a non-zero
++# exit whatever ran (the runner's code, otherwise 1).
++if [[ -n "$fail_reason" ]]; then
++  echo "standard gate: the selector failed ($fail_reason); running the floor alone"
+   "$PYTHON" -m scripts.test_map floor --output "$sel"
+   frc=$?
+   if [[ $frc -ne 0 ]]; then
+     echo "standard gate: the floor fallback failed (exit $frc)"
+     exit "$frc"
+   fi
+-  PYTHON="$PYTHON" THE_ONE_FLOOR_CASES=1 THE_ONE_TEST_ENGINES=chromium,webkit \
++  PYTHON="$PYTHON" THE_ONE_GATE_KIND=standard THE_ONE_FLOOR_CASES=1 \
++    THE_ONE_TEST_ENGINES=chromium,webkit \
+     bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+-  floor_rc=$?
+-  # The gate cannot know whether this change was FULL, so it says what the floor alone proves.
+-  echo "standard gate: the selector failed, so this gate ran the floor alone; run \`make gate-full\` before merge"
+-  exit "$floor_rc"
++  rc=$?
++  [[ $rc -eq 0 ]] && rc=1
++  echo "standard gate: the selector failed ($fail_reason): what ran does not gate this change; fix the selector and run the gate again"
++  exit "$rc"
+ fi
+ 
+ count="$(<"$work/count")"
+ engines="$(<"$work/engines")"
+ full="$(<"$work/full")"
+ full_reason="$(<"$work/full_reason")"
+-full_line="standard gate: FULL change ($full_reason): this gate ran a capped set; run \`make gate-full\` before merge"
++full_kind="$(<"$work/full_kind")"
+ 
++# The lines come from `full_kind`, never from the reason's words. `before` says what is about to
++# run, `after` what ran; neither asks for another gate.
++before="" after=""
+ if [[ "$full" == 1 ]]; then
+-  echo "$full_line"
++  case "$full_kind" in
++    error)
++      before="standard gate: the selector failed ($full_reason): running the capped set it gave"
++      after="standard gate: the selector failed ($full_reason): what ran does not gate this change; fix the selector and run the gate again"
++      ;;
++    map)
++      before="standard gate: FULL change ($full_reason): running the capped set in $engines"
++      after="standard gate: FULL change ($full_reason): ran the capped set in $engines"
++      ;;
++    *)  # harness, unmapped, change (and a kind this script does not know)
++      before="standard gate: FULL change ($full_reason): running the capped set in $engines"
++      after="standard gate: FULL change ($full_reason): ran the capped set in $engines; the full suite next runs at the release gate"
++      ;;
++  esac
+ fi
++
+ if [[ "$count" -eq 0 ]]; then
+   if [[ "$full" == 1 ]]; then
+-    echo "standard gate: a FULL change selected no browser tests (the floor is missing)"
+-    echo "$full_line"
++    if [[ "$full_kind" == error ]]; then
++      echo "standard gate: the selector gave no browser tests, so nothing ran"
++      echo "$after"
++    else
++      echo "standard gate: FULL change ($full_reason): it selected no browser tests, so nothing ran and the floor is missing"
++    fi
+     exit 1
+   fi
+   echo "standard gate: no browser tests selected"
+   exit 0
+ fi
+ 
+-PYTHON="$PYTHON" THE_ONE_TEST_ENGINES="$engines" \
++[[ -n "$before" ]] && echo "$before"
++PYTHON="$PYTHON" THE_ONE_GATE_KIND=standard THE_ONE_TEST_ENGINES="$engines" \
+   bash "$RUN_TESTS" --parallel 3 --select "$sel" --tb=short
+ runner_rc=$?
+-if [[ "$full" == 1 ]]; then
+-  echo "$full_line"
++[[ -n "$after" ]] && echo "$after"
++if [[ "$full_kind" == error && $runner_rc -eq 0 ]]; then
++  runner_rc=1
+ fi
+ exit "$runner_rc"
+diff --git a/scripts/test_history/__main__.py b/scripts/test_history/__main__.py
+index e7f72538..5ce699c4 100644
+--- a/scripts/test_history/__main__.py
++++ b/scripts/test_history/__main__.py
+@@ -10,10 +10,6 @@ catalog           the per-worktree test catalog (Flight 2):
+                     catalog [summary]        sync, then totals, lanes, engines, cost, notes
+                     catalog sync [--collect] sync (``--collect`` forces a collect), print the cost
+                     catalog show <id>        one record with its seconds and report row
+-search            rank the collected tests by meaning, offline:
+-                    search "<change>" [-k 25] [--files] [--json]
+-search-check      replay recorded catches as queries and report where their tests rank
+-                  (history catches and Mission 39's backtest cases; reported, no bar)
+ replay            the frozen real catches through the gate's cap stage, scored against the
+                   bar (7 of 10): replay [--json] [--write-capped DIR]
+ survey            step 2 across past changes under the candidate rule parameters (the Flight 4
+@@ -145,22 +141,6 @@ def _emit(code: int, out: str, err: str) -> int:
+     return code
+ 
+ 
+-def _search(args: argparse.Namespace) -> int:
+-    from scripts.test_history import search
+-
+-    return _emit(
+-        *search.run_search(
+-            store.REPO, None, args.query, k=args.k, files=args.files, as_json=args.json
+-        )
+-    )
+-
+-
+-def _search_check(args: argparse.Namespace) -> int:
+-    from scripts.test_history import search
+-
+-    return _emit(*search.run_check(store.REPO, None, as_json=args.json))
+-
+-
+ def _replay(args: argparse.Namespace) -> int:
+     from scripts.test_history import replay_render
+ 
+@@ -222,17 +202,6 @@ def main(argv: Sequence[str] | None = None) -> int:
+     cat.add_argument("--collect", action="store_true", help="sync: force a collect")
+     cat.set_defaults(func=_catalog)
+ 
+-    sea = sub.add_parser("search", help="rank the collected tests by meaning (offline)")
+-    sea.add_argument("query", help="a description of the change")
+-    sea.add_argument("-k", type=int, default=25, help="rows to print (default 25)")
+-    sea.add_argument("--files", action="store_true", help="roll up to test files")
+-    sea.add_argument("--json", action="store_true")
+-    sea.set_defaults(func=_search)
+-
+-    chk = sub.add_parser("search-check", help="report where recorded catches rank")
+-    chk.add_argument("--json", action="store_true")
+-    chk.set_defaults(func=_search_check)
+-
+     rpl = sub.add_parser("replay", help="replay the frozen catches through the cap stage")
+     rpl.add_argument("--json", action="store_true")
+     rpl.add_argument("--write-capped", metavar="DIR", help="write each replay's capped file here")
