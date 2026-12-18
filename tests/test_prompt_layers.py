@@ -533,6 +533,9 @@ def test_info_gleepglorp_prompt_is_the_composed_prompt():
     assert data["gleepglorp_prompt"].endswith("{today's date}") is False
     assert "{today's date}" in data["gleepglorp_prompt"]
     assert "saved_notes" not in data["gleepglorp_prompt"]
+    from the_one.subagents.prompt import SUBAGENT_PROMPT
+
+    assert data["subagent_prompt"] == SUBAGENT_PROMPT
 
 
 # ── M28 F1 L2: the date layer and time_tool_available ─────────────────────

@@ -1,0 +1,31 @@
+# The all-on configuration with Sub-agents on (M41 F1 L7): the four sub-agent tools join the
+# starting set. Measured beside all-on (which stays Sub-agents-off, so the m30-platform comparison
+# is like for like); the difference is the sub-agent tools' token cost. The fixed text a sub-agent
+# runs on (SUBAGENT_PROMPT) is not in a parent's prompt, so it is measured separately.
+id = "measure-subagents-on"
+class = "hold"
+description = "All-on agent with Sub-agents on: the four sub-agent tools join the starting set."
+
+[agent]
+notes_enabled = true
+subagents_enabled = true
+rules = [
+  "RULE-ONE: Keep every answer under four sentences.",
+  "RULE-TWO: Never use exclamation marks.",
+]
+
+[[agent.kb]]
+name = "Measurement KB"
+fixture = "measure-kb"
+
+[[agent.seeded_notes]]
+text = "NOTE-ONE: The operator prefers metric units."
+
+[[agent.seeded_notes]]
+text = "NOTE-TWO: The operator's project is called Atlas."
+
+[[conversations]]
+turns = ["Hello."]
+
+[[checks]]
+name = "date_line_present"

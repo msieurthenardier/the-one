@@ -327,6 +327,9 @@ def test_general_pages_each_render_their_own_block(app_clean: str, page: Page) -
     expect(gg).to_contain_text("You are GleepGlorp", timeout=8000)
     expect(gg).to_contain_text("Add a model provider")
     expect(gg).to_contain_text("{today's date}")
+    # The sub-agent prompt is the last layer (M41 F1 HAT).
+    sub = page.locator('[data-testid="subagent-prompt-content"]')
+    expect(sub).to_contain_text("sub-agent", timeout=8000)
     expect(page.locator(".content-panel.active")).to_contain_text(
         "Applies when: a chat with GleepGlorp. It replaces the platform prompt"
     )
@@ -340,6 +343,7 @@ def test_general_pages_each_render_their_own_block(app_clean: str, page: Page) -
         "notes",
         "secrets",
         "date",
+        "sub-agents",
     ]
     expect(page.locator(".platform-sections .prompt-variant")).to_have_count(0)
     expect(theme).to_have_count(0)

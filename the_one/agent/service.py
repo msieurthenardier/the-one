@@ -62,17 +62,21 @@ __all__ = [
 OnCommit = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 # Keys a field-level change may never carry: the name is the primary key, the credentials
-# have their own route, and the Routines switches are operator-only (M33 F2 DD5).
+# have their own route, and the Routines switches and the sub-agents switch and limit are
+# operator-only (M33 F2 DD5, M41 F1 DD2).
 REFUSED_CHANGE_KEYS = (
     "name",
     "mcp_overrides",
     "routines_self_config_enabled",
     "routines_require_approval",
+    "subagents_enabled",
+    "subagents_limit",
 )
 
 # Every persisted column `save` writes (read from `model_dump()`). The two Routines switches
 # are left out: `save` never writes the first and the second is insert-only, so comparing them
-# would cause false retries.
+# would cause false retries. The sub-agents switch and limit (M41) are left out too: `save`
+# never writes either.
 _COMPARE_FIELDS = (
     "description",
     "provider_config_id",
@@ -199,6 +203,9 @@ async def create_agent(
     # M33 F2 DD5: the Routines switches are operator-owned; a create never sets them.
     data.pop("routines_self_config_enabled", None)
     data.pop("routines_require_approval", None)
+    # M41 F1 DD2: the sub-agents switch and limit are operator-owned the same way.
+    data.pop("subagents_enabled", None)
+    data.pop("subagents_limit", None)
     # Sortie 08: the self-configuration server is server-owned (DD3 422, DD7, DD2).
     await write_checks.normalize_surface_fields(data, data["name"], [], mcp_repo=deps.mcp_repo)
     # Sortie 09 DD2: a refused per-agent credential is a 422 on its loc.
@@ -283,6 +290,8 @@ async def _replace_agent_locked(
         data["rich_visuals"] = existing.rich_visuals
     data["routines_self_config_enabled"] = existing.routines_self_config_enabled
     data["routines_require_approval"] = existing.routines_require_approval
+    data["subagents_enabled"] = existing.subagents_enabled
+    data["subagents_limit"] = existing.subagents_limit
     if "kb_ids" not in data:
         data["kb_ids"] = existing.kb_ids
     if "secret_ids" not in data:

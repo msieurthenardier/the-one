@@ -534,7 +534,8 @@ def test_schema_two_size_targets_are_prompt_text_and_tools_per_configuration(tmp
         "max": 250,
     }
     assert t["tool-free:tools"]["max"] == 0
-    assert "routines-on:tools" not in t and "routines-on:prompt-text" not in t
+    for extra in ("routines-on", "subagents-on"):  # measured-only configurations carry no target
+        assert f"{extra}:tools" not in t and f"{extra}:prompt-text" not in t
     again = bl.derive_bars(json.loads(json.dumps(doc)), 0.6)
     assert again["size_targets"] == t  # idempotent
 

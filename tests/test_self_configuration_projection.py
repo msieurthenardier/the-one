@@ -43,6 +43,18 @@ async def db(tmp_path):
     await conn.close()
 
 
+class TestGetMyConfigurationOperatorOnlyFields:
+    async def test_projection_exposes_neither_subagents_field(self, db) -> None:
+        conn, encryptor = db
+        config = AgentConfig(name="sub", subagents_enabled=True, subagents_limit=9)
+        result = await build_get_my_configuration(
+            config,
+            provider_repo=LLMProviderRepository(conn, encryptor),
+            kb_repo=KnowledgeBaseRepository(conn),
+        )
+        assert "subagents" not in json.dumps(result)
+
+
 # ── AC6 — get_my_configuration is secret-free by construction ───────────
 
 

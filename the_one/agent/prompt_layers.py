@@ -112,6 +112,7 @@ async def build_system_prompts(
     exec_tools: bool = True,
     tools_preloaded: bool = False,
     visuals: bool = True,
+    include_notes: bool = True,
 ) -> SystemPrompts:
     """Return both system prompts: platform + persona + rules + notes + date line.
 
@@ -124,7 +125,9 @@ async def build_system_prompts(
     ``conn`` defaults to the process connection. An agent with no stored row
     has no rules and no notes (``notes=None``), so the result is platform +
     persona. Notes load only when the agent's ``notes_enabled`` switch is on
-    (M27 F2, DD9); on with none saved yields the empty-notes block.
+    (M27 F2, DD9); on with none saved yields the empty-notes block. ``include_notes=False``
+    (a sub-agent's build, M41 DD9) skips the notes read and the notes layer whatever the
+    agent's stored switch says.
     """
     from the_one.db.repositories import AgentNoteRepository, AgentRuleRepository
 
@@ -133,7 +136,7 @@ async def build_system_prompts(
 
         conn = await get_connection()
     rules = await AgentRuleRepository(conn).list_for_agent(agent_name, enabled_only=True)
-    stored = await AgentNoteRepository(conn).list_if_enabled(agent_name)
+    stored = await AgentNoteRepository(conn).list_if_enabled(agent_name) if include_notes else None
     notes = (
         None if stored is None else [RenderedNote(n.number, n.text, n.untrusted) for n in stored]
     )

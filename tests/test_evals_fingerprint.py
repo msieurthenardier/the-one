@@ -137,7 +137,7 @@ async def test_default_measure_fingerprint_is_the_pinned_value(evals_isolation):
     doc = await tokens.measure_prompt(opts)
     assert doc["fingerprints"]["prompt"] == DEFAULT_MEASURE_PROMPT_FINGERPRINT
     assert sorted(doc["configs"]) == sorted(
-        [*tokens.CONFIGS, *tokens.CONNECTOR_VARIANTS, "routines-on"]
+        [*tokens.CONFIGS, *tokens.CONNECTOR_VARIANTS, "routines-on", "subagents-on"]
     )
 
 

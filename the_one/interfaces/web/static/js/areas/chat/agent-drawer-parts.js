@@ -165,6 +165,18 @@
     ]);
   }
 
+  // M41 F1 HAT change 1: the read-only Sub-agents line, from the agent row in hand. On only
+  // when `subagents_enabled` is true; the limit is `subagents_limit` when an integer, else 5
+  // (as areas/studio/subagents-section.js). A row without the two fields reads as Off.
+  function subagentsGroup(agent) {
+    var on = agent.subagents_enabled === true;
+    var limit = Number.isInteger(agent.subagents_limit) ? agent.subagents_limit : 5;
+    return el('div', { className: 'chat-drawer-group', dataset: { group: 'subagents' } }, [
+      el('h4', { className: 'chat-drawer-group-label', text: 'Sub-agents' }),
+      el('p', { className: 'chat-drawer-value', text: on ? 'On · up to ' + limit + ' at once' : 'Off' })
+    ]);
+  }
+
   // M36 F1 L04 (board screen 4): the GleepGlorp drawer body, from its settings and the
   // `providers` rows already in the store (no per-agent fetch). Returns the nodes to append:
   // the description, Facts, "What it can use" (a fixed list that follows the web and memory
@@ -213,6 +225,7 @@
   window.App.chat.drawerParts = {
     gleepglorpBody: gleepglorpBody,
     richVisualsGroup: richVisualsGroup,
+    subagentsGroup: subagentsGroup,
     grantedSecrets: grantedSecrets,
     noticesGroup: noticesGroup,
     whenLabel: whenLabel,

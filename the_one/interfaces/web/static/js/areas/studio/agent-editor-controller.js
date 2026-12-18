@@ -91,14 +91,22 @@
       return d && d.handle ? d.handle.connectors || null : null;
     }
 
-    // The connector half of Save (sortie 23, DD16): capture, send, adopt, failure text.
-    var connSave_ = App.studio.agentEditorConnectorsSave.create({
+    // The Sub-agents section handle of the current mount (null with no editor open).
+    function subagentsSection_() {
+      var d = currentData_();
+      return d && d.handle ? d.handle.subagents || null : null;
+    }
+
+    // The two staged halves of Save (sortie 23 DD16, M41 DD15): the connectors and the
+    // sub-agents PUTs, behind one adapter (agent-editor-extra-save.js).
+    var extra_ = App.studio.agentEditorExtraSave.create({
       self: self,
-      section: connectorsSection_
+      connectors: connectorsSection_,
+      subagents: subagentsSection_
     });
-    // A payload the next MOUNT re-applies (a rename remounts the editor under the new name
-    // while its connector change failed to save); renderEditor hands it to the new section
-    // through the bag's `stagedConnectors`, which the section clears once applied.
+    // Payloads the next MOUNT re-applies (a rename remounts the editor under the new name
+    // while a half failed to save), {conn, sub}; renderEditor hands them to the new sections
+    // through the bag's `stagedConnectors` and `stagedSubagents`, which they clear once applied.
     var pendingStaged_ = null;
 
     function setNameError_(text) {
@@ -209,7 +217,8 @@
         patchEditor_(cur, agent, bag, opts);
         return;
       }
-      bag.stagedConnectors = pendingStaged_;
+      bag.stagedConnectors = pendingStaged_ && pendingStaged_.conn;
+      bag.stagedSubagents = pendingStaged_ && pendingStaged_.sub;
       pendingStaged_ = null;
       state.tabHandle = null;
       var data = { key: key, token: null, handle: null, wireGen: 0, noteFields: null };
@@ -376,7 +385,7 @@
       App.store.invalidate('sessions');
       App.store.invalidate('agents');
       self._selectedAgent = null;
-      connSave_.revert(); // the section's staged change goes with the agent
+      extra_.revert(); // the sections' staged changes go with the agent
       state.dirty = false;
       Promise.resolve(agentData.loadAll())
         .then(function () {
@@ -502,6 +511,7 @@
         refuseBlockingOverride_(blocking);
         return;
       }
+      if (!extra_.validate()) return; // a bad sub-agents limit: its field says so, no request
       var focusTok = App.focusAfter.begin(saveBtnEl_());
       // The mount this Save was started from: a response that lands after it was
       // torn down (a discard, another agent) must not render into the new one.
@@ -528,7 +538,7 @@
         };
         // DD16: the section's staged choices go out after the create (the agent has to
         // exist first), and a refusal is a flash on the new agent, never a failed create.
-        var createConnPayload = connSave_.capture();
+        var createExtras = extra_.capture();
         App.api.fetchJson('/api/agents', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -536,15 +546,15 @@
         })
           .then(function (created) {
             App.store.invalidate('agents');
-            var sending = createConnPayload
-              ? connSave_.send(created.name, createConnPayload) : Promise.resolve(null);
-            return sending.then(function (connResult) { return [created, connResult]; });
+            var sending = createExtras.any
+              ? extra_.send(created.name, createExtras) : Promise.resolve(null);
+            return sending.then(function (extraResult) { return [created, extraResult]; });
           })
           .then(function (pair) {
             var created = pair[0];
-            var connResult = pair[1];
-            var connFailed = !!connResult && !connResult.ok;
-            if (connResult) connSave_.settle(connResult);
+            var extraResult = pair[1];
+            var extraFailed = !!extraResult && extraResult.failed;
+            extra_.settle(extraResult);
             // Still on the form: it is now a saved agent awaiting its route,
             // so clear its flags -- only then, since `dirty` is one flag
             // shared by every studio editor and a re-entered create form owns
@@ -555,9 +565,8 @@
               self._createMode = false;
             }
             var createdFlash = function () {
-              if (connFailed) {
-                App.ui.flash('Agent created; connector changes were not saved: ' +
-                  connResult.message, { error: true });
+              if (extraFailed) {
+                App.ui.flash(extra_.failureText(extraResult, 'Agent created; '), { error: true });
               } else {
                 showFlash('Agent created');
               }
@@ -570,7 +579,7 @@
               // destination) onto the new agent.
               if (!stayed || !onThisForm() || App.router.isDeciding()) {
                 App.focusAfter.defer(null);
-                if (connFailed) createdFlash(); // shown whether or not the operator stayed
+                if (extraFailed) createdFlash(); // shown whether or not the operator stayed
                 return;
               }
               var found = null;
@@ -603,13 +612,13 @@
         // with the PUT (the operator can re-try or revert the name
         // input).
         saveInFlight = true;
-        // DD16: the Connectors section's staged change, captured before any request. A
-        // connector-only change (the form is exactly as loaded, so no rename either) skips
-        // the agent PUT, so an unrelated refusal of the agent's own fields cannot block it.
-        var connPayload = connSave_.capture();
+        // DD16: the Connectors and Sub-agents sections' staged changes, captured before any
+        // request. An extras-only change (the form is exactly as loaded, so no rename either)
+        // skips the agent PUT, so an unrelated refusal of the agent's own fields cannot block it.
+        var extras = extra_.capture();
         var formChanged = JSON.stringify(data) !== state.snapshot;
-        var connectorOnly = !!connPayload && !formChanged;
-        var connResult = null;
+        var extrasOnly = extras.any && !formChanged;
+        var extraResult = null;
         var renamed_ = false;
         var renamePromise;
         var effectiveName;
@@ -641,7 +650,7 @@
         renamePromise
           .then(function () {
             data.name = effectiveName;
-            if (connectorOnly) return self._selectedAgent;
+            if (extrasOnly) return self._selectedAgent;
             return App.api.fetchJson('/api/agents/' + encodeURIComponent(effectiveName), {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
@@ -649,29 +658,28 @@
             });
           })
           .then(function (updated) {
-            // The connector half (the new name after a rename), caught locally: the
-            // post-save path below runs for the agent fields that did save.
-            if (!connPayload) return updated;
-            return connSave_.send(effectiveName, connPayload).then(function (res) {
-              connResult = res;
+            // The connector and sub-agent halves (the new name after a rename), each caught
+            // in the adapter: the post-save path below runs for the agent fields that did save.
+            if (!extras.any) return updated;
+            return extra_.send(effectiveName, extras).then(function (res) {
+              extraResult = res;
               return updated;
             });
           })
           .then(function (updated) {
             App.store.invalidate('agents');
-            var connFailed = !!connResult && !connResult.ok;
+            var extraFailed = !!extraResult && extraResult.failed;
             // Reconcile BEFORE renderEditor: its patch path ends in checkDirty(), and a
             // section still holding its staged choices would leave Save enabled.
             var refreshed = Promise.resolve();
-            if (connResult && connResult.ok) {
-              connSave_.adopt(connResult.connectors);
-            } else if (renamed_) {
-              // The rows this agent owns changed name: take the fresh list. A failed
-              // connector change is re-applied to the new mount through the bag.
-              if (connFailed) pendingStaged_ = connPayload;
+            if (extraResult) extra_.adopt(extraResult);
+            // A rename remounts the editor: a failed half is re-applied to the new mount through
+            // the bag, and the rows this agent owns changed name, so take the fresh list.
+            if (extraFailed && renamed_) pendingStaged_ = extra_.staged(extras, extraResult);
+            if (renamed_ && !extra_.connectorsAdopted(extraResult)) {
               refreshed = agentData.refreshConnectorsCache();
             }
-            state.dirty = connFailed;
+            state.dirty = extraFailed;
             self._selectedAgent = updated;
             return refreshed.then(function () { return agentData.loadAll(); }).then(function () {
               var found = null;
@@ -700,15 +708,14 @@
                 fill_.clear();
                 renderEditor(found);
                 App.focusAfter.restore(focusTok, editorTitleEl_);
-                if (connFailed) {
-                  // The staged change is still on the section (patched in place, or handed
+                if (extraFailed) {
+                  // The staged change is still on its section (patched in place, or handed
                   // to the rebuilt mount after a rename): name the row, keep Save enabled.
-                  var section = connectorsSection_();
-                  if (section) section.setError(connResult.loc, connResult.message);
+                  var failText = extra_.showFailures(extraResult, extrasOnly ? '' : 'Saved the agent; ');
                   checkDirty();
-                  setEditorError_(connSave_.failureText(connResult, !connectorOnly));
+                  setEditorError_(failText);
                 }
-                if (!(connectorOnly && connFailed)) showFlash('Agent saved');
+                if (!(extrasOnly && extraFailed)) showFlash('Agent saved');
                 // Rewrite the URL so refresh / back-button targets the
                 // new agent name (the area's URL keys on
                 // _selectedAgent.name; writeUrl_ re-serializes).
@@ -763,7 +770,8 @@
       shell: shell,
       toolsTab: toolsTab_,
       mcpsTab: mcpsTab_,
-      connectorsSection: connectorsSection_
+      connectorsSection: connectorsSection_,
+      subagentsSection: subagentsSection_
     };
   }
 

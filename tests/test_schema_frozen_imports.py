@@ -24,6 +24,7 @@ ALLOWED: dict[str, str] = {
     "the_one.db._chat_search": "v61 table and the every-start FTS creation",
     "the_one.db._chat_images": "v63 table (one idempotent CREATE; sortie 29, the v61 pattern)",
     # The frozen v48/v49 helpers, moved out of ``schema.py`` (M38 F1 L1); guarded below too.
+    "the_one.db._subagent_runs": "v64 columns and tables (idempotent; M41 F1, the v63 pattern)",
     "the_one.db._migrations_v48_v49": "frozen migration helpers",
     # Known exception: the v48/v49 routine converters read the operator's zone and the
     # clock through the live module. Freezing them would mean copying the setting format

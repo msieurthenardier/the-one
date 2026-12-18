@@ -993,7 +993,7 @@ async def test_no_cache_source_logged_and_skipped(caplog: Any) -> None:
     source_index: dict[str, Any] = {}
 
     with (
-        patch("the_one.agent.factory.settings") as mock_settings,
+        patch("the_one.agent._source_index.settings") as mock_settings,
         patch("the_one.db.connection.get_connection", new_callable=AsyncMock),
         patch("the_one.encryption.get_encryptor", return_value=MagicMock()),
         patch("the_one.db.repositories.MCPSourceRepository", return_value=mock_repo),

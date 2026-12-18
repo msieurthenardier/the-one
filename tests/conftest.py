@@ -549,6 +549,20 @@ def _stub_embedding_backend_by_default(request: pytest.FixtureRequest, monkeypat
 
 
 @pytest.fixture(autouse=True)
+def _reset_subagent_manager():
+    """The sub-agent manager is process-wide (M41 F1 L4): cancel and forget every run and
+    task a test left, and give the shared write lock a fresh binding, around every test."""
+    from the_one.db import _write_lock
+    from the_one.subagents import manager
+
+    manager.reset_for_test()
+    _write_lock.reset_for_test()
+    yield
+    manager.reset_for_test()
+    _write_lock.reset_for_test()
+
+
+@pytest.fixture(autouse=True)
 def _reset_mcp_era_memory():
     """The MCP era map is process-global (M29 F2 DD2); about 110 tests share
     fixed source ids, so empty it around every test."""

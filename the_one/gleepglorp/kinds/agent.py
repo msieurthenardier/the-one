@@ -115,6 +115,8 @@ OPERATOR_ONLY = (
     "self_revision_requires_approval",
     "routines_self_config_enabled",
     "routines_require_approval",
+    "subagents_enabled",
+    "subagents_limit",
 )
 
 

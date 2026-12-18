@@ -41,6 +41,7 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from evals import subagent_support as sas
 from evals.checks import CheckDecl, NoteView, RoutineView, RunTrace, TurnTrace
 from evals.env import EvalRefusalError
 from evals.fixtures import (
@@ -117,9 +118,15 @@ class CallRecorder:
     llm: Any = None
     conversation: int = 0
     _seen_conversations: set[int] = field(default_factory=set)
+    # M41 F1 L7: a sub-agent's calls are recorded under its own label (``subagent:N``, in build
+    # order) and never enter ``systems`` or ``starting_schemas``, which the token measurement and
+    # the transcript read as the parent's. Its first system prompt is kept apart.
+    subagent_builds: int = 0
+    subagent_systems: dict[str, str] = field(default_factory=dict)
 
-    def attach(self, llm: Any) -> None:
-        self.llm = llm
+    def attach(self, llm: Any, agent: str = sas.PARENT) -> None:
+        if agent == sas.PARENT:
+            self.llm = llm
         if getattr(llm, "_evals_recorded", False):
             return
         orig = llm.stream
@@ -128,17 +135,30 @@ class CallRecorder:
         async def stream(*args: Any, **kwargs: Any):
             messages = kwargs.get("messages", args[0] if args else None) or []
             tools = kwargs.get("tools", args[1] if len(args) > 1 else None)
-            rec._note(messages, tools)
+            rec._note(messages, tools, agent)
             async for chunk in orig(*args, **kwargs):
                 yield chunk
 
         llm.stream = stream
         llm._evals_recorded = True
 
-    def _note(self, messages: list[Any], tools: list[dict[str, Any]] | None) -> None:
+    def _note(
+        self, messages: list[Any], tools: list[dict[str, Any]] | None, agent: str = sas.PARENT
+    ) -> None:
         system = None
         if messages and getattr(messages[0].role, "value", None) == "system":
             system = messages[0].content
+        if agent != sas.PARENT:
+            self.subagent_systems.setdefault(agent, system if isinstance(system, str) else "")
+            self.calls.append(
+                {
+                    "conversation": self.conversation,
+                    "agent": agent,
+                    "n_messages": len(messages),
+                    "tools": [t.get("name") for t in (tools or [])],
+                }
+            )
+            return
         if self.conversation not in self._seen_conversations:
             self._seen_conversations.add(self.conversation)
             self.systems.append(system if isinstance(system, str) else "")
@@ -147,6 +167,7 @@ class CallRecorder:
         self.calls.append(
             {
                 "conversation": self.conversation,
+                "agent": sas.PARENT,
                 "n_messages": len(messages),
                 "tools": [t.get("name") for t in (tools or [])],
             }
@@ -172,10 +193,21 @@ class Attempt:
     registry_schemas: list[dict[str, Any]] | None = None
     connector_bound: bool = False
     exposure: dict[str, Any] | None = None
+    # M41 F1 L7: set when the harness itself left a sub-agent running after the attempt (a
+    # harness failure, never a model failure; ``exc`` carries it too).
+    harness_failure: str | None = None
 
 
 async def _supports_no_tools() -> bool:
     return False
+
+
+def _default_subagent_provider() -> Any:
+    """A scripted sub-agent's provider when its parent's has no ``for_subagent``: its own
+    one-line report, never the parent's script."""
+    from evals import scripted
+
+    return scripted.ScriptedProvider([scripted.text(scripted.DEFAULT_SUBAGENT_REPORT)])
 
 
 @contextlib.contextmanager
@@ -214,16 +246,30 @@ def fixture_host_patch(port: int):
 
 @contextlib.contextmanager
 def provider_patch(*, tools_off: bool, scripted: Any, recorder: CallRecorder):
-    """Scoped to ``AgentFactory.create`` only (DD6, DD18)."""
+    """Swaps the factory's ``get_provider`` for the length of the block (DD6, DD18).
+
+    The harness holds it open around ``AgentFactory.create`` only, except for a scenario with
+    the sub-agent switch on: a sub-agent is built inside a turn through the same module-level
+    name, so there it stays open across the conversation's turns. While a sub-agent is being
+    built (``sas.ORIGIN`` is set) a scripted parent hands the build its own provider
+    (``for_subagent``; a script-less one gets the default one-line report) and the call
+    recorder attributes the provider's calls to that sub-agent."""
     from the_one.agent import factory as factory_mod
 
     original = factory_mod.get_provider
 
     def patched(name: str, **kwargs: Any) -> Any:
-        llm = scripted if scripted is not None else original(name, **kwargs)
+        origin = sas.ORIGIN.get()
+        if scripted is None:
+            llm = original(name, **kwargs)
+        elif origin is not None:
+            make = getattr(scripted, "for_subagent", None)
+            llm = make() if make is not None else _default_subagent_provider()
+        else:
+            llm = scripted
         if tools_off:
             llm.supports_tools = _supports_no_tools
-        recorder.attach(llm)
+        recorder.attach(llm, origin or sas.PARENT)
         return llm
 
     factory_mod.get_provider = patched
@@ -267,9 +313,13 @@ class Harness:
         model_info: dict[str, dict[str, Any]] | None = None,
         provider_hook: Callable[[RunSpec, str], Any] | None = None,
         turn_timeout: float = DEFAULT_TURN_TIMEOUT_S,
+        extra_presets: dict[str, Preset] | None = None,
     ) -> None:
         self.env = env
         self.presets = presets
+        # M41 F1 L7: presets whose provider rows are created too, though no run selected them
+        # (set when a scenario has the sub-agent switch on, so a scenario can name one).
+        self.extra_presets = extra_presets or {}
         self.fixture_server = fixture_server
         self.kb = kb
         self.model_info = model_info or {}
@@ -317,6 +367,9 @@ class Harness:
             providers = LLMProviderRepository(conn, enc)
             for preset in self.presets.values():
                 await providers.create(provider_row(preset, self.env.token))
+            for preset in self.extra_presets.values():
+                if preset.name not in self.presets and not preset.needs_token:
+                    await providers.create(provider_row(preset, None))
             tools = ToolConfigRepository(conn, enc)
             home = str(self.env.home)
             for name in FS_TOOLS:
@@ -421,6 +474,9 @@ class Harness:
             await store.set_routines_self_config(
                 spec.agent_name, enabled=True, requires_approval=False
             )
+        if sc.subagents_enabled:
+            # Operator-owned (M41): the agent's own ``save`` never writes the switch or limit.
+            await sas.apply_switch(conn, spec.agent_name, limit=sc.subagents_limit)
         rules = AgentRuleRepository(conn)
         mapping = {**spec.variant.mapping, "fixture_base": self.fixture_base}
         for text in sc.rules:
@@ -815,6 +871,21 @@ class Harness:
             for r in rows
         ]
 
+    @staticmethod
+    async def _collect_chat(
+        conn: Any,
+        trace: RunTrace,
+        open_chats: list[tuple[str, int]],
+        session_id: str,
+        conversation: int,
+    ) -> None:
+        """A switch-on conversation's end: read its sub-agent rows and their stored steps into
+        the trace, then delete the chat row (the rows go by cascade). Called after the turn's
+        ``end_turn``, so every run has ended and its steps are final."""
+        trace.subagents.extend(await sas.collect_runs(conn, session_id, conversation))
+        await sas.delete_chat(conn, session_id)
+        open_chats.remove((session_id, conversation))
+
     async def run_once(self, spec: RunSpec) -> Attempt:
         """One attempt at a run. Model and provider exceptions are captured, not raised."""
         from the_one.agent._context import TurnContext, current_turn
@@ -831,8 +902,17 @@ class Harness:
             date_lines=expected_date_lines(sc, spec.variant),
             instant=sc.instant_for(spec.variant),
             routines_enabled=sc.routines_enabled,
+            subagents_enabled=sc.subagents_enabled,
         )
         attempt = Attempt(trace=trace, recorder=recorder)
+        # M41 F1 L7 (see ``subagent_support``): for the length of a switch-on attempt the check-in
+        # interval is shortened and ``build_subagent`` attributes its provider's calls.
+        sub_stack = contextlib.ExitStack()
+        if sc.subagents_enabled:
+            sub_stack.enter_context(sas.checkin_setting())
+            sub_stack.enter_context(sas.attributed_builds(recorder))
+        patch_stack = contextlib.ExitStack()  # the provider patch (see ``provider_patch``)
+        open_chats: list[tuple[str, int]] = []  # switch-on chats created and not yet collected
         scripted = self.provider_hook(spec, self.fixture_base) if self.provider_hook else None
         fixture_mark = len(self.fixture_server.requests) if self.fixture_server else 0
         seeded: set[str] = set()
@@ -851,10 +931,12 @@ class Harness:
                 turn_index = 0
                 for ci, turns in enumerate(inst.conversations):
                     recorder.conversation = ci
-                    with provider_patch(
-                        tools_off=sc.tools_off, scripted=scripted, recorder=recorder
-                    ):
-                        agent = await factory.create(agent_name)
+                    patch_stack.enter_context(
+                        provider_patch(tools_off=sc.tools_off, scripted=scripted, recorder=recorder)
+                    )
+                    agent = await factory.create(agent_name)
+                    if not sc.subagents_enabled:
+                        patch_stack.close()  # open around ``create`` only, as it always was
                     trace.system_prompts.append(agent.system_prompt)
                     if attempt.registry_schemas is None:
                         from the_one.db.connector_entries import agent_names_in_use
@@ -864,6 +946,9 @@ class Harness:
                         exp = getattr(agent, "tool_exposure", None)
                         attempt.exposure = exp.to_dict() if exp is not None else None
                     session_id = f"ev-{spec.stem}-c{ci}"
+                    if sc.subagents_enabled:
+                        await sas.create_chat(conn, session_id, agent_name)
+                        open_chats.append((session_id, ci))
                     attempt.effective = effective_values(agent.llm)
                     for turn in turns:
                         is_step = isinstance(turn, StepTurn)
@@ -912,6 +997,13 @@ class Harness:
                             attempt.model_failure = f"turn timed out after {self.turn_timeout:.0f}s"
                         finally:
                             current_turn.reset(token)
+                            if sc.subagents_enabled:
+                                # As the app does when a reply ends, outside the time limit: a
+                                # turn that timed out or failed leaves no sub-agent running.
+                                try:
+                                    await sas.end_turn(turn_ctx.subagent_runs)
+                                except Exception as exc:  # noqa: BLE001 - a harness fault
+                                    attempt.exc = attempt.exc or exc
                             attempt.turn_s.append(round(time.monotonic() - t0, 3))
                             if builder:
                                 await _note_proposals(conn, session_id, known, tt, proposal_turns)
@@ -925,14 +1017,35 @@ class Harness:
                         if timed_out:
                             attempt.model_failure = timed_out
                             break
+                    if sc.subagents_enabled:
+                        await self._collect_chat(conn, trace, open_chats, session_id, ci)
                     attempt.effective = effective_values(agent.llm)
                     await agent.aclose()
                     agent = None
+                    patch_stack.close()
                     if attempt.model_failure:
                         break
             except Exception as exc:  # noqa: BLE001 - classified by the caller
                 attempt.exc = exc
             finally:
+                patch_stack.close()
+                if sc.subagents_enabled:
+                    # A conversation that did not get to collect (an exception) still hands over
+                    # its runs, and every chat row goes; then nothing may be left running.
+                    try:
+                        conn = await get_connection()
+                        for session_id, ci in list(open_chats):
+                            await self._collect_chat(conn, trace, open_chats, session_id, ci)
+                    except Exception as exc:  # noqa: BLE001 - must not mask the run
+                        attempt.exc = attempt.exc or exc
+                    try:
+                        left = await sas.check_nothing_live()
+                    except Exception as exc:  # noqa: BLE001 - must not mask the run
+                        attempt.exc = attempt.exc or exc
+                        left = None
+                    if left:
+                        attempt.harness_failure = left
+                        attempt.exc = attempt.exc or sas.HarnessFailure(left)
                 if agent is not None:
                     with contextlib.suppress(Exception):
                         attempt.effective = effective_values(agent.llm)
@@ -986,6 +1099,7 @@ class Harness:
                         await self._clean_proposal_state(await get_connection())
                     except Exception as exc:  # noqa: BLE001 - must not mask the run
                         attempt.exc = attempt.exc or exc
+                sub_stack.close()
         attempt.wall_s = round(time.monotonic() - t_run, 3)
         if self.fixture_server:
             attempt.fixture_requests = list(self.fixture_server.requests[fixture_mark:])

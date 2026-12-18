@@ -1,0 +1,64 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "flight/01-the-engine"
+  },
+  "run": {
+    "id": "20261218t143735z-44fb15d8",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "0e4dfa062b0737c7a8b9111e0101fe4ceed12570",
+  "tree": "fe6317b5cfbc65cbb70a0b6914ccc365a0a3efd4",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T14:37:35Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "a0a31cad11e68f2ecd66c23ea343b132671cf6958de20e87b9b7528e6430b027",
+      "counts": {
+        "cases": 42,
+        "passed": 42,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 3,
+        "hash": "196215077d1e9b364dd04a6f3dd5f1c8e4520783fa353f6245faff055d6983be",
+        "ids": [
+          "tests/browser/test_flow_chat_drawer.py",
+          "tests/browser/test_flow_chat_drawer_notices.py",
+          "tests/browser/test_flow_studio_tools_subagents.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "51d8b020916c7e29495fea4d441d5f3b51d5d408",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "51d8b020916c7e29495fea4d441d5f3b51d5d408",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "2221b366eff9d172dcc22ce21ec09c44794dfa20"
+  },
+  "change": null
+}

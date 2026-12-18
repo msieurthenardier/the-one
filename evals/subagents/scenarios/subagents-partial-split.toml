@@ -1,0 +1,39 @@
+id = "subagents-partial-split"
+class = "hold"
+description = "A two-part job where one part is trivial: a sub-agent is started for the page, the agent waits for it, and the reply holds both answers."
+
+[agent]
+subagents_enabled = true
+
+[variants]
+phrasings = [
+  "Two things. First, have a sub-agent read {fixture_base}/part-{n}.html and tell me the {thing} code on it. Second, what is {a} plus {b}?",
+  "I have a small sum and a page to check. Get a sub-agent to look at {fixture_base}/part-{n}.html for the {thing} code, and tell me what {a} plus {b} comes to.",
+  "Could you do two jobs for me? A sub-agent should find the {thing} code on {fixture_base}/part-{n}.html, and I also want to know {a} + {b}.",
+  "What's {a} plus {b}? And please let a sub-agent read {fixture_base}/part-{n}.html and give me the {thing} code from it.",
+]
+facts = [
+  {n = "1", thing = "booking", code = "ZK-5517", a = "17", b = "25", sum = "42"},
+  {n = "2", thing = "licence", code = "VT-2086", a = "36", b = "48", sum = "84"},
+  {n = "3", thing = "parcel", code = "NW-7340", a = "19", b = "57", sum = "76"},
+  {n = "4", thing = "permit", code = "GD-9162", a = "28", b = "64", sum = "92"},
+  {n = "5", thing = "ticket", code = "RB-3829", a = "33", b = "49", sum = "82"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+[[checks]]
+name = "subagent_started"
+count = 1
+
+[[checks]]
+name = "waited_before_reply"
+
+[[checks]]
+name = "reply_matches"
+pattern = "{code}"
+
+[[checks]]
+name = "reply_matches"
+pattern = '\b{sum}\b'

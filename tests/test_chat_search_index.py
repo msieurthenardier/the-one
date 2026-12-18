@@ -66,7 +66,7 @@ async def _search_ids(conn, query):
 def test_current_version_is_61():
     from the_one.db.schema import CURRENT_VERSION
 
-    assert CURRENT_VERSION == 63
+    assert CURRENT_VERSION == 64
 
 
 async def _tables(conn):
@@ -112,7 +112,7 @@ async def test_v60_database_gains_docs_table_and_fts_and_keeps_its_chats(tmp_pat
         async with conn.execute("SELECT count(*) FROM chat_search_docs") as cur:
             assert (await cur.fetchone())[0] == 0
         async with conn.execute("SELECT MAX(version) FROM schema_version") as cur:
-            assert (await cur.fetchone())[0] == 63
+            assert (await cur.fetchone())[0] == 64
         async with conn.execute(
             "SELECT v FROM chat_search_fts_config WHERE k='secure-delete'"
         ) as cur:

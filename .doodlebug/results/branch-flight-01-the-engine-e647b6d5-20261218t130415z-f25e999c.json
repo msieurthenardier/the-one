@@ -1,0 +1,62 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "flight/01-the-engine"
+  },
+  "run": {
+    "id": "20261218t130415z-f25e999c",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "e060aa96d8bfabe31257b13dfff4021a87605f06",
+  "tree": "98f96dc53d0fe512bc9afb0b7750ef62fbcecf08",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T13:04:15Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "f2db3ba26f28d022e69ee04f17f92d054fd5abc67f8b59c237113f3394d5ad14",
+      "counts": {
+        "cases": 5,
+        "passed": 5,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "e3034ef7b8c2d6b00489bf986631358b20c12ab508d03ad25f6b199b7da95def",
+        "ids": [
+          "tests/browser/test_flow_studio_tools_subagents.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "d25fe494c52210027cbf2f106865be680ece24d1",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d25fe494c52210027cbf2f106865be680ece24d1",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null
+}

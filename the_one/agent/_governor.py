@@ -95,6 +95,29 @@ def governor_defaults() -> tuple[float, int, int]:
     return fraction, floor, ceiling
 
 
+def tool_result_budget_bytes(
+    max_context_tokens: int | None,
+    *,
+    fraction: float,
+    floor: int,
+    ceiling: int,
+    bytes_per_token: float = 4.0,
+) -> int:
+    """The byte budget of one tool result: ``clamp(int(fraction * max_context_tokens *
+    bytes_per_token), floor, ceiling)``, with a missing or small window floored to 128k tokens
+    first. The one place this arithmetic lives: ``govern_tool_content`` and
+    ``wait_for_subagents`` (which sizes its own result) both call it."""
+    if max_context_tokens is None or max_context_tokens < _MAX_CONTEXT_TOKENS_FLOOR:
+        max_context_tokens = _MAX_CONTEXT_TOKENS_FLOOR
+
+    budget = int(fraction * max_context_tokens * bytes_per_token)
+    if budget < floor:
+        budget = floor
+    elif budget > ceiling:
+        budget = ceiling
+    return budget
+
+
 def govern_tool_content(
     content: str,
     max_context_tokens: int | None,
@@ -126,14 +149,13 @@ def govern_tool_content(
     against ``budget`` — the returned length may exceed ``budget`` by the marker.
     Pure: constructs no agent/LLM, reads no globals beyond its arguments.
     """
-    if max_context_tokens is None or max_context_tokens < _MAX_CONTEXT_TOKENS_FLOOR:
-        max_context_tokens = _MAX_CONTEXT_TOKENS_FLOOR
-
-    budget = int(fraction * max_context_tokens * bytes_per_token)
-    if budget < floor:
-        budget = floor
-    elif budget > ceiling:
-        budget = ceiling
+    budget = tool_result_budget_bytes(
+        max_context_tokens,
+        fraction=fraction,
+        floor=floor,
+        ceiling=ceiling,
+        bytes_per_token=bytes_per_token,
+    )
 
     raw = content.encode("utf-8")
     if len(raw) <= budget:

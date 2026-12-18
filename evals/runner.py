@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from evals import outcomes as oc
+from evals import subagent_support as sas
 from evals import tokens
 from evals.checks import CheckDecl, CheckResult, evaluate_all, safety_failures
 from evals.env import EvalEnv, EvalRefusalError, StartupOptions, shutdown, startup
@@ -257,7 +258,18 @@ def build_transcript(
     decls: list[CheckDecl],
 ) -> dict[str, Any]:
     rec = attempt.recorder
+    # M41 F1 L7: a switch-on run's sub-agents, apart from the parent's turns and calls.
+    subagents = (
+        {
+            "subagents": attempt.trace.subagents,
+            "subagent_first_call_system_prompts": rec.subagent_systems,
+            **({"harness_failure": attempt.harness_failure} if attempt.harness_failure else {}),
+        }
+        if attempt.trace.subagents_enabled
+        else {}
+    )
     return {
+        **subagents,
         "run": {k: record[k] for k in ("run_key", "attempt", "agent_name", "outcome", "reason")},
         "system_prompts": attempt.trace.system_prompts,
         "first_call_system_prompts": rec.systems,
@@ -524,6 +536,13 @@ async def _run_with_env(env: EvalEnv, plan: Plan, hooks: Hooks) -> int:
             model_info=info,
             provider_hook=hooks.provider_hook,
             turn_timeout=hooks.turn_timeout,
+            # M41 F1 L7: a scenario with the sub-agent switch on may name any preset that needs
+            # no token, whichever models this run selected, so their provider rows exist.
+            extra_presets=(
+                sas.extra_presets(plan.all_presets, presets)
+                if any(s.subagents_enabled for s in plan.scenarios)
+                else None
+            ),
         )
         await harness.setup()
         await _prepare_judge(env, plan, hooks)

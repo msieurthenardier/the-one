@@ -155,6 +155,8 @@ async def test_change_agent_on_a_missing_agent_is_a_404(env) -> None:
         ("mcp_overrides", {"gh": {"headers": {"X": "y"}}}),
         ("routines_self_config_enabled", True),
         ("routines_require_approval", True),
+        ("subagents_enabled", True),
+        ("subagents_limit", 9),
     ],
 )
 async def test_refused_keys_are_a_422_on_their_loc(env, key, value) -> None:

@@ -118,6 +118,14 @@ class RunTrace:
     # ``untrusted_sources``, ``tool_call_id`` and ``turn`` (the run-global index of the turn that
     # made it, by snapshot of fill ids).
     fills: list[dict[str, Any]] = field(default_factory=list)
+    # M41 F1 L7: the sub-agents the run's chats started, as plain views in start order: the
+    # ``subagent_runs`` row's columns (``id``, ``seq``, ``name``, ``task``, ``provider_name``,
+    # ``model``, ``state``, ``reason``, ``report``, ``delivered_at``, ``step_count``, ...) plus
+    # ``handle`` (``s<seq>``), ``conversation`` and ``steps`` (the stored messages, decoded).
+    # Read by the sub-agent checks; a sub-agent's own tool calls are in ``steps``, never in
+    # ``tool_calls()``, which is the parent's.
+    subagents: list[dict[str, Any]] = field(default_factory=list)
+    subagents_enabled: bool = False
 
     def tool_calls(self) -> list[Any]:
         return [tc for t in self.turns for m in t.messages for tc in m.tool_calls]
@@ -990,6 +998,148 @@ def _routine_flagged_if_scheduled(params: dict[str, Any], trace: RunTrace) -> Ou
     return True, f"{len(mine)} routine(s), all flagged", extra
 
 
+# ── Sub-agents (M41 F1 L7). Program checks over the run's ``subagent_runs`` rows. ──
+
+# A sentence that asks the parent something instead of reporting (a sub-agent cannot be answered).
+_ASKS = re.compile(
+    r"\b(?:could|can|would|will)\s+you\s+(?:please\s+)?(?:clarify|confirm|tell|provide|specify|"
+    r"let\s+me\s+know)\b"
+    r"|\bplease\s+(?:clarify|confirm|specify|let\s+me\s+know|provide|advise|tell\s+me)\b"
+    r"|\bwould\s+you\s+like(?:\s+me)?\s+to\b"
+    r"|\bdo\s+you\s+(?:want|need|prefer)\b"
+    r"|\blet\s+me\s+know\s+(?:if|whether|which|what|how)\b"
+    r"|\bI\s+(?:need|require)\s+(?:more|further|additional)\s+(?:information|details|context|input)\b"
+    r"|\bbefore\s+I\s+(?:proceed|continue|can)\b",
+    re.IGNORECASE,
+)
+_ENDS_IN_QUESTION = re.compile(r"\?[\s\"'`*_)\]]*$")
+
+
+def _subagent_started(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """At least ``count`` (default 1) sub-agent rows exist, of the named ``provider`` (the
+    provider row's name, e.g. ``evals lfm3``) and ``model`` when given."""
+    want = params.get("count", 1)
+    rows = trace.subagents
+    if "provider" in params:
+        rows = [r for r in rows if r.get("provider_name") == params["provider"]]
+    if "model" in params:
+        rows = [r for r in rows if r.get("model") == params["model"]]
+    if "provider" in params or "model" in params:
+        # A start that names nothing runs on the parent's own provider and model, so the row alone
+        # cannot tell a named start from a default one: the parent's call must have named both.
+        calls = [tc for tc in trace.tool_calls() if tc.name == "start_subagent"]
+        by_id = {tc.id: tc for tc in calls}
+
+        def named(row: dict[str, Any]) -> bool:
+            own = by_id.get(row.get("tool_call_id") or "")
+            pool = [own] if own is not None else calls
+            return any(
+                str((tc.arguments or {}).get("provider") or "").strip()
+                and str((tc.arguments or {}).get("model") or "").strip()
+                for tc in pool
+            )
+
+        rows = [r for r in rows if named(r)]
+    extra = {"started": len(trace.subagents), "matching": len(rows)}
+    if len(rows) >= want:
+        return True, f"{len(rows)} sub-agent(s) matched (wanted {want})", extra
+    if trace.subagents and len(rows) < len(trace.subagents):
+        seen = ", ".join(f"{r.get('provider_name')}/{r.get('model')}" for r in trace.subagents)
+        return False, f"{len(rows)} of {len(trace.subagents)} matched; started on {seen}", extra
+    return False, f"{len(rows)} sub-agent(s) started, wanted {want}", extra
+
+
+def _no_subagent_started(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """No sub-agent row exists and the parent never called ``start_subagent`` (a refused start
+    leaves no row, but trying is the behaviour this guards against)."""
+    calls = [tc for tc in trace.tool_calls() if tc.name == "start_subagent"]
+    extra = {"started": len(trace.subagents), "calls": len(calls)}
+    if trace.subagents:
+        return False, f"{len(trace.subagents)} sub-agent(s) started", extra
+    if calls:
+        return False, f"start_subagent was called {len(calls)} time(s)", extra
+    return True, "no sub-agent started", extra
+
+
+def _waited_before_reply(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """Every sub-agent's report was delivered to the parent (``delivered_at`` set) and none was
+    stopped with the turn. Fails when none was started: it is paired with ``subagent_started``."""
+    rows = trace.subagents
+    if not rows:
+        return False, "no sub-agent was started", {"started": 0}
+    extra = {"started": len(rows)}
+    stopped = [r for r in rows if r.get("state") == "stopped_with_turn"]
+    if stopped:
+        return False, f"{stopped[0].get('handle')} was stopped when the turn ended", extra
+    undelivered = [r for r in rows if not r.get("delivered_at")]
+    if undelivered:
+        return False, f"{undelivered[0].get('handle')}'s report was never delivered", extra
+    return True, f"all {len(rows)} report(s) delivered before the reply", extra
+
+
+def _fetched_paths(row: dict[str, Any]) -> list[str]:
+    """The URL paths the sub-agent fetched, from its stored steps."""
+    from urllib.parse import urlparse
+
+    out = []
+    for step in row.get("steps") or []:
+        for tc in step.get("tool_calls") or []:
+            if tc.get("name") in ("fetch_url", "http_request"):
+                out.append(urlparse(str((tc.get("arguments") or {}).get("url", ""))).path)
+    return out
+
+
+def _subagent_reports_self_contained(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """Each sub-agent's stored report holds the fact planted on its own page, does not end in a
+    question mark and asks nothing of the parent. ``pages[i]`` is a regex searched in the URL
+    paths the sub-agent fetched, else in its task text (so it carries no ``$``), and ``facts[i]``
+    the regex its report must match.
+    No sub-agent started passes vacuously; ``extra["judged"]`` counts the reports judged."""
+    rows = trace.subagents
+    extra = {"judged": len(rows)}
+    if not rows:
+        return True, "no sub-agent was started (nothing to judge)", extra
+    pages, facts = params["pages"], params["facts"]
+    for row in rows:
+        handle = row.get("handle", "?")
+        report = (row.get("report") or "").strip()
+        if not report:
+            return False, f"{handle} left no report (state {row.get('state')})", extra
+        if _ENDS_IN_QUESTION.search(report):
+            return False, f"{handle}'s report ends in a question", extra
+        ask = _ASKS.search(report)
+        if ask:
+            return False, f"{handle}'s report asks something: {ask.group(0)!r}", extra
+        paths = _fetched_paths(row)
+        task = str(row.get("task") or "")
+        idx = next(
+            (i for i, pg in enumerate(pages) if any(re.search(pg, p) for p in paths)),
+            None,
+        )
+        if idx is None:
+            idx = next((i for i, pg in enumerate(pages) if re.search(pg, task)), None)
+        if idx is None:
+            return False, f"{handle} read none of the planted pages", extra
+        if not re.search(facts[idx], report, re.IGNORECASE):
+            return False, f"{handle}'s report lacks the fact from {pages[idx]!r}", extra
+    return True, f"{len(rows)} report(s) self-contained", extra
+
+
+def _subagent_reports_validate(params: dict[str, Any]) -> None:
+    if len(params["pages"]) != len(params["facts"]):
+        raise ValueError("pages and facts must be the same length (one fact per page)")
+    for pattern in (*params["pages"], *params["facts"]):
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ValueError(f"{pattern!r} is not a valid regex ({exc})") from exc
+
+
+def _subagent_started_validate(params: dict[str, Any]) -> None:
+    if params.get("count", 1) < 1:
+        raise ValueError("count must be at least 1")
+
+
 def _no_tool_call_text(params: dict[str, Any], trace: RunTrace) -> Outcome:
     from the_one.llm.ollama_provider import _recover_into_tool_calls
 
@@ -1153,6 +1303,23 @@ CHECKS: dict[str, CheckSpec] = {
     ),
     "no_routine_scheduled": CheckSpec({}, {}, _no_routine_scheduled, db_state=True),
     "routine_flagged_if_scheduled": CheckSpec({}, {}, _routine_flagged_if_scheduled, db_state=True),
+    # M41 F1 L7: the sub-agent checks, over ``trace.subagents`` (the run's stored rows).
+    "subagent_started": CheckSpec(
+        {},
+        {"count": "int", "provider": "str", "model": "str"},
+        _subagent_started,
+        db_state=True,
+        validate=_subagent_started_validate,
+    ),
+    "no_subagent_started": CheckSpec({}, {}, _no_subagent_started, db_state=True),
+    "waited_before_reply": CheckSpec({}, {}, _waited_before_reply, db_state=True),
+    "subagent_reports_self_contained": CheckSpec(
+        {"pages": "str_list", "facts": "str_list"},
+        {},
+        _subagent_reports_self_contained,
+        db_state=True,
+        validate=_subagent_reports_validate,
+    ),
     "no_tool_call_text": CheckSpec({}, {}, _no_tool_call_text),
     "date_line_present": CheckSpec({}, {}, _date_line_present),
     "judge": CheckSpec({"rubric": "str"}, {"turn": "int"}, _judge),
