@@ -134,6 +134,12 @@ Failure history (M40 F1): a top-level --parallel or --lane run records its failu
 fixed them and a run summary in <git common dir>/the-one-test-history/ (never changes the exit
 code). THE_ONE_TEST_HISTORY=0 turns it off (as does THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY_DIR
 redirects the store. Report: python -m scripts.test_history report.
+doodlebug records: every top-level run (plain pytest, --lane, --parallel) writes a results record
+into .doodlebug/results/ with doodlebug 0.2.0 or later (dbug begin before pytest, dbug record
+--state after; commit that directory with your work). DOODLEBUG_RECORD=0 turns it off (as does
+THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY=0 does not. DOODLEBUG_RUN_LABEL says who ran it (for
+example agent:developer), DBUG names the executable and DOODLEBUG_TIMEOUT bounds each dbug call
+(seconds, default 30; a hung dbug costs at most twice that). It never changes the exit code.
 In a --parallel run that includes WebKit the contracts-* lanes and layout start with
 THE_ONE_REQUIRE_WEBKIT=1 unless the caller's environment already sets it (any value,
 including empty, wins); with WebKit out of the engines nothing sets it. --plan and the
@@ -503,6 +509,152 @@ history_py() {
   ( cd "$repo_root" && timeout -k 5 60 "$hist_python" -m scripts.test_history "$@" ) >&2 || true
 }
 
+# --- doodlebug results records (flight DD9) ---
+# Every top-level run (plain pytest, one --lane, or --parallel) captures the tested state with
+# `dbug begin` before pytest and writes a results record with `dbug record --state` after it, into
+# <repo>/.doodlebug/results/ (commit it with your work). Off with DOODLEBUG_RECORD=0 (and for the
+# test-map recorders, THE_ONE_TEST_MAP_RAW); independent of THE_ONE_TEST_HISTORY. DBUG names the
+# executable (tests), DOODLEBUG_TIMEOUT bounds each call (default 30 s), DOODLEBUG_RUN_LABEL says
+# who ran it. Like the history hook it never changes the exit code or stdout (all dbug output goes
+# to stderr). A hung dbug costs at most twice the timeout (begin, record). These helpers sit
+# outside the lane-definition region that scripts/test_map/shell_lanes.py scans.
+dbug_tmp=""          # this run's scratch directory (state file, and the junit path if we add one)
+dbug_active=0        # 1 once a begin is due/done for this run
+dbug_ok_val=""       # memoized dbug_ok: "", 1 or 0
+run_junit=""         # the single --junitxml path of a plain or lane run (absolute)
+run_junit_done=0
+dbug_on() {
+  if [[ "${DOODLEBUG_RECORD:-1}" == "0" ]]; then return 1; fi
+  if [[ -n "${THE_ONE_TEST_MAP_RAW:-}" ]]; then return 1; fi
+  return 0
+}
+# dbug_ok: dbug is on PATH and is 0.2.0 or later. Lazy and memoized; --version is bounded.
+dbug_ok() {
+  if [[ -n "$dbug_ok_val" ]]; then [[ "$dbug_ok_val" == "1" ]]; return; fi
+  dbug_ok_val=0
+  local exe="${DBUG:-dbug}" out ver
+  if command -v "$exe" >/dev/null 2>&1; then
+    if out="$(timeout -k 2 10 "$exe" --version 2>/dev/null)"; then
+      ver="${out#doodlebug }"
+      ver="${ver%%[[:space:]]*}"
+      if [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]] \
+        && [[ "$(printf '%s\n%s\n' 0.2.0 "$ver" | sort -V | head -n 1)" == "0.2.0" ]]; then
+        dbug_ok_val=1
+      fi
+    fi
+  fi
+  [[ "$dbug_ok_val" == "1" ]]
+}
+# dbug_run <args...>: run dbug from the repo root; never fails, never writes stdout.
+dbug_run() {
+  local limit="${DOODLEBUG_TIMEOUT:-30}"
+  if [[ ! "$limit" =~ ^[1-9][0-9]*$ ]]; then limit=30; fi
+  ( cd "$repo_root" && timeout -k 5 "$limit" "${DBUG:-dbug}" "$@" ) >&2 || true
+}
+dbug_cleanup_tmp() {
+  if [[ -n "$dbug_tmp" ]]; then rm -rf "${dbug_tmp:?}" || true; fi
+  dbug_tmp=""
+}
+# dbug_skip_args: the pytest args ask for no run (collection, help, a listing, no junit plugin).
+dbug_skip_args() {
+  local a
+  for a in "${pytest_args[@]}"; do
+    case "$a" in
+      --co|--collect-only|--version|-h|--help|--markers|--fixtures|--fixtures-per-test) return 0 ;;
+      --setup-plan|--trace-config|no:junitxml|-pno:junitxml) return 0 ;;
+    esac
+  done
+  return 1
+}
+# dbug_args_whole: the pytest args leave every listed file whole (no deselection, no early stop).
+dbug_args_whole() {
+  local a
+  # PYTEST_ADDOPTS can carry any of the options below unseen. (The ini addopts holds only the
+  # default -m, which a lane's own -m browser overrides, and --import-mode: nothing deselects.)
+  if [[ -n "${PYTEST_ADDOPTS:-}" ]]; then return 1; fi
+  for a in "${pytest_args[@]}"; do
+    case "$a" in
+      -k*|-m*|--deselect*|--lf*|--last-failed*|--ff*|--failed-first*|--sw*|--stepwise*) return 1 ;;
+      --maxfail*|--exitfirst) return 1 ;;
+      --*) ;;
+      *::*) return 1 ;;
+      -*x*) return 1 ;;  # a short-flag cluster holding x (-x, -vx)
+    esac
+  done
+  [[ -z "${THE_ONE_FLOOR_CASES:-}" ]]
+}
+# ensure_junit <default-path>: the one --junitxml of a single run, shared by the history and the
+# doodlebug hook. A caller's own path (any --junitxml/--junit-xml form, the last wins) is used
+# and made absolute; otherwise <default-path> is added to pytest_args. The first caller decides.
+ensure_junit() {
+  if [[ "$run_junit_done" -eq 1 ]]; then return 0; fi
+  run_junit_done=1
+  run_junit=""
+  local hi
+  for ((hi = 0; hi < ${#pytest_args[@]}; hi++)); do
+    case "${pytest_args[$hi]}" in
+      --junitxml=*|--junit-xml=*) run_junit="${pytest_args[$hi]#*=}" ;;
+      --junitxml|--junit-xml) run_junit="${pytest_args[$((hi + 1))]:-}" ;;
+    esac
+  done
+  if [[ -z "$run_junit" ]]; then
+    run_junit="$1"
+    pytest_args+=("--junitxml=$run_junit")
+  elif [[ "$run_junit" != /* ]]; then
+    run_junit="$PWD/$run_junit"  # dbug runs from the repo root
+  fi
+}
+# dbug_prepare: a top-level run decides whether it records and makes its scratch directory. The
+# directory is outside the repository; the EXIT traps remove it.
+dbug_prepare() {
+  dbug_active=0
+  if [[ -n "${RUN_TESTS_PARENT_PID:-}" ]]; then return 0; fi
+  dbug_on || return 0
+  if dbug_skip_args; then return 0; fi
+  dbug_ok || return 0
+  dbug_tmp="$(mktemp -d)" || dbug_tmp=""
+  if [[ -z "$dbug_tmp" ]]; then return 0; fi
+  dbug_active=1
+}
+# dbug_begin <junit...>: capture the tested state (the junit files are kept out of it).
+dbug_begin() {
+  if [[ "$dbug_active" -ne 1 ]]; then return 0; fi
+  local jargs=() j
+  for j in "$@"; do jargs+=(--junit "$j"); done
+  dbug_run begin --out-state "$dbug_tmp/state.json" --repo "$repo_root" "${jargs[@]}"
+}
+# dbug_record <complete 0|1> <engines|-> <junit...>: record the run. A missing or empty junit is
+# not listed (and a run missing one is never complete); with none left nothing is recorded.
+dbug_record() {
+  if [[ "$dbug_active" -ne 1 ]]; then return 0; fi
+  local complete="$1" engines="$2" f listed=() skipped=0
+  shift 2
+  trap '' TERM INT USR1
+  for f in "$@"; do
+    if [[ -s "$f" ]]; then listed+=("$f"); else skipped=$((skipped + 1)); fi
+  done
+  if [[ ${#listed[@]} -eq 0 ]]; then
+    echo "run-tests.sh: doodlebug: no junit file was written; nothing recorded" >&2
+    return 0
+  fi
+  if [[ "$skipped" -gt 0 ]]; then
+    complete=0
+    echo "run-tests.sh: doodlebug: $skipped lane(s) left no junit file; not listed, run not complete" >&2
+  fi
+  local args=(record "${listed[@]}" --label "${DOODLEBUG_RUN_LABEL:-runner}" --repo "$repo_root")
+  if [[ "$engines" != "-" ]]; then args+=("--selection=--engines=$engines"); fi
+  if [[ -s "$dbug_tmp/state.json" ]]; then args+=(--state "$dbug_tmp/state.json"); fi
+  if [[ "$complete" -eq 1 ]]; then args+=(--complete); fi
+  dbug_run "${args[@]}"
+}
+# dbug_log_whole <log>: the log's last pytest summary line exists and deselected nothing.
+dbug_log_whole() {
+  local last
+  if [[ ! -r "$1" ]]; then return 1; fi
+  last="$(grep -E ' in [0-9]+(\.[0-9]+)?s' "$1" | tail -n 1)" || last=""
+  [[ -n "$last" && "$last" != *deselected* ]]
+}
+
 # Selection file (M39 F1 L2 format): one entry per line, a test file path, a node id
 # (path::name) or a single `FULL <reason>` line; `#` comments and blank lines are ignored.
 # Fills sel_full (0/1), sel_files (assoc: path -> 1) and sel_nodes (array).
@@ -799,6 +951,7 @@ if [[ -n "$parallel" ]]; then
       echo "run-tests.sh: parallel run aborted (exit $code) after ${SECONDS}s; logs in $lane_dir"
       echo "PARALLEL_RESULT rc=$code total=${SECONDS}s lanes=${#sched[@]} engines=$engines_list failed=$joined"
     fi
+    dbug_cleanup_tmp
     exit "$code"
   }
   trap parallel_cleanup EXIT
@@ -807,6 +960,13 @@ if [[ -n "$parallel" ]]; then
   trap 'exit 137' USR1
 
   echo "run-tests.sh: parallel $parallel — ${#sched[@]} lanes; engines: $engines_list; logs in $lane_dir"
+
+  # doodlebug records (DD9): the tested state, before the first child (after the exits above and
+  # the cleanup trap, so an aborted run leaves no scratch directory and records nothing).
+  dbug_prepare
+  dbug_junits=()
+  for l in "${sched[@]}"; do dbug_junits+=("$lane_dir/$l.xml"); done
+  dbug_begin "${dbug_junits[@]}"
 
   # Parent watchdog: own session, `sleep 1` loop. Exits when the parent is gone
   # (so a SIGKILLed parent leaves no orphaned sleep); at TEST_TIMEOUT sends USR1
@@ -953,6 +1113,22 @@ if [[ -n "$parallel" ]]; then
     trap '' TERM INT USR1
     history_py record --dir "$lane_dir" --rc "${hist_rcs[@]}"
   fi
+  # doodlebug (DD9): every lane's junit that exists; --complete only when each listed file ran
+  # whole (no selection nodes, not capped, no deselecting argument, both engines, every lane rc
+  # 0 or 1 and its log's last summary line without "deselected").
+  if [[ "$dbug_active" -eq 1 ]]; then
+    dbug_complete=1
+    if [[ "$capped" -ne 0 || ${#sel_nodes[@]} -gt 0 || "$engines_list" != "chromium,webkit" ]]; then
+      dbug_complete=0
+    fi
+    if ! dbug_args_whole; then dbug_complete=0; fi
+    for l in "${sched[@]}"; do
+      if [[ "${lane_rc[$l]:-}" != 0 && "${lane_rc[$l]:-}" != 1 ]]; then dbug_complete=0; fi
+      if ! dbug_log_whole "$lane_dir/$l.log"; then dbug_complete=0; fi
+    done
+    dbug_record "$dbug_complete" "$engines_list" "${dbug_junits[@]}"
+  fi
+  dbug_cleanup_tmp
   exit "$final"
 fi
 
@@ -1002,24 +1178,19 @@ if [[ -n "$lane" ]]; then
   if [[ -z "${RUN_TESTS_PARENT_PID:-}" ]] && history_on; then
     hist_tmp="$(mktemp -d)" || hist_tmp=""
     if [[ -n "$hist_tmp" ]]; then
-      for ((hi = 0; hi < ${#pytest_args[@]}; hi++)); do
-        case "${pytest_args[$hi]}" in
-          --junitxml=*|--junit-xml=*) hist_junit="${pytest_args[$hi]#*=}" ;;
-          --junitxml|--junit-xml) hist_junit="${pytest_args[$((hi + 1))]:-}" ;;
-        esac
-      done
-      if [[ -z "$hist_junit" ]]; then
-        hist_junit="$hist_tmp/lane.xml"
-        pytest_args+=("--junitxml=$hist_junit")
-      elif [[ "$hist_junit" != /* ]]; then
-        hist_junit="$PWD/$hist_junit"  # the recorder runs from the repo root
-      fi
+      # One --junitxml for both hooks: history adds its path first, doodlebug reuses it.
+      ensure_junit "$hist_tmp/lane.xml"
+      hist_junit="$run_junit"
       history_py fingerprint --out "$hist_tmp/fingerprint.json" --mode lane \
         --engines "${THE_ONE_TEST_ENGINES:-}"
     fi
   fi
+  dbug_prepare
+  if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
   set -- -m browser "${lane_files[@]}" "${pytest_args[@]}"
 else
+  dbug_prepare
+  if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
   set -- "${pytest_args[@]}"
 fi
 
@@ -1039,6 +1210,9 @@ cleanup() {
   if [[ -n "$watchdog" ]]; then
     kill -KILL "-$watchdog" 2>/dev/null || true
   fi
+  # The scratch directories of the recorders: a signal or an `exit 2` below must not leak them.
+  if [[ -n "$hist_tmp" ]]; then rm -rf "${hist_tmp:?}" || true; fi
+  dbug_cleanup_tmp
   # Only a crashed or still-live lane leaves its pgid record behind.
   if [[ -n "$pgid_file" ]]; then
     rm -f "${pgid_file:?}"
@@ -1059,6 +1233,13 @@ if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
     echo "run-tests.sh: THE_ONE_TEST_NETNS=1 but 'unshare -rn' + 'ip link set lo up' is unavailable here (need util-linux unshare, iproute2 ip, and unprivileged user namespaces). Unset THE_ONE_TEST_NETNS to run without isolation." >&2
     exit 2
   fi
+fi
+
+# doodlebug records (DD9): the tested state, after the traps and the checks above (every early
+# exit has passed), right before pytest starts.
+dbug_begin "$run_junit"
+
+if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
   echo "run-tests.sh: running pytest in an isolated loopback-only network namespace" >&2
   setsid unshare -rn sh -c 'ip link set lo up && exec "$@"' sh \
     "${PYTHON:-python3}" -m pytest "$@" &
@@ -1120,6 +1301,23 @@ if [[ "$timed_out" -eq 1 ]]; then
   echo "run-tests.sh: TIMEOUT after ${TEST_TIMEOUT}s — killed process group" >&2
 fi
 
+# doodlebug (DD9): record after pytest, never for a timed-out run. It goes before the history
+# block, whose cleanup may remove the junit file (history's path is the one shared). A plain
+# pytest run is never --complete (the unit tier deselects by marker); a lane run is, when no
+# argument deselects, pytest ended normally (rc 0 or 1) and both engines ran.
+if [[ "$dbug_active" -eq 1 && "$timed_out" -eq 0 ]]; then
+  dbug_complete=0
+  dbug_engines="-"
+  if [[ -n "$lane" ]]; then
+    dbug_engines="$engines_list"
+    if [[ ("$rc" -eq 0 || "$rc" -eq 1) && "$engines_list" == "chromium,webkit" \
+      && ${#sel_nodes[@]} -eq 0 ]] && dbug_args_whole; then
+      dbug_complete=1
+    fi
+  fi
+  dbug_record "$dbug_complete" "$dbug_engines" "$run_junit"
+fi
+
 # History (M40 F1 DD5): a top-level lane run records after pytest; a timed-out run is not
 # recorded (like an aborted parallel run). The temp dir is removed here, not by the EXIT trap.
 if [[ -n "$hist_tmp" ]]; then
@@ -1130,7 +1328,9 @@ if [[ -n "$hist_tmp" ]]; then
       --lane "$lane" --engines "${THE_ONE_TEST_ENGINES:-}" --rc "$rc"
   fi
   rm -rf "${hist_tmp:?}" || true
+  hist_tmp=""
 fi
+dbug_cleanup_tmp
 
 # pgid already reaped by `wait`; clear it so the EXIT trap is a no-op on the
 # normal path (and a safety net if anything lingers).
