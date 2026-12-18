@@ -306,6 +306,9 @@ Still open:
 
 - How does a sub-agent's work reach the browser live, and after a reload? (Flight 2,
   on the read routes Flight 1 fixes)
+- What does the dock show while a sub-agent has started but its model has produced
+  nothing yet? A local model that has to load first is slow to its first word, and the
+  operator sees no sign of why (operator, Flight 1 HAT, 2026-12-18). (Flight 2)
 - How does the 15-minute check-in reach an agent that left its sub-agents in the
   background: does each check-in wake it, and how often at most? (Flight 3)
 - Is "working" in the Chats list read from what is running now (lost on restart, which
@@ -328,7 +331,7 @@ Still open:
 > and created one at a time as work progresses. This list will evolve based on
 > discoveries during implementation.
 
-- [ ] Flight 1: **The engine.** An agent with the setting on can start sub-agents with
+- [x] Flight 1: **The engine.** An agent with the setting on can start sub-agents with
   its own prompts on chosen models, wait for them and use their reports. They run side
   by side under the limit with the parent's reach and no more; their work is kept
   beside the chat; every ending state is reported to the agent; stopping the turn stops

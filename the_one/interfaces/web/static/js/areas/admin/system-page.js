@@ -196,6 +196,8 @@
     dateWith.el.setAttribute('data-testid', 'date-prompt-content');
     var dateWithout = promptBlock('Date prompt without the time tool');
     dateWithout.el.setAttribute('data-testid', 'date-prompt-content-without-tool');
+    var subagent = promptBlock('Sub-agent prompt');
+    subagent.el.setAttribute('data-testid', 'subagent-prompt-content');
     var loadError = el('div', {});
     loadError.setAttribute('data-testid', 'prompts-load-error');
     renderPage(container, 'Prompts', null, [
@@ -204,7 +206,9 @@
         'separated by ---: the platform prompt, the agent’s own system prompt (set on its General tab), ' +
         'then rules, notes and the date. Parts of the platform prompt apply only when the agent ' +
         'can use them (each block says when). They are read-only and only change via code releases. ' +
-        'The Rules and Notes layers below show placeholder content.'),
+        'The Rules and Notes layers below show placeholder content. ' +
+        'A sub-agent’s prompt is shown last: it takes the place of the agent’s own system ' +
+        'prompt, so in a sub-agent’s instructions it comes right after the platform prompt.'),
       loadError,
       promptLayer('GleepGlorp', 'Applies when: a chat with GleepGlorp. It replaces the ' +
         'platform prompt; GleepGlorp gets no rules, persona or secrets. Its notes (when ' +
@@ -228,12 +232,18 @@
           dateWith.el,
           variantHeading('Without it'),
           dateWithout.el
-        ]).el
+        ]).el,
+      promptLayer('Sub-agents',
+        'Applies when: an agent starts a sub-agent. It takes the place of the agent’s own ' +
+        'system prompt. The platform prompt (without the Rich visuals part), the agent’s rules ' +
+        'and secrets, and the date line are added as for the agent itself; a sub-agent keeps ' +
+        'no notes.', [subagent.el]).el
     ]);
     function fill(block, value) {
       block.set(typeof value === 'string' ? value : '(unavailable)');
     }
-    var blocks = [gleepglorp, rules, notes, notesFree, secretsBlock, dateWith, dateWithout];
+    var blocks = [gleepglorp, rules, notes, notesFree, secretsBlock, dateWith, dateWithout,
+      subagent];
     App.api.fetchJson('/api/info').then(function (data) {
       if (!platform.isConnected) { return; }
       if (Array.isArray(data.platform_sections)) {
@@ -250,6 +260,7 @@
       fill(secretsBlock, data.secrets_prompt_example);
       fill(dateWith, data.date_prompt_example);
       fill(dateWithout, data.date_prompt_example_without_tool);
+      fill(subagent, data.subagent_prompt);
     }).catch(function (err) {
       if (!platform.isConnected) { return; }
       platform.textContent = '';

@@ -83,6 +83,7 @@ factory test id option.
 | `routine-origin` | studio | "Made by the agent" on a routine row whose `created_by` is `agent` (M33 F2 L5) |
 | `routine-locked` | studio | the "Locked" chip on a routine row whose `locked` is true, after `routine-origin` (sortie 28) |
 | `gleepglorp-prompt-content` | admin | The Prompts page's read-only GleepGlorp prompt block, the first layer (M36 F1 L08; `/api/info` `gleepglorp_prompt`) |
+| `subagent-prompt-content` | admin | The Prompts page's read-only sub-agent prompt block, the last layer (M41 F1 HAT; `/api/info` `subagent_prompt`) |
 | `rules-prompt-content` | admin | The Prompts page's read-only rules-layer example (M27 F3 L3) |
 | `notes-prompt-content` | admin | The Prompts page's read-only notes-layer example (M27 F3 L3) |
 | `secrets-prompt-content` | admin | The Prompts page's read-only secrets-layer example (sortie 10 B4) |
@@ -189,7 +190,7 @@ factory test id option.
 | `chat-drawer-settings-link` | chat | The drawer footer's **Open agent settings** (`App.ui.button` secondary, the `settings` gear): `go(#agents/{name})`, then `App.studio.clearAgentFilter()` on a commit; its footer is hidden for a deleted or a loading agent (M25 F4 L6); for GleepGlorp (M36 F1 L04) the label is "Open GleepGlorp settings" and it goes to `#settings/gleepglorp` |
 | `chat-drawer-close` | chat | The agent panel header's Close button (sortie 21 L2; `App.ui.button` ghost, icon-only `x`, `aria-label="Close agent panel"`, `aria-keyshortcuts="Escape"`): shown only below 768px, while the panel fills the pane (CSS on the drawer's `data-mode="fill"`); it closes the panel and focus returns to the chat-header toggle |
 | `chat-drawer-toggle` | chat | The chat header's drawer toggle at its end (`btn-ghost btn-icon`, the `panel-right` icon, `aria-label="Show this chat's agent"`, `aria-pressed` = open, `aria-controls="chat-drawer"`); hidden while idle (M25 F4 L6) |
-| `chat-drawer-uses` | chat | The drawer's "What it can use" (A13): an `h3`, then `.chat-drawer-group[data-group=rules|knowledge|mcp|secrets|tools|self-configuration]` (Rules first, Secrets between MCP servers and Built-in tools in sortie 10, M27 F1 L2), each an `h4` over a list, "None", "Loading…" or "Couldn't load" (M25 F4 L6) |
+| `chat-drawer-uses` | chat | The drawer's "What it can use" (A13): an `h3`, then `.chat-drawer-group[data-group=rules|notes|routines|knowledge|mcp|secrets|tools|rich-visuals|self-configuration|subagents]` (Rules first, Sub-agents last (M41), Secrets between MCP servers and Built-in tools in sortie 10, M27 F1 L2), each an `h4` over a list, "None", "Loading…" or "Couldn't load" (M25 F4 L6) |
 | `chat-discarded` | chat | The muted "Queued message discarded." line after "Stopped." when the Stop discarded a held message; never stored (M31 F6 L05c, B9) |
 | `chat-empty-new-btn` | chat | The empty state's New chat (`App.ui.button` primary, square-pen icon), inside `chat-welcome` when setup is complete and no chat is open; opens the agent picker. Absent in the setup-guidance state (M25 F4 L4b) |
 | `chat-header` | chat | The chat header (`<header>`, 48px, hairline; reference spec 5.2): an `h1` with the chat's title (read from the `sessions` store by id, so it follows the auto-title) or "New chat", and `chat-agent-line`. Hidden while idle (M25 F4 L4b) |

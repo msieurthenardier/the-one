@@ -1,6 +1,6 @@
 # Flight: The engine
 
-**Status**: in-flight
+**Status**: landed
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria
@@ -285,14 +285,14 @@ Verified by the Flight Director against the working tree at `46c5a87f`; rows mar
 - [x] The flight branch is cut from current `main` after a fetch (the working tree was on `sortie/30-replies-that-run-out-of-room` at design time); `main` is clean apart from files that are not ours — `flight/01-the-engine` from `origin/main` at `8150cea1` (2026-12-17); `main` had gained only `doodlebug.toml` and one `CLAUDE.md` line since the survey commit
 - [ ] Host quiet before browser runs and gates (`ps`, `uptime`; at most 3 lanes, one gate at a time); re-checked at each leg
 - [ ] Leg 8 `eval-runs`: the two local presets answer and the harness finds its plan token (re-verified at leg time by the harness's own dry run; no one reads, prints or stats the token file)
-- [ ] Leg 9 `hat`: a scratch instance (port 8490 or higher, a scratch data directory under `$HOME`) on which the operator has set up two real providers; one may be a local model server. Provider keys are the operator's to enter, never ATC's
+- [x] Leg 9 `hat`: a scratch instance (port 8490 or higher, a scratch data directory under `$HOME`) on which the operator has set up two real providers; one may be a local model server. Provider keys are the operator's to enter, never ATC's
 
 ### Pre-Flight Checklist
 
 - [x] All open questions resolved
 - [x] Design decisions documented
 - [x] Citation Audit complete — every code-asserting design decision verified; one behaviour (concurrent calls on a pooled MCP connection) is probed in the `engine` leg before it is relied on
-- [ ] Prerequisites verified (leg time)
+- [x] Prerequisites verified (leg time)
 - [x] Validation approach defined
 - [x] Legs defined
 
@@ -372,9 +372,9 @@ A HAT change that adds or alters behaviour goes through the fix-vs-feature gate.
 - [x] Leg 5: the four tools start, list models, wait within the parent's budget and stop; off means nothing new; `make gate` green
 - [x] Leg 6: a turn's every ending stops its sub-agents; delete, purge, reset, restart and shutdown are wired; the browser flow passes; `make gate` green, and `make gate-full` if its last line asks
 - [x] Leg 7: the eval harness runs and scores sub-agent scenarios on scripted providers; the scenario set and measured config exist; `make gate` green
-- [ ] Leg 8: the eval run recorded and its baseline committed; the default-prompt pins unchanged
+- [x] Leg 8: the eval run recorded and its baseline committed; the default-prompt pins unchanged
 - [ ] Flight review, commit, draft PR, debrief
-- [ ] Leg 9: operator HAT passed; then merge
+- [x] Leg 9: operator HAT passed (2026-12-18; steps 4 and 9 skipped by the operator; two changes made in it: the drawer's Sub-agents line and the sub-agent prompt on Settings › Prompts); the merge is the operator's and follows the debrief
 
 ### Adaptation Criteria
 
@@ -405,7 +405,7 @@ A HAT change that adds or alters behaviour goes through the fix-vs-feature gate.
 - [x] `turn-wiring` - The turn's end and the delete, purge, reset, restart and shutdown sites; routine runs; the threat model; the browser flow
 - [x] `evals` - The harness changes, the sub-agents scenario set, checks and measured config, proven on scripted providers
 - [x] `eval-runs` - The real-model runs, tuning of the tool and sub-agent text, the token cost and the baseline
-- [ ] `hat` - Operator-run human acceptance test on a scratch instance with two real providers; no merge before it passes
+- [x] `hat` - Operator-run human acceptance test on a scratch instance with two real providers; no merge before it passes
 
 ---
 
@@ -413,10 +413,10 @@ A HAT change that adds or alters behaviour goes through the fix-vs-feature gate.
 
 ### Completion Checklist
 
-- [ ] All legs completed
+- [x] All legs completed
 - [ ] Code merged (after the operator's HAT)
-- [ ] Tests passing
-- [ ] Documentation updated
+- [x] Tests passing (the full gate on the flight's code; the standard gate after the fix pass and after each HAT change; the operator waived a second full gate, 2026-12-18)
+- [x] Documentation updated
 
 ### Verification
 

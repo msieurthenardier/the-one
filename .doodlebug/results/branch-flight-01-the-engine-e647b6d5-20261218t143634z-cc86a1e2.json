@@ -1,0 +1,113 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "flight/01-the-engine"
+  },
+  "run": {
+    "id": "20261218t143634z-cc86a1e2",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "0e4dfa062b0737c7a8b9111e0101fe4ceed12570",
+  "tree": "fe6317b5cfbc65cbb70a0b6914ccc365a0a3efd4",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T14:36:34Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "8ccae3c9068d3ce3c230024a38164ee17c5e25f012d831268e68a32e993decc8",
+      "counts": {
+        "cases": 40,
+        "passed": 38,
+        "failed": 2,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "226a6013123dbbf81d6caed59d325b6d71da9600f5aede6bbf925305f2f22818",
+        "ids": [
+          "tests/browser/test_flow_chat_drawer.py",
+          "tests/browser/test_flow_studio_tools_subagents.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "c00b67fdf0c34586c6a2799741c3d0fed830b620",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chat_drawer.py",
+      "class": "tests.browser.test_flow_chat_drawer",
+      "case": "test_what_it_can_use_lists_the_attachments_and_the_effective_built_ins",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 1.098,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_flow_studio_tools_subagents.py",
+      "class": "tests.browser.test_flow_studio_tools_subagents",
+      "case": "test_stage_save_reload_and_the_limit_alone",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 9.848,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "c00b67fdf0c34586c6a2799741c3d0fed830b620",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "377a10183967feb7d690124da875d71553e059e4b209b181d08d1f2c8ee16be9",
+    "bytes": 25346,
+    "files": 2,
+    "withheld": 4,
+    "cut": 5,
+    "against": "head"
+  }
+}

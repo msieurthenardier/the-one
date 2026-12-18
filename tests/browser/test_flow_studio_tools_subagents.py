@@ -15,7 +15,7 @@ import urllib.parse
 
 import httpx
 import pytest
-from browser import _nav
+from browser import _chats, _nav
 from browser._a11y_resolvers import assert_controls_labelled_and_described
 from browser._credential_registry import auth_headers_for
 from browser.seeders import SeededApp
@@ -28,6 +28,7 @@ CANCEL = '[data-testid="cancel-agent-btn"]'
 SECTION = '[data-testid="agent-tools-subagents-section"]'
 TOGGLE = '[data-testid="agent-subagents-toggle"]'
 LIMIT = '[data-testid="agent-subagents-limit"]'
+DRAWER_USES = '[data-testid="chat-drawer-uses"]'
 ALERT = ".editor-header [role='alert']"
 BAD_LIMIT = "Enter a whole number from 1 to 20."
 
@@ -152,6 +153,15 @@ def test_stage_save_reload_and_the_limit_alone(app_with_agent: SeededApp, page: 
     expect(page.locator(LIMIT)).to_have_value("3")
     stored = _stored(base, agent)
     assert (stored["enabled"], stored["limit"]) == (True, 3)
+
+    # [saved] -> [chat drawer], no page reload: the drawer's Sub-agents line shows the saved
+    # setting (HAT change 1); the agent row was refetched after the Save.
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _nav.open_destination(page, "chats")
+    _chats.start_chat(page, agent)
+    expect(page.locator(f'{DRAWER_USES} [data-group="subagents"] p')).to_have_text(
+        "On · up to 3 at once", timeout=8000
+    )
 
     # [saved] -> [reloaded]: the saved values are shown.
     _open(page, base, agent)

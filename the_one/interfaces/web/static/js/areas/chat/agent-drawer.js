@@ -42,7 +42,8 @@
 //            where App.usage.mcpToolCount knows it), Secrets (names), Built-in tools (the
 //            categories with their effective enabled count: globally enabled
 //            AND the agent's AgentConfig.is_tool_enabled), Self-configuration
-//            (On or Off). An empty group says "None"; a failed load says
+//            (On or Off), then Sub-agents (M41: Off, or "On · up to {n} at once", from the
+//            agent row; drawerParts.subagentsGroup). An empty group says "None"; a failed load says
 //            "Couldn't load" for that group only.
 //   Needs attention (sortie 07 L05, DD12): between the facts <dl> and "What it can use",
 //            built by App.chat.drawerParts.noticesGroup (agent-drawer-parts.js): one
@@ -498,6 +499,7 @@
         text: selfText
       }));
       box.appendChild(selfBox);
+      box.appendChild(App.chat.drawerParts.subagentsGroup(agent));
       return box;
     }
 

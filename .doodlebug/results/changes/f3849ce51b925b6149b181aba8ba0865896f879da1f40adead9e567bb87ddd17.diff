@@ -1,0 +1,182 @@
+diff --git a/missions/41-sub-agents/flights/01-the-engine/legs/09-hat.md b/missions/41-sub-agents/flights/01-the-engine/legs/09-hat.md
+new file mode 100644
+index 00000000..e8c58fc7
+--- /dev/null
++++ b/missions/41-sub-agents/flights/01-the-engine/legs/09-hat.md
+@@ -0,0 +1,88 @@
++# Leg: hat
++
++**Status**: ready
++**Flight**: [The engine](../flight.md)
++
++## Objective
++The operator confirms, on a live scratch instance with two real providers, that an agent with the setting on starts sub-agents, waits for them, uses their reports and stops them, and that nothing changes for an agent with it off. The Flight Director guides one step at a time; a failure is diagnosed and fixed by a Developer (fix-vs-feature gate), then that step is re-run. Nothing merges before this leg passes.
++
++## Setup (Flight Director; test and setup details are the Flight Director's call)
++- Scratch instance from the flight commit `0e4dfa06`: port 8490, data directory `$HOME/the-one-m41f1-hat/data`, working directory `$HOME/the-one-m41f1-hat/cwd`, `THE_ONE_DEV_MODE=true`, started with `exec` and its PID recorded in `$HOME/the-one-m41f1-hat/cwd/serve.pid` (CLAUDE.md "Behavior-test credential convention"). Never port 8484 or 8485, never the default data directory.
++- The API credential is created with `the-one rotate-api-credential` against the scratch data directory only, and is never printed. The operator opens the app through a one-time handoff URL the Flight Director mints when the operator is ready (it lasts a few minutes; one mint per new window).
++- **Operator-only steps** (secrets; ATC and the Flight Director cannot do these): adding the two providers in the scratch app. One is a real hosted provider with the operator's key or sign-in. The other may be the local model server on this host (Ollama, which has `qwen3:4b-instruct-2507-q4_K_M` and `lfm3:1.7b-q4_K_M`); it needs no key, but it is still set up by the operator in the app.
++- The check-in interval is the default (15 minutes) for steps 1 to 5 and 7. For step 6 the Flight Director restarts the instance with `THE_ONE_SUBAGENT_CHECKIN_SECONDS=60`; that restart is also step 8's.
++- A Developer makes any fix. The Flight Director starts no gate (operator rule, 2026-12-17).
++
++## Steps (state transitions; each step lists what must be seen, and what must not)
++1. **[off]**: create an agent on the hosted provider. Its Tools tab shows a Sub-agents section between Secrets and MCP servers, the switch off, the limit 5 and greyed. In a chat, asked "use sub-agents to do this in parallel", the agent has no such tools and says so or does the work itself. No error messages.
++   - Look (accessibility review, non-blocking): does the greyed limit field read as unavailable in both themes, and is it clear that it needs the switch?
++2. **[off] -> [on]**: turn the switch on, Save. Reload: it is on, the limit is 5. The Built-in tools section and Settings › Built-in tools list no sub-agent tools. No error messages.
++   - Wording call (accessibility review, non-blocking): the limit's hint reads "More than this wait their turn. 1 to 20." Keep or change.
++   - Try a limit of 0 or 21 and Save: the field shows the refusal and focus lands on the field.
++3. **[on] -> [running]**: ask the agent to split a job across three sub-agents, one of them on the second provider (name it). The turn's work shows three starts and a wait; the reply uses the three reports. No sub-agent appears in the Agents list or the chat list.
++4. **[another window]**: during step 3 (or a repeat of it), the same chat open in a second window shows the same turn's work.
++5. **[running] -> [limit]**: set the limit to 2, Save, new chat, ask for four sub-agents: two run at a time (the Flight Director reads the record through the API), all four finish.
++6. **[running] -> [stopped]**: start a long job on sub-agents and press Stop during the wait. The turn ends at once. Ask the agent what became of its sub-agents: it checks on them by their handles and says they were stopped. The record shows them stopped, none running.
++7. **[failure]**: ask for a sub-agent on a model that does not exist: it ends with a plain reason and the turn carries on.
++8. **[check-in] and [restart]** (Flight Director restarts the instance with a one-minute check-in while a sub-agent from a long job is running): after the restart the record shows that sub-agent as interrupted, and the chat opens without error. Then, on the restarted instance, a slow sub-agent makes the wait hand the agent a check-in after about a minute, and the agent decides whether to keep waiting or stop it.
++9. **[routine]** (optional, if the operator wants): a routine on the agent that asks for two sub-agents runs, waits and finishes.
++   - Step 8, corrected during the HAT (2026-12-18): a clean stop of the server ends the turn, and the turn's ending stops its sub-agents, so the record reads `stopped_with_turn`; `interrupted` is what the startup sweep writes after an unclean stop. The step is run both ways: a clean restart (seen: `stopped_with_turn`, sweep 0) and a hard kill (expected: `interrupted`).
++11. **[drawer line]** (added in the HAT, change 1 below; run before the teardown): after a hard reload, the agent drawer in Chats shows a Sub-agents group last in "What it can use": `Off` for an agent with the setting off, `On · up to 5 at once` for one with it on, and the new value after a Save with no reload. No error messages.
++12. **[prompts page]** (added in the HAT, change 2 below; after a server restart by the Flight Director): Settings › Prompts shows a Sub-agents layer last, with the sub-agent prompt's text and a line saying when it applies. The other layers are unchanged. No error messages.
++10. **[teardown]**: the Flight Director stops the scratch instance by its recorded PID. The scratch data directory is kept until the debrief, then deleted.
++
++## HAT changes
++
++### HAT change 1: a Sub-agents line in the agent drawer (operator ruling, 2026-12-18)
++**Finding (step 1):** the Chats agent drawer's "What it can use" block lists every other per-agent switch (Rich visuals, Self-configuration) and nothing for Sub-agents. **Ruling:** add it in this flight, with the wording and place below. **Class:** a small feature (fix-vs-feature gate, Flight Director's call), so a scoped Developer design review comes before the implementing Developer.
++
++**What the operator sees.** A group labelled **Sub-agents**, the last group in "What it can use" (right after Self-configuration). Its one line reads `Off` when the agent's setting is off and `On · up to {limit} at once` when it is on (for the default limit: `On · up to 5 at once`).
++
++**Design.**
++- A stateless builder `subagentsGroup(agent)` in `the_one/interfaces/web/static/js/areas/chat/agent-drawer-parts.js` (`App.chat.drawerParts`), modelled on `richVisualsGroup(agent)` in the same file: `div.chat-drawer-group[data-group="subagents"]`, an `h4.chat-drawer-group-label` "Sub-agents" and a `p.chat-drawer-value`. Text goes through the `text` option only (no HTML sink).
++- On only when `agent.subagents_enabled === true`. The limit is `agent.subagents_limit` when it is an integer, else 5 (the same fallback as `areas/studio/subagents-section.js` — "`Number.isInteger(agent.subagents_limit) ? agent.subagents_limit : DEFAULT_LIMIT`").
++- `areas/chat/agent-drawer.js` appends it after the Self-configuration box in the "What it can use" builder ("`box.appendChild(selfBox);`"), and its header comment's group list gains the line. No new fetch, no new state, no new test id (the group is reached by `data-group`, as its siblings are). `agent-drawer.js` is at 736 lines of 800: the builder lives in the parts module so the controller grows by one call.
++- Only the named-agent view has the block, so the default, deleted and GleepGlorp views get nothing new.
++- The builder is added to the parts module's export list (beside `richVisualsGroup`), and its comment says a row without the two fields reads as Off with limit 5.
++- Any stored agent gets the line (the drawer's `describe()` gives `kind: 'agent'` only for a stored agent); that is the intent.
++- **Freshness (confirmed by the design review; no save-path change is needed):** the Tools tab's Save sends the sub-agent change (`agent-editor-extra-save.js::sendSub`, `PUT /api/agents/{name}/subagents`), and only after it completes the controller runs `App.store.invalidate('agents')` and `agentData.loadAll()`, which refetches `GET /api/agents` (`list_agents` serialises both fields through `model_dump()`); an extras-only save takes the same path. The drawer is closed while the Agents page is up, renders from the refreshed row on the return to Chats, and its `agents` store subscription re-renders an open drawer if the refetch lands late. The test below only confirms this.
++
++**Tests (no redundant tests; extend what exists).**
++- `tests/browser/test_flow_chat_drawer.py`: the pinned `h4` label list ("Rules" … "Self-configuration") gains "Sub-agents" last (the only existing pin the change breaks), and the existing bare-agent case reads `Off` in the `subagents` group. Nothing else is added to this file. (Its `_agent(base, body)` helper posts to `/api/agents`, which drops the setting, so an "on" case here would need its own `PUT`; it is covered below instead.)
++- `tests/browser/test_flow_studio_tools_subagents.py`: `test_stage_save_reload_and_the_limit_alone` already switches the setting on, saves and changes the limit. After a Save, and with no page reload, it goes to the agent's chat through `_nav` / `_chats` and reads the drawer's group: `On · up to {n} at once` for the value just saved. One flow covers on at 5 and a changed limit; no separate test is added.
++- Each new assertion is falsified once: shown to fail with the builder's call removed.
++
++**Docs in the same change.** `the_one/agents.md` "Agent drawer", the Body bullet: add Sub-agents, and correct the group list while there (it says "four" groups and omits Rules, Notes, Routines and Rich visuals; drop the count); "Sub-agents (M41)": one sentence. `docs/ui-testid-registry.md`, the `chat-drawer-uses` row: add `subagents` and complete its `data-group` list (it omits `notes`, `routines` and `rich-visuals`). The app guide needs no edit: no guide page lists the drawer's groups (design review). Not platform prompt text: no eval run.
++
++**Checks (run by the Developer, never the Flight Director).** `tests/browser/test_flow_chat_drawer.py`, `test_flow_chat_drawer_notices.py` and `test_flow_studio_tools_subagents.py` in full through `scripts/run-tests.sh` (the standard gate's cap can miss a file that asserts on a shared page: leg 3's lesson), then `make gate QUERY='…'`. The operator's HAT instance on port 8490 is not touched or restarted; static JS is served from disk, so the operator sees the change after a hard reload.
++
++**Acceptance.** The operator sees the line in the drawer: `Off` on an agent with the setting off, `On · up to 5 at once` after switching it on (HAT step 11, added).
++
++### HAT change 2: the sub-agent prompt on Settings › Prompts (operator ruling, 2026-12-18)
++**Finding:** Settings › Prompts shows every other piece of text the app adds to an agent's instructions and nothing for the fixed text a sub-agent runs on; no artifact of this mission planned it. **Ruling:** add it in this flight. **Class:** a small feature (Flight Director's call), on more than one surface (the info route, the page, the guide), so a Developer design review comes first.
++
++**What the operator sees (wording settled by the design review against the prompt assembly).** On Settings › Prompts, one more read-only layer, **Sub-agents**, the last on the page (after Date), holding the text of `the_one/subagents/prompt.py::SUBAGENT_PROMPT` exactly.
++- Its help line: "Applies when: an agent starts a sub-agent. It takes the place of the agent's own system prompt. The platform prompt (without the Rich visuals part), the agent's rules and secrets, and the date line are added as for the agent itself; a sub-agent keeps no notes."
++- The page's opening paragraph gains one sentence: "A sub-agent's prompt is shown last: it takes the place of the agent's own system prompt, so in a sub-agent's instructions it comes right after the platform prompt."
++- The facts behind them (design review, cited): the factory builds a sub-agent's prompt with `build_system_prompts(config.name, config.system_prompt, …, visuals=caps.visuals, include_notes=not subagent)`; `subagent_config` sets `system_prompt: SUBAGENT_PROMPT`, `rich_visuals: False`, `notes_enabled: False` and keeps the parent's name, so the rules and the secrets layer are read as the parent's; the platform prompt's other conditional parts follow the sub-agent's own tools as for any agent; the date line is last.
++- The layer sits last on the page, not second where it is assembled: the page's main sequence stays the one every agent gets (Flight Director's choice; the operator may move it at step 12).
++
++**Design.**
++- `GET /api/info` (`the_one/interfaces/web/app.py`, beside `"gleepglorp_prompt"`) gains one string field, `subagent_prompt`, the constant as it is (no composition, no placeholder). No test pins the whole info response as an exact dict (design review).
++- **`app.py` is at its module-size ceiling** (4,039 lines, `tests/test_python_module_size.py` `ALLOWANCE`). The field and its import add one or two lines: raise that file's ceiling by exactly the lines added, with a reason in the table's comment ("M41 F1 HAT: `subagent_prompt` on `/api/info`"). Add nothing else to `app.py`.
++- `the_one/interfaces/web/static/js/areas/admin/system-page.js::renderPromptsPage`: one more `promptBlock('Sub-agent prompt')` with test id `subagent-prompt-content`, one more `promptLayer('Sub-agents', <help>, [...])` after the Date layer, filled by the existing `fill(...)` from `data.subagent_prompt` and added to the `blocks` list that reads "(unavailable)" on a failed load. Text through the existing builders only. The file is 440 lines.
++- The sub-agent tool descriptions are not shown: the page shows no tool's description today.
++
++**Tests (no redundant tests; extend what exists; no new test function).**
++- `tests/test_prompt_layers.py::test_info_gleepglorp_prompt_is_the_composed_prompt`: one more assert, the info response's `subagent_prompt` equals `SUBAGENT_PROMPT`. Falsified by renaming the key.
++- `tests/browser/test_flow_admin_settings_nav.py`, the Prompts page test that pins the exact layer-title list (GleepGlorp, Platform prompt, Rules, Notes, Secrets, Date): the list gains "Sub-agents" last (the one existing pin this change breaks), and beside its `gleepglorp-prompt-content` check, `subagent-prompt-content` shows the prompt's text. Falsified by dropping the layer.
++- `tests/browser/test_flow_admin_encryption_page.py`, the existing failed-load test (a 500 from the info route): one assertion that the new block reads "(unavailable)". That test reads no block today, so this is the only cover of the fallback; add only this line.
++
++**Docs in the same change.** `the_one/agents.md`: "Sub-agents (M41)" (one sentence: the field and the page layer), the Prompts page's layer list (near "the Prompts layers") and the `/api/info` Prompts bullet; `docs/ui-testid-registry.md` (a row for `subagent-prompt-content`, which the registry guard requires). `the_one/gleepglorp/guide/settings.md`: **only the Prompts bullet (line 16)**, which gains the sub-agent prompt and no longer says every block applies to every agent; `guide/agent-tools.md` "Sub-agents" may point to the page in one clause inside its body. **Never touch a guide topic's title or its first summary paragraph**: those go into the `get_app_guide` tool's description, which is platform prompt text and would need an eval run; the bodies are tool-result text and need none (design review, `the_one/gleepglorp/guide_tool.py`). `SUBAGENT_PROMPT` itself is not changed, so no eval run.
++
++**Checks (run by the Developer).** The static guards and `tests/test_python_module_size.py`; `tests/test_prompt_layers.py` and `tests/test_gleepglorp_guide.py`; `tests/browser/test_flow_admin_settings_nav.py` and `test_flow_admin_encryption_page.py` in full through `scripts/run-tests.sh`; then `make gate QUERY='…'`. A Python change under `the_one/` needs a server restart to be seen: the Flight Director restarts the HAT instance (by its recorded PID) when the change is in, not the Developer.
++
++**Acceptance.** The operator reads the sub-agent prompt on Settings › Prompts (HAT step 12, added).
++
++## Acceptance
++Every step passes, or the operator accepts a failure as a known issue (recorded in the flight log with the disposition). Keep-or-change calls during the HAT are the operator's. After the HAT's fixes a Developer runs the gate the rules then require before merge.
+diff --git a/missions/41-sub-agents/mission.md b/missions/41-sub-agents/mission.md
+index ac71fb98..5e3acf0b 100644
+--- a/missions/41-sub-agents/mission.md
++++ b/missions/41-sub-agents/mission.md
+@@ -306,6 +306,9 @@ Still open:
+ 
+ - How does a sub-agent's work reach the browser live, and after a reload? (Flight 2,
+   on the read routes Flight 1 fixes)
++- What does the dock show while a sub-agent has started but its model has produced
++  nothing yet? A local model that has to load first is slow to its first word, and the
++  operator sees no sign of why (operator, Flight 1 HAT, 2026-12-18). (Flight 2)
+ - How does the 15-minute check-in reach an agent that left its sub-agents in the
+   background: does each check-in wake it, and how often at most? (Flight 3)
+ - Is "working" in the Chats list read from what is running now (lost on restart, which
+diff --git a/sorties/31-leaner-gates-picked-by-doodlebug/flight-log.md b/sorties/31-leaner-gates-picked-by-doodlebug/flight-log.md
+new file mode 100644
+index 00000000..afb3545d
+--- /dev/null
++++ b/sorties/31-leaner-gates-picked-by-doodlebug/flight-log.md
+@@ -0,0 +1,68 @@
++# Flight Log: Leaner gates, picked by doodlebug
++
++**Flight**: [Leaner gates, picked by doodlebug](flight.md)
++
++## Summary
++Charter agreed 2026-12-17 (operator). Flight design in progress.
++
++### Flight Director Notes
++- Origin: during Mission 41 Flight 1 the operator said the test gates should change now that doodlebug exists (their own test-search tool, built in parallel), then added four points: the Flight Director never runs a gate directly, a Developer does; `make gate-release` and `make gate-full` overlap and should be simplified; flights and sorties should skip `make gate-full`; the release gate can probably be loosened. The operator first chose to plan this after that flight's HAT, then asked for it to be designed now ("go ahead and design the sortie now, any other findings can find a home").
++- Operator decision on doodlebug's role (2026-12-17, from four options): "Rank, same size": doodlebug picks the 30 query slots and orders the test-map candidates; the cap of 100 stays until its results records show what it catches. Not chosen: lowering the cap now; replacing the selector and retiring the test map.
++- Qualification: one outcome (how a change gets tested before merge), one cluster of decisions (which tests the gate picks and which gate runs when), one flight, no new subsystem (doodlebug is already installed and already called by the test runner). It is developer-facing: the "user" is the operator and the crew. No active mission covers it; Mission 41 is about sub-agents. Missions 39 and 40 built the present gates and are complete.
++- Evidence carried in from Mission 41 Flight 1's flight log: every standard gate capped at 100 with "change 44, left out 754 of 798"; the leg 3 miss and doodlebug's rank for it; the `tests/conftest.py` FULL-change effect; the unit tier at about four minutes.
++- The Flight Director's first read of the four points, given to the operator before the charter: the full-gate skip is the one with a real risk while CI's browser job is down, since a harness change would then get no full run until a mission's last flight or a release; loosening the release gate is safer in engines than in coverage.
++- Charter agreed by the operator, 2026-12-17 ("agreed, create sortie 31 and design the flight").
++- Code interrogation: one read-only survey (Sonnet) of the gate targets, the standard gate script, the selector, the test-history tools, doodlebug's interface, the runner's doodlebug recording, every place the gate rules are written, CI, the Mission 39 and 40 debriefs and the open squawks. Started 2026-12-17 while Mission 41 Flight 1's full gate was running; it ran no test.
++- Survey results (2026-12-17), the facts the design rests on:
++  - **The two full targets are one run.** `Makefile` `gate-full` and `gate-release` have the same two recipe lines (`$(MAKE) test-unit`, then `$(MAKE) test-browser THE_ONE_TEST_ENGINES=chromium,webkit`); only the help text differs. `tests/test_standard_gate.py::test_the_full_and_release_gates_run_every_browser_lane` pins both; `test_gate_help_text_describes_the_capped_gate` requires the `gate:` help line to contain "gate-full".
++  - **The standard gate** (`scripts/standard_gate.sh`, 117 lines): runs `python -m scripts.test_map select --cap 100 --output <file> --json [--query=…]`, prints `capped:`, `left out:`, `engines:`, `query:`, then `run-tests.sh --parallel 3 --select <file>`. On a FULL change it runs a capped set and prints last "FULL change (<reason>): this gate ran a capped set; run `make gate-full` before merge"; on a selector crash it runs the floor alone under both engines and prints the selector-failure line. About 30 tests in `tests/test_standard_gate.py` pin this with a stubbed python and runner.
++  - **Where picks are made**: `scripts/test_history/cap.py` (746 lines) and `cap_rule.py` (225; `rank` is pure), rendered by `cap_render.py`. Order: floor (13 area entries and 5 security entries from `tests/browser/_floor.py`; all areas when the gate cannot tell), edited (at most 20), change (per-test store candidates ordered by `cap_rule.step2_order`: narrow before broad, function level before file level, one item per file per pass, then breadth, hits, score, churn, seconds, id), in-file, query (reserve `min(30, free - edited)`, `QUERY_PER_FILE` 3, `QUERY_MAX_ITEMS` 40), score (FULL only). Items are pytest ids, one per engine.
++  - **The query slots today**: `cap._similarities` builds a `scripts.test_history.search.Session`; cosine over per-function vectors from the product's bundled `potion-retrieval-32M` model (`the_one/embeddings/data/`, 63 MB), text from `describe.embed_text`, cached in `<git common dir>/the-one-test-history/vectors.npz`. `cap.inputs` always syncs the catalog first. On failure: "query ranking unavailable: …; using the no-query order". The catalog is needed by every step, whoever ranks.
++  - **doodlebug ranks whole files** (261 browser files here; `id` is `{"path": …, "case": null}`), not functions; it cannot take a candidate list (it ranks everything in scope and cuts to `--budget`); a fused query is a new process of 3 to 4 seconds, `--keyword-only` 0.2 seconds; ranking is deterministic for a fixed tree on one device; errors are JSON with exit 2; with no model it answers on keywords and says so in `notes`. `--shape b` (default) splits diff text into one query per changed file. Schema `doodlebug.query/1`: keys may be added, never changed or removed, within a major version. **Records do not influence ranking yet** (doodlebug's Mission 02, active, plans that; no training below about 20 usable failures).
++  - **What makes a change FULL** (`scripts/test_map/rules.py`, `select.py`): rule `full-suite-harness` (`tests/conftest.py`, `tests/browser/conftest.py`, the app spawn and pool helpers, `_ui_engines.py`, `scripts/run-tests.sh` outside its lane region, `scripts/standard_gate.sh`, `scripts/test_map/**`, `Makefile`, `pyproject.toml`, `uv.lock`); any path no rule claims ("unmapped path"); no usable map; a selector exception. `doodlebug.toml` and `.doodlebug/**` are in no rule, so a branch that commits its results records may be FULL for that alone (to be confirmed at leg design).
++  - **The runner's records** (`scripts/run-tests.sh` since `e060aa96`): `dbug begin` before pytest and `dbug record --state` after, key `branch:<current>`, label `DOODLEBUG_RUN_LABEL` or `runner`, `--selection` carries only the engines (not the gate's query or its picks), `--complete` only for an uncapped both-engine run; a capped gate run is recorded and never complete. 30 tests in `tests/test_run_tests_doodlebug.py`.
++  - **CI is down.** Concourse has not run since about 4 December (`missions/39-a-ten-minute-gate/mission-debrief.md`); `ci/README.md` and `the_one/agents.md` still say the browser suite runs on every push to `main`. Nothing runs the full suite unless a person starts it. WebKit is checked before merge only by the full target.
++  - **History**: the cap of 100 and the 30 query slots are operator decisions (M39 debrief, M40 leg 1b). "The standard gate never runs the full suite by itself" is M40 F3 DD12. M40's replay scored 2 of 10 against a bar of 7 (accepted; "`make gate-full` before merge stays the safety net") and found that the cap, not the ranking, binds on broad changes. M40 debrief recommendation 1 asked for an outside test-selection tool whose picks this repo clamps ("the selector proposes; this repo clamps"); recommendation 4 asked for `cap.py`'s debt (`STEPS`, `params=None`, a `cap_types.py`) to be paid before its next change. The M39 debrief recommended the tiers "simplify to a normal gate and a release gate".
++  - **Wall times**: unit tier about 4 minutes; the standard gate's browser step 1 to 1.5 minutes; the full target about 35 minutes of browser time on a quiet host (2,083 s at sortie 30), about 40 with the unit tier, more under load.
++  - **Every copy of the gate rules**: `CLAUDE.md` (Commands lines for the three targets, Testing "Gates (M39, M40)", "Optional test search"); `the_one/agents.md` "Gate tiers (M39 F1)", "Capped gate (M40 F3)", host policy; `.flightops/agent-crews/leg-execution.md` ("Gate tiers", the Implement and Fix Review Issues prompts, batch mode, "A release closes on `make gate-release`"; its line "the Flight Director's flight gate" is the only statement of who runs a flight's gate); `.flightops/agent-crews/flight-debrief.md` (test metrics reuse the flight's last gate; lane budgets only from the release run); `README.md`, `CONTRIBUTING.md`, `.github/pull_request_template.md` (which already says a harness change needs only `make gate`, against the other copies), `ci/README.md`, the `Makefile` help strings, `scripts/run-tests.sh --help`. "DD10" appears in about seven files.
++  - Open squawks nearby: 0470 (re-budget `chats-list`), 0485, 0488, 0503, 0483 (search p95 test fails under load; seen again in Mission 41 Flight 1), 0505 (netns skip count is 17, documented as 16; also seen in Mission 41 Flight 1), 0370 and 0380 (crew prompts lack gate rules).
++- Operator rulings, 2026-12-17 (design interview, three questions): on a harness change the gate runs **the capped set only**; the one full-suite target stays **whole and runs only before a release**; the built-in test search is **retired now** (the option of keeping it as a helper and fallback was not taken).
++- Found by the Flight Director after those rulings (2026-12-18): doodlebug's full answer gives each file's best-matching `passage` with its line span, which is the only evidence left for choosing tests inside a file once the built-in search is gone. Checked against the case that prompted the sortie, on the tree as it was before Mission 41's edits (`doodlebug query --rev HEAD`, leg 3's sentence): `tests/browser/test_studio_mcps_tab.py` is rank 1, but its passage is the file's opening docstring (lines 1 to 37), the stale test starts at line 1332, and the file has 32 tests. Three tests from that file in a fixed order would probably have missed it. DD2 therefore proposes deep use of the best files, and the choice is put to the operator as the one open question.
++- Flight Director decisions in the spec (not operator matters): one doodlebug call per gate with the answer treated as data (DD1); no diff-text ranking in this sortie; a selector crash now fails the gate, since no full gate stands behind it (DD7); `gate-full` becomes a stub that fails with a pointer (DD8); the gate's record carries its kind, cap and query (DD6); `cap.py`'s Mission 40 debt is paid first in leg 1, droppable (DD10); squawk 0505 and the stale CI sentences ride with the doc pass (DD11); one Developer-run `make gate-release` at the sortie's end (DD12); no HAT leg.
++- **Operator ruling, 2026-12-18: deep fill** for the tests inside a file (DD2). Thin fill, the built-in search as chooser and waiting for doodlebug were offered and not taken. The Architect's review was already running when the ruling came; its view on DD2 is read as input on the rule's details (the order inside a file, a file that does not fit), not on the choice.
++- **Operator ruling, 2026-12-18 (second, after the correction): the shrinking quota** (DD2's Rule B: up to 8 functions from the first file, then 6, 4, 3, 2, 2, and 1 each). Deep fill is withdrawn and kept in DD2 as the rejected alternative. All open questions are resolved; design review cycle 2 (the last allowed) follows.
++- **More evidence for DD7's rule-table entry (Mission 41 Flight 1 HAT, 2026-12-18):** a standard gate run after a recorded run ended on `FULL change (unmapped path .doodlebug/results/…json: no rule claims it)`. No rule claims `.doodlebug/**` today, so every gate after the first recorded run reads as a FULL change. The operator waived that flight's second full gate.
++- **Design review, cycle 1 (Architect, Opus): approve with changes.** 17 issues (2 high, 9 medium, 6 low), no file edited, no test run. All taken into the spec except where noted:
++  - **High 1, the motivating evidence was wrong, and the Flight Director confirmed it by re-running.** The sentence for which doodlebug ranks `test_studio_mcps_tab.py` first was written after the miss was known. For leg 3's real gate query (Mission 41 flight log, "Gate query: …") the file is 12th of 261 (keyword 7, semantic 40) and first is `test_flow_connectors_agent_section.py`, 33 tests. Deep fill would have spent all 30 slots there. No rule on the table reaches the file. The charter's "Why Now" carries a dated correction; **the operator's deep-fill ruling was made on the Flight Director's wrong statement that it "would have caught the leg 3 miss", so DD2 is reopened and goes back to the operator** with the Architect's rule (a quota that shrinks with rank) beside deep fill.
++  - High 2: `backtest` never runs the cap stage and `replay`'s ten cases are spent and not blind for doodlebug, so DD3's measure could not move. Now measured with the M40 F4 survey (store pinned), with a divert threshold set by the Flight Director (more than one in ten function-level narrow-tier picks displaced).
++  - Medium: passages come for the first 50 files only, half of them the opening docstring (DD1 to DD3 no longer lean on them); the removal's missed consumers (`replay` and the survey import `search.strip_title`; `describe.py` must stay) (DD5); the debt is mechanical only where the survey does not need the legacy rule (DD10); environment pins for the doodlebug call, `--rev B` under a range, a separate version call (DD1); the FULL line worded from its reason and `selector error:` routed to the failing exit (DD7); leg 1's own gate must not pass on today's crash path (DD12); the recorded check re-formed as select-only with `--source-only` (DD12); "nothing changed" defined and a flight-level sentence on the closing gate (DD9); the search removal moved to leg 2 (two legs kept).
++  - Low: release-only consequences recorded as accepted (DD8); the vectors warning becomes a count (DD1); the record's selection read from the capped file's header (DD6); citation corrections; `cap*.py` and the doodlebug module classed as harness, `doodlebug.toml` too (DD7); squawk 0505 completed as it asks.
++  - Suggestions taken: memoizing the answer; a collected-count warning as a cheap guard on the capped harness close (droppable). Not taken: spreading a FULL change's score slots across lanes (more scope; noted for the debrief).
++  - Flight Director decisions on the Architect's three questions: the survey and the legacy rule stay; doodlebug ranks revision `B` under a range; `doodlebug.toml` is harness.
++  - Requests for the doodlebug project, for the operator: ranking below file level; a version key in the query JSON.
++  - Sortie gate re-checked: still two legs and no HAT; one cluster of decisions (how the gate picks and when the full suite runs). The second review cycle follows the operator's answer on DD2.
++- Flight spec drafted 2026-12-18; sent to the Architect (Opus, per the crew file) for design review, cycle 1.
++
++---
++
++## Leg Progress
++
++*(none yet)*
++
++---
++
++## Decisions
++
++*(none yet)*
++
++---
++
++## Deviations
++
++*(none yet)*
++
++---
++
++## Anomalies
++
++*(none yet)*

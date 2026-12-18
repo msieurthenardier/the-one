@@ -286,6 +286,7 @@ def test_prompt_headings_layers_are_h2_and_platform_blocks_h3(app_clean: str, pa
         "notes",
         "secrets",
         "date",
+        "sub-agents",
     ]
     blocks = panel.locator('[data-testid^="platform-section-"][data-testid$="-identity"] h3')
     expect(blocks.first).to_be_visible()
@@ -300,8 +301,8 @@ def test_prompt_variants_are_subheadings_not_eyebrows(app_clean: str, page: Page
     _open_prompts(page, app_clean)
     assert page.locator(".platform-sections .prompt-variant").count() == 0
     assert page.locator(".content-panel.active .prompt-variant").count() == 4
-    # The eyebrow family is only the six layer titles.
-    assert page.locator(".content-panel.active .section-title").count() == 6
+    # The eyebrow family is only the seven layer titles.
+    assert page.locator(".content-panel.active .section-title").count() == 7
 
 
 @pytest.mark.browser
@@ -350,4 +351,5 @@ def test_an_info_http_error_shows_an_error_status(app_clean: str, page: Page) ->
     err = page.locator('[data-testid="prompts-load-error"]')
     expect(err).to_contain_text("info exploded", timeout=8000)
     expect(err.locator('[role="alert"]')).to_have_count(1)
+    expect(page.locator('[data-testid="subagent-prompt-content"]')).to_contain_text("(unavailable)")
     expect(page.locator(".content-panel.active")).not_to_contain_text("platform prompt unavailable")

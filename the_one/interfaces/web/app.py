@@ -134,6 +134,7 @@ from the_one.sessions import (
 )
 from the_one.sessions._broadcast import broadcast_to_session as _broadcast_to_session
 from the_one.sessions._locks import _session_inflight, hold_session_lock, set_turn_end_hook
+from the_one.subagents.prompt import SUBAGENT_PROMPT
 from the_one.tools._session_registry import shutdown_drain as _session_registry_shutdown_drain
 from the_one.vectors import close_vector_store
 
@@ -3391,6 +3392,7 @@ async def info() -> dict[str, Any]:
         "gleepglorp_prompt": gleepglorp_compose(
             date_line=render_date_line("{today's date}", "{time zone}", tool_available=True)
         ),
+        "subagent_prompt": SUBAGENT_PROMPT,
         "platform_sections": platform_sections_for_ui(),
         "date_prompt_example": render_date_line(
             "{today's date}", "{time zone}", tool_available=True

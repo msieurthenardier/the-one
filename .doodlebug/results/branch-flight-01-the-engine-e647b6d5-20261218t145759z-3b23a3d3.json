@@ -1,0 +1,92 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "flight/01-the-engine"
+  },
+  "run": {
+    "id": "20261218t145759z-3b23a3d3",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "0e4dfa062b0737c7a8b9111e0101fe4ceed12570",
+  "tree": "fe6317b5cfbc65cbb70a0b6914ccc365a0a3efd4",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T14:57:59Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "d6f567e15cacc65360c99ceea04d64acd14fff8f423cea8e67c53650ec54c81d",
+      "counts": {
+        "cases": 33,
+        "passed": 32,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "86aea3f297798f1830bf01bea12501f7c75e1dfb9b048d31e9f8f0fa577ccb4b",
+        "ids": [
+          "tests/browser/test_flow_admin_encryption_page.py",
+          "tests/browser/test_flow_admin_settings_nav.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "1a40b239a4d260d86740d647b5d0612c809ad5d2",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_admin_encryption_page.py",
+      "class": "tests.browser.test_flow_admin_encryption_page",
+      "case": "test_prompt_variants_are_subheadings_not_eyebrows",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.63,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "1a40b239a4d260d86740d647b5d0612c809ad5d2",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "8dbefa00ffbf4d4b32f9aee80239161e289a432c66adbe98573cb7f2e9708da3",
+    "bytes": 32396,
+    "files": 3,
+    "withheld": 5,
+    "cut": 11,
+    "against": "head"
+  }
+}

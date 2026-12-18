@@ -369,6 +369,7 @@ def test_what_it_can_use_lists_the_attachments_and_the_effective_built_ins(
         "Built-in tools",
         "Rich visuals",
         "Self-configuration",
+        "Sub-agents",
     ]
 
     # An agent with nothing attached: "None", self-configuration Off, and a
@@ -376,6 +377,7 @@ def test_what_it_can_use_lists_the_attachments_and_the_effective_built_ins(
     _chats.pick(page, bare)
     expect(page.locator(DRAWER).locator("h2")).to_have_text("Bare")
     expect(_group(page, "self-configuration").locator("p")).to_have_text("Off", timeout=8000)
+    expect(_group(page, "subagents").locator("p")).to_have_text("Off")
     expect(_group(page, "knowledge").locator("p")).to_have_text("None")
     expect(_group(page, "mcp").locator("p")).to_have_text("None")
     expect(_group(page, "secrets").locator("p")).to_have_text("None")
