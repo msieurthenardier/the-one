@@ -93,7 +93,8 @@ exec {sys.executable} "$@"
 
 def _clean_env() -> dict[str, str]:
     drop = ("THE_ONE_TEST_ENGINES", "QUERY", "MAKEFLAGS", "MFLAGS", "MAKELEVEL")
-    return {k: v for k, v in os.environ.items() if k not in drop}
+    base = {k: v for k, v in os.environ.items() if k not in drop}
+    return {**base, "DOODLEBUG_RECORD": "0"}  # never a real dbug (DD9)
 
 
 def _run(

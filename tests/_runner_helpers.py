@@ -34,7 +34,9 @@ def _clean_env(**extra: str) -> dict[str, str]:
     }
     # THE_ONE_TEST_HISTORY=0 (M40 F1): no test run through this script records into the real
     # failure store (the hook tests below turn it on, with their own store directory).
-    return {**base, "THE_ONE_TEST_HISTORY": "0", **extra}
+    # DOODLEBUG_RECORD=0 (DD9): no test run through this script calls a real dbug or writes a
+    # results record (tests/test_run_tests_doodlebug.py opts in, with a fake DBUG).
+    return {**base, "THE_ONE_TEST_HISTORY": "0", "DOODLEBUG_RECORD": "0", **extra}
 
 
 FAKE_PYTHON = """#!/usr/bin/env bash

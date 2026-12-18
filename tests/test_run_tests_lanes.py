@@ -1029,7 +1029,7 @@ def test_the_recorder_gets_absolute_paths_because_it_runs_from_the_repo_root() -
     assert '( cd "$repo_root" && timeout -k 5 60 "$hist_python"' in text
     assert 'hist_python="$PWD/$hist_python"' in text
     assert 'lane_dir="$PWD/$lane_dir"' in text
-    assert 'hist_junit="$PWD/$hist_junit"' in text
+    assert 'run_junit="$PWD/$run_junit"' in text
 
 
 def test_the_history_hooks_sit_outside_the_lane_definition_region() -> None:
