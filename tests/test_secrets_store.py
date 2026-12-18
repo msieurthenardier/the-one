@@ -214,7 +214,11 @@ class TestRefusedSet:
 
         for name in ("send_to_platform_channel", "continue", "search_tools"):
             assert is_refused_tool(name)
-        for name in (*tool_names.NOTES_TOOL_NAMES, *tool_names.ROUTINE_TOOL_NAMES):
+        for name in (
+            *tool_names.NOTES_TOOL_NAMES,
+            *tool_names.ROUTINE_TOOL_NAMES,
+            *tool_names.SUBAGENT_TOOL_NAMES,
+        ):
             assert is_refused_tool(name)
         assert is_refused_tool(SURFACE_TOOL_PREFIX + "update_my_description")
         assert not is_refused_tool("write_file")

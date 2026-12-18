@@ -1,0 +1,91 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "flight/01-the-engine"
+  },
+  "run": {
+    "id": "20261218t130436z-9279381d",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "e060aa96d8bfabe31257b13dfff4021a87605f06",
+  "tree": "98f96dc53d0fe512bc9afb0b7750ef62fbcecf08",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T13:04:36Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "2e73fde2c13d8281805dfc12d79c4f5a31e1a48195271fdd98bba0756557510a",
+      "counts": {
+        "cases": 3,
+        "passed": 2,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "e3034ef7b8c2d6b00489bf986631358b20c12ab508d03ad25f6b199b7da95def",
+        "ids": [
+          "tests/browser/test_flow_studio_tools_subagents.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "9683cafe8f92cd797b13350a1a8e08fbbbf282e1",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_studio_tools_subagents.py",
+      "class": "tests.browser.test_flow_studio_tools_subagents",
+      "case": "test_a_server_refusal_keeps_the_agent_saved_and_the_change_staged",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 6.842,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "9683cafe8f92cd797b13350a1a8e08fbbbf282e1",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "f318bbd6f8bb24c865fa1e7498534b53aee9cabe880133979152f0d8c49fb17e",
+    "bytes": 64889,
+    "files": 2,
+    "withheld": 14,
+    "cut": 131,
+    "against": "head"
+  }
+}

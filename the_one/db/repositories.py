@@ -21,7 +21,7 @@ from cryptography.fernet import InvalidToken
 if TYPE_CHECKING:
     from the_one.agent.config import AgentConfig
     from the_one.llm.base import ToolImage
-from the_one.db import _chat_images, _chat_search
+from the_one.db import _chat_images, _chat_search, _subagent_runs
 from the_one.db._chat_chunks import attach_partial, delete_chats_chunked
 from the_one.db._kb_types import (
     KB_ITEM_STATUSES,
@@ -621,6 +621,8 @@ class SQLiteAgentStore:
             rich_visuals=bool(row["rich_visuals"]),
             routines_self_config_enabled=bool(row["routines_self_config_enabled"]),
             routines_require_approval=bool(row["routines_require_approval"]),
+            subagents_enabled=bool(row["subagents_enabled"]),
+            subagents_limit=row["subagents_limit"],
         )
 
 
@@ -3591,6 +3593,7 @@ class ChatSessionRepository:
                 "DELETE FROM gleepglorp_fills WHERE session_id = ?", (session_id,)
             )
             await _chat_search.forget_chats(self.conn, "id = ?", (session_id,))
+            await _subagent_runs.delete_for_chat(self.conn, session_id)
             await self.conn.execute(
                 "UPDATE chat_sessions SET messages='[]', read_seq=reply_seq, updated_at=?"
                 " WHERE id=?",

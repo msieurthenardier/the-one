@@ -327,9 +327,10 @@ async def test_model_counts_unload_before_each_ollama_measurement(evals_isolatio
         "all-on": 1234,
         "tool-free": 1234,
         "routines-on": 1234,  # M33 F2 L4
+        "subagents-on": 1234,  # M41 F1 L7
     }
     assert entry["server"] == {"server_version": "0.0-test"}
-    assert unloads == ["gpt-oss"] * 4 and infos == ["gpt-oss"]
+    assert unloads == ["gpt-oss"] * 5 and infos == ["gpt-oss"]
 
 
 async def test_model_counts_with_no_models_selects_the_default_presets(evals_isolation):
@@ -788,6 +789,21 @@ def test_sections_that_tile_the_platform_text_are_counted_cumulatively():
         platform_sections=lambda t: [("a", t[:1]), ("b", t[1:2]), ("c", t[2:])],
     )
     assert sum(p.tokens for p in parts) == Pairwise().count("abc") == 1
+
+
+async def test_subagents_on_adds_the_four_schemas_and_leaves_the_prompt_fingerprint(
+    evals_isolation,
+):
+    """M41 F1 L7: the sub-agent switch's extra configuration is measured, outside the prompt
+    fingerprint and every size target."""
+    doc = await build(evals_isolation, "s1")
+    on, base = doc["configs"]["subagents-on"], doc["configs"]["all-on"]
+    assert "subagents-on" in tokens.EXTRA_CONFIGS
+    assert on["totals"]["prompt_sections"] == base["totals"]["prompt_sections"]
+    four = {"list_subagent_models", "start_subagent", "wait_for_subagents", "stop_subagent"}
+    assert four <= set(on["tools_full_names"]) and not four & set(base["tools_full_names"])
+    assert on["totals"]["tools_full"] > base["totals"]["tools_full"]
+    assert (await build(evals_isolation, "s2"))["fingerprints"] == doc["fingerprints"]
 
 
 async def test_routines_on_adds_the_four_schemas_and_leaves_the_prompt_fingerprint(

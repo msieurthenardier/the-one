@@ -28,10 +28,12 @@
       return JSON.stringify(data);
     }
 
-    // The mounted Connectors section's staged change (no section mounted: false).
+    // The mounted Connectors and Sub-agents sections' staged change (none mounted: false).
     function sectionDirty() {
-      var section = ctx.connectors ? ctx.connectors() : null;
-      return !!section && section.isDirty();
+      return ['connectors', 'subagents'].some(function (name) {
+        var section = ctx[name] ? ctx[name]() : null;
+        return !!section && section.isDirty();
+      });
     }
 
     function checkDirty() {

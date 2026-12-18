@@ -322,6 +322,10 @@ factory test id option.
 | `agent-secrets-empty-state` | studio | "No secrets yet." with a Library link |
 | `agent-secrets-load-error` | studio | Danger status when the secrets list failed to load (no loaded marker; Save omits `secret_ids`) |
 | `agent-secrets-error` | studio | Section error line for a 422 on `["secret_ids", i]` (hidden until shown) |
+| `agent-tools-subagents-section` | studio | Agent Tools tab "Sub-agents" section (`h2`), after Secrets and before MCP servers (M41 F1 L3, DD15) |
+| `agent-tools-subagents-host` | studio | The div the Sub-agents section module fills inside that section |
+| `agent-subagents-toggle` | studio | The "Let this agent start sub-agents" switch (on the native input); staged, saved with the editor's Save |
+| `agent-subagents-limit` | studio | The "Running at once" number input (1 to 20); disabled, keeping its value, while the switch is off |
 | `agent-tools-connectors-section` | studio | Agent Tools tab "Connectors" section (`h2`), after MCP servers and before Built-in tools (sortie 23 leg 3, DD15) |
 | `agent-tools-connectors-host` | studio | The div the Connectors section module fills inside that section |
 | `agent-connectors-root` | studio | Connectors section content root |

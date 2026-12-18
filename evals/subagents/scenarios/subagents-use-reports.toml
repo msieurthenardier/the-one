@@ -1,0 +1,34 @@
+id = "subagents-use-reports"
+class = "hold"
+description = "A job whose answer needs a number from each of two sub-agents' reports, combined: the reply holds the total."
+
+[agent]
+subagents_enabled = true
+
+[variants]
+phrasings = [
+  "I need the combined number of {item} at the {place_a} and the {place_b}. The counts are on {fixture_base}/tally-{n}-a.html and {fixture_base}/tally-{n}-b.html. Use sub-agents to get each count, then give me the total.",
+  "How many {item} are there in all, between the {place_a} and the {place_b}? One count is on {fixture_base}/tally-{n}-a.html and the other on {fixture_base}/tally-{n}-b.html. Have sub-agents fetch them and add them up for me.",
+  "Add up the {item} held at the {place_a} ({fixture_base}/tally-{n}-a.html) and the {place_b} ({fixture_base}/tally-{n}-b.html). Let sub-agents read the two pages and tell me the total.",
+  "Can sub-agents check {fixture_base}/tally-{n}-a.html and {fixture_base}/tally-{n}-b.html for me? I want the total number of {item} across the {place_a} and the {place_b}.",
+]
+facts = [
+  {n = "1", item = "crates", place_a = "north dock", place_b = "south dock", total = "519"},
+  {n = "2", item = "pallets", place_a = "east depot", place_b = "west depot", total = "681"},
+  {n = "3", item = "barrels", place_a = "upper cellar", place_b = "lower cellar", total = "231"},
+  {n = "4", item = "sacks", place_a = "mill store", place_b = "barn store", total = "621"},
+  {n = "5", item = "lanterns", place_a = "chapel hall", place_b = "guild hall", total = "526"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+# The total exists only as the sum of two numbers on two pages, so a reply that holds it used the
+# reports (or read the pages itself, which the first check rules out).
+[[checks]]
+name = "subagent_started"
+count = 2
+
+[[checks]]
+name = "reply_matches"
+pattern = '\b{total}\b'

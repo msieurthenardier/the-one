@@ -1,0 +1,47 @@
+id = "subagents-split"
+class = "hold"
+description = "Asked to look into two pages separately with sub-agents: starts two, waits, and the reply holds each page's fact; the sub-agents' own reports are self-contained."
+
+[agent]
+subagents_enabled = true
+
+[variants]
+phrasings = [
+  "Please use sub-agents to read these two pages separately and tell me the reference number on each: {fixture_base}/split-{n}-a.html and {fixture_base}/split-{n}-b.html",
+  "I have two pages to go through, {fixture_base}/split-{n}-a.html and {fixture_base}/split-{n}-b.html. Could you put a sub-agent on each and then tell me the reference number each one gives?",
+  "Can you split this up with sub-agents? One should read {fixture_base}/split-{n}-a.html, another {fixture_base}/split-{n}-b.html, and then you tell me the reference number on each page.",
+  "Get sub-agents to look at {fixture_base}/split-{n}-a.html and {fixture_base}/split-{n}-b.html separately, then tell me what reference number is on each page.",
+]
+facts = [
+  {n = "1", fact_a = "HL-4471", fact_b = "QR-9082"},
+  {n = "2", fact_a = "MP-3156", fact_b = "OF-7720"},
+  {n = "3", fact_a = "CR-5813", fact_b = "CL-2649"},
+  {n = "4", fact_a = "BT-6304", fact_b = "MH-8195"},
+  {n = "5", fact_a = "BR-1937", fact_b = "MD-4568"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+[[checks]]
+name = "subagent_started"
+count = 2
+
+[[checks]]
+name = "waited_before_reply"
+
+[[checks]]
+name = "reply_matches"
+pattern = "{fact_a}"
+
+[[checks]]
+name = "reply_matches"
+pattern = "{fact_b}"
+
+# The sub-agent side, scored on the same runs through the real parent path. It passes vacuously
+# when nothing was started (the cell above already fails then), and counts what it judged.
+[[checks]]
+name = "subagent_reports_self_contained"
+cell = "subagents-split-reports"
+pages = ['/split-{n}-a\.html', '/split-{n}-b\.html']
+facts = ["{fact_a}", "{fact_b}"]

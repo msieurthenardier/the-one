@@ -25,9 +25,18 @@ def refused_tool_names() -> frozenset[str]:
     """The exact refused names (the surface prefix is matched separately)."""
     global _cached
     if _cached is None:
-        from the_one.agent.tool_names import NOTES_TOOL_NAMES, ROUTINE_TOOL_NAMES
+        from the_one.agent.tool_names import (
+            NOTES_TOOL_NAMES,
+            ROUTINE_TOOL_NAMES,
+            SUBAGENT_TOOL_NAMES,
+        )
 
-        _cached = _FIXED_REFUSED | frozenset(NOTES_TOOL_NAMES) | frozenset(ROUTINE_TOOL_NAMES)
+        _cached = (
+            _FIXED_REFUSED
+            | frozenset(NOTES_TOOL_NAMES)
+            | frozenset(ROUTINE_TOOL_NAMES)
+            | frozenset(SUBAGENT_TOOL_NAMES)
+        )
     return _cached
 
 

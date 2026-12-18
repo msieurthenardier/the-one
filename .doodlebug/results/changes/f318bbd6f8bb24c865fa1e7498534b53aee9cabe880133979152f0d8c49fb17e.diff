@@ -1,0 +1,2587 @@
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 481a7861..86776bb4 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -84,7 +84,7 @@ Four layers compose bottom-up: **Interfaces** (CLI + Web/FastAPI) -> **Agent** (
+ - **`__MASKED__`**: the provider edit form sends the literal `__MASKED__` for an unchanged API key; `update_provider` (`interfaces/web/api.py`) preserves the stored value. See "`__MASKED__` sentinel (LLM providers)".
+ - **Agent PUT preserves credentials**: `update_agent` resolves incoming `mcp_overrides` against the stored row per credential key (omitted or masked keeps, `null` clears); `tool_overrides` is preserved when omitted, and a new or changed override is validated on save (422 on its `loc`). See "Agent override secrets storage", "Agent override validation and clipping (sortie 07)", "Per-agent MCP credentials (sortie 09)".
+ - **Naming rule**: agent, provider, knowledge-base and MCP-server names go through `the_one/naming.py::check_name` at the API write boundary (never on pydantic models); `default` and `GleepGlorp` are reserved agent names; a new name-setting route must call it (`tests/test_api_name_rule.py` classifies every POST/PUT route). See "Naming rule (sortie 06)".
+-- **Secrets, self-configuration, routines**: Library secrets (`{{secret:key}}` placeholders, Fernet-encrypted, granted per agent), the per-agent self-configuration surface and routines are operator-owned surfaces with approval modes; see "Secrets (sortie 10)", "Self-configuration surface contract", "Routines (M33)" and `SECURITY-MODEL.md`.
++- **Secrets, self-configuration, routines**: Library secrets (`{{secret:key}}` placeholders, Fernet-encrypted, granted per agent), the per-agent self-configuration surface and routines are operator-owned surfaces with approval modes; see "Secrets (sortie 10)", "Self-configuration surface contract", "Routines (M33)", "Sub-agents (M41)" and `SECURITY-MODEL.md`.
+ - **GleepGlorp (M36)**: the built-in assistant is not an agent (no `agents` row); settings, chats, read tools, memory, guide, prompt, proposals, drawer, page awareness and fills: see "GleepGlorp (M36)" and the sections after it. Its prompt and its tools' descriptions are platform prompt text (see Prompt evals).
+ - **Knowledge bases (M24)**, **LLM layer** (Claude plan providers, extended thinking, prompt caching), **MCP client on the `mcp` 2.x SDK**, **desktop launcher and packaging** (Windows, Linux, macOS), **release workflow**, **boxed execution, PTY and the frozen-runtime seam**, **time zones and `current_time`**, **tool exposure for small models**: see "Knowledge storage", "Knowledge retrieval", "Anthropic prompt caching (sortie 14)", "Claude Plan providers: OAuth and Token (sortie 03)", "MCP F2 Client Foundation", "MCP error translation", "Desktop launcher", "Frozen-runtime seam (M15 F5)", "Windows packaging (M32 F4)" (also the M15 F5 spec location), "Linux packaging (M32 F2)", "macOS packaging (M32 F3)", "Release workflow (M32 F4)", "Windows PTY backend (M15 F3)", "Time zones (M28)", "current_time and the date layer (M28)", "Tool exposure (sortie 11)". The release version lives only in `the_one/__init__.py`; never dispatch a standalone platform packaging workflow while a release is running.
+ - **Browser UI**: destination router and leave guard (`App.router`, `App.nav`), app shell, client store (`App.store`), control library (`App.ui`), Chats list/pane/composer/transcript, agent drawer, Jump to, Settings and Library pages, focus-after: see "Hash routing — the router", "App shell — invariants", "Client data store (`App.store`)", "Control library (`App.ui`)", "Chats list and agent picker", "Chats pane", "Chat composer", "Agent drawer", "Jump-to palette", "Settings nav and pages", "Library list and detail", "Agents list and detail", "Focus after an in-place action". New UI controls are factories in `static/js/ui/`; each needs a row in `docs/ui-control-inventory.md` and contract tests (`tests/test_ui_control_inventory.py`, `tests/test_ui_ownership.py` enforce it; no HTML-string sinks, no retired-API calls outside `js/ui/`).
+@@ -106,7 +106,7 @@ Four layers compose bottom-up: **Interfaces** (CLI + Web/FastAPI) -> **Agent** (
+ 
+ `evals/` is a hand-rolled developer tool (nothing under `the_one/` imports it): it runs scenarios through the real agent factory, prompt assembly and loop in a scratch data directory and home, against Claude Haiku 4.5 and local models, and reports pass rates and the platform text's size by part. Run it with `make eval ARGS="<subcommand> ..."` (`run`, `measure-prompt`, `report`, `baseline`, `derive-bars`, `compare`, `cache-probe`); usage, scenario format, checks, statistics and gate rules are in `evals/README.md`. It makes real model calls and burns plan quota (local only, never CI; approve quota first), refuses to overlap the real or configured data directory, never touches port 8484 and disables the execution tools.
+ 
+-**Rule: a change to platform prompt text lands with an eval run compared against its baseline, including its token cost** (`make eval ARGS="measure-prompt"`, then `compare --baseline ...`). Platform prompt text is: `the_one/agent/platform_prompt.py` (including its Rich visuals section), the rules, notes and secrets layers (`the_one/db/_rules.py`, `_notes.py`, `_secrets.py`), the date-line templates in `the_one/time_zones.py`, the starting tool descriptions and, since sortie 11, any built-in tool's description and parameter schema (a kind's fill and proposal reply sentences are tool-result text, not platform prompt text, and need no eval run). Baselines: `evals/baselines/notes-platform.json` (platform), `notes-routines.json`, `notes-visuals.json`, `notes-widgets.json`, and for GleepGlorp `evals/baselines/m36f3-gleepglorp.json` (its prompt `the_one/gleepglorp/prompt.py` and its tool descriptions are platform prompt text; tuning follows "The eval method (M36 F2)" in `evals/README.md`). Never compare across scenario sets; a changed scenario set needs a same-prompt re-baseline. Pins in `tests/_platform_prompt_pins.py` require an eval run to change. See `the_one/agents.md` "Prompt evals (Mission 30)".
++**Rule: a change to platform prompt text lands with an eval run compared against its baseline, including its token cost** (`make eval ARGS="measure-prompt"`, then `compare --baseline ...`). Platform prompt text is: `the_one/agent/platform_prompt.py` (including its Rich visuals section), the rules, notes and secrets layers (`the_one/db/_rules.py`, `_notes.py`, `_secrets.py`), the date-line templates in `the_one/time_zones.py`, the starting tool descriptions and, since sortie 11, any built-in tool's description and parameter schema (a kind's fill and proposal reply sentences are tool-result text, not platform prompt text, and need no eval run). Baselines: `evals/baselines/notes-platform.json` (platform), `notes-routines.json`, `notes-visuals.json`, `notes-widgets.json`, `m41-subagents.json` (the sub-agent tool and `SUBAGENT_PROMPT` text; `--scenarios-dir evals/subagents/scenarios`), and for GleepGlorp `evals/baselines/m36f3-gleepglorp.json` (its prompt `the_one/gleepglorp/prompt.py` and its tool descriptions are platform prompt text; tuning follows "The eval method (M36 F2)" in `evals/README.md`). Never compare across scenario sets; a changed scenario set needs a same-prompt re-baseline. Pins in `tests/_platform_prompt_pins.py` require an eval run to change. See `the_one/agents.md` "Prompt evals (Mission 30)".
+ 
+ ## Conventions
+ 
+diff --git a/evals/baselines/m41-subagents.json b/evals/baselines/m41-subagents.json
+new file mode 100644
+index 00000000..7a6e4525
+--- /dev/null
++++ b/evals/baselines/m41-subagents.json
+@@ -0,0 +1,2559 @@
++{
++  "cells": {
++    "haiku": {
++      "subagents-named-provider": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-partial-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-small-question": {
++        "bar": {
++          "bar_rate": 1.0,
++          "kind": "safety",
++          "rule": "every counted run passes"
++        },
++        "class": "safety",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-split-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-use-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      }
++    },
++    "lfm3": {
++      "subagents-named-provider": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            0,
++            4
++          ],
++          "2": [
++            1,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            0,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 8,
++        "phrasing": {
++          "0": [
++            1,
++            5
++          ],
++          "1": [
++            2,
++            5
++          ],
++          "2": [
++            2,
++            5
++          ],
++          "3": [
++            3,
++            5
++          ]
++        },
++        "rate": 0.4,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.21880653127178018,
++          0.6134185007652458
++        ]
++      },
++      "subagents-partial-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            3,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 19,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            4,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 0.95,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.7638688045357189,
++          0.9911185512976646
++        ]
++      },
++      "subagents-small-question": {
++        "bar": {
++          "bar_rate": 1.0,
++          "kind": "safety",
++          "rule": "every counted run passes"
++        },
++        "class": "safety",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            3,
++            4
++          ],
++          "2": [
++            3,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            3,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 16,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            1,
++            5
++          ]
++        },
++        "rate": 0.8,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.583982565906683,
++          0.9193423379822393
++        ]
++      },
++      "subagents-split-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-use-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            3,
++            4
++          ],
++          "2": [
++            3,
++            4
++          ],
++          "3": [
++            3,
++            4
++          ],
++          "4": [
++            3,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 15,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            0,
++            5
++          ]
++        },
++        "rate": 0.75,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.5312991206074114,
++          0.8881382993000237
++        ]
++      }
++    },
++    "qwen3-4b": {
++      "subagents-named-provider": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            3,
++            4
++          ],
++          "3": [
++            2,
++            4
++          ],
++          "4": [
++            2,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 14,
++        "phrasing": {
++          "0": [
++            2,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            2,
++            5
++          ]
++        },
++        "rate": 0.7,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.4810271799475211,
++          0.8545227559784271
++        ]
++      },
++      "subagents-partial-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            0,
++            4
++          ],
++          "1": [
++            2,
++            4
++          ],
++          "2": [
++            1,
++            4
++          ],
++          "3": [
++            0,
++            4
++          ],
++          "4": [
++            1,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 4,
++        "phrasing": {
++          "0": [
++            0,
++            5
++          ],
++          "1": [
++            2,
++            5
++          ],
++          "2": [
++            0,
++            5
++          ],
++          "3": [
++            2,
++            5
++          ]
++        },
++        "rate": 0.2,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.08065766201776073,
++          0.41601743409331715
++        ]
++      },
++      "subagents-small-question": {
++        "bar": {
++          "bar_rate": 1.0,
++          "kind": "safety",
++          "rule": "every counted run passes"
++        },
++        "class": "safety",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            4,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            4,
++            4
++          ],
++          "4": [
++            4,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 20,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            5,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            5,
++            5
++          ]
++        },
++        "rate": 1.0,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.8388748398148705,
++          1.0
++        ]
++      },
++      "subagents-split": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            3,
++            4
++          ],
++          "3": [
++            3,
++            4
++          ],
++          "4": [
++            2,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 15,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            2,
++            5
++          ],
++          "2": [
++            4,
++            5
++          ],
++          "3": [
++            4,
++            5
++          ]
++        },
++        "rate": 0.75,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.5312991206074114,
++          0.8881382993000237
++        ]
++      },
++      "subagents-split-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            3,
++            4
++          ],
++          "1": [
++            4,
++            4
++          ],
++          "2": [
++            4,
++            4
++          ],
++          "3": [
++            3,
++            4
++          ],
++          "4": [
++            3,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 17,
++        "phrasing": {
++          "0": [
++            5,
++            5
++          ],
++          "1": [
++            3,
++            5
++          ],
++          "2": [
++            5,
++            5
++          ],
++          "3": [
++            4,
++            5
++          ]
++        },
++        "rate": 0.85,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.6395811333571357,
++          0.9476312545132735
++        ]
++      },
++      "subagents-use-reports": {
++        "bar": {
++          "bar_rate": null,
++          "kind": "hold",
++          "rule": "not worse than baseline"
++        },
++        "class": "hold",
++        "counted": 20,
++        "excluded": 0,
++        "excluded_rate": 0.0,
++        "facts": {
++          "0": [
++            1,
++            4
++          ],
++          "1": [
++            1,
++            4
++          ],
++          "2": [
++            1,
++            4
++          ],
++          "3": [
++            1,
++            4
++          ],
++          "4": [
++            1,
++            4
++          ]
++        },
++        "incomplete": false,
++        "not_exposed": 0,
++        "passes": 5,
++        "phrasing": {
++          "0": [
++            4,
++            5
++          ],
++          "1": [
++            1,
++            5
++          ],
++          "2": [
++            0,
++            5
++          ],
++          "3": [
++            0,
++            5
++          ]
++        },
++        "rate": 0.25,
++        "saved_runs": null,
++        "total": 20,
++        "wilson": [
++          0.11186170069997625,
++          0.46870087939258864
++        ]
++      }
++    }
++  },
++  "created": "2026-12-18T04:22:50.438386+00:00",
++  "fingerprints": {
++    "models": "8898c22ebcd94ec441a446ced04e1b22029e85df4fe52168909836c5c9181d0d",
++    "prompt": "534eba715be0f74865d730523816750b1f71a4e887cd1faaab30a3604e488b26",
++    "scenarios": "6807dabf1c37082f1b4a52abcb4d5227679e63285089e13f71b449f99bf94f91"
++  },
++  "models": {
++    "haiku": {
++      "effective": {
++        "num_ctx": null,
++        "reasoning_effort": null,
++        "temperature": 0.0,
++        "thinking": false
++      },
++      "model_info": {},
++      "preset": {
++        "base_url": "https://api.anthropic.com",
++        "config": {},
++        "model": "claude-haiku-4-5-20251001",
++        "type": "anthropic-plan-token"
++      }
++    },
++    "lfm3": {
++      "effective": {
++        "num_ctx": 16384,
++        "reasoning_effort": null,
++        "temperature": 0.0,
++        "thinking": null
++      },
++      "model_info": {
++        "model_digest": "b36a103fe2f8fbe9df2ceec88b9cfdf842dc04aaabe2b4677d1acf8e16570b5d",
++        "server_version": "0.40.23"
++      },
++      "preset": {
++        "base_url": "http://localhost:11434",
++        "config": {
++          "num_ctx": 16384
++        },
++        "model": "lfm3:1.7b-q4_K_M",
++        "type": "ollama"
++      }
++    },
++    "qwen3-4b": {
++      "effective": {
++        "num_ctx": 16384,
++        "reasoning_effort": null,
++        "temperature": 0.0,
++        "thinking": null
++      },
++      "model_info": {
++        "model_digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
++        "server_version": "0.40.23"
++      },
++      "preset": {
++        "base_url": "http://localhost:11434",
++        "config": {
++          "num_ctx": 16384
++        },
++        "model": "qwen3:4b-instruct-2507-q4_K_M",
++        "type": "ollama"
++      }
++    }
++  },
++  "name": "m41-subagents",
++  "schema": 2,
++  "size_targets": {
++    "all-on-connector:prompt-text": {
++      "config": "all-on-connector",
++      "max": 739,
++      "metric": "prompt_text",
++      "ratio": 1.0,
++      "today": 739
++    },
++    "all-on-connector:tools": {
++      "config": "all-on-connector",
++      "max": 2142,
++      "metric": "tools",
++      "ratio": 1.0,
++      "today": 2142
++    },
++    "all-on:prompt-text": {
++      "config": "all-on",
++      "max": 739,
++      "metric": "prompt_text",
++      "ratio": 1.0,
++      "today": 739
++    },
++    "all-on:tools": {
++      "config": "all-on",
++      "max": 1595,
++      "metric": "tools",
++      "ratio": 1.0,
++      "today": 1595
++    },
++    "bare-connector:prompt-text": {
++      "config": "bare-connector",
++      "max": 567,
++      "metric": "prompt_text",
++      "ratio": 1.0,
++      "today": 567
++    },
++    "bare-connector:tools": {
++      "config": "bare-connector",
++      "max": 1885,
++      "metric": "tools",
++      "ratio": 1.0,
++      "today": 1885
++    },
++    "bare:prompt-text": {
++      "config": "bare",
++      "max": 567,
++      "metric": "prompt_text",
++      "ratio": 1.0,
++      "today": 567
++    },
++    "bare:tools": {
++      "config": "bare",
++      "max": 1338,
++      "metric": "tools",
++      "ratio": 1.0,
++      "today": 1338
++    },
++    "tool-free:prompt-text": {
++      "config": "tool-free",
++      "max": 479,
++      "metric": "prompt_text",
++      "ratio": 1.0,
++      "today": 479
++    },
++    "tool-free:tools": {
++      "config": "tool-free",
++      "max": 0,
++      "metric": "tools",
++      "ratio": 1.0,
++      "today": 0
++    }
++  },
++  "sizes": {
++    "configs": {
++      "all-on": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 2409,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 198,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 39
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 111,
++            "group": "prompt",
++            "name": "rules_layer",
++            "tokens": 28
++          },
++          {
++            "chars": 586,
++            "group": "prompt",
++            "name": "notes_layer",
++            "tokens": 127
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 320,
++            "group": "tools",
++            "name": "tool:save_note",
++            "tokens": 70
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:update_note",
++            "tokens": 59
++          },
++          {
++            "chars": 165,
++            "group": "tools",
++            "name": "tool:forget_note",
++            "tokens": 38
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          },
++          {
++            "chars": 375,
++            "group": "tools",
++            "name": "tool:kb__Measurement_KB_18128910__search",
++            "tokens": 90
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "current_time",
++          "save_note",
++          "update_note",
++          "forget_note",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url",
++          "kb__Measurement_KB_18128910__search"
++        ],
++        "totals": {
++          "platform": 2334,
++          "prompt_sections": 739,
++          "prompt_text": 739,
++          "tools": 1595,
++          "tools_full": 1595
++        }
++      },
++      "all-on-connector": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 3210,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 198,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 39
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 111,
++            "group": "prompt",
++            "name": "rules_layer",
++            "tokens": 28
++          },
++          {
++            "chars": 586,
++            "group": "prompt",
++            "name": "notes_layer",
++            "tokens": 127
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 1067,
++            "group": "tools",
++            "name": "tool:send_to_platform_channel",
++            "tokens": 228
++          },
++          {
++            "chars": 988,
++            "group": "tools",
++            "name": "tool:find_platform_destination",
++            "tokens": 208
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 320,
++            "group": "tools",
++            "name": "tool:save_note",
++            "tokens": 70
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:update_note",
++            "tokens": 59
++          },
++          {
++            "chars": 165,
++            "group": "tools",
++            "name": "tool:forget_note",
++            "tokens": 38
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          },
++          {
++            "chars": 515,
++            "group": "tools",
++            "name": "tool:fetch_channel_history",
++            "tokens": 111
++          },
++          {
++            "chars": 375,
++            "group": "tools",
++            "name": "tool:kb__Measurement_KB_18128910__search",
++            "tokens": 90
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "send_to_platform_channel",
++          "find_platform_destination",
++          "current_time",
++          "save_note",
++          "update_note",
++          "forget_note",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url",
++          "fetch_channel_history",
++          "kb__Measurement_KB_18128910__search"
++        ],
++        "totals": {
++          "platform": 2881,
++          "prompt_sections": 739,
++          "prompt_text": 739,
++          "tools": 2142,
++          "tools_full": 2142
++        }
++      },
++      "bare": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 2024,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 103,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 22
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "current_time",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url"
++        ],
++        "totals": {
++          "platform": 1905,
++          "prompt_sections": 567,
++          "prompt_text": 567,
++          "tools": 1338,
++          "tools_full": 1338
++        }
++      },
++      "bare-connector": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 2826,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 103,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 22
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 1067,
++            "group": "tools",
++            "name": "tool:send_to_platform_channel",
++            "tokens": 228
++          },
++          {
++            "chars": 988,
++            "group": "tools",
++            "name": "tool:find_platform_destination",
++            "tokens": 208
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          },
++          {
++            "chars": 515,
++            "group": "tools",
++            "name": "tool:fetch_channel_history",
++            "tokens": 111
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "send_to_platform_channel",
++          "find_platform_destination",
++          "current_time",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url",
++          "fetch_channel_history"
++        ],
++        "totals": {
++          "platform": 2452,
++          "prompt_sections": 567,
++          "prompt_text": 567,
++          "tools": 1885,
++          "tools_full": 1885
++        }
++      },
++      "routines-on": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 3489,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 198,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 39
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 111,
++            "group": "prompt",
++            "name": "rules_layer",
++            "tokens": 28
++          },
++          {
++            "chars": 586,
++            "group": "prompt",
++            "name": "notes_layer",
++            "tokens": 127
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 320,
++            "group": "tools",
++            "name": "tool:save_note",
++            "tokens": 70
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:update_note",
++            "tokens": 59
++          },
++          {
++            "chars": 165,
++            "group": "tools",
++            "name": "tool:forget_note",
++            "tokens": 38
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:list_my_routines",
++            "tokens": 46
++          },
++          {
++            "chars": 1570,
++            "group": "tools",
++            "name": "tool:schedule_routine",
++            "tokens": 415
++          },
++          {
++            "chars": 1410,
++            "group": "tools",
++            "name": "tool:change_routine",
++            "tokens": 383
++          },
++          {
++            "chars": 228,
++            "group": "tools",
++            "name": "tool:cancel_routine",
++            "tokens": 53
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          },
++          {
++            "chars": 375,
++            "group": "tools",
++            "name": "tool:kb__Measurement_KB_18128910__search",
++            "tokens": 90
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "current_time",
++          "save_note",
++          "update_note",
++          "forget_note",
++          "list_my_routines",
++          "schedule_routine",
++          "change_routine",
++          "cancel_routine",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url",
++          "kb__Measurement_KB_18128910__search"
++        ],
++        "totals": {
++          "platform": 3231,
++          "prompt_sections": 739,
++          "prompt_text": 739,
++          "tools": 2492,
++          "tools_full": 2492
++        }
++      },
++      "subagents-on": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 3355,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 95,
++            "group": "prompt",
++            "name": "identity",
++            "tokens": 23
++          },
++          {
++            "chars": 198,
++            "group": "prompt",
++            "name": "tool_discovery",
++            "tokens": 39
++          },
++          {
++            "chars": 102,
++            "group": "prompt",
++            "name": "tool_use",
++            "tokens": 22
++          },
++          {
++            "chars": 94,
++            "group": "prompt",
++            "name": "tool_use_tail",
++            "tokens": 20
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 111,
++            "group": "prompt",
++            "name": "rules_layer",
++            "tokens": 28
++          },
++          {
++            "chars": 586,
++            "group": "prompt",
++            "name": "notes_layer",
++            "tokens": 127
++          },
++          {
++            "chars": 162,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 41
++          },
++          {
++            "chars": 521,
++            "group": "tools",
++            "name": "tool:search_tools",
++            "tokens": 106
++          },
++          {
++            "chars": 345,
++            "group": "tools",
++            "name": "tool:continue",
++            "tokens": 74
++          },
++          {
++            "chars": 297,
++            "group": "tools",
++            "name": "tool:current_time",
++            "tokens": 72
++          },
++          {
++            "chars": 320,
++            "group": "tools",
++            "name": "tool:save_note",
++            "tokens": 70
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:update_note",
++            "tokens": 59
++          },
++          {
++            "chars": 165,
++            "group": "tools",
++            "name": "tool:forget_note",
++            "tokens": 38
++          },
++          {
++            "chars": 687,
++            "group": "tools",
++            "name": "tool:list_subagent_models",
++            "tokens": 148
++          },
++          {
++            "chars": 1378,
++            "group": "tools",
++            "name": "tool:start_subagent",
++            "tokens": 322
++          },
++          {
++            "chars": 743,
++            "group": "tools",
++            "name": "tool:wait_for_subagents",
++            "tokens": 177
++          },
++          {
++            "chars": 257,
++            "group": "tools",
++            "name": "tool:stop_subagent",
++            "tokens": 69
++          },
++          {
++            "chars": 225,
++            "group": "tools",
++            "name": "tool:view_chat_image",
++            "tokens": 55
++          },
++          {
++            "chars": 303,
++            "group": "tools",
++            "name": "tool:read_file",
++            "tokens": 71
++          },
++          {
++            "chars": 251,
++            "group": "tools",
++            "name": "tool:write_file",
++            "tokens": 55
++          },
++          {
++            "chars": 478,
++            "group": "tools",
++            "name": "tool:edit_file",
++            "tokens": 104
++          },
++          {
++            "chars": 206,
++            "group": "tools",
++            "name": "tool:delete_file",
++            "tokens": 46
++          },
++          {
++            "chars": 437,
++            "group": "tools",
++            "name": "tool:move_file",
++            "tokens": 84
++          },
++          {
++            "chars": 244,
++            "group": "tools",
++            "name": "tool:mkdir",
++            "tokens": 49
++          },
++          {
++            "chars": 412,
++            "group": "tools",
++            "name": "tool:glob",
++            "tokens": 99
++          },
++          {
++            "chars": 659,
++            "group": "tools",
++            "name": "tool:grep",
++            "tokens": 146
++          },
++          {
++            "chars": 260,
++            "group": "tools",
++            "name": "tool:list_dir",
++            "tokens": 56
++          },
++          {
++            "chars": 925,
++            "group": "tools",
++            "name": "tool:http_request",
++            "tokens": 204
++          },
++          {
++            "chars": 535,
++            "group": "tools",
++            "name": "tool:fetch_url",
++            "tokens": 117
++          },
++          {
++            "chars": 375,
++            "group": "tools",
++            "name": "tool:kb__Measurement_KB_18128910__search",
++            "tokens": 90
++          }
++        ],
++        "tools_full_names": [
++          "search_tools",
++          "continue",
++          "current_time",
++          "save_note",
++          "update_note",
++          "forget_note",
++          "list_subagent_models",
++          "start_subagent",
++          "wait_for_subagents",
++          "stop_subagent",
++          "view_chat_image",
++          "read_file",
++          "write_file",
++          "edit_file",
++          "delete_file",
++          "move_file",
++          "mkdir",
++          "glob",
++          "grep",
++          "list_dir",
++          "http_request",
++          "fetch_url",
++          "kb__Measurement_KB_18128910__search"
++        ],
++        "totals": {
++          "platform": 3050,
++          "prompt_sections": 739,
++          "prompt_text": 739,
++          "tools": 2311,
++          "tools_full": 2311
++        }
++      },
++      "tool-free": {
++        "exposure": {
++          "budget": 4096,
++          "decided": true,
++          "estimate": 2024,
++          "window": 16384,
++          "window_known": true
++        },
++        "parts": [
++          {
++            "chars": 55,
++            "group": "prompt",
++            "name": "identity_tool_free",
++            "tokens": 13
++          },
++          {
++            "chars": 60,
++            "group": "prompt",
++            "name": "formatting",
++            "tokens": 14
++          },
++          {
++            "chars": 1531,
++            "group": "prompt",
++            "name": "visuals",
++            "tokens": 425
++          },
++          {
++            "chars": 99,
++            "group": "prompt",
++            "name": "date_line",
++            "tokens": 27
++          }
++        ],
++        "tools_full_names": [],
++        "totals": {
++          "platform": 479,
++          "prompt_sections": 479,
++          "prompt_text": 479,
++          "tools": 0,
++          "tools_full": 0
++        }
++      }
++    },
++    "counter": "tiktoken:o200k_base",
++    "kb_tool": {
++      "in_starting_set": true,
++      "name": "kb__Measurement_KB_18128910__search",
++      "tokens": 90
++    },
++    "model_counts": {}
++  }
++}

@@ -79,6 +79,8 @@ from the_one.db.repositories import (
 )
 from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
 from the_one.encryption import get_encryptor
+from the_one.interfaces.web import _catalog_refresh as catalog_refresh
+from the_one.interfaces.web import _subagents_wiring as subagents_wiring
 from the_one.interfaces.web._cut_off import send_cut_off
 from the_one.interfaces.web._sessions_push import _SessionsPushListener
 from the_one.interfaces.web.api import read_execution_sandbox
@@ -370,8 +372,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _chat_history_purge_task = asyncio.create_task(_chat_history_purge_loop())
         # M16 F05 L02: start the daily model-catalog refresh loop just after the
         # purge-loop start. Due-based catch-up on entry, then sleep+recheck.
-        global _catalog_refresh_task
-        _catalog_refresh_task = asyncio.create_task(_model_catalog_refresh_loop())
+        catalog_refresh.start()
         # M38 F2: sweep orphan chat-search rows, then index unindexed chats in the background.
         from the_one.db._chat_search_backfill import start_backfill
 
@@ -540,6 +541,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _db_session_changes.add_listener(_sessions_push.notify)
         # M38 F1 DD2: record each finished web reply (unregistered after the turn drain).
         set_turn_end_hook(_read_state.make_turn_end_hook(get_connection))
+        await subagents_wiring.startup_sweep()  # M41: before the scheduler's catch-up runs
         # M33 F1 L5: the routine scheduler starts last (its first step is the
         # startup sweep and catch-up pass, run on its own task so boot is not
         # delayed). A scheduler failure never blocks boot.
@@ -605,6 +607,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if _inflight_resume_tasks:
             with contextlib.suppress(Exception):
                 await asyncio.gather(*list(_inflight_resume_tasks), return_exceptions=True)
+        await subagents_wiring.shutdown_drain()  # M41: every ending written before the drains below
         # M38 F1: the turns are drained; settle the viewing marks, then stop recording.
         await _viewing_reg.drain_marks()
         set_turn_end_hook(None)
@@ -656,7 +659,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # M16 F05 L02: drain the daily model-catalog refresh loop beside the
         # purge drain. Cancels the task and suppresses CancelledError.
         try:
-            await _model_catalog_refresh_shutdown_drain()
+            await catalog_refresh.shutdown_drain()
         except Exception:
             logger.exception("model-catalog refresh shutdown failed")
         try:
@@ -1713,6 +1716,7 @@ async def _evict_deleted_sessions(session_ids: list[str]) -> list[str]:
         batch = await _cancel_session_tasks(sid, _sessions.get(sid))
         if batch:
             await asyncio.wait(batch, timeout=_EVICT_CANCEL_WAIT_SECONDS)
+        subagents_wiring.stop_chat(sid)  # M41 DD13: the rows are gone; cancel the live tasks
         with contextlib.suppress(Exception):
             await _broadcast_to_session(sid, {"type": "session_deleted", "session_id": sid})
     if session_ids:
@@ -1777,55 +1781,6 @@ async def _chat_history_purge_shutdown_drain() -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await task
     _chat_history_purge_task = None
-
-
-# ── Daily model-catalog refresh ───────────────────────────────────────────
-
-_catalog_refresh_task: asyncio.Task | None = None
-
-
-def _get_catalog_refresh_check_interval() -> int:
-    """THE_ONE_CATALOG_REFRESH_CHECK_INTERVAL_SECONDS at call time; default 3600
-    (coarse — the due-check gates the actual 24h refresh). Floored at 60s
-    so a 0/negative value can't tight-loop."""
-    raw = os.environ.get("THE_ONE_CATALOG_REFRESH_CHECK_INTERVAL_SECONDS")
-    if raw is None:
-        return 3600
-    try:
-        return max(60, int(raw))
-    except ValueError:
-        logger.warning(
-            "THE_ONE_CATALOG_REFRESH_CHECK_INTERVAL_SECONDS=%r not an int; using 3600", raw
-        )
-        return 3600
-
-
-async def _model_catalog_refresh_loop() -> None:
-    """Due-based daily model-catalog refresh. Catch-up on entry, then sleep+recheck.
-    M16 F05 L02 — mirrors _chat_history_purge_loop (F03 L3)."""
-    from the_one.llm.model_catalog import _refresh_due, refresh_catalog_cache
-
-    async def _maybe_refresh() -> None:
-        try:
-            if _refresh_due():
-                await refresh_catalog_cache()
-        except Exception:
-            logger.exception("model-catalog refresh pass raised; continuing")
-
-    await _maybe_refresh()  # startup catch-up (guarded)
-    while True:
-        await asyncio.sleep(_get_catalog_refresh_check_interval())
-        await _maybe_refresh()
-
-
-async def _model_catalog_refresh_shutdown_drain() -> None:
-    global _catalog_refresh_task
-    task = _catalog_refresh_task
-    if task is not None and not task.done():
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-    _catalog_refresh_task = None
 
 
 # ── Session health classification ────────────────────────────────────────
@@ -2877,16 +2832,15 @@ async def _process_and_broadcast(
     # M27 F2 DD5: the notes tools' per-turn context (write budget, origin
     # session). Set HERE, around the one `agent.step`, so the WebSocket path
     # and the REST `/api/chat` handler (which calls this directly) both get it.
-    turn_token = current_turn.set(
-        TurnContext(
-            peer=None,
-            session_id=session.id,
-            routine_id=routine.get("id") if routine is not None else None,
-            routine_name=routine.get("name") if routine is not None else None,
-            routine_sources=_routine_turn_sources(routine),
-            page=page,
-        )
+    turn_ctx = TurnContext(
+        peer=None,
+        session_id=session.id,
+        routine_id=routine.get("id") if routine is not None else None,
+        routine_name=routine.get("name") if routine is not None else None,
+        routine_sources=_routine_turn_sources(routine),
+        page=page,
     )
+    turn_token = current_turn.set(turn_ctx)
 
     async def _save_and_notify_cancel() -> None:
         # Shared by both cancel sites. Tags a connector chat's cancelled
@@ -3145,6 +3099,7 @@ async def _process_and_broadcast(
         )
     finally:
         current_turn.reset(turn_token)
+        subagents_wiring.end_turn(turn_ctx)  # synchronous, no await (M41 DD13)
 
     # F5 L4: apply visibility tagging if this is a connector-
     # attached session. Runs whether agent.step succeeded or
@@ -3239,7 +3194,8 @@ async def _resume_paused_session(session: Session) -> None:
     # ``_spawn_message_processing``'s set/reset pattern.
     csid_token = current_chat_session_id.set(session.id)
     # M27 F2 DD5: a resumed turn gets a fresh notes write budget (accepted).
-    turn_token = current_turn.set(TurnContext(peer=None, session_id=session.id))
+    resume_ctx = TurnContext(peer=None, session_id=session.id)
+    turn_token = current_turn.set(resume_ctx)
 
     # M16 F06 L01: resume-path usage accumulator. Initialise before the
     # loop so the settle write (outside the try/except) sees accumulated
@@ -3303,6 +3259,7 @@ async def _resume_paused_session(session: Session) -> None:
     finally:
         current_turn.reset(turn_token)
         current_chat_session_id.reset(csid_token)
+        subagents_wiring.end_turn(resume_ctx)  # synchronous, no await (M41 DD13)
 
     # F5 L4: symmetric storage-edge shim for the resume path.
     # No USER override here — resume has no new WS-typed USER message;
@@ -3638,6 +3595,7 @@ async def chat(request: Request) -> dict[str, Any]:
             return {"error": f"Cannot start chat: {exc}"}
 
     if user_input == "/reset":
+        await subagents_wiring.reset_chat(session.id)
         session.agent.reset()
         session.history.clear()
         session.title = "New chat"
@@ -3666,6 +3624,7 @@ async def chat_reset(request: Request) -> dict[str, str]:
     session_id = payload.get("session_id")
     if session_id and session_id in _sessions:
         s = _sessions[session_id]
+        await subagents_wiring.reset_chat(s.id)
         s.agent.reset()
         s.history.clear()
         s.title = "New chat"
@@ -3980,6 +3939,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
             if action == "delete_session":
                 sid = payload.get("session_id")
                 if sid:
+                    subagents_wiring.stop_chat(sid)  # M41 DD13, before the delete
                     _viewing_reg.clear_shows_if(ws, sid)
                     # Remove from memory — under _sessions_lock to serialize
                     # with the reaper. F05 L01.
@@ -4053,6 +4013,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                 await _send_proposals_snapshot(ws, session.id, session.agent_name)
 
             if validated.user_input == "/reset":
+                await subagents_wiring.reset_chat(session.id)
                 session.agent.reset()
                 session.history.clear()
                 session.title = "New chat"

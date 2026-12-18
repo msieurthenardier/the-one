@@ -84,14 +84,16 @@ class TurnContext:
     """Mutable per-turn context set around ``agent.step`` (Mission 27 F2, DD5).
 
     Tools MUTATE this shared object (``writes += 1``) and never call
-    ``current_turn.set()`` themselves: ``asyncio.wait_for`` runs a tool in a
-    copied context, so a ``set`` inside a tool is lost while a mutation of the
-    object is visible to the caller. ``session_id`` is the origin session for
+    ``current_turn.set()`` themselves: on Python 3.12 ``asyncio.wait_for`` runs
+    a tool in the caller's own task and context, so a ``set`` inside a tool
+    would leak into the rest of the step, while a mutation of the object is
+    simply visible to the caller. ``session_id`` is the origin session for
     notes (it covers the REST path, which does not set
     ``current_chat_session_id``).
 
     EVERY new ``agent.step`` / ``resume_after_auth`` call site must set this
-    (see ``the_one/agents.md`` "Agent notes").
+    (see ``the_one/agents.md`` "Agent notes"). The sub-agent driver
+    (``the_one/subagents/driver.py::drive``) is one: it sets its own context.
     """
 
     peer: TurnPeer | None = None
@@ -106,6 +108,10 @@ class TurnContext:
     # M36 F3 L4: the page the operator sent this turn from, ``{"line", "descriptor"}``
     # (GleepGlorp drawer turns only; None for every other turn).
     page: dict | None = None
+    # M41 F1 L5 (DD4): the ids of the sub-agent runs this turn started. ``start_subagent``
+    # appends (never sets); the turn's end stops exactly these, and a wait with no ids covers
+    # exactly these.
+    subagent_runs: list[str] = field(default_factory=list)
 
 
 current_turn: ContextVar[TurnContext | None] = ContextVar("current_turn", default=None)

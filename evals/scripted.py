@@ -18,6 +18,8 @@ from typing import Any
 from the_one.llm.base import LLMProvider, Message, TokenUsage, ToolCall
 
 DEFAULT_USAGE = TokenUsage(input_tokens=10, output_tokens=5)
+# What a scripted sub-agent says when its parent's provider was given no script for it.
+DEFAULT_SUBAGENT_REPORT = "Done. I found nothing to add."
 
 
 def text(content: str, *, input_tokens: int = 10, output_tokens: int = 5) -> Message:
@@ -50,11 +52,34 @@ class ScriptedProvider(LLMProvider):
 
     name = "scripted"
 
-    def __init__(self, script: list[Message | BaseException], *, supports_tools: bool = True):
+    def __init__(
+        self,
+        script: list[Message | BaseException],
+        *,
+        supports_tools: bool = True,
+        subagent_scripts: list[list[Message | BaseException]] | None = None,
+    ):
         super().__init__()
         self.script: list[Message | BaseException] = list(script)
         self.calls: list[dict[str, Any]] = []
         self._supports_tools = supports_tools
+        # M41 F1 L7: the scripts this run's sub-agents play, one list per sub-agent in the order
+        # they are built. A sub-agent beyond the list plays the default one-line report. A
+        # sub-agent never shares its parent's script: ``for_subagent`` makes it a provider of
+        # its own.
+        self._subagent_scripts = [list(s) for s in subagent_scripts or []]
+        self.subagents: list[ScriptedProvider] = []
+
+    def for_subagent(self) -> ScriptedProvider:
+        """The provider the next-built sub-agent runs on (the harness's provider patch calls
+        this while a sub-agent is being built)."""
+        script = self._subagent_scripts.pop(0) if self._subagent_scripts else None
+        provider = ScriptedProvider(
+            script if script is not None else [text(DEFAULT_SUBAGENT_REPORT)],
+            supports_tools=self._supports_tools,
+        )
+        self.subagents.append(provider)
+        return provider
 
     async def supports_tools(self) -> bool:
         return self._supports_tools

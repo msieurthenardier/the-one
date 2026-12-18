@@ -43,8 +43,9 @@ CONFIGS = ("bare", "all-on", "tool-free")
 # owned by the variant's own agent name. name -> (base config, attempt).
 CONNECTOR_VARIANTS = {"bare-connector": ("bare", 90), "all-on-connector": ("all-on", 91)}
 # Measured and counted but outside the prompt fingerprint: the all-on agent with Routines on
-# (M33 F2 L4). Loaded only when its file exists, so a custom measure directory needs no copy.
-EXTRA_CONFIGS = ("routines-on",)
+# (M33 F2 L4) and with the Sub-agents switch on (M41 F1 L7). Loaded only when its file exists,
+# so a custom measure directory needs no copy.
+EXTRA_CONFIGS = ("routines-on", "subagents-on")
 ALL_CONFIGS = (*CONFIGS, *CONNECTOR_VARIANTS, *EXTRA_CONFIGS)
 # the starting tools that exist only for a connector-mapped agent's benefit (DD13 a')
 CONNECTOR_TOOLS = ("send_to_platform_channel", "find_platform_destination")

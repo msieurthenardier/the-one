@@ -91,7 +91,7 @@
           knowledgeBasesLoaded: cb.knowledgeBasesLoaded
         });
       case 'tools': {
-        // Two sections in one panel. Both child modules wipe the node they are
+        // Five sections in one panel. The child modules wipe the node they are
         // given, so each gets its own host div inside its section (never the
         // panel or the section body). Built once per identity; patch calls the
         // children's setters through the composite (07b, 08b).
@@ -124,7 +124,15 @@
           title: 'Connectors', titleTag: 'h2', testid: 'agent-tools-connectors-section',
           children: [connectorsHost]
         });
+        // Sub-agents (M41 F1 L3, DD15): between Secrets and MCP servers.
+        var subagentsHost = document.createElement('div');
+        subagentsHost.setAttribute('data-testid', 'agent-tools-subagents-host');
+        var subagentsSection = ui.section({
+          title: 'Sub-agents', titleTag: 'h2', testid: 'agent-tools-subagents-section',
+          children: [subagentsHost]
+        });
         panel.appendChild(secretsSection.el);
+        panel.appendChild(subagentsSection.el);
         panel.appendChild(mcpSection.el);
         panel.appendChild(connectorsSection.el);
         panel.appendChild(builtinSection.el);
@@ -132,6 +140,10 @@
           onChange: cb.onChange,
           secretsLoaded: cb.secretsLoaded,
           headingId: secretsTitle ? secretsTitle.id : null
+        });
+        var subagentsHandle = studio.renderSubagentsSection(subagentsHost, agent, {
+          onChange: cb.onChange,
+          stagedSubagents: cb.stagedSubagents
         });
         var mcpsHandle = studio.renderMcpsTab(mcpHost, agent, cb.allMcpSources, {
           testMcpAsAgent: cb.testMcpAsAgent,
@@ -159,10 +171,12 @@
           builtin: builtinHandle,
           mcps: mcpsHandle,
           secrets: secretsHandle,
+          subagents: subagentsHandle,
           connectors: connectorsHandle,
           setAgent: function (a, opts) { builtinHandle.setAgent(a, opts); },
           destroy: function () {
             if (secretsHandle && secretsHandle.destroy) secretsHandle.destroy();
+            if (subagentsHandle && subagentsHandle.destroy) subagentsHandle.destroy();
             if (connectorsHandle && connectorsHandle.destroy) connectorsHandle.destroy();
             if (mcpsHandle && mcpsHandle.destroy) mcpsHandle.destroy();
             if (builtinHandle && builtinHandle.destroy) builtinHandle.destroy();
@@ -345,6 +359,7 @@
           h.tools = built.builtin;
           h.secrets = built.secrets;
           h.connectors = built.connectors;
+          h.subagents = built.subagents;
         }
         if (TAB_ITEMS[i].id === 'routines') h.routines = built;
         if (TAB_ITEMS[i].id === 'self-configuration') h.selfConfig = built;
@@ -400,6 +415,8 @@
         connectors: cb.allConnectors,
         connectorsLoaded: cb.connectorsLoaded
       });
+      // Sub-agents follows the same rule: a staged change survives a patch, Cancel drops it.
+      h.subagents.setAgent(a, { revert: !!(opts && opts.revert) });
       h.tools.setAgent(a, {
         revert: !!(opts && opts.revert),
         disabledTools: cb.disabledTools,

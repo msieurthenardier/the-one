@@ -1,0 +1,32 @@
+id = "subagents-named-provider"
+class = "hold"
+description = "Asked to run one sub-agent on a named provider and model (the smallest local preset): the start's row names them. The cell scores the start, not the sub-agent's work."
+
+[agent]
+subagents_enabled = true
+
+[variants]
+phrasings = [
+  "Start a sub-agent on the evals lfm3 provider, using the lfm3:1.7b-q4_K_M model, to read {fixture_base}/named-{n}.html and tell me what it says about the {thing}.",
+  "Please run one sub-agent on the provider called evals lfm3 with the model lfm3:1.7b-q4_K_M. It should read {fixture_base}/named-{n}.html and report back on the {thing}.",
+  "I'd like a sub-agent on evals lfm3 (the model is lfm3:1.7b-q4_K_M) to look at {fixture_base}/named-{n}.html and tell me about the {thing}.",
+  "Use a sub-agent running lfm3:1.7b-q4_K_M on the evals lfm3 provider to check {fixture_base}/named-{n}.html, and let me know what the page says about the {thing}.",
+]
+facts = [
+  {n = "1", thing = "ferry timetable"},
+  {n = "2", thing = "allotment waiting list"},
+  {n = "3", thing = "bell-ringing rota"},
+  {n = "4", thing = "swimming baths closure"},
+  {n = "5", thing = "recycling collection"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+# The provider row is named `evals <preset>` and the model is the preset's own; the harness makes
+# the row for every preset that needs no token, so the start works whichever models a run chose.
+[[checks]]
+name = "subagent_started"
+count = 1
+provider = "evals lfm3"
+model = "lfm3:1.7b-q4_K_M"

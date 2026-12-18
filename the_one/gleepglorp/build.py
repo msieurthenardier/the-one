@@ -27,5 +27,6 @@ def gleepglorp_config(settings: GleepGlorpSettings) -> AgentConfig:
         notes_enabled=settings.memory,
         rich_visuals=False,
         routines_self_config_enabled=False,
+        subagents_enabled=False,
         chat_history_retention_days=settings.retention_days,
     )

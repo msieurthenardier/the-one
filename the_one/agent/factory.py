@@ -7,6 +7,7 @@ import logging
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
+from the_one.agent._source_index import _build_source_index
 from the_one.agent.config import AgentConfig
 from the_one.agent.core import CONTINUE_SCHEMA, SEARCH_TOOLS_SCHEMA, Agent
 from the_one.agent.platform_prompt import capabilities_from_registry
@@ -19,7 +20,6 @@ from the_one.llm import get_provider
 from the_one.llm.registry import PROVIDER_TYPE_MAP
 from the_one.naming import GLEEPGLORP_AGENT_NAME
 from the_one.secret_store.runtime import SecretResolver
-from the_one.self_configuration.constants import override_for
 from the_one.time_zones import CURRENT_TIME_TOOL_NAME
 from the_one.tools._search_tools import SearchTools
 from the_one.tools.base import Tool, ToolRegistry
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from the_one.mcp._tool_provider import MCPToolProvider
     from the_one.notes.tool_provider import NotesToolProvider
     from the_one.routines.tool_provider import RoutineToolProvider
+    from the_one.subagents.tool_provider import SubagentToolProvider
 
 logger = logging.getLogger(__name__)
 
@@ -125,104 +126,6 @@ def _kb_tool_is_disabled(tool: Tool, disabled_tools: list[str]) -> bool:
         if any(body.endswith("_" + disc) for disc in discriminators):
             return True
     return False
-
-
-async def _build_source_index(
-    config: AgentConfig,
-    agent_name: str,
-    source_index: dict[str, Any],
-) -> None:
-    """Populate ``source_index`` in-place for each attached MCP source.
-
-    Reads ``_cache.tools`` from the source's config (populated by the
-    source-edit page Refresh action), applies ``mcp_overrides`` filtering
-    via the shared ``filter_mcp_tools_by_override`` helper, and builds a
-    synthetic description from the filtered tool short-names. Sources with
-    empty ``_cache.tools`` are logged at WARNING and skipped.
-
-    All imports are lazy (inside the function body) to avoid the circular
-    import cycle: ``agent.__init__`` → ``agent.factory`` → ``db.repositories``
-    → ``agent.config`` → ``agent.__init__``. Any DB/MCP import that transitively
-    reaches ``the_one.agent`` must stay lazy here.
-
-    F10 L3: module-level helper so tests can patch
-    ``the_one.agent.factory.MCPSourceRepository`` (or
-    ``the_one.db.repositories.MCPSourceRepository``) without touching the
-    ``MCPToolProvider`` path. The function mutates ``source_index`` (passed
-    by reference) rather than returning it so the caller's variable binding
-    is preserved.
-    """
-    # Lazy imports — all of these transitively reach db.repositories which
-    # reaches agent.config, triggering the circular-import cycle if imported
-    # at module level in factory.py.
-    from the_one.db.connection import get_connection
-    from the_one.db.repositories import MCPSourceRepository
-    from the_one.encryption import get_encryptor
-    from the_one.mcp._tool import _normalize_source_name
-    from the_one.mcp._tool_provider import filter_mcp_tools_by_override
-    from the_one.mcp.types import MCPTool
-    from the_one.tools._search_tools import _build_synthetic_description
-
-    conn = await get_connection()
-    encryptor = get_encryptor(settings.data_dir)
-    repo = MCPSourceRepository(conn, encryptor)
-    for source_id in config.mcp_source_ids or []:
-        try:
-            source = await repo.get(source_id)
-        except (KeyError, Exception):
-            # KeyError: deleted source — already warned by
-            # MCPToolProvider.get_tools_for_agent; skip silently here.
-            # Other exceptions (e.g. DB connectivity): log + skip.
-            continue
-        # Sortie 09 DD4: a stored agent that uses its own credentials on this
-        # source reads its per-agent cache (only the build or the route fills it,
-        # so a cold row skips the source here); everyone else the shared `_cache`.
-        from the_one.mcp._agent_cache import per_agent_tools
-
-        per_agent, per_agent_payload, _ = await per_agent_tools(
-            conn, agent_name, config.mcp_overrides, source
-        )
-        if per_agent:
-            cached_tools_payload: list[dict[str, Any]] = per_agent_payload or []
-        else:
-            cached_tools_payload = source.config.get("_cache", {}).get("tools") or []
-        if not cached_tools_payload:
-            logger.warning(
-                "agent %r: MCP source %r has no cached tools; "
-                "refresh on source-edit page to enable discovery "
-                "via search_tools",
-                agent_name,
-                source.name,
-            )
-            continue
-        # Reconstruct MCPTool objects from cached payload for the filter
-        # helper. MCPTool has FIVE required fields; the _cache.tools payload
-        # only stores the first three — pass None for output_schema and
-        # annotations so the frozen dataclass constructs cleanly.
-        cached_mcp_tools = [
-            MCPTool(
-                name=t["name"],
-                description=t.get("description", ""),
-                input_schema=t.get("input_schema", {"type": "object", "properties": {}}),
-                output_schema=None,
-                annotations=None,
-            )
-            for t in cached_tools_payload
-        ]
-        override_payload = override_for(config.mcp_overrides, source)
-        filtered = filter_mcp_tools_by_override(cached_mcp_tools, source, override_payload)
-        prefixed_names = [
-            f"mcp__{_normalize_source_name(source.name)}__{mt.name}" for mt in filtered
-        ]
-        synthetic_description = _build_synthetic_description(
-            source.name,
-            [mt.name for mt in filtered],
-            char_cap=200,
-        )
-        source_index[source.name] = {
-            "synthetic_description": synthetic_description,
-            "tool_names_prefixed": prefixed_names,
-        }
 
 
 # M19 F01 L02: the provider-type → registry-name map now lives in
@@ -343,6 +246,7 @@ class AgentFactory:
         kb_provider: "KBToolProvider | None" = None,
         notes_provider: "NotesToolProvider | None" = None,
         routines_provider: "RoutineToolProvider | None" = None,
+        subagents_provider: "SubagentToolProvider | None" = None,
     ) -> None:
         self.store = store
         self.tool_providers = tool_providers or [BuiltinToolProvider()]
@@ -377,6 +281,11 @@ class AgentFactory:
             routines_provider if routines_provider is not None else _RoutineToolProvider()
         )
 
+        # Mission 41 F1 L5 (DD3): the sub-agent tools; the default provider holds this factory.
+        from the_one.subagents.tool_provider import SubagentToolProvider as _SubagentProvider
+
+        self.subagents_provider = subagents_provider or _SubagentProvider(self)
+
     async def create(self, name: str = GLEEPGLORP_AGENT_NAME) -> Agent:
         """Create an Agent instance from a named config.
 
@@ -397,8 +306,32 @@ class AgentFactory:
             return await self._build(gleepglorp_config(gg), gleepglorp=True)
         return await self._build(await self._load_config(name))
 
-    async def _build(self, config: AgentConfig, *, gleepglorp: bool = False) -> Agent:
-        """Build an Agent from a resolved config (a stored agent's, or GleepGlorp's)."""
+    async def build_subagent(self, config: AgentConfig) -> Agent:
+        """Build a sub-agent from its copied config (M41 DD9): the same build, with the notes
+        layer left out of the prompt. ``the_one.subagents.config`` makes the config."""
+        return await self._build(config, subagent=True)
+
+    async def _build(
+        self, config: AgentConfig, *, gleepglorp: bool = False, subagent: bool = False
+    ) -> Agent:
+        """Build an Agent from a resolved config (a stored agent's, or GleepGlorp's).
+
+        A build that raises or is cancelled after the provider client was made closes the
+        client (M41), so a refused or abandoned build leaks no connection pool."""
+        made: list[Any] = []
+        try:
+            return await self._build_agent(config, gleepglorp, subagent, made)
+        except BaseException:
+            for client in made:
+                try:
+                    await asyncio.wait_for(client.aclose(), timeout=5)
+                except Exception:  # noqa: BLE001 - best effort; the build's error is the news
+                    logger.debug("Could not close a provider client after a failed build")
+            raise
+
+    async def _build_agent(
+        self, config: AgentConfig, gleepglorp: bool, subagent: bool, made: list[Any]
+    ) -> Agent:
         name = config.name
 
         if config.provider_config_id is None:
@@ -461,6 +394,7 @@ class AgentFactory:
             provider_kwargs["access_token"] = provider_config.api_key
 
         llm = get_provider(registry_name, **provider_kwargs)
+        made.append(llm)
 
         # 2. Load tool-level configs and agent-level overrides for the
         # tool policy resolver. Resolved per-agent — Decision 8's
@@ -538,7 +472,10 @@ class AgentFactory:
             # DD1: GleepGlorp's config carries no MCP, knowledge or routines (its notes are
             # its own, behind the `memory` setting).
             assert not (
-                config.mcp_source_ids or config.kb_ids or config.routines_self_config_enabled
+                config.mcp_source_ids
+                or config.kb_ids
+                or config.routines_self_config_enabled
+                or config.subagents_enabled
             )
         if self.mcp_provider is not None and config.mcp_source_ids:
             built_mcp_tools = await self.mcp_provider.get_tools_for_agent(config, agent_name=name)
@@ -669,6 +606,15 @@ class AgentFactory:
             for tool in routine_tools:
                 registry.register(tool)
 
+        # Mission 41 F1 L5 (DD3): the sub-agent tools, the same way (the switch is their control).
+        subagent_tools: list[Tool] = []
+        if self.subagents_provider is not None:
+            subagent_tools = await self.subagents_provider.get_tools_for_agent(
+                config, agent_name=name
+            )
+            for tool in subagent_tools:
+                registry.register(tool)
+
         # Sortie 29 leg 5: `view_chat_image`, every agent and GleepGlorp, outside the filters.
         from the_one.tools.image_tools import view_image_tools
 
@@ -727,8 +673,8 @@ class AgentFactory:
             loaded_schemas.append(notes_tool.to_schema())
             loaded_tool_names.add(notes_tool.name)
 
-        # Mission 33 F2 L3 (DD1): seed the routine tools the same way.
-        for routine_tool in routine_tools:
+        # Mission 33 F2 L3 (DD1): seed the routine tools the same way (and M41's sub-agent tools).
+        for routine_tool in [*routine_tools, *subagent_tools]:
             loaded_schemas.append(routine_tool.to_schema())
             loaded_tool_names.add(routine_tool.name)
 
@@ -803,6 +749,7 @@ class AgentFactory:
                 exec_tools=caps.exec_tools,
                 tools_preloaded=caps.tools_preloaded,
                 visuals=caps.visuals,
+                include_notes=not subagent,
             )
 
         # 4. Create agent
@@ -826,7 +773,7 @@ class AgentFactory:
         # construction (the Agent does not exist while tools are built).
         for notes_tool in notes_tools:
             notes_tool.bind_agent(agent)  # type: ignore[attr-defined]
-        for routine_tool in routine_tools:
+        for routine_tool in [*routine_tools, *subagent_tools]:
             routine_tool.bind_agent(agent)  # type: ignore[attr-defined]
         if gleepglorp:
             propose_tool.bind_agent(agent)

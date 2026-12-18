@@ -643,7 +643,7 @@ class Agent:
                 # ``asyncio.wait_for`` cancels the wrapped coroutine on expiry;
                 # a tool that swallows ``CancelledError`` may not return promptly
                 # — the guarantee is best-effort on tool cooperation.
-                timeout = _get_tool_call_timeout()
+                timeout = getattr(tool, "call_timeout_seconds", None) or _get_tool_call_timeout()
                 output = await asyncio.wait_for(tool.execute(**args), timeout=timeout)
                 if isinstance(output, ToolOutput):
                     # Sortie 29 DD4: text plus images; the images are prepared off the loop.

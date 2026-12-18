@@ -101,6 +101,12 @@ class Tool(ABC):
     # caller and lets future tools opt in without editing ``_execute_tool``.
     truncation_direction: Literal["head", "tail"] = "head"
 
+    # M41 DD1: a tool that legitimately runs longer than the loop's per-call limit (the wait for
+    # sub-agents) declares its own, in seconds. ``None`` means the environment's limit
+    # (``THE_ONE_TOOL_CALL_TIMEOUT_SECONDS``, 120 by default). May be a property: it is read
+    # at call time.
+    call_timeout_seconds: float | None = None
+
     # Default Config is `_EmptyConfig`, NOT bare `BaseModel` —
     # Pydantic v2's `BaseModel()` raises `PydanticUserError`. Subclasses
     # override `Config` with their own `BaseModel` schema as F3+ adds

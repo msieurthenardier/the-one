@@ -10,6 +10,7 @@ import aiosqlite
 
 import the_one.db._chat_images as _chat_images
 import the_one.db._chat_search as _chat_search
+import the_one.db._subagent_runs as _subagent_runs
 from the_one.db._migrations_v48_v49 import (
     _v48_rewrite_routines,
     _v49_drop_columns,
@@ -19,7 +20,7 @@ from the_one.db._provider_types import PROVIDER_TYPES
 
 logger = logging.getLogger(__name__)
 
-CURRENT_VERSION = 63
+CURRENT_VERSION = 64
 
 # Render the provider-type CHECK constraint as a comma-separated SQL
 # literal list, sourced from PROVIDER_TYPES. Both SCHEMA_V1 (fresh-DB
@@ -3494,6 +3495,13 @@ PRAGMA foreign_keys=ON;
         await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (63,))
         await conn.commit()
         version = 63
+
+    if version < 64:
+        # Mission 41 F1 DD2/DD12 — sub-agents: two operator-owned agents columns and the record.
+        await _subagent_runs.migrate_v64(conn)
+        await conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (?)", (64,))
+        await conn.commit()
+        version = 64
 
     # Mission 38 F2 DD3 — on every start: create the FTS table when missing and capable.
     await _chat_search.ensure_index(conn)

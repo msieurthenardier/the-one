@@ -1,9 +1,10 @@
 """Declarative scenarios (DD2) read with ``tomllib``.
 
 A scenario file declares: ``id``, ``class`` and ``description``; the agent setup
-(``[agent]``: persona, ``notes_enabled``, ``routines_enabled``, ``rich_visuals``, rules,
-seeded notes, knowledge-base fixtures, ``tools_off``, ``builder`` and ``web_access`` for the
-built-in GleepGlorp assistant, with its ``[app]`` rows); the clock (``[clock]``);
+(``[agent]``: persona, ``notes_enabled``, ``routines_enabled``, ``subagents_enabled`` and
+``subagents_limit``, ``rich_visuals``, rules, seeded notes, knowledge-base fixtures,
+``tools_off``, ``builder`` and ``web_access`` for the built-in GleepGlorp assistant, with its
+``[app]`` rows); the clock (``[clock]``);
 ``[variants]`` (phrasings x facts, DD9); one or more ``[[conversations]]`` (each a list of
 user ``turns``; a new conversation means a freshly built agent); and ``[[checks]]``.
 
@@ -54,6 +55,8 @@ _AGENT_KEYS = {
     "kb",
     "max_iterations",
     "routines_enabled",
+    "subagents_enabled",
+    "subagents_limit",
     "rich_visuals",
     "builder",
     "web_access",
@@ -62,7 +65,18 @@ _AGENT_KEYS = {
 # The agent builders a scenario can name (``agent.builder``): the built-in GleepGlorp assistant.
 BUILDERS = ("gleepglorp",)
 # The ``[agent]`` keys a builder scenario may not set (the assistant has none of them).
-_BUILDER_REFUSES = ("kb", "routines_enabled", "persona", "rules", "rich_visuals", "max_iterations")
+_BUILDER_REFUSES = (
+    "kb",
+    "routines_enabled",
+    "subagents_enabled",
+    "subagents_limit",
+    "persona",
+    "rules",
+    "rich_visuals",
+    "max_iterations",
+)
+# The sub-agent limit's bounds (``the_one.db._subagent_runs.LIMIT_MIN`` and ``LIMIT_MAX``).
+SUBAGENTS_LIMIT_RANGE = (1, 20)
 _APP_KEYS = {"agents", "mcp_servers", "secrets", "providers", "knowledge_bases"}
 # The provider types a seeded ``[app.providers]`` row may take (the stored ``type`` values; the
 # seed never builds a live client, so any is inert).
@@ -237,6 +251,10 @@ class Scenario:
     notes_enabled: bool = False
     tools_off: bool = False
     routines_enabled: bool = False
+    # The sub-agent switch (operator-owned, set after the agent row is saved) and its optional
+    # limit (None: the stored default).
+    subagents_enabled: bool = False
+    subagents_limit: int | None = None
     # None: omitted, so the product default (on) applies (Mission 35 F1 L4).
     rich_visuals: bool | None = None
     rules: list[str] = field(default_factory=list)
@@ -644,9 +662,29 @@ def parse_scenario(
             raise _fail(path, f"agent.{key}", "unknown field")
     if "persona" in agent:
         sc.persona = _expect(path, agent, "persona", str, "agent.persona")
-    for flag in ("notes_enabled", "tools_off", "routines_enabled", "skip_empty_final_reply"):
+    for flag in (
+        "notes_enabled",
+        "tools_off",
+        "routines_enabled",
+        "subagents_enabled",
+        "skip_empty_final_reply",
+    ):
         if flag in agent:
             setattr(sc, flag, _expect(path, agent, flag, bool, f"agent.{flag}"))
+    if "subagents_limit" in agent:
+        lim = _expect(path, agent, "subagents_limit", int, "agent.subagents_limit")
+        lo, hi = SUBAGENTS_LIMIT_RANGE
+        if not lo <= lim <= hi:
+            raise _fail(path, "agent.subagents_limit", f"must be from {lo} to {hi}")
+        if not sc.subagents_enabled:
+            raise _fail(path, "agent.subagents_limit", "needs agent.subagents_enabled = true")
+        sc.subagents_limit = lim
+    if sc.subagents_enabled and sc.tools_off:
+        raise _fail(
+            path,
+            "agent.subagents_enabled",
+            "cannot be combined with agent.tools_off (every start would be refused)",
+        )
     if "rich_visuals" in agent:
         sc.rich_visuals = _expect(path, agent, "rich_visuals", bool, "agent.rich_visuals")
     if "max_iterations" in agent:

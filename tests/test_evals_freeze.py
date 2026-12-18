@@ -104,7 +104,12 @@ SCORING_DIGESTS = {
     # #settings/about is not scored as a bad route. A route allow-list entry only.
     # Sortie 27 (leg-directed): `startup` added to _SETTINGS_SECTIONS likewise (a route
     # allow-list entry only; no check or score changes).
-    "checks.py": "f5f212da3fdb1a8bab910fd0a0eaabd2a09c500154ee8424b11afad35eab1b4c",
+    # M41 F1 L7 (leg-directed): checks.py gains RunTrace.subagents/subagents_enabled and the
+    # subagent_started, no_subagent_started, waited_before_reply and
+    # subagent_reports_self_contained checks (additive: no existing check or score changes).
+    # M41 F1 L8 (leg-directed): subagent_started with provider or model also requires the parent's
+    # start_subagent call to name both (a bare start runs on the parent's own provider).
+    "checks.py": "e9e7a490b19393cdd2f8317c7663ad3b489a1662e07efccd33315bcc24ecc103",
     "outcomes.py": "237504b33206c31673cbfc30b20c7ee8c99ddcfe8962ba45e96475a9d1b90ffd",
     "judge.py": "2d341a249779c75a3e2e6ffd880953312b04841b82471909e3c3fae880543916",
     # Sortie 23 leg 1 (the leg's own scope, DD8/DD9): harness.py imports `agent_names_in_use`
@@ -113,7 +118,11 @@ SCORING_DIGESTS = {
     # the seeded agent a connector entry row, whose owner is a foreign key to the agent.
     # Additive: no check or score changes, and the scenarios under evals/scenarios/ never
     # set the hook.
-    "harness.py": "77829eba58f66b6d63e2bb8d10e7298231d5738b402795c3128b6fec521cb30d",
+    # M41 F1 L7 (leg-directed): harness.py gains the Sub-agents switch setup, a chat row per
+    # conversation, the turn-end stop, the provider patch spanning the turns for switch-on
+    # scenarios, call attribution in CallRecorder and the harness-failure check. A scenario
+    # without the switch runs exactly as before (provider_patch/hook signatures unchanged).
+    "harness.py": "52cd2490033fcbdd4e8c38586b96c10250668f8205cda8b7e449853984f2885f",
 }
 # Sortie 11 leg 2: the scenarios, fixtures and judge fingerprint is pinned by the committed
 # `s11-platform.json` baseline (its `fingerprints.scenarios`), no longer a literal. Leg 3 must
@@ -129,6 +138,8 @@ MEASURE_DIGESTS = {
     ),
     # Mission 33 F2 L4: the all-on agent with Routines on (measured beside all-on, not instead).
     "routines-on.toml": "f804cc79de2818da5b04cf3e4310731996c00481dd038e7299d6be7679493c9c",
+    # M41 F1 L7: the all-on agent with Sub-agents on (measured beside all-on, not instead).
+    "subagents-on.toml": "fef1bcd0c58fd65d3591dd1e9809f37374ba8e79ef016c6692a1b2567586af4e",
     "tool-free.toml": "987bc2b1435b3a50a68731a686bf203c7c0a6159c9acde6ee393ff5601274c68",
 }
 
