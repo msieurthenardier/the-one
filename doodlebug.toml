@@ -1,9 +1,11 @@
 version = 1
 
 # Results records: stored changes are diffed against the merge base with `main`.
-# Needs doodlebug 0.3.0 or later.
+# Needs doodlebug 0.4.0 or later.
 [results]
 target = "main"
+# Evals (their harness and fixture pages) never go into stored changes.
+exclude = ["evals/**"]
 
 # Browser tests (Playwright, run through scripts/run-tests.sh): costly to run.
 [[tests]]
