@@ -1,6 +1,6 @@
 # Sortie: Leaner gates, picked by doodlebug
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
