@@ -514,7 +514,6 @@ _EMBEDDING_REAL_LOAD_MODULES = frozenset(
         "tests.test_evals_kb",
         "tests.test_evals_scenarios",
         "tests.test_evals_tokens",
-        "tests.test_test_history_search_model",
     }
 )
 

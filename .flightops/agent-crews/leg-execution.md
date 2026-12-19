@@ -11,7 +11,7 @@ The Flight Director (Mission Control) orchestrates this phase using the
 - **Model**: Sonnet
 - **Role**: Implements code changes. Also performs design reviews against real
   codebase to validate leg specs before implementation.
-- **Actions**: implement, fix-review-issues, commit, review-leg-design
+- **Actions**: implement, fix-review-issues, run-gate, commit, review-leg-design
 
 ### Reviewer
 - **Context**: project root (current working directory)
@@ -68,22 +68,41 @@ The Flight Director (Mission Control) orchestrates this phase using the
 1. Flight Director spawns **Developer** to commit the whole flight
 2. Developer commits code + artifacts in one commit, reports the commit ref
 
-### Gate tiers (M39; squawk 0478)
-1. A leg, a fix pass (review fix, HAT fix, post-gate change), a flight (before its commit)
-   and a squawk close on the standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`:
-   the unit tier in full, then at most 100 browser tests (the floors, the change's own edited
-   tests, the code the change touches, and 30 slots reserved for the query). It never runs the
-   full suite by itself: on a FULL change (harness paths, no map) it runs a capped set and its
-   last line says to run `make gate-full` before merge. The query is one plain sentence the
-   author writes first: what the leg or fix changed and what could break (the Flight
-   Director's flight gate writes it from the legs' objectives). The query has reserved slots,
-   so a specific query decides real picks: name the pages, controls and behaviours the change
-   touches.
-2. A HAT leg's inline fixes close on the standard gate (replacing the old "owning lanes plus
-   unit" rule). The flight log records the gate's query and its `standard gate: capped: ...`
-   and `standard gate: left out: ...` lines.
-3. `make gate-release` (both engines) runs only for a mission's last flight, a release and lane
-   budget readings. `make gate-full` runs both engines for now (DD10, while CI's browser job is down; Chromium only once CI runs again). The standard gate runs both engines by
+### Gate tiers (M39; squawk 0478; sortie 31)
+1. A Developer runs every gate; the Flight Director starts no gate and no test run, and reads the
+   result. A leg, a fix pass (review fix, HAT fix, post-gate change) and a squawk close on the
+   standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, run by the Developer who made
+   the change: the unit tier in full, then at most 100 browser tests (the floors, the change's
+   own edited tests, the code the change touches, and 30 slots reserved for the query, ranked
+   by doodlebug). It never runs the full suite by itself. On a FULL change (harness paths, an
+   unmapped path, no map) it runs the capped set and its last line says what ran and asks for
+   nothing more; copy that line like the others. A `the selector failed` line means the gate
+   did not pass (it exits non-zero): fix the selector and run the gate again. The query is one
+   plain sentence the author writes first: what the leg or fix changed and what could break.
+   The query has reserved slots, so a specific query decides real picks: name the pages,
+   controls and behaviours the change touches.
+2. A HAT leg's inline fixes close on the standard gate. The flight log records the gate's query
+   and every `standard gate:` line (`capped:`, `left out:`, `engines:`, `query:`, `picker:`
+   and the last line).
+3. The last leg's gate, and the last fix pass's, carries a flight-level sentence that the Flight
+   Director writes into the spawn prompt from the flight's legs, because the query orders every
+   candidate of the flight's whole diff. A flight or a sortie closes on the last leg's (or the
+   last fix pass's) gate, and a squawk on its own standard gate, when nothing changed after it.
+   The **tree fingerprint** is the evidence: one hash over the diff against `HEAD` and the
+   contents of the untracked files (gitignored files are outside it by design), both outside
+   `missions/`, `sorties/`, `squawks/` and `.doodlebug/`:
+   `{ git diff HEAD --binary -- . ':(exclude)missions' ':(exclude)sorties' ':(exclude)squawks' ':(exclude).doodlebug'; git ls-files --others --exclude-standard -z -- . ':(exclude)missions' ':(exclude)sorties' ':(exclude)squawks' ':(exclude).doodlebug' | LC_ALL=C sort -z | xargs -0 -r sha256sum; } | sha256sum`
+   (one line; run it from the repo root). "Nothing changed" means the
+   fingerprint recorded at gate time equals the one at commit time; a root document
+   (`CLAUDE.md`, `the_one/agents.md`, `README.md`) counts, since unit doc pins read them.
+   `git status --short` stays in the record as a readable list only: it shows which paths are
+   modified, not their content, so a second edit to a modified file is invisible to it.
+   Otherwise (the fingerprints differ) the Flight Director spawns a Developer with the
+   "Developer: Run Gate" prompt to run the gate again.
+4. `make gate-release` (the unit tier, then every browser lane in both engines) runs before a
+   release tag only, and for a lane budget reading on a quiet host; a Developer spawned for it
+   runs it, with the same prompt. A mission's last flight closes on the standard gate like any
+   flight. `make gate-full` is a stub that points here. The standard gate runs both engines by
    itself when the selector names the engine harness or a dependency change (M39 F4).
 
 ### Outward steps (workflow dispatch, tag push, release)
@@ -100,7 +119,7 @@ A release closes on `make gate-release` before the tag.
 The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
 run in planned batches with a checkpoint commit at each batch end, and one HAT
 closes the flight.
-1. Each leg runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
+1. Each leg's Developer runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
    test-unit` plus a hand-picked lane is allowed only for quick iteration before it.
 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
    deleted selector, class, testid and moved path, and for exact pins of any response
@@ -121,6 +140,12 @@ The Flight Director substitutes these variables in prompts at runtime:
 | `{leg-artifact-path}` | Path to the leg artifact file | review-leg-design |
 | `{working-directory}` | Resolved working directory for the agent (project root for branch strategy, worktree path for worktree strategy) | All prompts |
 | `{reviewer-issues}` | Full text of reviewer feedback (dynamic) | fix-review-issues |
+| `{gate-fingerprint}` | The tree fingerprint recorded after the last gate's run (the value from the Developer's report) | commit |
+
+The "Developer: Run Gate" prompt has no variable of its own and no signal of its own: the
+gate kind (`make gate` or `make gate-release`) and the query come in the spawn prompt. A gate
+that passed ends in the Developer's report alone; a gate that failed or could not run ends in
+`[BLOCKED:reason]`.
 
 ## Prompts
 
@@ -254,9 +279,13 @@ what could break (for example, "the chat composer's send button and its disabled
 reply no longer appearing in the transcript"). Run `THE_ONE_TEST_NETNS=1 make gate
 QUERY='...'` with the query in single quotes (the gate runs at most 100 browser tests: the
 floors, the change's own edited tests, the code the change touches, and 30 slots reserved
-for the query). Copy the query and the gate's `standard gate: capped: ...` and
-`standard gate: left out: ...` lines (when present) into your flight log entry. On a FULL change the gate's
-last line says to run `make gate-full` before merge: state that in your report.
+for the query). Copy the query and every `standard gate:` line (the last line included) into
+your flight log entry. On a FULL change the last line says what ran and asks for nothing
+more. A `the selector failed` line means the gate did not pass: report it.
+
+Record the tree fingerprint (the command in "Gate tiers" item 3) before the gate run and
+after it; they must be equal (if not, say what changed) and both go in the flight log
+entry and the report.
 
 When done, update leg status to landed and report what you implemented and how you
 verified it. Do not commit. Signal [LAND:leg].
@@ -377,12 +406,52 @@ the provider delete response and the stale `{"status": "ok"}` pin reached the ga
 Before signalling, write one plain-language query that says what the fix changed and
 what could break, and run `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (the standard
 gate, the query in single quotes; `make test-unit` plus a hand-picked lane is for quick
-iteration only). Copy the query and the gate's `standard gate: capped: ...` and
-`standard gate: left out: ...` lines (when present) into your flight log entry and report them with the result; on a FULL change, state that
-`make gate-full` is needed before merge. This
-applies to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31:
-in Flights 4, 5 and 6 an untested late change failed the next gate). Signal
+iteration only). Copy the query and every `standard gate:` line (the last line included)
+into your flight log entry and report them with the result; on a FULL change the last line
+says what ran and asks for nothing more, and a `the selector failed` line means the gate
+did not pass. Record the tree fingerprint (the command in "Gate tiers" item 3) before the
+run and after it: they must be equal (if not, say what changed); report both. This applies
+to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31: in Flights 4,
+5 and 6 an untested late change failed the next gate). Signal
 [HANDOFF:review-needed] when fixes are complete.
+```
+
+### Developer: Run Gate
+
+```
+role: developer
+phase: gate
+project: {project-slug}
+flight: {flight-number}
+action: run-gate
+
+Run the gate the Flight Director names in this prompt: the standard gate,
+`THE_ONE_TEST_NETNS=1 DOODLEBUG_RUN_LABEL=agent:developer make gate QUERY='...'` with the
+query given here in single quotes (or in a file under the scratchpad, passed as
+`QUERY="$(cat <file>)"`), or `THE_ONE_TEST_NETNS=1 DOODLEBUG_RUN_LABEL=agent:developer make
+gate-release`. Do not change the query, and do not edit any file.
+
+Before it: read `uptime` and record the 1-minute load; record `git status --short` (a
+readable list) and the tree fingerprint (the command in "Gate tiers" item 3). Record the
+fingerprint again after the run: the two must be equal; if not, say what changed.
+
+Run it in the background with its output to a log in the session scratchpad (the directory
+the Flight Director names in the spawn prompt), never in the repo or `$HOME` (squawk 0410),
+and wait for its completion notification. One gate at a time. Do NOT start `sleep` timers,
+`while` or `until` wait loops or `pgrep` polls (squawk 0501). Kill only PIDs or PGIDs you
+recorded yourself (or the `.pgids` files `scripts/run-tests.sh --parallel` writes), never by
+name or pattern. Never add CPU, memory or I/O load to the host on purpose. Leave the
+`.doodlebug/results/` records in place, untracked.
+
+A gate that fails, or a `the selector failed` line, does not pass: re-run each failing test
+in isolation (gate-flake triage), report both results, and never act on a failing gate by
+editing code. Report; do not fix.
+
+Report: the query, every `standard gate:` line (copied exactly, the last line included), the
+unit tier's pass and skip counts, the `PARALLEL_RESULT` line, the exit code, the load before
+the run, the `git status --short` taken at gate time, the tree fingerprint before and after
+the run, and the selection of the newest `.doodlebug/results/` record. If the gate passed,
+end in the report alone: no signal. If it failed or could not run, signal [BLOCKED:reason] with what you found.
 ```
 
 ### Developer: Commit
@@ -394,8 +463,14 @@ project: {project-slug}
 flight: {flight-number}
 action: commit
 
-Review has passed for the whole flight. Commit all uncommitted changes (code +
-artifacts) in a single commit, following the Git Conventions in .flightops/ARTIFACTS.md.
-Include the artifact updates the Flight Director listed when spawning you.
-Report the commit ref.
+Review has passed for the whole flight. Before staging anything, recompute the tree
+fingerprint (the command in "Gate tiers" item 3) and compare it with the gate-time
+fingerprint {gate-fingerprint}. Do it before staging because `git add`
+of an untracked file moves it from the untracked list into the diff and changes the value.
+If they differ, do not commit: signal [BLOCKED:nothing-changed-check] with both values (the
+Flight Director then spawns "Developer: Run Gate").
+
+If they match, commit all uncommitted changes (code + artifacts) in a single commit,
+following the Git Conventions in .flightops/ARTIFACTS.md. Include the artifact updates the
+Flight Director listed when spawning you. Report the commit ref.
 ```

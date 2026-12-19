@@ -40,6 +40,7 @@ def as_json(sel: Selection) -> str:
         {
             "full": sel.full,
             "reason": sel.reason,
+            "full_kind": sel.full_kind,
             "files": sel.files,
             "floor_reasons": sel.smoke_reasons,
             "floor_trigger": sel.floor_trigger,

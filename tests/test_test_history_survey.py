@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.test_history import cap, common, survey, survey_render
+from scripts.test_history import cap, classify, common, survey, survey_render
 from scripts.test_map import store as map_store
 from tests._history_fixtures import CODE_FILE, commit, git, make_repo
 
@@ -166,7 +166,7 @@ def synthetic_inputs() -> cap.Inputs:
         breadths={**narrow, **broad},
         edited=[fn("e1")],
         files=[F],
-        similarity={fn("e1"): 0.4},
+        file_rank={F: 1},
         cap=5,
         units=[("a", "function", 3), ("b", "file", 400), ("c", "function", 9)],
     )
@@ -181,8 +181,11 @@ def test_analyse_ranks_one_range_under_the_old_rule_and_every_candidate() -> Non
     assert len(got.grid) == 3 * 2 * 4 * 2
     cell = got.grid[10, 25, 100, 1]
     assert cell.edited == 1 and cell.change + cell.query + cell.edited <= 5
-    assert cell.median_narrowest == 10 and cell.files == 1 and cell.top_share == 1.0
-    assert got.old_query.areas_run is None and cell.areas_run == 0
+    # the ranked query takes every slot the edited function leaves (reserve = free - edited)
+    assert (cell.change, cell.query) == (0, 4)
+    old = got.old_no_query  # the old rule: the legacy rule with no query
+    assert old.median_narrowest == 10 and old.files == 1 and old.top_share == 1.0
+    assert old.areas_run is None and cell.areas_run == 0
     assert [u[2] for u in got.units] == [400, 9, 3]  # by breadth, widest first
 
 
@@ -263,7 +266,8 @@ def test_the_markdown_and_json_carry_the_pin_the_rules_and_the_tables() -> None:
 
 
 def big_inputs(*, cap_: int = 100, edited: int = 0, flat: bool = False) -> cap.Inputs:
-    """15 files of 10 functions, every one a measured hit with a similarity: step 2 overflows.
+    """15 files of 10 functions, every one a measured hit in a file doodlebug ranked: step 2
+    overflows.
     The odd functions of each file are broad (breadth 400) with more hits; the even ones are
     narrow (breadth 10), or every breadth 10 when *flat*."""
     funcs: dict[str, list[str]] = {}
@@ -283,7 +287,7 @@ def big_inputs(*, cap_: int = 100, edited: int = 0, flat: bool = False) -> cap.I
         function_hits=hits,
         breadths=widths,
         edited=edit,
-        similarity={f: 0.5 for f in funcs},
+        file_rank={f: n for n, f in enumerate(sorted({classify.file_of(i) for i in funcs}), 1)},
         cap=cap_,
     )
 
@@ -296,7 +300,7 @@ def test_the_light_analysis_has_what_the_checks_read_and_no_grid() -> None:
     got = light(big_inputs(edited=3))
     assert got.overflow and got.grid == {} and got.inp is not None
     assert (got.edited_functions, got.edited_items) == (3, 3)
-    assert got.old_query.change == 100 and got.old_no_query.change == 100
+    assert got.old_no_query.change == 100
 
 
 def test_the_reserve_check_passes_when_the_query_gets_its_reserve() -> None:
@@ -313,7 +317,7 @@ def test_the_reserve_check_counts_an_effective_reserve_below_the_constant() -> N
 
 
 def test_the_reserve_check_fails_with_its_numbers_when_the_query_falls_short() -> None:
-    # 120 hits in only 4 files: 3b takes at most 3 a file (12 items), under the reserve of 30
+    # 120 hits in only 4 files: the quotas 8, 6, 4, 3 give 21 items, under the reserve of 30
     funcs = {
         f"tests/browser/test_f{k}.py::t{j}": [f"x{k}.{j}"] for k in range(4) for j in range(30)
     }
@@ -323,17 +327,17 @@ def test_the_reserve_check_fails_with_its_numbers_when_the_query_falls_short() -
         engines=("chromium",),
         function_hits=dict.fromkeys(funcs, 1),
         breadths={f: [10] for f in funcs},
-        similarity=dict.fromkeys(funcs, 0.5),
+        file_rank={f"tests/browser/test_f{k}.py": k + 1 for k in range(4)},
     )
     check = survey.check_reserve([light(inp, "short")])
     assert check.passed is False
     fail = next(line for line in check.lines if line.startswith("FAIL"))
-    assert "short: reserve 30 (want 30), query picks 12, free 100, edited items 0" in fail
+    assert "short: reserve 30 (want 30), query picks 21, free 100, edited items 0" in fail
 
 
 def test_the_reserve_check_has_no_verdict_without_an_overflowing_range_with_a_query() -> None:
     quiet = big_inputs()
-    quiet.similarity = {}
+    quiet.file_rank = {}  # the picker gave no ranking
     for rows in ([], [light(quiet)]):
         check = survey.check_reserve(rows)
         assert check.passed is None and check.lines[0].startswith("no ranges")
@@ -471,7 +475,7 @@ def test_the_survey_subcommand_is_registered() -> None:
 
 # --- the guard: the survey never reads the frozen failure cases ----------------------------------
 
-_GUARDED = ("survey.py", "survey_render.py")
+_GUARDED = ("survey.py", "survey_render.py", "survey_displace.py")
 _FORBIDDEN_STRINGS = ("replay-cases", "backtest_cases", "BACKTEST")
 
 
@@ -512,6 +516,6 @@ def test_the_guard_itself_flags_each_way_to_reach_the_cases() -> None:
     assert violations("import scripts.test_history.cases") == ["scripts.test_history.cases"]
     assert violations("from scripts.test_map import backtest") == ["scripts.test_map.backtest"]
     assert violations("p = 'scripts/replay-cases.json'") == ["replay-cases"]
-    assert violations("x = search.BACKTEST") == [".BACKTEST"]
+    assert violations("x = other.BACKTEST") == [".BACKTEST"]
     assert violations("x = cases.load()") == ["cases.load"]
-    assert violations("from scripts.test_history import search, cap") == []
+    assert violations("from scripts.test_history import describe, cap") == []

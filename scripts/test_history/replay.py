@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.test_history import cap, cases, catalog, classify, common, freshness, search, store
+from scripts.test_history import cap, cases, catalog, classify, common, describe, freshness, store
 from scripts.test_map import per_test_resolve, select
 from scripts.test_map import store as map_store
 
@@ -41,7 +41,6 @@ NOT_BLIND = "NOT BLIND: Flight 3 published every target's rank"
 BACKTEST = Path("scripts/test_map/backtest_cases.json")
 BACKTEST_KINDS = ("recorded", "derived")
 EXPECTED_WARNING = "is not an ancestor of the base"
-SEARCH_DOWN = "query ranking unavailable"
 
 
 @dataclass(frozen=True)
@@ -209,7 +208,7 @@ def backtest_units(repo: Path) -> list[tuple[dict[str, Any], Unit]]:
             f"{commit}^1..{commit}",
             commit,
             _cutoff_of(repo, commit),
-            search.strip_title(case.get("title") or ""),
+            describe.strip_title(case.get("title") or ""),
             tuple(case.get("breaking_paths") or ()),
         )
         out.append((case, unit))
@@ -278,7 +277,7 @@ def run_replay(repo: Path, *, write_capped: Path | None = None) -> dict[str, Any
     known = {r["test"] for r in records}
     known_files = {r["file"] for r in records}
     replayer = Replayer(repo, None, base)
-    units = [_unit(c, search.strip_title(c.get("subject") or "")) for c in found]
+    units = [_unit(c, describe.strip_title(c.get("subject") or "")) for c in found]
     groups = list(dict.fromkeys(units))  # cases sharing every input share one run
     out: dict[str, Any] = {
         "classifier_version": snapshot_info(directory).get("classifier_version"),
@@ -317,7 +316,7 @@ def run_replay(repo: Path, *, write_capped: Path | None = None) -> dict[str, Any
     }
     warnings = replayer.warnings(MAIN)
     out["warnings"] = warnings
-    out["search_unavailable"] = any(w.startswith(SEARCH_DOWN) for w in warnings)
+    out["ranking_unavailable"] = any(w.startswith(cap.PICKER_DOWN) for w in warnings)
     out["backtest"] = [_backtest_row(c, u, replayer, known_files) for c, u in backtest_units(repo)]
     if write_capped is not None:
         out["capped_files"] = _write_capped(write_capped, replayer, units)

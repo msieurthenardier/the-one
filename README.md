@@ -224,9 +224,9 @@ pip install -e ".[all-llms,dev]"
 pre-commit install   # ruff on every commit
 make up              # run the server in the background on 127.0.0.1:8484
 make test-unit       # unit tests
-make gate            # the standard gate: unit tests, then the browser tests your change touches (the full suite on a clone with no test map)
-make gate-full       # the full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
-make gate-release    # the release gate, both engines: unit tests, then every lane in Chromium and WebKit
+make gate            # the standard gate: unit tests, then at most 100 browser tests (the floor, the tests your change edits or touches, and 30 slots for your query) (a capped set on a clone with no test map)
+make gate-full       # a stub: it prints "gate-full is now gate-release (sortie 31)" and exits 2
+make gate-release    # the release gate, before a release tag: unit tests, then every lane in Chromium and WebKit
 make lint            # ruff check
 ```
 

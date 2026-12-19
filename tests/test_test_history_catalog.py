@@ -593,6 +593,26 @@ def test_the_cli_is_wired(monkeypatch, capsys):
     assert capsys.readouterr().out == "ok\n" * 3
 
 
+def test_every_command_in_the_usage_text_is_in_the_agents_md_section():
+    import re
+
+    from scripts.test_history import __main__ as cli
+
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "the_one" / "agents.md").read_text(encoding="utf-8")
+    section = text.split("## Test catalog (M40 F2)", 1)[1].split("\n## ", 1)[0]
+    names = re.findall(r"^([a-z][a-z-]+)\s", cli.__doc__, flags=re.M)
+    assert {"catalog", "report", "replay", "survey"} <= set(names)
+    assert not {"search", "search-check"} & set(names)  # removed in sortie 31
+    for name in names:
+        assert name in section, name
+    for sub in ("catalog show", "catalog sync [--collect]"):
+        assert sub in section, sub
+    assert "search-check" not in section and "vectors.py" not in section
+    claude = (root / "CLAUDE.md").read_text(encoding="utf-8")
+    assert '"Test catalog (M40 F2)"' in claude and "`search-check`" not in claude
+
+
 # common and report helpers
 
 

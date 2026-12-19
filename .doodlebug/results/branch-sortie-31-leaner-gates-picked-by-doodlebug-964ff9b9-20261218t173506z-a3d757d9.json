@@ -1,0 +1,217 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t173506z-a3d757d9",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:35:06Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "ca95af171a39e0d5925748b30f4b2df4d753b2a6004f662e604848977f86100b",
+      "counts": {
+        "cases": 7,
+        "passed": 0,
+        "failed": 7,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "23b7de4e8acd2e1d300c1b797f85e6460ee51237dd53d61c201ef3f5d04d1987",
+        "ids": [
+          "tests/test_test_map_select.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "e4405663e287f1e38c98d2e50cb0977967fa54e7",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/cap.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.04,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/cap_quota.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.029,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/cap_rule.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.03,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/catalog.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/picker.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_a_change_to_a_module_the_gate_imports_is_harness[scripts/test_history/x.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.026,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_test_map_select.py",
+      "class": "tests.test_test_map_select",
+      "case": "test_rule_matching_and_precedence[full-suite-harness-scripts/test_history/cap_rule.py]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.448,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "e4405663e287f1e38c98d2e50cb0977967fa54e7",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "8df0cfecc8d4532489ff681eb4f965715437ec2a8219d276a46825b80833c975",
+    "bytes": 64240,
+    "files": 12,
+    "withheld": 1,
+    "cut": 18,
+    "against": "head"
+  }
+}

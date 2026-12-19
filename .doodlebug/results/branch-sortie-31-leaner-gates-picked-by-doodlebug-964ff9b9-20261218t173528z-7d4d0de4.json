@@ -1,0 +1,62 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t173528z-7d4d0de4",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:35:28Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "39eba2d16ee202138b697aabfc9790c3b6b738c579a6e7919bdf0f61327e1423",
+      "counts": {
+        "cases": 142,
+        "passed": 142,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "23b7de4e8acd2e1d300c1b797f85e6460ee51237dd53d61c201ef3f5d04d1987",
+        "ids": [
+          "tests/test_test_map_select.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "ee6c5564c8a25fb1cfe31ade75074876822dfc6d",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "ee6c5564c8a25fb1cfe31ade75074876822dfc6d",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null
+}

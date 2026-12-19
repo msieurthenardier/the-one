@@ -1,0 +1,118 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t175234z-9b828f51",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=standard",
+      "cap=100",
+      "query=the doodlebug picker now ranks the gate query slots and the candidate order, the gate script prints a picker line, a gate record carries its kind, cap and query, and the rule table calls script…"
+    ]
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:52:34Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "capped-1.xml",
+        "capped-2.xml",
+        "capped-3.xml"
+      ],
+      "digest": "04fae2e35a7c1a009d0441147b11cd8269b4e1e746c943393418ff12705879cd",
+      "counts": {
+        "cases": 86,
+        "passed": 86,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 50,
+        "hash": "d438781712d726bfdfa22cf0f3ff4df5d162e66773a3fccca4158093c6c816a8",
+        "ids": [
+          "tests/browser/test_app_spawn_credential_wiring.py",
+          "tests/browser/test_flow_admin_navigation.py",
+          "tests/browser/test_flow_agent_crud.py",
+          "tests/browser/test_flow_agent_routines.py",
+          "tests/browser/test_flow_agent_routines_form.py",
+          "tests/browser/test_flow_agent_routines_self_config.py",
+          "tests/browser/test_flow_agent_tabs.py",
+          "tests/browser/test_flow_agents_list.py",
+          "tests/browser/test_flow_agents_scale.py",
+          "tests/browser/test_flow_chat.py",
+          "tests/browser/test_flow_chat_build_failed.py",
+          "tests/browser/test_flow_chat_gleepglorp.py",
+          "tests/browser/test_flow_chat_live_updates.py",
+          "tests/browser/test_flow_chat_pane.py",
+          "tests/browser/test_flow_chat_picker.py",
+          "tests/browser/test_flow_chat_proposals.py",
+          "tests/browser/test_flow_chat_widgets.py",
+          "tests/browser/test_flow_connectors_library.py",
+          "tests/browser/test_flow_hash_routing.py",
+          "tests/browser/test_flow_jump_to.py",
+          "tests/browser/test_flow_new_chat.py",
+          "tests/browser/test_flow_oauth_callback_cross_site.py",
+          "tests/browser/test_flow_picker.py",
+          "tests/browser/test_flow_provider_setup.py",
+          "tests/browser/test_flow_settings_date_time.py",
+          "tests/browser/test_flow_studio_knowledge_inventory.py",
+          "tests/browser/test_flow_studio_library_focus.py",
+          "tests/browser/test_flow_studio_mcp_editor_create.py",
+          "tests/browser/test_flow_studio_mcp_editor_fields.py",
+          "tests/browser/test_flow_studio_openrouter_picker.py",
+          "tests/browser/test_flow_studio_purge_now_button.py",
+          "tests/browser/test_flow_studio_tools_mcp_credentials.py",
+          "tests/browser/test_flow_studio_tools_overrides.py",
+          "tests/browser/test_markdown.py",
+          "tests/browser/test_router_popstate_engines.py",
+          "tests/browser/test_router_route_change.py",
+          "tests/browser/test_store_library.py",
+          "tests/browser/test_studio_self_configuration_history.py",
+          "tests/browser/test_ui_api_errors.py",
+          "tests/browser/test_ui_change_table_contract.py",
+          "tests/browser/test_ui_chart_contract.py",
+          "tests/browser/test_ui_date_picker_contract.py",
+          "tests/browser/test_ui_dialog_rule.py",
+          "tests/browser/test_ui_key_value_table_contract.py",
+          "tests/browser/test_ui_modal_dialog_rule.py",
+          "tests/browser/test_ui_notice_contract.py",
+          "tests/browser/test_ui_search_list_contract.py",
+          "tests/browser/test_ui_widget_frame_contract.py",
+          "tests/browser/test_ui_widget_frame_links.py",
+          "tests/browser/test_ui_widget_lifecycle_contract.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "e5af4d65df18803708ef14baffcd771572c28b6e",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "e5af4d65df18803708ef14baffcd771572c28b6e",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null
+}

@@ -144,7 +144,7 @@ def _merge(ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
 def warning_line(
     counts: dict[str, int], behind: int | None, reason: str | None = None
 ) -> str | None:
-    """The one warning line (``None`` when the store is fine); also for ``search`` and selection."""
+    """The one warning line (``None`` when the store is fine); also for selection."""
     why: list[str] = [reason] if reason else []
     recorded = counts.get("fresh", 0) + counts.get("stale", 0) + counts.get("shared", 0)
     if recorded and counts.get("stale", 0) * 100 > WARN_PERCENT * recorded:

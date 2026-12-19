@@ -1,0 +1,91 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t173253z-a48ee71d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:32:53Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "eab4c398cf9bcd5703715e9d29501d4f2df731ef6ceb327963ac88bb3eda1c25",
+      "counts": {
+        "cases": 1,
+        "passed": 0,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "4e29387e2b41fe4d88f95d963b62fff4adbabe5941bd282b55a882915f440f7d",
+        "ids": [
+          "tests/test_run_tests_doodlebug.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "1f2ec8f45ef1efe29c11dbfbbcc92bcf4e792e2f",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_run_tests_doodlebug.py",
+      "class": "tests.test_run_tests_doodlebug",
+      "case": "test_a_query_over_200_characters_is_clipped_to_200",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.614,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "1f2ec8f45ef1efe29c11dbfbbcc92bcf4e792e2f",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "534d94e4648607916460fff8440cfcb923c9f8cad768aabf66e84be84c9d5525",
+    "bytes": 63484,
+    "files": 12,
+    "withheld": 1,
+    "cut": 15,
+    "against": "head"
+  }
+}

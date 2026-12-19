@@ -290,8 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument(
         "--query",
         help="--cap only: what the change is about (written as --query=TEXT, so a leading - "
-        "is not an option); it orders the in-file picks and gets reserved query slots (step "
-        "2 has no query order), and a failed search falls back to the no-query order",
+        "is not an option); doodlebug ranks the files by it, which orders the in-file picks "
+        "and the reserved query slots, and without doodlebug the no-query order is used",
     )
     sel.set_defaults(func=cmd_select)
     flr = sub.add_parser(

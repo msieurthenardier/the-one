@@ -158,9 +158,9 @@ def test_percentile_is_nearest_rank() -> None:
 
 def test_full_reasons_group_by_path() -> None:
     sel = select.Selection()
-    sel.set_full("harness or build file changed: Makefile (rule full-suite-harness)")
+    sel.set_full("harness or build file changed: Makefile (rule full-suite-harness)", "harness")
     assert backtest._category(sel) == "harness: Makefile"
-    sel.set_full("unmapped path foo/bar.py: no rule claims it")
+    sel.set_full("unmapped path foo/bar.py: no rule claims it", "unmapped")
     assert backtest._category(sel) == "unmapped: foo/bar.py"
 
 

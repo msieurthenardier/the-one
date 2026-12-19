@@ -43,6 +43,12 @@ def spread(prefix: str, files: int, per_file: int) -> dict[str, list[str]]:
     return out
 
 
+def ranked(funcs: dict[str, list[str]], marker: str) -> dict[str, int]:
+    """A doodlebug file rank over the files of *funcs* whose path holds *marker*, by path."""
+    paths = sorted({f.split("::")[0] for f in funcs if marker in f.split("::")[0]})
+    return {p: n for n, p in enumerate(paths, 1)}
+
+
 def steps(ranked: cap_rule.Ranked) -> list[str]:
     return [p.step for p in ranked.picks]
 
@@ -95,20 +101,6 @@ def test_cap_rule_reads_the_cap_constants_at_call_time_never_by_import() -> None
             assert node.module != "scripts.test_history.cap", "import cap as a module"
     cap_src = Path(cap.__file__).read_text(encoding="utf-8")
     assert "cap_rule" in cap_src.split("def rank(")[1].split("fill = ")[0]  # imported in rank
-
-
-def test_the_per_file_and_item_limits_are_read_from_cap_at_call_time(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    funcs = many(F, "t", 30)
-    inp = cap.Inputs(funcs, similarity={fn(F, "t0"): 0.5}, files=[F], cap=20)
-    base = cap_rule.rank(inp, params(reserve=10, edited=0))
-    assert base.counts["query"] >= 3
-    monkeypatch.setattr(cap, "QUERY_PER_FILE", 1)
-    assert cap_rule.rank(inp, params(reserve=10, edited=0)).counts["query"] == 1
-    monkeypatch.setattr(cap, "QUERY_MAX_ITEMS", 2)
-    monkeypatch.setattr(cap, "QUERY_PER_FILE", 3)
-    assert cap_rule.rank(inp, params(reserve=10, edited=0)).counts["query"] == 2
 
 
 # --- step 2's order (DD3) ---------------------------------------------------------------------
@@ -254,13 +246,12 @@ def test_the_reserve_is_the_query_reserve_less_what_floors_and_edited_leave() ->
     floors = [("security", f"s{k}", [fn(G, f"s{k}")]) for k in range(4)]
     funcs = {fn(G, f"s{k}"): [fn(G, f"s{k}")] for k in range(4)}
     funcs.update(many(F, "e", 3))
-    sim = {fn(F, "e0"): 0.5}
     inp = cap.Inputs(
         funcs,
         floors=floors,
         run_floors=True,
         edited=[fn(F, f"e{k}") for k in range(3)],
-        similarity=sim,
+        file_rank=ranked(funcs, F),
         cap=20,
     )
     got = cap_rule.rank(inp, params(edited=10, reserve=30))
@@ -269,11 +260,11 @@ def test_the_reserve_is_the_query_reserve_less_what_floors_and_edited_leave() ->
     assert cap_rule.rank(inp, params(edited=10, reserve=5)).reserve == 5
 
 
-def test_the_reserve_is_zero_with_no_similarity_nothing_triggered_or_no_room() -> None:
+def test_the_reserve_is_zero_with_no_ranking_nothing_triggered_or_no_room() -> None:
     funcs = many(F, "t", 5)
     hit = narrow(funcs)
-    assert cap_rule.rank(cap.Inputs(funcs, **hit), params()).reserve == 0  # no query
-    quiet = cap.Inputs(funcs, similarity={fn(F, "t0"): 0.9})  # a query alone triggers nothing
+    assert cap_rule.rank(cap.Inputs(funcs, **hit), params()).reserve == 0  # no ranking
+    quiet = cap.Inputs(funcs, file_rank=ranked(funcs, F))  # a ranking alone triggers nothing
     got = cap_rule.rank(quiet, params())
     assert got.reserve == 0 and got.picks == []
     floors = [("security", "s", [fn(G, "s")])]
@@ -281,7 +272,7 @@ def test_the_reserve_is_zero_with_no_similarity_nothing_triggered_or_no_room() -
         {**funcs, fn(G, "s"): [fn(G, "s")]},
         floors=floors,
         run_floors=True,
-        similarity={fn(F, "t0"): 0.9},
+        file_rank=ranked(funcs, F),
         cap=1,
     )
     got = cap_rule.rank(full, params())
@@ -291,8 +282,7 @@ def test_the_reserve_is_zero_with_no_similarity_nothing_triggered_or_no_room() -
 def test_step_2_stops_at_what_the_reserve_leaves_and_3b_takes_its_reserve() -> None:
     funcs = spread("s", 6, 10)
     funcs.update(spread("q", 20, 3))
-    queries = {i: 1.0 - 0.01 * n for n, i in enumerate(i for i in funcs if "test_q" in i)}
-    inp = cap.Inputs(funcs, similarity=queries, cap=40, **narrow(spread("s", 6, 10)))
+    inp = cap.Inputs(funcs, file_rank=ranked(funcs, "test_q"), cap=40, **narrow(spread("s", 6, 10)))
     got = cap_rule.rank(inp, params(edited=0, reserve=10))
     assert got.free == 40 and got.reserve == 10
     assert got.counts["change"] == 30 and got.counts["query"] == 10
@@ -301,10 +291,9 @@ def test_step_2_stops_at_what_the_reserve_leaves_and_3b_takes_its_reserve() -> N
 
 def test_the_give_back_goes_to_step_2_then_3a_then_3b_up_to_the_query_maximum() -> None:
     funcs = {**many(F, "s", 2), **many(G, "i", 5), **spread("q", 20, 3)}
-    queries = {i: 0.9 for i in funcs if "test_q" in i}
     inp = cap.Inputs(
         funcs,
-        similarity=queries,
+        file_rank=ranked(funcs, "test_q"),
         files=[G],
         cap=30,
         **narrow(many(F, "s", 2)),
@@ -324,18 +313,19 @@ def test_the_give_back_goes_to_step_2_then_3a_then_3b_up_to_the_query_maximum() 
 
 
 def test_step_2_continues_into_slots_the_query_could_not_use() -> None:
-    funcs = many(F, "s", 30)  # one file: 3b takes at most QUERY_PER_FILE of it
-    inp = cap.Inputs(funcs, similarity={fn(F, "s0"): 0.5}, cap=20, **narrow(funcs))
+    funcs = many(F, "s", 30)  # one file: 3b takes at most its first quota (8) of it
+    inp = cap.Inputs(
+        funcs, engines=("chromium",), file_rank=ranked(funcs, F), cap=20, **narrow(funcs)
+    )
     got = cap_rule.rank(inp, params(edited=0, reserve=10))
-    assert got.counts["query"] == cap.QUERY_PER_FILE == 3
-    assert got.counts["change"] == 17 and len(got.picks) == 20  # 10 forward, 7 given back
+    assert got.counts["query"] == cap.QUERY_QUOTA[0] == 8
+    assert got.counts["change"] == 12 and len(got.picks) == 20  # 10 forward, 2 given back
 
 
 def test_under_chromium_a_flooded_step_2_still_leaves_3b_its_reserve() -> None:
     funcs = {**spread("s", 20, 10), **spread("q", 20, 3), **many(F, "e", 10)}
     funcs.update({fn(G, f"fl{k}"): [fn(G, f"fl{k}")] for k in range(26)})
     floors = [("security", f"fl{k}", [fn(G, f"fl{k}")]) for k in range(26)]
-    queries = {i: 0.8 for i in funcs if "test_q" in i}
     inp = cap.Inputs(
         funcs,
         engines=("chromium",),
@@ -343,7 +333,7 @@ def test_under_chromium_a_flooded_step_2_still_leaves_3b_its_reserve() -> None:
         run_floors=True,
         edited=[fn(F, f"e{k}") for k in range(10)],
         files=[F],
-        similarity=queries,
+        file_rank=ranked(funcs, "test_q"),
         **narrow(spread("s", 20, 10)),
     )
     got = cap_rule.rank(inp, params(line=100, edited=10, reserve=30))
@@ -356,19 +346,6 @@ def test_under_chromium_a_flooded_step_2_still_leaves_3b_its_reserve() -> None:
         "score": 0,
     }
     assert got.reserve == 30 and got.free == 74
-
-
-def test_under_both_engines_the_query_gets_at_least_reserve_minus_one() -> None:
-    q = {fn(f"tests/browser/test_q{k}.py", "t"): [] for k in range(10)}
-    funcs = {**spread("s", 8, 5), **{f: eng(f, "chromium", "webkit") for f in q}}
-    inp = cap.Inputs(
-        funcs,
-        similarity={f: 0.7 for f in q},
-        cap=20,
-        **narrow(spread("s", 8, 5)),
-    )
-    got = cap_rule.rank(inp, params(edited=0, reserve=5))
-    assert got.counts["query"] >= 5 - 1  # an odd reserve strands one slot
 
 
 def test_score_runs_last_and_on_full_only() -> None:
@@ -522,7 +499,11 @@ def test_the_capped_file_json_and_explain_carry_what_was_left_out() -> None:
 
     capped = _ranked_capped()
     text = cap_render.capped_text(capped).splitlines()
-    assert text[2:4] == ["# query: q", "# candidates: change=2244 in-file=10 edited=98 area=7/13"]
+    assert text[2:5] == [
+        "# cap: 100",
+        "# query: q",
+        "# candidates: change=2244 in-file=10 edited=98 area=7/13",
+    ]
     data = json.loads(cap_render.as_json(capped, {}))
     # "area" is the areas RUN (7), never ranked.candidates["area"] (the entries not run, 6)
     assert data["candidates"] == {
@@ -566,7 +547,7 @@ def test_all_areas_has_one_why_in_a_fixed_order() -> None:
     assert cap._all_areas(Selection(), diff.Change(full_reason="x"), hits) == "no-base"
     assert cap._all_areas(Selection(), change, None) == ""
     full = Selection(unmeasured_trigger=True)
-    full.set_full("because")
+    full.set_full("because", "harness")
     assert cap._all_areas(full, diff.Change(base=None), hits) == "full"
     # the first that holds wins: no base before an error before an unmeasured trigger
     both = SimpleNamespace(error="e", unmeasured=["x"], added=[])
@@ -609,13 +590,3 @@ def test_run_is_inputs_plus_the_rank_and_the_finish(monkeypatch: pytest.MonkeyPa
     assert out.step2_functions == 4 and out.seconds >= 0
     assert len(out.children) == cap.CHILDREN
     assert max(out.child_seconds) == 8.0  # four unmeasured items at the inputs' own default 2.0
-
-
-def test_query_picks_take_an_explicit_limit_and_default_to_the_constant() -> None:
-    funcs = spread("q", 5, 3)
-    inp = cap.Inputs(funcs, similarity={i: 0.5 for i in funcs}, files=["x"])
-    fill = cap._Filler(100)
-    cap._query_picks(inp, fill, limit=4)
-    assert fill.counts["query"] == 4
-    cap._query_picks(inp, fill)  # the default: QUERY_MAX_ITEMS, the rest of the 15
-    assert fill.counts["query"] == 15

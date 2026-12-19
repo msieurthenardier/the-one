@@ -20,12 +20,19 @@ INFLATION = 1.13  # the recording run's measured overhead (M39 F1 L1); durations
 WORKERS = 3
 STALE_COMMITS = 200
 UNLANED = "unlaned"
+# The causes of a FULL selection: a harness or build file (`harness`), a path no rule claims
+# (`unmapped`), a change with no base to diff against (`change`), no usable map (`map`) and the
+# selector's own failure (`error`).
+FULL_KINDS = ("harness", "unmapped", "change", "map", "error")
 
 
 @dataclass
 class Selection:
     full: bool = False
     reason: str = ""
+    # Why the change is FULL, as data the gate switches on (never the reason's words): one of
+    # FULL_KINDS; None when not FULL.
+    full_kind: str | None = None
     files: dict[str, list[str]] = field(default_factory=dict)
     smoke_reasons: list[str] = field(default_factory=list)  # the floor trigger's reasons
     lanes: dict[str, dict] = field(default_factory=dict)
@@ -52,8 +59,10 @@ class Selection:
     # Private to the cap stage (the conditional area floor): in no output.
     unmeasured_trigger: bool = False
 
-    def set_full(self, reason: str) -> None:
-        self.full, self.reason = True, reason
+    def set_full(self, reason: str, kind: str) -> None:
+        if kind not in FULL_KINDS:
+            raise ValueError(f"unknown FULL kind {kind!r}")
+        self.full, self.reason, self.full_kind = True, reason, kind
         self.files, self.smoke_reasons = {}, []
         self.floor_trigger = False
         self.unmeasured_trigger = False
@@ -110,7 +119,7 @@ def select(
     try:
         _select(repo, range_spec, map_file, sel, (source_only, tests_rev, only, shared))
     except Exception as exc:  # the fail-safe: anything unexpected runs everything
-        sel.set_full(f"selector error: {type(exc).__name__}: {exc}")
+        sel.set_full(f"selector error: {type(exc).__name__}: {exc}", "error")
     _engines(repo, range_spec, sel)
     return sel
 
@@ -144,15 +153,16 @@ def _engines(repo: Path, range_spec: str | None, sel: Selection) -> None:
 def _load_map(repo: Path, map_file: str | None, sel: Selection) -> dict | None:
     path = Path(map_file) if map_file else store.map_path(tree_check.common_dir(repo))
     if not path.is_file():
-        sel.set_full(f"no usage map at {path} (make test-map builds one)")
+        sel.set_full(f"no usage map at {path} (make test-map builds one)", "map")
         return None
     try:
         data = store.read_map(path)
     except Exception as exc:
-        sel.set_full(f"usage map unreadable ({type(exc).__name__}: {exc})")
+        sel.set_full(f"usage map unreadable ({type(exc).__name__}: {exc})", "map")
         return None
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-        sel.set_full(f"usage map schema {data.get('schema') if isinstance(data, dict) else '?'}")
+        schema = data.get("schema") if isinstance(data, dict) else "?"
+        sel.set_full(f"usage map schema {schema}", "map")
         return None
     if _SECONDS_OVERRIDE is not None:
         data["durations"] = {
@@ -286,7 +296,7 @@ def _select(
     sel.map_info = {"commit": data["commit"], "inflated": bool(data["durations"]["inflated"])}
     change = diff.compute_change(repo, range_spec)
     if change.full_reason:
-        sel.set_full(change.full_reason)
+        sel.set_full(change.full_reason, "change")
         return
     sel._changed = [f.path for f in change.files]  # unfiltered, for the engines pass
     if source_only:
@@ -347,12 +357,12 @@ def _select(
         if rule is not None:
             full = _apply_rule(rule, fc, col, sources, resolve)
             if full:
-                sel.set_full(full)
+                sel.set_full(full, "harness")
                 return
         elif rules.is_measured_kind(fc.path):
             resolve(fc)
         else:
-            sel.set_full(f"unmapped path {fc.path}: no rule claims it")
+            sel.set_full(f"unmapped path {fc.path}: no rule claims it", "unmapped")
             return
     if col.relevant:
         _always(col, data, sources)

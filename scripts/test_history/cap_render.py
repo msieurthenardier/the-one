@@ -5,6 +5,7 @@ The capped file (UTF-8, ``run-tests.sh --parallel N --select FILE`` reads it; it
 
     # capped
     # engines: chromium            (the gate engines, a comma list)
+    # cap: <N>                     (the cap the stage ran under)
     # query: <the sanitized query, or empty>
     # candidates: change=M in-file=M edited=M area=N/T   (only when the rule ranked)
     # full: <reason>               (only when the selector said FULL)
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 
+from scripts.test_history import cap_quota
 from scripts.test_history.cap import CHILDREN, STEPS, Capped
 
 
@@ -28,6 +30,7 @@ def capped_text(capped: Capped) -> str:
     lines = [
         "# capped",
         f"# engines: {','.join(capped.engines)}",
+        f"# cap: {capped.cap}",
         f"# query: {capped.query}",
     ]
     counts = candidate_counts(capped.ranked)
@@ -63,7 +66,7 @@ def candidate_counts(ranked) -> dict[str, int] | None:
 def left_out_line(ranked) -> str | None:  # ranked: a ``cap_rule.Ranked``
     """What the new rule left out (M40 F4 DD8), for the steps whose candidates exceeded their
     picks, in items: ``left out: change 2,170 of 2,244, edited 78 of 98, query short: 12 of
-    reserve 30, area floor 6 of 13 not reached``. The query has no "of M" (similarity ranks
+    reserve 30, area floor 6 of 13 not reached``. The query has no "of M" (the ranking covers
     every function) and prints only on a shortfall against its reserve (``<``: the give-back
     can raise it above). ``None`` when nothing was left out."""
     parts: list[str] = []
@@ -79,6 +82,27 @@ def left_out_line(ranked) -> str | None:  # ranked: a ``cap_rule.Ranked``
     return "left out: " + ", ".join(parts) if parts else None
 
 
+def picker_object(capped: Capped) -> dict:
+    """The ``picker`` object of ``--json``: the same keys whether or not doodlebug ranked; the
+    quota sequence in use (DD2) is in it when a ranking exists."""
+    info = dict(capped.picker)
+    ranked = info.get("name") != "none"
+    info["quota"] = cap_quota.quota_list(tuple(capped.engines)) if ranked else []
+    return info
+
+
+def picker_line(capped: Capped) -> str:
+    """``picker: doodlebug 0.2.0 (fused), 261 files ranked, 5 without vectors`` or
+    ``picker: none (<reason>)``: the words the gate prints after ``standard gate: ``."""
+    info = capped.picker
+    if info.get("name") == "none":
+        return f"picker: none ({info.get('reason', '')})"
+    return (
+        f"picker: {info['name']} {info['version']} ({info['mode']}), "
+        f"{info['ranked']} files ranked, {info['without_vectors']} without vectors"
+    )
+
+
 def summary(capped: Capped) -> list[str]:
     """The lines ``--explain`` prints after the selection's own header."""
     counts = ", ".join(f"{step} {capped.counts.get(step, 0)}" for step in STEPS)
@@ -86,6 +110,12 @@ def summary(capped: Capped) -> list[str]:
         f"cap: {len(capped.picks)} item(s) of at most {capped.cap}  ({counts})",
         f"gate engines: {','.join(capped.engines)}",
         f"query: {capped.query}" if capped.query else "query: (none)",
+        picker_line(capped),
+        *(
+            [f"query quota: {cap_quota.quota_text(tuple(capped.engines))}"]
+            if capped.picker.get("name") != "none"
+            else []
+        ),
         f"measured hits: {capped.step2_functions} function-level, {capped.step2_files} "
         f"file-level; resolver fallback lines {capped.fallback_lines}, "
         f"added files {len(capped.added)}",
@@ -116,8 +146,10 @@ def as_json(capped: Capped, selection: dict) -> str:
             "cap": capped.cap,
             "engines": capped.engines,
             "query": capped.query,
+            "picker": picker_object(capped),
             "full": capped.full,
             "full_reason": capped.full_reason,
+            "full_kind": capped.full_kind,
             "counts": capped.counts,
             "left_out": left_out_line(ranked) if ranked is not None else None,
             "candidates": candidate_counts(ranked),

@@ -1,0 +1,112 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.2.0",
+  "key": {
+    "branch": "sortie/31-leaner-gates-picked-by-doodlebug"
+  },
+  "run": {
+    "id": "20261218t173536z-57c2888a",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "8cec1e344848c2ffbd0a6c17f3ae395709c1e766",
+  "tree": "617f9f90fa171bc596a6bab04f7604644c3738b7",
+  "target": null,
+  "base": null,
+  "created": "2026-12-18T17:35:36Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "4f5e779d3df53b7131d1ac43ccd9de49c98e3768e82de0728159a31be331f04d",
+      "counts": {
+        "cases": 4,
+        "passed": 2,
+        "failed": 2,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "7b12d0de0ab8386f2a00f30e9152506409e93b9e1454d4f3370f75e199522477",
+        "ids": [
+          "tests/test_standard_gate.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "3df896fcccb48421c72b5fb9f3eda5baf9e7968b",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_standard_gate.py",
+      "class": "tests.test_standard_gate",
+      "case": "test_the_picker_line_says_none_and_why_when_doodlebug_did_not_rank",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.053,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_standard_gate.py",
+      "class": "tests.test_standard_gate",
+      "case": "test_the_picker_line_stands_where_the_query_line_would_be_with_no_query",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.05,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "3df896fcccb48421c72b5fb9f3eda5baf9e7968b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "7794a81cdce62dea2a3b886c9cf84230164c69506f4b6eab7126a610604ec462",
+    "bytes": 64243,
+    "files": 12,
+    "withheld": 1,
+    "cut": 18,
+    "against": "head"
+  }
+}

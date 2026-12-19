@@ -46,15 +46,15 @@ Open a [GitHub issue](https://github.com/msieurthenardier/the-one/issues) before
 
 ## Host and gate
 
-Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser`, `make gate`, `make gate-full` and `make gate-release`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
+Development and the required gate run on Linux or Windows WSL2. `scripts/run-tests.sh`, and so `make test-browser`, `make gate` and `make gate-release`, needs Bash 4 or later (it uses `declare -A`) and `setsid`. Stock macOS has neither. Running `python -m pytest` directly on the browser tests does not count as the gate.
 
 ```bash
 pip install -e ".[all-llms,dev]"
 pre-commit install
 make gate            # standard gate: unit tests, then at most 100 browser tests (floors, your change's own edited tests, the code it touches, and 30 slots reserved for QUERY='...' describing the change)
-make gate-full       # full gate, both engines for now (Chromium only once CI runs again): unit tests, then every browser lane
-make gate-release    # release gate, both engines (a release): unit tests, then every lane in Chromium and WebKit
-# A harness change gets a capped set under both engines, and the gate says so: run `make gate-full` before merge.
+make gate-full       # a stub: it prints "gate-full is now gate-release (sortie 31)" and exits 2
+make gate-release    # release gate, before a release tag: unit tests, then every lane in Chromium and WebKit
+# A harness change gets a capped set, and the gate says what ran and asks for nothing more; a "the selector failed" line means the gate did not pass.
 ```
 
 On WSL2 with mirrored networking, browser runs need `THE_ONE_TEST_NETNS=1`; see "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
