@@ -1,5 +1,10 @@
 version = 1
 
+# Results records: stored changes are diffed against the merge base with `main`.
+# Needs doodlebug 0.3.0 or later (0.2.0 refuses this key).
+[results]
+target = "main"
+
 # Browser tests (Playwright, run through scripts/run-tests.sh): costly to run.
 [[tests]]
 paths = ["tests/browser/test_*.py"]
