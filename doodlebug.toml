@@ -1,7 +1,7 @@
 version = 1
 
 # Results records: stored changes are diffed against the merge base with `main`.
-# Needs doodlebug 0.3.0 or later (0.2.0 refuses this key).
+# Needs doodlebug 0.3.0 or later.
 [results]
 target = "main"
 
