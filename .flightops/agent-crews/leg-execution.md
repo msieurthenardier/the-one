@@ -176,6 +176,9 @@ Evaluate:
 4. Codebase state — account for working tree, existing tooling, uncommitted changes?
 5. File/line references — accurate against current codebase?
 6. Dependencies — prerequisite legs completed? Outputs available?
+7. Enumerating tests — if the leg adds to a page or list that other tests enumerate (headings,
+   sections, block counts, title lists), does its verification name those test files (search
+   the tests for the page's existing headings and test ids)? (squawk 0518)
 
 Provide structured output:
 

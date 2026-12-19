@@ -70,6 +70,11 @@ Evaluate:
 8. External-session prerequisites — for each prerequisite that depends on a session external to this planning pass (a login, a worker, a token), does the spec call for a per-leg re-verify at implementation time rather than relying on a one-time check made during planning?
 9. Citation Audit — spot-check a sample of its rows against the actual codebase yourself; do not trust a `verified` mark at face value. Confirm the cited `file:symbol` exists and actually has the asserted signature, control flow, exception type, mutability, or cardinality. A stale or fabricated citation is exactly the defect class this audit exists to catch, and it only works if reviewers re-check it.
 10. User-facing surfaces — for every new or reshaped user-facing surface in the flight, confirm the flight artifact records an operator-approved mockup (or two layout options with the operator's choice) before legs are locked. Flag its absence as a high-severity issue.
+11. Sibling surfaces — for anything the flight adds beside existing things of its kind (a
+    per-agent setting, a prompt layer, a tool group, a page section), does the spec name the
+    nearest existing sibling and list every surface that shows it (search for the sibling's
+    field name, label and test id)? Each surface must be either in the flight or left out by a
+    recorded decision (squawk 0518).
 
 Provide structured output:
 
