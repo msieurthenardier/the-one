@@ -340,7 +340,7 @@ Still open:
   shows only as the tool calls in the turn's work. Room-making in the three modules at
   their ceilings is its first leg. This flight holds the design risk: identity and
   reach, the store, the tool shape and whether the loop is touched.
-- [ ] Flight 2: **Seeing and stopping them.** The dock above the composer while any
+- [x] Flight 2: **Seeing and stopping them.** The dock above the composer while any
   sub-agent of the chat runs; opening one to read its work in the chat pane, live and
   later; stopping one or all; "working" in the Chats list; a window opened mid-run;
   both themes and the smallest window. Built from the approved mockup on the event

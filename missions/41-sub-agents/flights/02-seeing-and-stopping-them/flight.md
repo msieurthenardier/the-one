@@ -1,6 +1,6 @@
 # Flight: Seeing and stopping them
 
-**Status**: in-flight
+**Status**: landed
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria
@@ -210,8 +210,8 @@ Code survey at `6bb6e16b` (Explore crew); spot-checked by the Architect (2026-12
 
 - [x] Flight 1 (PR #443) merged.
 - [ ] Squawk 0518 (PR #450): its checks were given to the Architect in the spawn prompt; merging it is the operator's call.
-- [ ] For the HAT and the behavior test, **re-checked at the start of leg 5 and again before the behavior run**: a scratch instance on port 8491 with data directory `$HOME/the-one-m41f2-hat`, started from a scratch working directory, running; two real providers on it, one of which may be a local model server that is up, **set up by the operator** (provider keys are secrets).
-- [ ] Browser lanes on this host need `THE_ONE_TEST_NETNS=1`.
+- [x] For the HAT and the behavior test, **re-checked at the start of leg 5 and again before the behavior run**: a scratch instance on port 8491 with data directory `$HOME/the-one-m41f2-hat`, started from a scratch working directory, running; two real providers on it, one of which may be a local model server that is up, **set up by the operator** (provider keys are secrets).
+- [x] Browser lanes on this host need `THE_ONE_TEST_NETNS=1`.
 
 ### Pre-Flight Checklist
 
@@ -236,12 +236,12 @@ Code survey at `6bb6e16b` (Explore crew); spot-checked by the Architect (2026-12
 
 ### Checkpoints
 
-- [ ] Leg 1 landed: frames, routes and race fix pinned by unit tests; no line in `app.py` or `api.py`.
-- [ ] Leg 2 landed: the dock live in two windows; Stop and Stop all with the agent carrying on.
-- [ ] Leg 3 landed: the view from the dock, live and after reload, with Back restoring scroll and focus.
-- [ ] Operator approved the no-board pieces by screenshot (both themes).
-- [ ] Leg 4 landed: the view from the tool line, matched by handle across repeated tool-call ids; the work header's counts.
-- [ ] HAT passed; behavior test run.
+- [x] Leg 1 landed: frames, routes and race fix pinned by unit tests; no line in `app.py` or `api.py`.
+- [x] Leg 2 landed: the dock live in two windows; Stop and Stop all with the agent carrying on.
+- [x] Leg 3 landed: the view from the dock, live and after reload, with Back restoring scroll and focus.
+- [x] Operator approved the no-board pieces by screenshot (both themes) (2026-12-20).
+- [x] Leg 4 landed: the view from the tool line, matched by handle across repeated tool-call ids; the work header's counts.
+- [x] HAT passed; behavior test run (`tests/behavior/subagents-watch-and-stop/runs/2026-12-20-13-14-07.md`: pass, 12 / 12).
 
 ### Adaptation Criteria
 
@@ -260,11 +260,11 @@ Code survey at `6bb6e16b` (Explore crew); spot-checked by the Architect (2026-12
 
 > **Note:** Tentative; refined as each leg is designed.
 
-- [ ] `01-live-record` - The frame from every change and ending path (orphans given their chat), the manager's per-chat turn record and `?current=1` (activity, tool-call counts, limit), the SIGTERM drain premise (DD12), running tokens, new-steps-only detail reads, the two stop routes and the finishing-run race fix, the threat-model sentence, the WS row, GleepGlorp's view fields. Risk: medium-high (lifecycle edges on every ending path; a state-changing route into the stop path). Developer design review, ending paths first.
-- [ ] `02-dock` - `App.ui.subagentDock`, `areas/chat/subagents.js` and the mount, Stop and Stop all, focus-after and announcements, height bound, both themes and the smallest window.
-- [ ] `03-subagent-view` - The takeover view and its lifecycle, its separate renderer, content and live follow, opened from the dock; the deleted-run text. Risk: high (it hides and restores the live chat, and must not touch the parent's live turn). Developer design review, renderer first.
-- [ ] `04-tool-line-and-header` - The name button on the tool line (matched by handle), the work header's counts, the guide's `agents.md` and `overview.md`. Operator screenshot approval before review.
-- [ ] `05-hat` - *(optional, operator opted in)* Hands-on on the scratch instance with two real providers.
+- [x] `01-live-record` - The frame from every change and ending path (orphans given their chat), the manager's per-chat turn record and `?current=1` (activity, tool-call counts, limit), the SIGTERM drain premise (DD12), running tokens, new-steps-only detail reads, the two stop routes and the finishing-run race fix, the threat-model sentence, the WS row, GleepGlorp's view fields. Risk: medium-high (lifecycle edges on every ending path; a state-changing route into the stop path). Developer design review, ending paths first.
+- [x] `02-dock` - `App.ui.subagentDock`, `areas/chat/subagents.js` and the mount, Stop and Stop all, focus-after and announcements, height bound, both themes and the smallest window.
+- [x] `03-subagent-view` - The takeover view and its lifecycle, its separate renderer, content and live follow, opened from the dock; the deleted-run text. Risk: high (it hides and restores the live chat, and must not touch the parent's live turn). Developer design review, renderer first.
+- [x] `04-tool-line-and-header` - The name button on the tool line (matched by handle), the work header's counts, the guide's `agents.md` and `overview.md`. Operator screenshot approval before review.
+- [x] `05-hat` - *(optional, operator opted in)* Hands-on on the scratch instance with two real providers.
 
 ---
 
@@ -272,10 +272,10 @@ Code survey at `6bb6e16b` (Explore crew); spot-checked by the Architect (2026-12
 
 ### Completion Checklist
 
-- [ ] All legs completed
-- [ ] Standard gate passed per leg and on the flight's final tree (`THE_ONE_TEST_NETNS=1 make gate QUERY='...'`)
-- [ ] `SECURITY-MODEL.md`, `the_one/agents.md` (WS row; the Flight 1 debrief's five patterns and the "no manager call inside a `write_transaction`" rule under Project Conventions) and the guide updated
-- [ ] Flight log updated
+- [x] All legs completed
+- [x] Standard gate passed per leg and on the flight's final tree (`THE_ONE_TEST_NETNS=1 make gate QUERY='...'`)
+- [x] `SECURITY-MODEL.md`, `the_one/agents.md` (WS row; the Flight 1 debrief's five patterns and the "no manager call inside a `write_transaction`" rule under Project Conventions) and the guide updated
+- [x] Flight log updated
 
 ### Verification
 

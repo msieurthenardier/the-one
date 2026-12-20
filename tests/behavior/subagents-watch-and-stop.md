@@ -1,9 +1,9 @@
 # Behavior Test: Watch, stop and read sub-agents on real models
 
 **Slug**: `subagents-watch-and-stop`
-**Status**: draft
+**Status**: active
 **Created**: 2026-12-19
-**Last Run**: never
+**Last Run**: 2026-12-20-13-14-07 (pass, 12 / 12; steps 2 to 5 rerun once)
 
 ## Intent
 
@@ -75,7 +75,12 @@ line's `subagent-tool-open` button), else the other of the two, else the compose
   example Anthropic, a Claude Haiku model) and provider B (for example a local Ollama server
   with a tool-capable model). The Executor records their names and models, not their keys.
 - An agent "Orchestrator" on provider A with read-only file tools on, and a scratch workspace
-  holding three small text files (`a.txt`, `b.txt`, `c.txt`, a few lines each).
+  holding three small text files (`a.txt`, `b.txt`, `c.txt`, a few lines each). The file
+  tools are scoped to the workspace, and the messages in steps 2 and 9 give the files' **full
+  paths**: a bare name resolves against the server's working directory, not the workspace, and
+  is refused as outside the allowlist (HAT, 2026-12-20).
+- A plan-token Claude provider takes only the models the plan allows to third-party apps (an
+  older Haiku): pick provider A's model from what the plan accepts.
 - `GET /api/live` answers on 8491.
 
 ## Observables Required
@@ -86,19 +91,26 @@ line's `subagent-tool-open` button), else the other of the two, else the compose
 
 ## Steps
 
+Steps 2 to 5 act on the same live runs and 9 to 10 on the same restart: the Executor performs
+each group in one continuous turn (a report per step), window 2 joins the chat as soon as its
+id is in window 1's URL, and the step-5 wait is watched read-only by the Executor (run
+2026-12-20-13-14-07: a light task let the provider-B run end in about 30 s, before window 2 and
+Stop could act). Sub-agent names are the agent's choice; find lines by provider and model, not
+by name.
+
 | # | Actions | Expected Results |
 |---|---------|------------------|
 | 1 | Mint a handoff and open the app in window 1. Open agent Orchestrator, Tools tab. Turn on "Let this agent start sub-agents", set "Running at once" to 2, Save. | The section shows the switch on and the limit 2 after Save; no error message. |
-| 2 | In window 1 start a new chat with Orchestrator. Send: "Start three sub-agents in parallel, one per file a.txt, b.txt and c.txt: each reads its file and summarizes it in a paragraph, then counts its lines. Run the a.txt one on {provider B model}, the others on {provider A model}. Then wait for all three and give me a table." | Within 60 s the dock appears above the composer with the header "Sub-agents" and its lines; each line shows its name and `model · Provider`; never more than 2 lines read Running or Waiting for the model at once; a line not yet started reads Waiting with "2 of 2 running". [a11y] The dock is a labelled region "Sub-agents"; each Stop is named "Stop {name}". |
+| 2 | In window 1 start a new chat with Orchestrator. Send: "Start three sub-agents in parallel, one per file {workspace}/a.txt, {workspace}/b.txt and {workspace}/c.txt (give each the full path as its main file). Each sub-agent reads its main file, then reads the other two files one at a time by full path, summarizes each of the three files in its own paragraph, compares them in a fourth paragraph, and counts the lines of its main file. Run the a.txt one on {provider B model}, the others on {provider A model}. Then wait for all three and give me a table." | Within 60 s the dock appears above the composer with the header "Sub-agents" and its lines; each line shows its name and `model · Provider`; never more than 2 lines read Running or Waiting for the model at once; a line not yet started reads Waiting with "2 of 2 running". [a11y] The dock is a labelled region "Sub-agents"; each Stop is named "Stop {name}". |
 | 3 | Mint a second handoff and open the same chat in window 2 (a second browser context). | Window 2 shows the same dock lines in the same states as window 1 (allowing one tick of elapsed time). The Chats list in both windows shows the chat as working. |
 | 4 | In window 1, press Stop on the line that is running on provider B (or, if it already ended, on any line still running or waiting). | Within 10 s that line reads "Stopped by you" in both windows; its Stop is gone; the other lines run on; the composer is still in its working state (the turn did not end). |
 | 5 | (Wait point) | Within 5 minutes the dock goes away in both windows and the agent's reply appears, with results for the files whose sub-agents finished. The reply's wording is the model's; it is not judged beyond covering those files. The work header reads "· N sub-agents" with N at least 3 (the agent may start a replacement for the stopped one) and notes "1 stopped". |
 | 6 | In window 1, open the turn's work and press the name of a finished sub-agent on its `start_subagent` line. | The chat pane shows the sub-agent's view: its name as the heading, "Sub-agent of Orchestrator", its model and provider, the task bubble "Task from Orchestrator", its tool calls, and the report with time, duration and tokens in and out (both above 0). The composer's place says it cannot be messaged. The chat's list row and URL are unchanged. [a11y] Focus is on the view's heading. |
 | 7 | Press "Back to chat". | The transcript and composer are back where they were; focus is on the name button that opened the view. No error message. |
 | 8 | Open the stopped sub-agent's view from its tool line. | It reads "Stopped by you" and shows the work it did before the stop (at least its task; any tool calls it made). |
-| 9 | In window 1 send: "Start two sub-agents on {provider B model}: each reads a.txt, b.txt and c.txt one at a time and summarizes each file in a paragraph. Wait for both." | Within 60 s the dock shows two lines, Running or Waiting for the model. |
-| 10 | While both lines still show in the dock, stop the server by its recorded PID (a clean stop: SIGTERM, wait for exit). Start it again the same way, and confirm the new PID owns port 8491. Mint a handoff and reload window 1; mint another and reload window 2. | Both windows load the chat with no dock and no line reading Running or Waiting. The Chats list does not show the chat as working. No error message. |
-| 11 | Read `GET /api/chat/sessions/{id}/subagents` with the bearer credential. | The step-2 runs as left in step 5 (one `stopped_by_operator`, the rest `done`, with tokens above 0 on the done ones) plus the two step-9 runs, which read `stopped_with_turn` (or `interrupted` if leg 1 found that a clean stop does not drain; DD12). None reads `running` or `waiting`. |
+| 9 | In window 1 send: "Start two sub-agents on {provider B model}: each reads {workspace}/a.txt, {workspace}/b.txt and {workspace}/c.txt one at a time (full paths) and summarizes each file in a paragraph. Wait for both." | Within 60 s the dock shows two lines, Running or Waiting for the model. |
+| 10 | While both lines still show in the dock (the last dock capture is taken before the kill), stop the server by its recorded PID (a clean stop: SIGTERM, wait for exit). Start it again the same way, and confirm the new PID owns port 8491. Mint a handoff and reload window 1; mint another and reload window 2. | Both windows load the chat with no dock and no line reading Running or Waiting. The Chats list does not show the chat as working. No error message. |
+| 11 | Read `GET /api/chat/sessions/{id}/subagents` with the bearer credential. | Five runs unless the agent started a replacement in step 5: the step-2 runs as left in step 5 (one `stopped_by_operator`, the rest `done`, with tokens above 0 on the done ones) plus the two step-9 runs, which read `stopped_with_turn` (or `interrupted` if leg 1 found that a clean stop does not drain; DD12). None reads `running` or `waiting`. |
 | 12 | In window 1, open one step-9 sub-agent's view from its tool line, then press Back, then open the step-4 stopped one. | The step-9 one reads "Stopped with the turn" and shows the work it did before the restart (at least its task). The step-4 one reads as in step 8, after the restart. Back returns to the chat each time with no error message. |
 
 ## Out of Scope
