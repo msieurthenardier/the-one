@@ -131,6 +131,9 @@
   //   liveEl      one shared role=status node the copy confirmation announces in (pass the
   //               transcript's single node so each reply does not carry its own)
   //   copyTestid  placed on the copy button
+  //   suffix      (M41 F2 L3) extra words after the time, shown as " · {suffix}" in their own
+  //               span (not part of the time label, so a time-zone relabel never rewrites
+  //               them); empty or missing renders nothing
   // setTimeLabel(text) shows, changes or (empty) removes the time. setCopy(text) adds or
   // retargets the copy button; setCopy(null) removes the node it owns.
   App.ui.message.attribution = function (opts) {
@@ -143,6 +146,7 @@
     var tsEl = null;
     var copyEl = null;
     var copyValue = null;
+    var suffixEl = null;
 
     function setTimeLabel(text) {
       var label = text === undefined || text === null ? '' : String(text);
@@ -155,8 +159,8 @@
         sepNode = document.createTextNode(' · ');
         tsEl = util.el('span', { className: 'ui-message-attribution-ts' });
         if (opts.ts !== undefined && opts.ts !== null) tsEl.setAttribute('data-ts', String(opts.ts));
-        root.insertBefore(sepNode, copyEl);
-        root.insertBefore(tsEl, copyEl);
+        root.insertBefore(sepNode, suffixEl || copyEl);
+        root.insertBefore(tsEl, suffixEl || copyEl);
       }
       tsEl.textContent = label;
     }
@@ -181,6 +185,10 @@
       root.appendChild(copyEl);
     }
     setTimeLabel(opts.timeLabel);
+    if (typeof opts.suffix === 'string' && opts.suffix) {
+      suffixEl = util.el('span', { className: 'ui-message-attribution-suffix', text: ' · ' + opts.suffix });
+      root.insertBefore(suffixEl, copyEl);
+    }
     if (opts.copyText !== undefined && opts.copyText !== null) setCopy(opts.copyText);
 
     return { el: root, setTimeLabel: setTimeLabel, setCopy: setCopy };

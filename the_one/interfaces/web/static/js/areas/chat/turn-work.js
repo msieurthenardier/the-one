@@ -186,13 +186,50 @@
 
     function transcript() { return ctx.transcript; }
 
+    // M41 F2 L4 (DD6, DD8): the sub-agents a turn started, by handle (read from the start
+    // result's text, in live and replay alike; never by tool call id), counted in the group's
+    // header from the chat's handle map (subagents.js), which tells their states.
+    var STOPPED = {
+      stopped_by_operator: true, stopped_by_agent: true, stopped_with_turn: true, interrupted: true
+    };
+    var mapUnsub = null;
+    var sawStart = false;
+
+    function refreshSubs(g) {
+      if (!g.handles.length) return;
+      var c = { count: g.handles.length, running: 0, waiting: 0, errored: 0, stopped: 0 };
+      for (var i = 0; i < g.handles.length; i++) {
+        var run = ctx.subagents ? ctx.subagents.runForHandle(g.handles[i]) : null;
+        var st = run ? run.state : '';
+        if (st === 'running') c.running += 1;
+        else if (st === 'waiting') c.waiting += 1;
+        else if (st === 'error') c.errored += 1;
+        else if (STOPPED[st]) c.stopped += 1;
+      }
+      g.h.setSubagents(c);
+    }
+
+    function refreshAllSubs() {
+      for (var i = 0; i < groups.length; i++) refreshSubs(groups[i]);
+    }
+
+    function noteStart(g, text, isError) {
+      if (!ctx.subagents || isError || !App.chat.subagents) return;
+      var start = App.chat.subagents.parseStart(text);
+      if (!start) return;
+      sawStart = true;
+      if (g.handles.indexOf(start.handle) === -1) g.handles.push(start.handle);
+      if (!mapUnsub) mapUnsub = ctx.subagents.onMap(refreshAllSubs);
+      refreshSubs(g);
+    }
+
     function makeGroup(stateName) {
       var h = App.ui.turnWork({
         testid: 'turn-work',
         previewTestid: 'turn-work-preview',
         state: stateName
       });
-      var g = { h: h, latest: null, calls: 0, state: stateName };
+      var g = { h: h, latest: null, calls: 0, state: stateName, handles: [] };
       messagesEl.appendChild(h.el);
       groups.push(g);
       lastGroup = g;
@@ -309,6 +346,7 @@
       }
       var g = ensureOpen('working');
       g.h.add('tool', transcript().buildToolMsg(data.content, data.is_error, data.tool_call_id));
+      noteStart(g, data.content, data.is_error);
       g.h.setActivity(null);
       flagVis(g, data.visibility);
       transcript().scrollToBottomIfPinned();
@@ -420,12 +458,16 @@
       return lastGroup ? lastGroup.h.el : null;
     }
 
-    function renderTurn(events, trailing, label, isLastTurn) {
+    // `ro` (optional, the sub-agent view's replay options): reply === false keeps every text as
+    // narration (no reply bubble); replyTs and replySuffix fill the reply's time (when the
+    // event has none) and its attribution suffix.
+    function renderTurn(events, trailing, label, isLastTurn, ro) {
       var live = trailing !== 'closed';
       var cutOff = null;
       var textIdx = -1;
       var i;
-      for (i = events.length - 1; i >= 0; i--) {
+      ro = ro || {};
+      for (i = events.length - 1; i >= 0 && ro.reply !== false; i--) {
         if (events[i].type === 'assistant' && hasText(events[i].content)) {
           textIdx = i;
           break;
@@ -471,6 +513,7 @@
           } else {
             var gr = grp();
             gr.h.add('tool', transcript().buildToolMsg(ev.content, ev.is_error, ev.tool_call_id));
+            noteStart(gr, ev.content, ev.is_error);
             flagVis(gr, ev.visibility);
           }
         } else if (ev.type === 'cut_off') {
@@ -483,15 +526,22 @@
       if (g) g.h.setToolCalls(g.calls);
       if (live) open = g;
       if (!live && textIdx !== -1) {
+        if (ro.replyTs || ro.replySuffix) {
+          replyOpts = Object.assign({}, replyOpts, ro.replySuffix ? { suffix: ro.replySuffix } : {});
+          if (!replyOpts.ts && ro.replyTs) replyOpts.ts = ro.replyTs;
+        }
         transcript().addMsg('assistant', events[textIdx].content, label, replyOpts);
       }
       // Sortie 30 DD5: the cut-off notice follows the reply (or the work group when the reply
       // had no text). Only the chat's latest turn offers Continue.
       if (!live && cutOff) {
-        transcript().addCutOffNotice(cutOff.reason, cutOff.output_tokens, { withContinue: !!isLastTurn });
+        transcript().addCutOffNotice(cutOff.reason, cutOff.output_tokens,
+          { withContinue: !!isLastTurn && !ro.noContinue });
       }
     }
 
+    // opts: trailing, agentName, and the sub-agent view's reply (false: no reply bubble),
+    // noContinue (true: the cut-off notice never offers Continue), replyTs, replySuffix.
     function replay(history, agentLabel, opts) {
       opts = opts || {};
       var trailing = opts.trailing || 'closed';
@@ -499,10 +549,14 @@
       keptAgent = null;
       closedMark = false;
       var turns = splitTurns(history || []);
+      sawStart = false;
       for (var t = 0; t < turns.length; t++) {
         var last = t === turns.length - 1;
-        renderTurn(turns[t].events, last ? trailing : 'closed', agentLabel, last);
+        renderTurn(turns[t].events, last ? trailing : 'closed', agentLabel, last, opts);
       }
+      // A history with a started sub-agent builds the handle map with one list read (none
+      // otherwise); the buttons already render from the text.
+      if (sawStart && ctx.subagents) ctx.subagents.loadAll();
       if (trailing === 'closed' && turns.length && hasWork(turns[turns.length - 1])) {
         keptHistory = history;
         keptAgent = opts.agentName;

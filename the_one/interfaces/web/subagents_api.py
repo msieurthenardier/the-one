@@ -13,6 +13,11 @@ of the setter is parsed by ``_api._rules_body`` so a 422 never echoes a submitte
 read routes check their input by hand with fixed sentences (the app has no
 ``RequestValidationError`` handler, so a typed ``Query`` would echo the input). Nothing here
 logs a task or a report.
+
+M41 F2: ``?current=1`` on the list returns the manager's latest-turn runs with ``activity``,
+``tool_calls`` and the chat's ``limit``; ``?after=N`` on the detail decodes only new steps; two
+POST routes stop one sub-agent or all of a chat's (``stopped_by_operator``) without ending the
+turn. The frame that tells windows to re-read is ``the_one.subagents.notify``.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from the_one.db import _subagent_runs, codec
 from the_one.naming import is_reserved_agent_name
+from the_one.subagents.manager import get_manager
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +57,8 @@ MSG_RESERVED = "That agent can't start sub-agents."
 MSG_NO_CHAT = "Chat not found."
 MSG_NO_RUN = "Sub-agent not found."
 MSG_BAD_AFTER = "after must be a non-negative whole number."
+MSG_BAD_CURRENT = "current must be 1."
+MSG_ENDED = "This sub-agent has already ended."
 
 
 class _SubagentsBody(BaseModel):
@@ -106,12 +114,99 @@ def _parse_after(request: Request) -> int:
     return int(raw)
 
 
+def _parse_current(request: Request) -> bool:
+    raw = request.query_params.get("current")
+    if raw is None:
+        return False
+    if raw != "1":
+        raise HTTPException(status_code=422, detail=MSG_BAD_CURRENT)
+    return True
+
+
+async def _activity(conn: Any, row: dict[str, Any]) -> dict[str, Any] | None:
+    """What a running run is doing now, from targeted reads (never the whole step list): none
+    stored yet is waiting for the model; the last step that holds tool calls, with calls not
+    all answered by the results stored after it, is a tool; otherwise it is thinking."""
+    if row["state"] != _subagent_runs.RUNNING:
+        return None
+    if not row["step_count"]:
+        return {"kind": "waiting_for_model"}
+    found = await _subagent_runs.last_tool_step(conn, row["id"])
+    if found is None:
+        return {"kind": "thinking"}
+    seq, text = found
+    try:
+        calls = json.loads(text).get("tool_calls") or []
+    except ValueError:
+        return {"kind": "thinking"}
+    answered = set(await _subagent_runs.answered_tool_call_ids(conn, row["id"], seq))
+    unanswered = [c for c in calls if c.get("id") not in answered]
+    if not unanswered:
+        return {"kind": "thinking"}
+    return {"kind": "tool", "name": str(unanswered[0].get("name", "")), "count": len(unanswered)}
+
+
 @router.get("/chat/sessions/{session_id}/subagents")
-async def list_chat_subagents(session_id: str) -> dict[str, Any]:
+async def list_chat_subagents(session_id: str, request: Request) -> dict[str, Any]:
+    current = _parse_current(request)
     conn = await _api.get_connection()
     await _require_chat(conn, session_id)
-    rows = await _subagent_runs.list_for_chat(conn, session_id)
-    return {"subagents": [_view(r, whole=False) for r in rows]}
+    if not current:
+        rows = await _subagent_runs.list_for_chat(conn, session_id)
+        return {"subagents": [_view(r, whole=False) for r in rows]}
+    manager = get_manager()
+    rows = await _subagent_runs.get_many(conn, session_id, manager.turn_runs(session_id))
+    counts = await _subagent_runs.tool_call_counts(conn, [r["id"] for r in rows])
+    views = []
+    for row in rows:
+        view = _view(row, whole=False)
+        view["tool_calls"] = counts.get(row["id"], 0)
+        activity = await _activity(conn, row)
+        if activity is not None:
+            view["activity"] = activity
+        views.append(view)
+    return {"subagents": views, "limit": manager.limit_for(session_id)}
+
+
+def _decode(pairs: list[tuple[int, str]], run_id: str) -> list[tuple[int, Any]]:
+    decoded: list[tuple[int, Any]] = []
+    for seq, text in pairs:
+        try:
+            decoded.append((seq, codec.message_from_dict(json.loads(text))))
+        except Exception:  # a step that does not decode is skipped, never a 500
+            logger.warning("Sub-agent step %s of run %s did not decode; skipped", seq, run_id)
+    return decoded
+
+
+def _render(decoded: list[tuple[int, Any]]) -> list[dict[str, Any]]:
+    """Events of the decoded steps, each numbered by its seq (``replay-msg-{seq - 1}``), so a
+    step's ids do not depend on what failed to decode or on where a slice starts."""
+    return codec.messages_to_ui_events(
+        [m for _, m in decoded], message_indices=[seq - 1 for seq, _ in decoded]
+    )
+
+
+async def _events_after(conn: Any, run_id: str, after: int) -> tuple[list[dict[str, Any]], int]:
+    """The events of the steps after ``after`` and the last step's seq, decoding only those
+    steps and the last decodable step at or before ``after`` that holds tool calls (a tool
+    result after the cut keeps its call's ``parent_message_id``)."""
+    new = await _subagent_runs.steps_after(conn, run_id, after)
+    last = new[-1][0] if new else await _subagent_runs.last_seq(conn, run_id)
+    decoded = _decode(new, run_id)
+    if not decoded:
+        return [], last
+    context: list[tuple[int, Any]] = []
+    bound = after
+    while bound > 0:
+        found = await _subagent_runs.last_tool_step(conn, run_id, bound)
+        if found is None:
+            break
+        context = _decode([found], run_id)
+        if context:
+            break
+        bound = found[0] - 1
+    events = _render(context + decoded)
+    return events[len(_render(context)) :], last
 
 
 @router.get("/chat/sessions/{session_id}/subagents/{run_id}")
@@ -123,20 +218,43 @@ async def get_chat_subagent(session_id: str, run_id: str, request: Request) -> d
     row = await _subagent_runs.get(conn, session_id, run_id)
     if row is None:
         raise HTTPException(status_code=404, detail=MSG_NO_RUN)
-    raw_steps = await _subagent_runs.steps(conn, run_id)
-    decoded: list[tuple[int, Any]] = []
-    for seq, text in raw_steps:
-        try:
-            decoded.append((seq, codec.message_from_dict(json.loads(text))))
-        except Exception:  # a step that does not decode is skipped, never a 500
-            logger.warning("Sub-agent step %s of run %s did not decode; skipped", seq, run_id)
-    events = codec.messages_to_ui_events([m for _, m in decoded])
     if after > 0:
-        # Render the whole list, then drop the events the steps up to `after` produce: a tool
-        # result after the cut keeps the ids of a call before it.
-        head = [m for seq, m in decoded if seq <= after]
-        events = events[len(codec.messages_to_ui_events(head)) :]
+        events, last = await _events_after(conn, run_id, after)
+    else:
+        raw_steps = await _subagent_runs.steps(conn, run_id)
+        events = _render(_decode(raw_steps, run_id))
+        last = raw_steps[-1][0] if raw_steps else 0
     out = _view(row, whole=True)
     out["events"] = events
-    out["last_seq"] = raw_steps[-1][0] if raw_steps else 0
+    out["last_seq"] = last
     return out
+
+
+@router.post("/chat/sessions/{session_id}/subagents/stop")
+async def stop_chat_subagents(session_id: str) -> dict[str, Any]:
+    """Stop every live sub-agent of the chat as stopped by the operator. The chat's turn goes
+    on; the parent learns of it at its next wait."""
+    conn = await _api.get_connection()
+    await _require_chat(conn, session_id)
+    stopped = await get_manager().stop_chat(session_id, state=_subagent_runs.STOPPED_BY_OPERATOR)
+    return {"stopped": stopped}
+
+
+@router.post("/chat/sessions/{session_id}/subagents/{run_id}/stop")
+async def stop_chat_subagent(session_id: str, run_id: str) -> dict[str, Any]:
+    """Stop one sub-agent as stopped by the operator. The row it returns may show another
+    ending, if that one came first."""
+    conn = await _api.get_connection()
+    await _require_chat(conn, session_id)
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise HTTPException(status_code=404, detail=MSG_NO_RUN)
+    row = await _subagent_runs.get(conn, session_id, run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=MSG_NO_RUN)
+    if row["state"] not in _subagent_runs.LIVE_STATES:
+        raise HTTPException(status_code=409, detail=MSG_ENDED)
+    await get_manager().stop_run(session_id, run_id, _subagent_runs.STOPPED_BY_OPERATOR)
+    row = await _subagent_runs.get(conn, session_id, run_id)
+    if row is None:  # deleted while it stopped
+        raise HTTPException(status_code=404, detail=MSG_NO_RUN)
+    return _view(row, whole=False)

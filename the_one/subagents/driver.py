@@ -32,6 +32,7 @@ from the_one.db import _subagent_runs as store
 from the_one.db.codec import message_to_dict
 from the_one.llm._stop_reason import turn_cut_off
 from the_one.llm.base import Message, Role, ToolResult
+from the_one.subagents.notify import notify_changed
 
 logger = logging.getLogger(__name__)
 
@@ -112,21 +113,40 @@ def summarize(messages: Sequence[Message], base: int) -> tuple[str | None, int, 
 
 async def _store_new(conn, run: LiveRun) -> bool:
     """Store every message not yet stored. False when a write returned ``None``: the run was
-    ended, or it or its chat was deleted."""
-    messages = run.agent.messages
-    if run.stored > run.base + 1 and messages[run.stored - 1] is not run.last_stored:
-        # The loop replaced the last stored message (a degraded closing reply): the store is
-        # append-only, so the replacement follows the message it replaced.
-        run.last_stored = messages[run.stored - 1]
-        if await store.append_step(conn, run.id, encode_step(run.last_stored)) is None:
-            return False
-    while run.stored < len(messages):
-        msg = messages[run.stored]
-        if await store.append_step(conn, run.id, encode_step(msg)) is None:
-            return False
-        run.last_stored = msg
-        run.stored += 1
-    return True
+    ended, or it or its chat was deleted. One change frame follows when at least one step was
+    stored (a replacement included), after the last write and outside any transaction."""
+    wrote = False
+    try:
+        messages = run.agent.messages
+        if run.stored > run.base + 1 and messages[run.stored - 1] is not run.last_stored:
+            # The loop replaced the last stored message (a degraded closing reply): the store
+            # is append-only, so the replacement follows the message it replaced. It passes no
+            # tokens: the message it replaces was already counted.
+            run.last_stored = messages[run.stored - 1]
+            if await store.append_step(conn, run.id, encode_step(run.last_stored)) is None:
+                return False
+            wrote = True
+        while run.stored < len(messages):
+            msg = messages[run.stored]
+            usage = msg.usage if msg.role == Role.ASSISTANT else None
+            if (
+                await store.append_step(
+                    conn,
+                    run.id,
+                    encode_step(msg),
+                    input_tokens=usage.input_tokens if usage is not None else 0,
+                    output_tokens=usage.output_tokens if usage is not None else 0,
+                )
+                is None
+            ):
+                return False
+            wrote = True
+            run.last_stored = msg
+            run.stored += 1
+        return True
+    finally:
+        if wrote:
+            notify_changed(run.session_id)
 
 
 def _paused_server(run: LiveRun) -> str:
@@ -149,6 +169,8 @@ async def _decide(conn, run: LiveRun) -> tuple[str, str | None] | None:
             step = encode_step(Message.tool(ToolResult(tool_call_id=call.id, content=NOT_RUN)))
             if await store.append_step(conn, run.id, step) is None:
                 return None
+        if len(deferred) > 1:
+            notify_changed(run.session_id)
         return store.NEEDS_SIGN_IN, f"It needs a sign-in to {_paused_server(run)}."
     if agent.stopped_at_step_limit:
         return store.STEP_LIMIT, f"It reached its limit of {agent.max_iterations} steps."
@@ -176,6 +198,7 @@ async def drive(run: LiveRun, finish: Finisher) -> None:
         conn = await get_connection()
         if not await store.mark_running(conn, run.id):
             return  # ended, or gone, before it began: no model call
+        notify_changed(run.session_id)
         async with contextlib.aclosing(run.agent.step(run.task)) as steps:
             async for _ in steps:
                 if not await _store_new(conn, run) or run.stop_state is not None:

@@ -1,6 +1,6 @@
 # Flight: Seeing and stopping them
 
-**Status**: planning
+**Status**: in-flight
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria
@@ -118,7 +118,7 @@ While a turn's sub-agents run, a dock above the composer shows each one live in 
 **DD8. The view, and how to reach it.**
 - **Takeover:** opening a sub-agent hides the chat pane's transcript, health banner, dock and composer (with the existing `[hidden]` rule) and shows the view in their place, as a new `.chat-chrome` child (so `test_flow_chat_composer.py`'s children pin covers it); the chat's header, list row and URL stay. The chat still counts as viewed for unread (operator, 2026-12-19): a parent reply that lands meanwhile does not mark it unread, and `chat-viewing.js` is unchanged.
 - **Back to chat** restores what it hid. A pinned transcript is already re-pinned when its box reappears (the `ResizeObserver` in `transcript.js`, sortie 21 leg 1), and its scroll listener ignores a zero-height box; leg 3 only saves `scrollTop` on open and restores it on Back for a reader who had scrolled up (Chromium drops `scrollTop` across `display:none`). Focus returns to the control that opened the view; if that control has gone (a dock line that ended and left), to the run's tool line button, else to the composer's input.
-- **What closes the view** (no Back focus step): switching chats, New chat, leaving Chats (operator: the view does not persist), `session_deleted` for this chat, `/reset`, and any re-join that rebuilds the transcript. Coming back shows the chat.
+- **What closes the view** (no Back focus step): switching chats, New chat, leaving Chats (operator: the view does not persist), `session_deleted` for this chat and `/reset` (this window's or another's). Not on a same-id re-join (a reconnect, another window's message) or the parent's turn ending: the view does not depend on the parent transcript (Flight Director, leg 3 design review, 2026-12-20). Coming back shows the chat.
 - **Focus on open:** the view's heading, an `h2` with `tabindex="-1"` (the chat header's `h1` stays the page's only visible `h1`; `test_flow_chat_pane.py`'s one-h1 test).
 - **A separate renderer, never the chat's own.** The view builds its own transcript and turn-work pair over a view-only context: its own log element and stubs for what `transcript.js` reaches through its context (`composer`, `send`, `holdQueue`, `proposalCards`, `fillReceipts`, `chatState`, `copyLiveEl`). The chat's instances must not be reused: `turnWork.create(ctx)` appends to `ctx.messagesEl`, and a live `renderTurn` sets the instance's open group, which would take over the parent's live turn (the parent is mid-turn while its sub-agent runs). Continue stays off by never passing `isLastTurn` (`renderTurn` → `addCutOffNotice(..., {withContinue})`), so the view can never post into the parent chat. Leg 3's design review leads with this; it is the leg's main risk.
 - **Content, read-only:** the heading (the name), "Sub-agent of {agent}", `model · Provider`, the state line (DD6) with Stop while it can be stopped; the task as an operator-style bubble "Task from {agent} · time"; the work rendered from the detail route's `events` by that separate renderer; the report as the agent's reply bubble with "Report to {agent} · time · duration · N in · N out"; a run with no report shows its ending words and, for an error, the reason text. The composer's place holds "A sub-agent takes its task from {agent} and cannot be messaged."
@@ -218,7 +218,7 @@ Code survey at `6bb6e16b` (Explore crew); spot-checked by the Architect (2026-12
 - [x] All open questions resolved
 - [x] Design decisions documented
 - [x] Architect review passed (cycle 1 and cycle 2: approve with changes, both applied; no third cycle)
-- [ ] Operator approved the spec
+- [x] Operator approved the spec (2026-12-19)
 - [x] Behavior test drafted (`tests/behavior/subagents-watch-and-stop.md`)
 - [x] Legs defined
 

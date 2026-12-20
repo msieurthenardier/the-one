@@ -19,6 +19,8 @@
     var ROUTINE_TOOLS = { schedule_routine: true, change_routine: true, cancel_routine: true };
 
     function handleSystem(data) {
+      // M41 F2 L3: another window's /reset (or this one's) deleted the sub-agent runs.
+      if (data.content === 'Context cleared.' && ctx.subagentView) ctx.subagentView.leave();
       if (data.content === 'Loading model...') {
         // Server will run `agent.step` only AFTER the load finishes — until
         // then, suppress the "thinking" indicator we optimistically showed
@@ -148,6 +150,7 @@
       else if (data.type === 'fill_changed' && data.session_id === chatState.boundId()) {
         ctx.fillReceipts.onChanged(data);
       }
+      else if (data.type === 'subagents_changed') { if (ctx.subagents) ctx.subagents.onChanged(data); }
       else if (data.type === 'auth_required') { if (ctx.signIn) ctx.signIn.onAuthRequired(data); }
       else if (data.type === 'auth_resolved') { if (ctx.signIn) ctx.signIn.onAuthResolved(data); }
       else if (data.type === 'auth_failed') { if (ctx.signIn) ctx.signIn.onAuthFailed(data); }

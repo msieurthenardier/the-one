@@ -17,9 +17,52 @@ and browser tests cover each piece on the mock provider; only real models give r
 (a local model's slow start, streaming, tool calls that take seconds), which is where the Flight 1
 HAT found what the lanes did not.
 
-Drafted at the flight design (DD15); finalized by legs 2 to 4 against the shipped build: the
-selectors, copy and test ids below are placeholders until then. Run by the Flight Director at
-landing.
+Drafted at the flight design (DD15); finalized by legs 2 to 4 against the shipped build (the
+selectors and copy are in "Selectors and copy" below, read from `docs/ui-testid-registry.md` and
+the code). Run by the Flight Director at landing.
+
+## Selectors and copy
+
+Test ids are `data-testid` values; accessible names are what an accessibility-tree read shows.
+
+**The dock** (leg 2; a landmark region named "Sub-agents" above the composer, shown only while a
+run is waiting or running):
+
+| Thing | Test id | Words |
+|---|---|---|
+| The dock | `subagent-dock` | region "Sub-agents" |
+| Header and its counts | `subagent-dock-header`, `subagent-dock-title` | "Sub-agents · N running", then "· N waiting" and "· N done" as they apply |
+| Stop all | `subagent-dock-stop-all` | button "Stop all sub-agents" (shown while any can be stopped) |
+| One line | `subagent-dock-line` (`data-run-id`, `data-state`) | name button (`subagent-dock-name`, opens the view), `model · Provider`, state (`subagent-dock-state`), Stop (`subagent-dock-stop`, named "Stop {name}", on waiting and running lines only) |
+| Line states | `subagent-dock-state` | Waiting ("N of N running"), Running (+ tool name or "thinking", elapsed), Waiting for the model, Done ("N tool calls · duration"), Stopped by you, Stopped by the agent, Stopped with the turn, Ended with an error, Needs a sign-in, Reached its step limit, Ran out of room, Stopped when the app closed |
+| Ending announcements | `subagent-dock-status` | "{name}: Done", "{name}: Stopped by you" (a polite status node, one per ending seen live) |
+
+**The tool line and the work header** (leg 4):
+
+| Thing | Test id | Words |
+|---|---|---|
+| A turn's work group | `turn-work` (open its `summary`) | the line reads, for example, "Work · 4 tool calls · 3 sub-agents · 1 stopped" |
+| The sub-agent node in the work header | `turn-work-subagents` | While working: "· N sub-agents · N running · N waiting" (a zero part is left out). After the turn: "· N sub-agents" then "· N ended with an error" then "· N stopped" (each only when above zero). The summary's accessible name carries the same counts |
+| The sub-agent's name on its result line | `subagent-tool-open` (`data-handle` is `s{seq}`) | a button named "Open sub-agent {name}", inside the `start_subagent` **result** line `Started s{seq} "{name}" on {Provider} / {model}: running.`; the call line `> start_subagent(...)` has no button; a refused start has none |
+
+**The view** (leg 3; replaces the transcript, dock and composer while open; the chat's header,
+list row and URL stay):
+
+| Thing | Test id | Words |
+|---|---|---|
+| The view | `subagent-view` | takes over the chat pane |
+| Back | `subagent-view-back` | button "Back to chat" |
+| Heading (focus lands here) | `subagent-view-heading` | an `h2` with the sub-agent's name |
+| Sub-title and model | `subagent-view-subtitle`, `subagent-view-model` | "Sub-agent of {agent}"; "{model} · {Provider}" |
+| State line | `subagent-view-state` | the dock's state words, e.g. "Done · 2 tool calls · 0:09", "Stopped by you" |
+| Stop | `subagent-view-stop` | button "Stop {name}", present only while waiting or running |
+| Reason | `subagent-view-reason` | the reason text of a run that ended without a report |
+| No longer available | `subagent-view-unavailable` | "This sub-agent is no longer available." |
+| The work and report | `subagent-view-log` | the task bubble ("Task from {agent} · time"), the work group (`turn-work`), the report bubble ("Report to {agent} · time · duration · N in · N out") |
+| Footer | `subagent-view-footer` | "A sub-agent takes its task from {agent} and cannot be messaged." |
+
+Focus after Back: the control that opened the view (the dock line's name button, or the tool
+line's `subagent-tool-open` button), else the other of the two, else the composer's input.
 
 ## Preconditions
 

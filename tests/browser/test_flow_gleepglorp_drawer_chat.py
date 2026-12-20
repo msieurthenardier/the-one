@@ -70,6 +70,13 @@ def test_a_drawer_chat_from_library_never_changes_the_url(
 ) -> None:
     base = app_with_agent.base_url
     _ready_with_reply(base, "Hello from the mock", delay_ms=1200)
+    subagent_requests: list[str] = []
+
+    def _note(request) -> None:
+        if "/api/" in request.url and "/subagents" in request.url:
+            subagent_requests.append(request.url)
+
+    page.on("request", _note)
     _boot(page, base, "library")
     route = _nav.current_route(page)
     _open_drawer(page)
@@ -87,6 +94,9 @@ def test_a_drawer_chat_from_library_never_changes_the_url(
     # The empty state is gone and Open in Chats appears.
     expect(page.locator(EMPTY)).to_be_hidden()
     expect(page.locator(OPEN_IN_CHATS)).to_be_visible()
+    # M41 F2 L2: the drawer's chat has no sub-agents dock and makes no sub-agent request.
+    expect(page.locator(f'{DRAWER} [data-testid="subagent-dock"]')).to_have_count(0)
+    assert subagent_requests == [], subagent_requests
     # The Chats list (opened afterwards) lists the conversation as a GleepGlorp chat.
     _nav.open_destination(page, "chats")
     row = _chats.chat_row(page, sid)

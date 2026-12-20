@@ -123,6 +123,9 @@ def new_run_id() -> str:
 
 
 _LIVE_SQL = "state IN ('waiting', 'running')"
+# A step that is not valid JSON reads as an empty object in the JSON queries below, never an
+# error (the routes skip a step that does not decode).
+_MSG = "(CASE WHEN json_valid(message) THEN message ELSE '{}' END)"
 
 
 async def create_run(
@@ -177,17 +180,27 @@ async def create_run(
             return _row(await cur.fetchone())
 
 
-async def append_step(conn: aiosqlite.Connection, run_id: str, encoded: str) -> int | None:
+async def append_step(
+    conn: aiosqlite.Connection,
+    run_id: str,
+    encoded: str,
+    *,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> int | None:
     """Append one already-encoded message to a run's steps; returns the step's ``seq`` (1, 2,
-    ...), bumping the run's ``step_count`` and ``last_activity_at``. ``None``, with nothing
-    written and nothing raised, when the run no longer exists or has already ended (an
-    ended run takes no more steps)."""
+    ...), bumping the run's ``step_count`` and ``last_activity_at`` and adding the two token
+    counts to the row's totals in the same write (so a running row shows its tokens so far;
+    ``end_run`` overwrites them with the ending's own). ``None``, with nothing written and
+    nothing raised, when the run no longer exists or has already ended (an ended run takes no
+    more steps)."""
     stamp = now_iso()
     async with write_transaction(conn):
         async with conn.execute(
-            "UPDATE subagent_runs SET step_count = step_count + 1, last_activity_at = ?"
+            "UPDATE subagent_runs SET step_count = step_count + 1, last_activity_at = ?,"
+            " input_tokens = input_tokens + ?, output_tokens = output_tokens + ?"
             f" WHERE id = ? AND {_LIVE_SQL}",
-            (stamp, run_id),
+            (stamp, max(0, int(input_tokens)), max(0, int(output_tokens)), run_id),
         ) as cur:
             if cur.rowcount <= 0:
                 return None
@@ -238,6 +251,85 @@ async def recent_steps(
         (run_id, limit),
     ) as cur:
         return [(int(r[0]), str(r[1])) for r in await cur.fetchall()]
+
+
+async def get_many(
+    conn: aiosqlite.Connection, session_id: str, run_ids: list[str]
+) -> list[dict[str, Any]]:
+    """The listed runs of this chat in ``seq`` order; an id with no row is skipped."""
+    if not run_ids:
+        return []
+    marks = ", ".join("?" for _ in run_ids)
+    async with conn.execute(
+        f"SELECT {_COLUMNS} FROM subagent_runs WHERE session_id = ? AND id IN ({marks})"
+        " ORDER BY seq",
+        (session_id, *run_ids),
+    ) as cur:
+        return [_row(r) for r in await cur.fetchall()]
+
+
+async def tool_call_counts(conn: aiosqlite.Connection, run_ids: list[str]) -> dict[str, int]:
+    """Tool calls across each run's stored assistant steps: one aggregate over the listed runs
+    (a step with no ``tool_calls`` key counts 0). A run with no step is absent."""
+    if not run_ids:
+        return {}
+    marks = ", ".join("?" for _ in run_ids)
+    async with conn.execute(
+        f"SELECT run_id, SUM(COALESCE(json_array_length(json_extract({_MSG}, '$.tool_calls')), 0))"
+        f" FROM subagent_steps WHERE run_id IN ({marks})"
+        f" AND json_extract({_MSG}, '$.role') = 'assistant' GROUP BY run_id",
+        tuple(run_ids),
+    ) as cur:
+        return {str(r[0]): int(r[1] or 0) for r in await cur.fetchall()}
+
+
+async def last_tool_step(
+    conn: aiosqlite.Connection, run_id: str, at_or_before: int | None = None
+) -> tuple[int, str] | None:
+    """The last step (at or before ``at_or_before``, when given) that holds tool calls, as
+    ``(seq, encoded message)``; ``None`` when there is none."""
+    sql = (
+        "SELECT seq, message FROM subagent_steps WHERE run_id = ?"
+        f" AND json_array_length(json_extract({_MSG}, '$.tool_calls')) > 0"
+    )
+    params: list[Any] = [run_id]
+    if at_or_before is not None:
+        sql += " AND seq <= ?"
+        params.append(at_or_before)
+    async with conn.execute(sql + " ORDER BY seq DESC LIMIT 1", tuple(params)) as cur:
+        row = await cur.fetchone()
+    return None if row is None else (int(row[0]), str(row[1]))
+
+
+async def answered_tool_call_ids(
+    conn: aiosqlite.Connection, run_id: str, after_seq: int
+) -> list[str]:
+    """The ``tool_call_id`` of every tool result stored after ``after_seq``."""
+    async with conn.execute(
+        f"SELECT json_extract({_MSG}, '$.tool_result.tool_call_id') FROM subagent_steps"
+        f" WHERE run_id = ? AND seq > ? AND json_extract({_MSG}, '$.role') = 'tool'",
+        (run_id, after_seq),
+    ) as cur:
+        return [str(r[0]) for r in await cur.fetchall() if r[0] is not None]
+
+
+async def steps_after(
+    conn: aiosqlite.Connection, run_id: str, after_seq: int
+) -> list[tuple[int, str]]:
+    """A run's ``(seq, encoded message)`` pairs with ``seq`` above ``after_seq``, in order."""
+    async with conn.execute(
+        "SELECT seq, message FROM subagent_steps WHERE run_id = ? AND seq > ? ORDER BY seq",
+        (run_id, after_seq),
+    ) as cur:
+        return [(int(r[0]), str(r[1])) for r in await cur.fetchall()]
+
+
+async def last_seq(conn: aiosqlite.Connection, run_id: str) -> int:
+    """The highest stored step ``seq`` of a run (0 with none)."""
+    async with conn.execute(
+        "SELECT COALESCE(MAX(seq), 0) FROM subagent_steps WHERE run_id = ?", (run_id,)
+    ) as cur:
+        return int((await cur.fetchone())[0])
 
 
 async def delete_for_chat(conn: aiosqlite.Connection, session_id: str) -> None:

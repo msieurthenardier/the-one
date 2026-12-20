@@ -39,10 +39,12 @@ from typing import Any
 from the_one.agent.core import Agent
 from the_one.db import _subagent_runs as store
 from the_one.subagents.driver import LiveRun, drive, summarize
+from the_one.subagents.notify import notify_changed
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 5
+MAX_TURN_RUNS = 20  # a turn starts at most this many (tools.MAX_STARTS_PER_TURN)
 SWEPT_REASON = "The app stopped while this sub-agent was running."
 STOP_STATES = (store.STOPPED_BY_AGENT, store.STOPPED_BY_OPERATOR, store.STOPPED_WITH_TURN)
 
@@ -53,6 +55,9 @@ class SubagentManager:
         self._running: dict[str, int] = {}  # chat id -> runs holding a slot
         self._queues: dict[str, deque[LiveRun]] = {}  # chat id -> waiting runs, start order
         self._limits: dict[str, int] = {}  # chat id -> the last limit read
+        # chat id -> (the turn object, the run ids it started): the chat's latest turn, kept
+        # after its runs are released so the dock can show their endings (see ``turn_runs``).
+        self._turn_runs: dict[str, tuple[object, list[str]]] = {}
         self._aux: set[asyncio.Task] = set()  # finish, stop and pump tasks, held strongly
         # Parameters a test can shorten.
         self.stop_wait_seconds: float = 5.0
@@ -61,11 +66,20 @@ class SubagentManager:
     # ── the caller's side ────────────────────────────────────────────────
 
     def submit(
-        self, row: dict[str, Any], agent: Agent, task: str, agent_name: str, limit: int
+        self,
+        row: dict[str, Any],
+        agent: Agent,
+        task: str,
+        agent_name: str,
+        limit: int,
+        *,
+        turn_key: object | None = None,
     ) -> bool:
         """Register a created run row with its built agent. Synchronous: it either creates the
         driver task or queues the run, and returns whether the run started. ``limit`` is what
-        the caller just read from the agent's row; a queued run's start re-reads it."""
+        the caller just read from the agent's row; a queued run's start re-reads it.
+        ``turn_key`` (the turn's own object, ``None`` for no record) files the run in the
+        chat's turn record: the same object appends, a different one replaces the record."""
         loop = asyncio.get_running_loop()
         run = LiveRun(
             id=row["id"],
@@ -80,9 +94,34 @@ class SubagentManager:
         self._runs[run.id] = run
         self._queues.setdefault(chat, deque()).append(run)
         self._limits[chat] = max(1, int(limit))
+        if turn_key is not None:
+            record = self._turn_runs.get(chat)
+            if record is not None and record[0] is turn_key:
+                if len(record[1]) < MAX_TURN_RUNS:
+                    record[1].append(run.id)
+            else:
+                self._turn_runs[chat] = (turn_key, [run.id])
         self._start_ready(chat, self._limits[chat])
         logger.info("Sub-agent %s submitted (%s)", run.id, "started" if run.runner else "queued")
         return run.runner is not None
+
+    def turn_runs(self, session_id: str) -> list[str]:
+        """The run ids of the chat's latest turn that started one (a copy; empty after a
+        restart). Kept until the chat's next turn starts a run or the record is cleared: by
+        ``forget_turn_runs`` (the chat's delete, purge and reset), by ``stop_agent`` and by
+        ``reset_for_test``. Not cleared by ``end_turn`` (the endings land after the turn's end
+        and the dock shows them), by ``stop_chat`` (Stop all keeps the stopped runs listed) or
+        by a run's release."""
+        record = self._turn_runs.get(session_id)
+        return list(record[1]) if record is not None else []
+
+    def forget_turn_runs(self, session_id: str) -> None:
+        """Clear a chat's turn record."""
+        self._turn_runs.pop(session_id, None)
+
+    def limit_for(self, session_id: str) -> int:
+        """The limit the manager is using for a chat (the last one read, else the default)."""
+        return self._limits.get(session_id, DEFAULT_LIMIT)
 
     def ended_future(self, run_id: str) -> asyncio.Future | None:
         """The future resolved (with ``None``) when the run has ended, its slot is free and it
@@ -100,13 +139,16 @@ class SubagentManager:
         empty list."""
         await self._await_tail(self.end_turn_nowait(run_ids))
 
-    def end_turn_nowait(self, run_ids: Sequence[str]) -> asyncio.Task | None:
+    def end_turn_nowait(
+        self, run_ids: Sequence[str], session_id: str | None = None
+    ) -> asyncio.Task | None:
         """``end_turn`` without the wait (the web layer's entry point, DD13): synchronous, runs
         the stop's first part for each listed run and returns the manager-held tail task, or
-        ``None`` when there was nothing to do (an empty list)."""
+        ``None`` when there was nothing to do (an empty list). ``session_id`` is the turn's
+        chat: with it an orphan's row is looked up in that chat and its ending sends a frame."""
         ids = list(dict.fromkeys(run_ids))
         runs = [self._runs[i] for i in ids if i in self._runs]
-        orphans = [(None, i) for i in ids if i not in self._runs]
+        orphans = [(session_id, i) for i in ids if i not in self._runs]
         return self._stop_nowait(runs, orphans, store.STOPPED_WITH_TURN, self.stop_wait_seconds)
 
     async def stop_run(self, session_id: str, run_id: str, state: str) -> bool:
@@ -133,12 +175,16 @@ class SubagentManager:
     async def stop_agent(self, agent_name: str, state: str = store.STOPPED_WITH_TURN) -> int:
         """Stop every live run of every chat of an agent (Purge now); returns how many."""
         runs = [r for r in self._runs.values() if r.agent_name == agent_name]
+        for chat in {r.session_id for r in runs}:
+            self.forget_turn_runs(chat)
         await self._stop(runs, [], state, self.stop_wait_seconds)
         return len(runs)
 
     def stop_agent_nowait(self, agent_name: str) -> asyncio.Task | None:
         """``stop_agent`` without the wait: the tail task, or ``None`` with no live run."""
         runs = [r for r in self._runs.values() if r.agent_name == agent_name]
+        for chat in {r.session_id for r in runs}:
+            self.forget_turn_runs(chat)
         return self._stop_nowait(runs, [], store.STOPPED_WITH_TURN, self.stop_wait_seconds)
 
     async def sweep_startup(self) -> int:
@@ -168,6 +214,7 @@ class SubagentManager:
         self._running.clear()
         self._queues.clear()
         self._limits.clear()
+        self._turn_runs.clear()
         self._aux.clear()
         for task in tasks:
             try:
@@ -241,6 +288,9 @@ class SubagentManager:
             logger.warning("Could not write a sub-agent ending (%s)", type(exc).__name__)
         finally:
             self._release(run)
+        # After the write and the release, before the close (which can take seconds): a held
+        # send task, so a slow socket delays nothing here.
+        notify_changed(run.session_id)
         try:
             await asyncio.wait_for(run.agent.aclose(), timeout=self.close_timeout_seconds)
         except Exception as exc:  # noqa: BLE001 - includes the close timeout
@@ -275,7 +325,10 @@ class SubagentManager:
     def _begin_stop(self, run: LiveRun, state: str) -> None:
         """Synchronous. The first stopper's state stays; a queued run leaves the queue (so no
         slot release can start it); a started run's task is cancelled; a queued run has no
-        task, so its finish is started here."""
+        task, so its finish is started here. A run that is already finishing keeps its own
+        ending (done, a step limit, ...): the stop changes nothing for it."""
+        if run.finishing is not None:
+            return
         if run.stop_state is None:
             run.stop_state = state
         queue = self._queues.get(run.session_id)
@@ -349,7 +402,9 @@ class SubagentManager:
                 for session_id, run_id in orphans:
                     if session_id is not None and await store.get(conn, session_id, run_id) is None:
                         continue
-                    await store.end_run(conn, run_id, state=state)
+                    wrote = await store.end_run(conn, run_id, state=state)
+                    if wrote and session_id is not None:
+                        notify_changed(session_id)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Could not end a sub-agent row (%s)", type(exc).__name__)
 

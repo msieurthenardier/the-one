@@ -81,7 +81,8 @@
 
     // Widgets draw from ```widget blocks in assistant replies only (M35 F2 L6, DD1, DD7, DD9).
     // The attribution name of the reply being rendered: a history replay sets it (null for no
-    // agent); live replies use the chat's agent.
+    // agent); live replies use the chat's agent. (Also: the sub-agent view builds its own
+    // transcript over a view-only context, areas/chat/subagent-view.js.)
     var historyAgent;
     function widgetAgentName() {
       if (historyAgent !== undefined) return historyAgent;
@@ -153,7 +154,7 @@
 
     // addMsg(cls, text, attribution, opts): `cls` is the role, optionally followed by 'api'
     // (an API-injected user message) or 'error' (a failed tool result), as the callers have
-    // always spelled it. opts: ts, visibility, peerName.
+    // always spelled it. opts: ts, visibility, peerName, suffix (App.ui.message.attribution's).
     function addMsg(cls, text, attribution, opts) {
       App.perf.mark('addMsg:start');
       // Sampled BEFORE the insert: a chart can add more than the pin threshold at once.
@@ -187,6 +188,7 @@
           name: attribution,
           ts: ts,
           timeLabel: fmtTs(ts),
+          suffix: opts.suffix,
           // F1: a finished agent reply copies its stored content (an empty reply has none).
           copyText: role === 'assistant' && text ? text : null,
           liveEl: liveEl(),
@@ -338,12 +340,35 @@
     // (history-replay ``ev.visibility`` or live ``data.visibility``). Tool bubbles inherit the
     // persisted visibility tag so operator-only tool events render with the marker on replay.
     // Returns the bubble's element.
+    function startBody(start) {
+      var body = document.createDocumentFragment();
+      body.appendChild(document.createTextNode(start.before));
+      body.appendChild(App.ui.button({
+        variant: 'ghost',
+        size: 'sm',
+        label: start.name,
+        ariaLabel: 'Open sub-agent ' + start.name,
+        className: 'ui-message-subagent-open',
+        testid: 'subagent-tool-open',
+        onClick: function () { if (ctx.subagents) ctx.subagents.openHandle(start.handle, start.name); }
+      }));
+      body.lastChild.setAttribute('data-handle', start.handle);
+      body.appendChild(document.createTextNode(start.after));
+      return body;
+    }
+
     function buildToolMsg(text, isError, toolCallId, opts) {
       opts = opts || {};
+      // M41 F2 L4 (DD8): a sub-agent start's result `Started s1 "{name}" on ...` shows the name as a
+      // button that opens the sub-agent (matched by the handle in the text, never by the tool
+      // call id, which repeats). Only the Chats profile has sub-agents (ctx.subagents), and the
+      // sub-agent view's own transcript has none. The rest of the line's text is unchanged.
+      var start = !isError && ctx.subagents && App.chat.subagents ? App.chat.subagents.parseStart(text) : null;
       var msg = App.ui.message({
         role: 'tool',
         tone: isError ? 'error' : null,
-        text: text,
+        text: start ? null : text,
+        body: start ? startBody(start) : null,
         visibility: opts.visibility,
         visibilityStyle: App.ui.message.visibilityStyles.chip,
         testid: 'message'

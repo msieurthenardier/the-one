@@ -483,3 +483,84 @@ def test_node_is_never_removed_by_destroy_and_calls_after_destroy_do_not_throw(
         "() => { __t.setState('done'); __t.setToolCalls(2); __t.add('narration', 'x'); __t.setOperatorOnly(true); }"
     )
     assert _name(page) == "Work, 2 tool calls, operator only"
+
+
+# ── the sub-agent counts (M41 F2 L4, flight DD6) ──────────────────────────
+
+
+def _subs(page: Page) -> dict:
+    return page.evaluate(
+        """() => {
+          const n = __t.el.querySelector('.ui-turn-work-subagents');
+          const kids = Array.from(__t.el.querySelector('summary').children).map(c => c.className);
+          return {text: n.textContent, hidden: n.hidden, ariaHidden: n.getAttribute('aria-hidden'),
+                  after: kids[kids.indexOf('ui-turn-work-subagents') - 1],
+                  before: kids[kids.indexOf('ui-turn-work-subagents') + 1]};
+        }"""
+    )
+
+
+def test_subagent_counts_node_words_and_accessible_name(engine_page: Page) -> None:
+    page = engine_page
+    _load(page)
+    _mount(page)
+    # No sub-agents: the node exists, hidden and empty; the name is untouched.
+    first = _subs(page)
+    assert first["hidden"] is True and first["text"] == "", first
+    assert first["after"] == "ui-turn-work-count" and first["before"] == "ui-turn-work-now", first
+    assert first["ariaHidden"] == "true"
+    page.evaluate("() => __t.setToolCalls(3)")
+    assert _name(page) == "Working, 3 tool calls"
+    # Working: the count, then running and waiting (a zero part is left out).
+    page.evaluate(
+        "() => __t.setSubagents({count: 3, running: 2, waiting: 1, errored: 1, stopped: 1})"
+    )
+    assert _subs(page)["text"] == "· 3 sub-agents · 2 running · 1 waiting"
+    assert _name(page) == "Working, 3 tool calls, 3 sub-agents, 2 running, 1 waiting"
+    page.evaluate("() => __t.setSubagents({count: 1, running: 1})")
+    assert _subs(page)["text"] == "· 1 sub-agent · 1 running"
+    # The activity slot is a different node and is still cleared on leaving working.
+    page.evaluate("() => __t.setActivity('start_subagent')")
+    assert page.evaluate("() => __t.el.querySelector('.ui-turn-work-now').textContent") == (
+        "start_subagent"
+    )
+    # Ended: error first, then stopped; running and waiting are not shown.
+    page.evaluate(
+        "() => { __t.setState('done'); __t.setSubagents({count: 3, running: 1, errored: 1, stopped: 2}); }"
+    )
+    assert _subs(page)["text"] == "· 3 sub-agents · 1 ended with an error · 2 stopped"
+    assert _name(page) == "Work, 3 tool calls, 3 sub-agents, 1 ended with an error, 2 stopped"
+    assert page.evaluate("() => __t.el.querySelector('.ui-turn-work-now').textContent") == ""
+    page.evaluate("() => __t.setSubagents({count: 2, stopped: 1})")
+    assert _subs(page)["text"] == "· 2 sub-agents · 1 stopped"
+    # All done: only the count remains.
+    page.evaluate("() => __t.setSubagents({count: 2})")
+    assert _subs(page)["text"] == "· 2 sub-agents"
+    assert _name(page) == "Work, 3 tool calls, 2 sub-agents"
+    # A state change re-words the same counts in place; zero (or junk) hides the node.
+    page.evaluate(
+        "() => { __t.setSubagents({count: 1, running: 1, stopped: 1}); __t.setState('working'); }"
+    )
+    assert _subs(page)["text"] == "· 1 sub-agent · 1 running"
+    page.evaluate("() => __t.setSubagents({count: -1})")
+    assert _subs(page)["hidden"] is True and _subs(page)["text"] == ""
+    assert _name(page) == "Working, 3 tool calls"
+    # Only existing nodes change: the summary's children never grow or move.
+    kinds = page.evaluate(
+        "() => Array.from(__t.el.querySelector('summary').children).map(c => c.className)"
+    )
+    assert kinds.count("ui-turn-work-subagents") == 1
+
+
+def test_subagent_counts_add_no_element_to_the_summary(engine_page: Page) -> None:
+    page = engine_page
+    _load(page)
+    _mount(page)
+    page.evaluate(
+        "() => { window.__els = 0; new MutationObserver(m => m.forEach(r => r.addedNodes.forEach(n => { if (n.nodeType === 1) __els += 1; }))).observe(__t.el.querySelector('summary'), {childList: true, subtree: true}); }"
+    )
+    page.evaluate("() => __t.setSubagents({count: 2, running: 2})")
+    page.evaluate("() => __t.setSubagents({count: 2, running: 1, waiting: 1})")
+    page.evaluate("() => __t.setState('done')")
+    page.evaluate("() => __t.setSubagents({count: 2, errored: 1})")
+    assert page.evaluate("() => __els") == 0

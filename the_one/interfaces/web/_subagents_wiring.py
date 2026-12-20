@@ -15,6 +15,7 @@ from the_one.agent._context import TurnContext
 from the_one.db import _subagent_runs as subagent_store
 from the_one.db._write_lock import write_transaction
 from the_one.subagents.manager import get_manager
+from the_one.subagents.notify import notify_changed
 
 logger = logging.getLogger(__name__)
 
@@ -25,14 +26,16 @@ def end_turn(turn: TurnContext) -> None:
     if not turn.subagent_runs:
         return
     try:
-        get_manager().end_turn_nowait(list(turn.subagent_runs))
+        get_manager().end_turn_nowait(list(turn.subagent_runs), turn.session_id)
     except Exception:  # noqa: BLE001 - a turn's end never fails on this
         logger.warning("Could not stop a turn's sub-agents", exc_info=True)
 
 
 def stop_chat(session_id: str) -> None:
-    """Stop every live sub-agent of a chat (before a delete, a purge, a reset)."""
+    """Stop every live sub-agent of a chat (before a delete, a purge, a reset) and forget the
+    chat's turn record (the dock's set of runs)."""
     try:
+        get_manager().forget_turn_runs(session_id)
         get_manager().stop_chat_nowait(session_id)
     except Exception:  # noqa: BLE001
         logger.warning("Could not stop a chat's sub-agents: chat=%s", session_id, exc_info=True)
@@ -59,6 +62,8 @@ async def reset_chat(session_id: str) -> None:
         logger.warning(
             "Could not clear a chat's sub-agent runs: chat=%s", session_id, exc_info=True
         )
+    # The windows re-read an empty list (the dock went stale after /reset before this line).
+    notify_changed(session_id)
 
 
 async def startup_sweep() -> None:

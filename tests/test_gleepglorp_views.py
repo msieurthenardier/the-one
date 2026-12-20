@@ -227,6 +227,7 @@ async def test_agent_detail(world) -> None:
     assert d["knowledge_bases"] == ["Docs KB"]
     assert d["routines_count"] == 1 and d["notes_count"] == 1
     assert d["rich_visuals"] is True and d["self_configuration"] is True
+    assert d["subagents_enabled"] is False and d["subagents_limit"] == 5
     plain, _ = await _call(world, "agents", "plain")
     assert plain["self_configuration"] is False and plain["enabled_tools"] == "all"
 

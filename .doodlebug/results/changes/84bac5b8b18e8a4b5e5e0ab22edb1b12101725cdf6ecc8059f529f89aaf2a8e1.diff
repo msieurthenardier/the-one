@@ -1,0 +1,1473 @@
+diff --git a/the_one/db/_subagent_runs.py b/the_one/db/_subagent_runs.py
+index a5322c7f..a3ca03f1 100644
+--- a/the_one/db/_subagent_runs.py
++++ b/the_one/db/_subagent_runs.py
+@@ -123,6 +123,9 @@ def new_run_id() -> str:
+ 
+ 
+ _LIVE_SQL = "state IN ('waiting', 'running')"
++# A step that is not valid JSON reads as an empty object in the JSON queries below, never an
++# error (the routes skip a step that does not decode).
++_MSG = "(CASE WHEN json_valid(message) THEN message ELSE '{}' END)"
+ 
+ 
+ async def create_run(
+@@ -177,17 +180,27 @@ async def create_run(
+             return _row(await cur.fetchone())
+ 
+ 
+-async def append_step(conn: aiosqlite.Connection, run_id: str, encoded: str) -> int | None:
++async def append_step(
++    conn: aiosqlite.Connection,
++    run_id: str,
++    encoded: str,
++    *,
++    input_tokens: int = 0,
++    output_tokens: int = 0,
++) -> int | None:
+     """Append one already-encoded message to a run's steps; returns the step's ``seq`` (1, 2,
+-    ...), bumping the run's ``step_count`` and ``last_activity_at``. ``None``, with nothing
+-    written and nothing raised, when the run no longer exists or has already ended (an
+-    ended run takes no more steps)."""
++    ...), bumping the run's ``step_count`` and ``last_activity_at`` and adding the two token
++    counts to the row's totals in the same write (so a running row shows its tokens so far;
++    ``end_run`` overwrites them with the ending's own). ``None``, with nothing written and
++    nothing raised, when the run no longer exists or has already ended (an ended run takes no
++    more steps)."""
+     stamp = now_iso()
+     async with write_transaction(conn):
+         async with conn.execute(
+-            "UPDATE subagent_runs SET step_count = step_count + 1, last_activity_at = ?"
++            "UPDATE subagent_runs SET step_count = step_count + 1, last_activity_at = ?,"
++            " input_tokens = input_tokens + ?, output_tokens = output_tokens + ?"
+             f" WHERE id = ? AND {_LIVE_SQL}",
+-            (stamp, run_id),
++            (stamp, max(0, int(input_tokens)), max(0, int(output_tokens)), run_id),
+         ) as cur:
+             if cur.rowcount <= 0:
+                 return None
+diff --git a/the_one/db/codec.py b/the_one/db/codec.py
+index 489feeb1..e035c638 100644
+--- a/the_one/db/codec.py
++++ b/the_one/db/codec.py
+@@ -388,6 +388,7 @@ def messages_to_ui_events(
+     messages: list[Message],
+     *,
+     index_offset: int = 0,
++    message_indices: list[int] | None = None,
+ ) -> list[dict[str, Any]]:
+     """Convert stored Messages to UI event format for session replay.
+ 
+@@ -433,11 +434,19 @@ def messages_to_ui_events(
+     list (``_restore_session`` / ``_get_or_restore_session``) leave
+     ``index_offset`` at the default 0 — byte-identical to pre-L6
+     behavior.
++
++    M41 F2: ``message_indices`` (keyword-only, default ``None``) gives each message its own
++    index, for a slice with gaps (a sub-agent's stored steps, numbered by their ``seq``). It
++    must be as long as ``messages``; omitted, ``index_offset`` applies exactly as before.
+     """
+     events: list[dict[str, Any]] = []
+     current_parent_id: str | None = None
++    if message_indices is not None and len(message_indices) != len(messages):
++        raise ValueError("message_indices must have one index per message")
+     for relative_i, msg in enumerate(messages):
+         i = relative_i + index_offset
++        if message_indices is not None:
++            i = message_indices[relative_i]
+         if msg.role == Role.SYSTEM:
+             continue
+         # M10 F03 L02: visibility tag flows into every event derived from
+diff --git a/the_one/gleepglorp/view_agents.py b/the_one/gleepglorp/view_agents.py
+index 0e21d168..f87b8ceb 100644
+--- a/the_one/gleepglorp/view_agents.py
++++ b/the_one/gleepglorp/view_agents.py
+@@ -69,6 +69,8 @@ async def agents_view(ctx: Ctx, name: str | None = None) -> Any:
+             "routines_count": len(routines),
+             "notes_count": await AgentNoteRepository(conn).count_for_agent(key),
+             "rich_visuals": cfg.rich_visuals,
++            "subagents_enabled": cfg.subagents_enabled,
++            "subagents_limit": cfg.subagents_limit,
+             "self_configuration": any(
+                 owner == key and sid in cfg.mcp_source_ids for sid, owner in owners.items()
+             ),
+diff --git a/the_one/gleepglorp/view_core.py b/the_one/gleepglorp/view_core.py
+index e4ab3275..fad312d1 100644
+--- a/the_one/gleepglorp/view_core.py
++++ b/the_one/gleepglorp/view_core.py
+@@ -77,6 +77,8 @@ ALLOWED: dict[str, dict[str, frozenset[str]]] = {
+                 "routines_count",
+                 "notes_count",
+                 "rich_visuals",
++                "subagents_enabled",
++                "subagents_limit",
+                 "self_configuration",
+             }
+         ),
+@@ -253,6 +255,8 @@ OPERATOR_PATHS: dict[str, frozenset[str]] = {
+             "agents.detail.routines_count",
+             "agents.detail.notes_count",
+             "agents.detail.rich_visuals",
++            "agents.detail.subagents_enabled",
++            "agents.detail.subagents_limit",
+             "agents.detail.self_configuration",
+         }
+     ),
+diff --git a/the_one/interfaces/web/_subagents_wiring.py b/the_one/interfaces/web/_subagents_wiring.py
+index 7d54db29..d23e2e74 100644
+--- a/the_one/interfaces/web/_subagents_wiring.py
++++ b/the_one/interfaces/web/_subagents_wiring.py
+@@ -25,14 +25,16 @@ def end_turn(turn: TurnContext) -> None:
+     if not turn.subagent_runs:
+         return
+     try:
+-        get_manager().end_turn_nowait(list(turn.subagent_runs))
++        get_manager().end_turn_nowait(list(turn.subagent_runs), turn.session_id)
+     except Exception:  # noqa: BLE001 - a turn's end never fails on this
+         logger.warning("Could not stop a turn's sub-agents", exc_info=True)
+ 
+ 
+ def stop_chat(session_id: str) -> None:
+-    """Stop every live sub-agent of a chat (before a delete, a purge, a reset)."""
++    """Stop every live sub-agent of a chat (before a delete, a purge, a reset) and forget the
++    chat's turn record (the dock's set of runs)."""
+     try:
++        get_manager().forget_turn_runs(session_id)
+         get_manager().stop_chat_nowait(session_id)
+     except Exception:  # noqa: BLE001
+         logger.warning("Could not stop a chat's sub-agents: chat=%s", session_id, exc_info=True)
+diff --git a/the_one/interfaces/web/static/css/components.css b/the_one/interfaces/web/static/css/components.css
+index 8c8432b8..a5150359 100644
+--- a/the_one/interfaces/web/static/css/components.css
++++ b/the_one/interfaces/web/static/css/components.css
+@@ -3466,6 +3466,92 @@
+   .ui-composer-toolbar .ui-composer-stop { margin-left: auto; }
+   .ui-composer-toolbar .ui-composer-stop:not([hidden]) + .ui-composer-send { margin-left: 0; }
+ 
++  /* --- Sub-agents dock (Mission 41 F2 L2, boards 1C, 3 · States, 3 · Light theme, 3 · Smallest
++     window): between the health banner and the composer. The header and Stop all stay put; the
++     list scrolls inside its own height bound (about a third of the pane). The line is a grid
++     (name, model, state, Stop); when the dock is narrower than 40rem it wraps to three rows:
++     name and Stop, the model, the state. Tokens only. */
++  .ui-subagent-dock {
++    flex-shrink: 0;
++    display: flex;
++    flex-direction: column;
++    container-type: inline-size;
++    margin: 0 24px;
++    background: var(--surface);
++    border: 1px solid var(--border);
++    border-radius: var(--radius-md);
++  }
++  .ui-subagent-dock[hidden] { display: none; }
++  .ui-subagent-dock-header {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    gap: var(--space-2);
++    padding: var(--space-2) var(--space-3);
++    border-bottom: 1px solid var(--border);
++  }
++  .ui-subagent-dock-heading {
++    min-width: 0;
++    font-size: var(--font-size-body-sm);
++    color: var(--fg-secondary);
++    overflow-wrap: anywhere;
++  }
++  .ui-subagent-dock-title { color: var(--fg); font-weight: 600; }
++  .ui-subagent-dock-list {
++    list-style: none;
++    margin: 0;
++    padding: 0;
++    max-height: min(30vh, 16rem);
++    overflow-y: auto;
++    overflow-x: hidden;
++  }
++  .ui-subagent-dock-line {
++    display: grid;
++    grid-template-columns: minmax(6rem, 14rem) minmax(0, 1fr) minmax(0, 1.4fr) auto;
++    align-items: center;
++    column-gap: var(--space-3);
++    padding: var(--space-1) var(--space-3);
++    font-size: var(--font-size-body-sm);
++  }
++  .ui-subagent-dock-line + .ui-subagent-dock-line { border-top: 1px solid var(--border); }
++  .ui-subagent-dock-line .ui-subagent-dock-name {
++    justify-self: start;
++    max-width: 100%;
++    min-width: 0;
++    padding-left: 0;
++    padding-right: 0;
++    overflow: hidden;
++    text-overflow: ellipsis;
++    white-space: nowrap;
++    color: var(--accent);
++    font-weight: 600;
++  }
++  .ui-subagent-dock-model {
++    min-width: 0;
++    overflow-wrap: anywhere;
++    font-family: var(--font-family-mono);
++    font-size: var(--font-size-caption);
++    color: var(--fg-tertiary);
++  }
++  .ui-subagent-dock-state { min-width: 0; overflow-wrap: anywhere; color: var(--fg-secondary); }
++  .ui-subagent-dock-line[data-state="running"] .ui-subagent-dock-state { color: var(--fg); }
++  .ui-subagent-dock-line[data-state="error"] .ui-subagent-dock-state,
++  .ui-subagent-dock-line[data-state="needs_sign_in"] .ui-subagent-dock-state { color: var(--status-danger); }
++  .ui-subagent-dock-stop { grid-column: 4; }
++  @container (max-width: 40rem) {
++    .ui-subagent-dock-line {
++      grid-template-columns: minmax(0, 1fr) auto;
++      row-gap: 0;
++    }
++    .ui-subagent-dock-name { grid-column: 1; grid-row: 1; }
++    .ui-subagent-dock-stop { grid-column: 2; grid-row: 1; }
++    .ui-subagent-dock-model { grid-column: 1 / -1; grid-row: 2; }
++    .ui-subagent-dock-state { grid-column: 1 / -1; grid-row: 3; }
++  }
++  @media (max-width: 767.98px) {
++    .ui-subagent-dock { margin: 0 12px; }
++  }
++
+   /* Short windows (sortie 21 DD5; any window under 480px tall, wide ones included): the
+      composer compacts so a 321px window keeps three transcript lines above it with the
+      telemetry row and an attachment row shown. The box becomes one row, the toolbar's controls
+diff --git a/the_one/interfaces/web/static/index.html b/the_one/interfaces/web/static/index.html
+index f480d997..eefb74db 100644
+--- a/the_one/interfaces/web/static/index.html
++++ b/the_one/interfaces/web/static/index.html
+@@ -67,6 +67,7 @@
+ <script src="/static/js/ui/drawer.js"></script>
+ <script src="/static/js/ui/corner-button.js"></script>
+ <script src="/static/js/ui/notice.js"></script>
++<script src="/static/js/ui/subagent-dock.js"></script>
+ <script src="/static/js/ui/change-table.js"></script>
+ <script src="/static/js/ui/thinking.js"></script>
+ <script src="/static/js/ui/turn-work.js"></script>
+@@ -116,6 +117,7 @@
+ <script src="/static/js/areas/chat/proposal-cards.js"></script>
+ <script src="/static/js/areas/chat/fill-receipts.js"></script>
+ <script src="/static/js/areas/chat/send.js"></script>
++<script src="/static/js/areas/chat/subagents.js"></script>
+ <script src="/static/js/areas/chat/sign-in.js"></script>
+ <script src="/static/js/areas/chat/turn-frames.js"></script>
+ <script src="/static/js/areas/chat/session-flow.js"></script>
+diff --git a/the_one/interfaces/web/static/js/areas/chat/instance.js b/the_one/interfaces/web/static/js/areas/chat/instance.js
+index 9c015d2a..4a67e209 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/instance.js
++++ b/the_one/interfaces/web/static/js/areas/chat/instance.js
+@@ -401,6 +401,15 @@
+     ctx.fillReceipts = App.chat.fillReceipts.create(ctx);
+     if (config.signIn) ctx.signIn = App.chat.signIn.create(ctx);
+     ctx.turnFrames = App.chat.turnFrames.create(ctx);
++    // M41 F2 L2: the sub-agents dock sits between the health banner and the composer; the
++    // Chats profile only (the drawer builds none and makes no sub-agent requests). Its polite
++    // status node outlives the dock, beside the copy-status node.
++    ctx.subagents = null;
++    if (!isDrawer) {
++      ctx.subagents = App.chat.subagents.create(ctx);
++      chromeEl.insertBefore(ctx.subagents.el, composer.el);
++      content.appendChild(ctx.subagents.statusEl);
++    }
+     ctx.sessionFlow = App.chat.sessionFlow.create(ctx);
+     ctx.socket = App.chat.socket.create(ctx);
+     // M38 F1: tells the server when this instance is showing a chat (chat-viewing.js).
+@@ -491,12 +500,14 @@
+       }
+       unsubs = [];
+       ctx.viewing.destroy();
++      if (ctx.subagents) ctx.subagents.destroy();
+       if (chatsFilter) chatsFilter.destroy();
+       ctx.socket.close();
+       ctx.holdQueue.destroy();
+       ctx.transcript.clearLog();
+       if (typeof ctx.transcript.destroy === 'function') ctx.transcript.destroy();
+-      var nodes = [welcomeEl, chromeEl, copyLiveEl, chatsList && chatsList.el];
++      var nodes = [welcomeEl, chromeEl, copyLiveEl, ctx.subagents && ctx.subagents.statusEl,
++        chatsList && chatsList.el];
+       for (var n = 0; n < nodes.length; n++) {
+         if (nodes[n] && nodes[n].parentNode) nodes[n].parentNode.removeChild(nodes[n]);
+       }
+diff --git a/the_one/interfaces/web/static/js/areas/chat/session-flow.js b/the_one/interfaces/web/static/js/areas/chat/session-flow.js
+index 882bfed9..ee6a57c4 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/session-flow.js
++++ b/the_one/interfaces/web/static/js/areas/chat/session-flow.js
+@@ -118,6 +118,7 @@
+     function pickAgent(agent) {
+       var eff = chatState.pick(agent);
+       if (eff.noop) return false;
++      if (ctx.subagents) ctx.subagents.clear();
+       if (eff.leave && ctx.socket.socketOpen()) ctx.socket.sendBinding({ action: 'leave' });
+       if (eff.discardHeld) ctx.holdQueue.discardAll(eff.discardHeld);
+       switchDraft('n:' + agent);
+@@ -158,7 +159,10 @@
+     function openConversation(id) {
+       // A move to another session drops the live-refresh flags; a same-id
+       // re-join (rejoinForUpdate) keeps them.
+-      if (chatState.boundId() !== id) clearLiveRefresh();
++      if (chatState.boundId() !== id) {
++        clearLiveRefresh();
++        if (ctx.subagents) ctx.subagents.clear(); // M41 F2: no stale dock lines
++      }
+       var eff = chatState.openConversation(id);
+       if (eff.discardHeld) {
+         ctx.holdQueue.discardAll(eff.discardHeld);
+@@ -177,6 +181,7 @@
+     function resetToIdle() {
+       var eff = chatState.reset();
+       clearLiveRefresh();
++      if (ctx.subagents) ctx.subagents.clear();
+       if (eff.discardHeld) ctx.holdQueue.discardAll(eff.discardHeld);
+       ctx.holdQueue.clearPendingQueued();
+       switchDraft(null);
+@@ -191,6 +196,7 @@
+     // The next session_list's idle rules pick what shows next.
+     function clearConversation() {
+       clearLiveRefresh();
++      if (ctx.subagents) ctx.subagents.clear();
+       switchDraft(null);
+       state.currentAgentName = null;
+       state.currentSessionPlatform = null;
+diff --git a/the_one/interfaces/web/static/js/areas/chat/socket.js b/the_one/interfaces/web/static/js/areas/chat/socket.js
+index dec4adc1..6eaeeb51 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/socket.js
++++ b/the_one/interfaces/web/static/js/areas/chat/socket.js
+@@ -351,6 +351,7 @@
+           }
+           ctx.send.updateStopControl();
+           ctx.showChrome();
++          if (ctx.subagents) ctx.subagents.onJoined(data);
+           agentDrawer.setSessionMetadata(joinedId, data.session_metadata);
+           agentDrawer.refreshNotes();
+           agentDrawer.refreshRoutines();
+diff --git a/the_one/interfaces/web/static/js/areas/chat/subagents.js b/the_one/interfaces/web/static/js/areas/chat/subagents.js
+new file mode 100644
+index 00000000..dc3c42a2
+--- /dev/null
++++ b/the_one/interfaces/web/static/js/areas/chat/subagents.js
+@@ -0,0 +1,125 @@
++// App.chat.subagents -- the sub-agents dock of the Chats profile (Mission 41 Flight 2 leg 2,
++// DD1, DD2, DD4, DD5, DD6, DD7). It reads the current turn's runs of the bound chat
++// (`GET /api/chat/sessions/{id}/subagents?current=1`) when a `subagents_changed` frame names
++// that chat and on joining a chat that may have some, keeps the dock (`App.ui.subagentDock`)
++// current, ticks the elapsed times once a second while it shows, stops one run or all of them,
++// moves focus after a Stop, and announces each ending it saw live.
++//
++// Created by the Chats profile only (the GleepGlorp drawer has no sub-agents).
++//
++// Exposes: el (the dock, a `.chat-chrome` child between the health banner and the composer),
++// statusEl (the persistent polite status node), onJoined(data), onChanged(data), clear(),
++// runForHandle(handle) (the per-chat handle -> run map, leg 4 reuses it), setOpen(fn) (the
++// name button's callback, `fn(run)`; a no-op until leg 3), destroy().
++(function () {
++  'use strict';
++  window.App = window.App || {};
++  window.App.chat = window.App.chat || {};
++
++  var LIVE = { waiting: true, running: true };
++  var TICK_MS = 1000;
++
++  function create(ctx) {
++    var chatState = ctx.chatState;
++    var generation = 0; // bumped by clear(): an older answer is dropped
++    var inFlight = false;
++    var trailing = false;
++    var runs = [];
++    var limit = 0;
++    var byHandle = Object.create(null);
++    var known = Object.create(null); // run id -> last state seen (for the endings)
++    var announced = Object.create(null);
++    var primed = false; // the join's own read is silent
++    var timer = null;
++    var openRun = function () { /* leg 3 wires the view */ };
++    var destroyed = false;
++
++    var dock = App.ui.subagentDock({
++      onOpen: function (run) { openRun(run); },
++      onStop: function (run) { stopRun(run); },
++      onStopAll: function () { stopAll(); }
++    });
++
++    // The one persistent polite status node: outside the dock, so an ending is announced even
++    // when the dock goes with it.
++    var statusEl = document.createElement('div');
++    statusEl.className = 'visually-hidden';
++    statusEl.setAttribute('role', 'status');
++    statusEl.setAttribute('data-testid', 'subagent-dock-status');
++
++    function url(suffix) {
++      return '/api/chat/sessions/' + encodeURIComponent(chatState.boundId()) + '/subagents' + suffix;
++    }
++
++    function anyLive() {
++      for (var i = 0; i < runs.length; i++) if (LIVE[runs[i].state]) return true;
++      return false;
++    }
++
++    function syncTick() {
++      if (anyLive() && !destroyed) {
++        if (timer === null) timer = setInterval(function () { dock.tick(); }, TICK_MS);
++      } else if (timer !== null) {
++        clearInterval(timer);
++        timer = null;
++      }
++    }
++
++    function composerFocus() { ctx.composer.focus(); }
++
++    function focusLost(a) {
++      return !a || a === document.body || a === document.documentElement || !a.isConnected ||
++        !!a.closest('[hidden]');
++    }
++
++    // Focus after an in-place action (DD7): after a line's Stop the next live line's Stop, else
++    // the previous one's, else Stop all, else the composer's input; when the dock goes while
++    // focus was inside it, the composer's input.
++    function focusTarget(focusedRunId, order) {
++      if (focusedRunId) {
++        var at = order.indexOf(focusedRunId);
++        var i;
++        var stopOf = function (id) {
++          var b = dock.el.querySelector('[data-run-id="' + id + '"] [data-testid="subagent-dock-stop"]');
++          return b && !b.closest('[hidden]') ? b : null;
++        };
++        for (i = at + 1; i < order.length; i++) { var n = stopOf(order[i]); if (n) return n; }
++        for (i = at - 1; i >= 0; i--) { var p = stopOf(order[i]); if (p) return p; }
++        var all = dock.el.querySelector('[data-testid="subagent-dock-stop-all"]');
++        if (all && !all.hidden && !dock.el.hidden) return all;
++      }
++      return null;
++    }
++
++    function render() {
++      var active = document.activeElement;
++      var inside = !!(active && dock.el.contains(active));
++      var focusedRun = null;
++      if (inside) {
++        var line = active.closest('[data-run-id]');
++        if (line && active.getAttribute('data-testid') === 'subagent-dock-stop') {
++          focusedRun = line.getAttribute('data-run-id');
++        }
++      }
++      var order = Array.prototype.map.call(dock.el.querySelectorAll('[data-run-id]'), function (n) {
++        return n.getAttribute('data-run-id');
++      });
++      dock.update(runs, { limit: limit });
++      syncTick();
++      if (inside && focusLost(document.activeElement)) {
++        var target = focusTarget(focusedRun, order);
++        if (target) target.focus();
++        else composerFocus();
++      }
++    }
++
++    function announce(next, silent) {
++      var said = [];
++      for (var i = 0; i < next.length; i++) {
++        var r = next[i];
++        var before = known[r.id];
++        var ended = !LIVE[r.state];
++        // An ending is announced once, when a read after the join sees a run that was live (or
++        // not yet seen) now ended; the join's own read, ticks and steps say nothing.
++        if (ended && !silent && !announced[r.id] && (before === undefined || LIVE[before])) {
++          announced[r.id] = true;
+diff --git a/the_one/interfaces/web/static/js/areas/chat/turn-frames.js b/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
+index 3430566b..7a0989cf 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
++++ b/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
+@@ -148,6 +148,7 @@
+       else if (data.type === 'fill_changed' && data.session_id === chatState.boundId()) {
+         ctx.fillReceipts.onChanged(data);
+       }
++      else if (data.type === 'subagents_changed') { if (ctx.subagents) ctx.subagents.onChanged(data); }
+       else if (data.type === 'auth_required') { if (ctx.signIn) ctx.signIn.onAuthRequired(data); }
+       else if (data.type === 'auth_resolved') { if (ctx.signIn) ctx.signIn.onAuthResolved(data); }
+       else if (data.type === 'auth_failed') { if (ctx.signIn) ctx.signIn.onAuthFailed(data); }
+diff --git a/the_one/interfaces/web/static/js/ui/subagent-dock.js b/the_one/interfaces/web/static/js/ui/subagent-dock.js
+new file mode 100644
+index 00000000..27142b5b
+--- /dev/null
++++ b/the_one/interfaces/web/static/js/ui/subagent-dock.js
+@@ -0,0 +1,126 @@
++(function () {
++  'use strict';
++  window.App = window.App || {};
++  App.ui = App.ui || {};
++
++  var LIVE = { waiting: true, running: true };
++
++  // The words of an ended run (Mission 41 F2, DD6, board 3 · States).
++  var ENDED_WORDS = {
++    done: 'Done',
++    stopped_by_operator: 'Stopped by you',
++    stopped_by_agent: 'Stopped by the agent',
++    stopped_with_turn: 'Stopped with the turn',
++    error: 'Ended with an error',
++    needs_sign_in: 'Needs a sign-in',
++    step_limit: 'Reached its step limit',
++    out_of_room: 'Ran out of room',
++    interrupted: 'Stopped when the app closed'
++  };
++
++  // m:ss, or h:mm:ss from an hour on.
++  function clock(ms) {
++    var total = Math.max(0, Math.floor(ms / 1000));
++    var s = total % 60;
++    var m = Math.floor(total / 60) % 60;
++    var h = Math.floor(total / 3600);
++    var ss = (s < 10 ? '0' : '') + s;
++    if (h > 0) return h + ':' + (m < 10 ? '0' : '') + m + ':' + ss;
++    return m + ':' + ss;
++  }
++
++  function stamp(text) {
++    if (!text) return NaN;
++    return Date.parse(text);
++  }
++
++  function plural(n, one, many) {
++    return n + ' ' + (n === 1 ? one : many);
++  }
++
++  // The state words of one run: {state, text}. `meta.now` (ms) and `meta.limit` come from the
++  // caller; a run's own times drive the elapsed part.
++  function words(run, runningCount, meta) {
++    var now = typeof meta.now === 'number' ? meta.now : Date.now();
++    var started = stamp(run.started_at);
++    var parts;
++    if (run.state === 'waiting') {
++      var lim = meta.limit;
++      return lim ? 'Waiting · ' + runningCount + ' of ' + lim + ' running' : 'Waiting';
++    }
++    if (run.state === 'running') {
++      var act = run.activity || {};
++      var elapsed = isNaN(started) ? '' : ' · ' + clock(now - started);
++      if (act.kind === 'tool' && act.name) {
++        var more = act.count > 1 ? ' +' + (act.count - 1) + ' more' : '';
++        return 'Running · ' + act.name + more + elapsed;
++      }
++      if (act.kind === 'waiting_for_model') return 'Waiting for the model' + elapsed;
++      return 'Running · thinking' + elapsed;
++    }
++    var label = ENDED_WORDS[run.state] || run.state;
++    var ended = stamp(run.ended_at);
++    var span = isNaN(started) || isNaN(ended) ? '' : clock(ended - started);
++    if (run.state === 'done') {
++      parts = [label, plural(run.tool_calls || 0, 'tool call', 'tool calls')];
++      if (span) parts.push(span);
++      return parts.join(' · ');
++    }
++    if (run.state === 'step_limit') {
++      parts = [label];
++      if (run.step_count) parts.push(plural(run.step_count, 'step', 'steps'));
++      if (span) parts.push(span);
++      return parts.join(' · ');
++    }
++    return label;
++  }
++
++  // App.ui.subagentDock(opts) -> {el, update(runs, meta), tick(), destroy()}
++  // (Mission 41 F2 L2, DD6, DD7)
++  //
++  // The sub-agents dock above the chat composer: a `<section>` landmark named "Sub-agents"
++  // holding a header ("Sub-agents · N running · N waiting · N done", with Stop all while any
++  // run is waiting or running) and a scrolling list with one line per run. It fetches nothing
++  // and owns no timer: the caller calls update() with plain run views and tick() once a
++  // second to move the elapsed times.
++  //
++  // opts:
++  //   onOpen(run)      the name button was activated
++  //   onStop(run)      a line's Stop (Waiting and Running lines only)
++  //   onStopAll()      Stop all (shown only while any run is waiting or running)
++  //
++  // update(runs, meta): runs are the server's views (id, name, model, provider_name, state,
++  //   started_at, ended_at, step_count, tool_calls, activity {kind, name, count}); meta is
++  //   {limit, now}. A line whose run persists is changed in place (focus survives); lines are
++  //   added and removed to match. The root is `hidden` while no run is waiting or running
++  //   (the caller may also hide it); every line carries data-run-id and data-state.
++  // tick(): re-words the lines from the last update (elapsed times only).
++  // After destroy() every method is a no-op.
++  App.ui.subagentDock = function (opts) {
++    opts = opts || {};
++    var util = App.ui.util;
++    var destroyed = false;
++    var lines = Object.create(null); // run id -> {li, name, model, state, stop, run}
++    var lastRuns = [];
++    var lastMeta = {};
++
++    var titleId = util.uid('subagent-dock-title');
++    var title = util.el('span', { className: 'ui-subagent-dock-title', id: titleId, text: 'Sub-agents' });
++    title.setAttribute('data-testid', 'subagent-dock-title');
++    var counts = util.el('span', { className: 'ui-subagent-dock-counts' });
++    var heading = util.el('div', { className: 'ui-subagent-dock-heading' }, [title, counts]);
++    heading.setAttribute('data-testid', 'subagent-dock-header');
++    var stopAll = App.ui.button({
++      variant: 'ghost',
++      size: 'sm',
++      label: 'Stop all',
++      ariaLabel: 'Stop all sub-agents',
++      className: 'ui-subagent-dock-stop-all',
++      onClick: function () { if (!destroyed && opts.onStopAll) opts.onStopAll(); }
++    });
++    stopAll.setAttribute('data-testid', 'subagent-dock-stop-all');
++    stopAll.hidden = true;
++    var header = util.el('div', { className: 'ui-subagent-dock-header' }, [heading, stopAll]);
++
++    var list = util.el('ul', { className: 'ui-subagent-dock-list' });
++    list.setAttribute('data-testid', 'subagent-dock-list');
+diff --git a/the_one/interfaces/web/subagents_api.py b/the_one/interfaces/web/subagents_api.py
+index 901f3059..c9a5560e 100644
+--- a/the_one/interfaces/web/subagents_api.py
++++ b/the_one/interfaces/web/subagents_api.py
+@@ -13,6 +13,11 @@ of the setter is parsed by ``_api._rules_body`` so a 422 never echoes a submitte
+ read routes check their input by hand with fixed sentences (the app has no
+ ``RequestValidationError`` handler, so a typed ``Query`` would echo the input). Nothing here
+ logs a task or a report.
++
++M41 F2: ``?current=1`` on the list returns the manager's latest-turn runs with ``activity``,
++``tool_calls`` and the chat's ``limit``; ``?after=N`` on the detail decodes only new steps; two
++POST routes stop one sub-agent or all of a chat's (``stopped_by_operator``) without ending the
++turn. The frame that tells windows to re-read is ``the_one.subagents.notify``.
+ """
+ 
+ from __future__ import annotations
+@@ -27,6 +32,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
+ 
+ from the_one.db import _subagent_runs, codec
+ from the_one.naming import is_reserved_agent_name
++from the_one.subagents.manager import get_manager
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -51,6 +57,8 @@ MSG_RESERVED = "That agent can't start sub-agents."
+ MSG_NO_CHAT = "Chat not found."
+ MSG_NO_RUN = "Sub-agent not found."
+ MSG_BAD_AFTER = "after must be a non-negative whole number."
++MSG_BAD_CURRENT = "current must be 1."
++MSG_ENDED = "This sub-agent has already ended."
+ 
+ 
+ class _SubagentsBody(BaseModel):
+@@ -106,7 +114,40 @@ def _parse_after(request: Request) -> int:
+     return int(raw)
+ 
+ 
++def _parse_current(request: Request) -> bool:
++    raw = request.query_params.get("current")
++    if raw is None:
++        return False
++    if raw != "1":
++        raise HTTPException(status_code=422, detail=MSG_BAD_CURRENT)
++    return True
++
++
++async def _activity(conn: Any, row: dict[str, Any]) -> dict[str, Any] | None:
++    """What a running run is doing now, from targeted reads (never the whole step list): none
++    stored yet is waiting for the model; the last step that holds tool calls, with calls not
++    all answered by the results stored after it, is a tool; otherwise it is thinking."""
++    if row["state"] != _subagent_runs.RUNNING:
++        return None
++    if not row["step_count"]:
++        return {"kind": "waiting_for_model"}
++    found = await _subagent_runs.last_tool_step(conn, row["id"])
++    if found is None:
++        return {"kind": "thinking"}
++    seq, text = found
++    try:
++        calls = json.loads(text).get("tool_calls") or []
++    except ValueError:
++        return {"kind": "thinking"}
++    answered = set(await _subagent_runs.answered_tool_call_ids(conn, row["id"], seq))
++    unanswered = [c for c in calls if c.get("id") not in answered]
++    if not unanswered:
++        return {"kind": "thinking"}
++    return {"kind": "tool", "name": str(unanswered[0].get("name", "")), "count": len(unanswered)}
++
++
+ @router.get("/chat/sessions/{session_id}/subagents")
+-async def list_chat_subagents(session_id: str) -> dict[str, Any]:
++async def list_chat_subagents(session_id: str, request: Request) -> dict[str, Any]:
++    current = _parse_current(request)
+     conn = await _api.get_connection()
+     await _require_chat(conn, session_id)
+diff --git a/the_one/subagents/driver.py b/the_one/subagents/driver.py
+index ffb3be71..8bf04ee0 100644
+--- a/the_one/subagents/driver.py
++++ b/the_one/subagents/driver.py
+@@ -32,6 +32,7 @@ from the_one.db import _subagent_runs as store
+ from the_one.db.codec import message_to_dict
+ from the_one.llm._stop_reason import turn_cut_off
+ from the_one.llm.base import Message, Role, ToolResult
++from the_one.subagents.notify import notify_changed
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -112,21 +113,40 @@ def summarize(messages: Sequence[Message], base: int) -> tuple[str | None, int,
+ 
+ async def _store_new(conn, run: LiveRun) -> bool:
+     """Store every message not yet stored. False when a write returned ``None``: the run was
+-    ended, or it or its chat was deleted."""
+-    messages = run.agent.messages
+-    if run.stored > run.base + 1 and messages[run.stored - 1] is not run.last_stored:
+-        # The loop replaced the last stored message (a degraded closing reply): the store is
+-        # append-only, so the replacement follows the message it replaced.
+-        run.last_stored = messages[run.stored - 1]
+-        if await store.append_step(conn, run.id, encode_step(run.last_stored)) is None:
+-            return False
+-    while run.stored < len(messages):
+-        msg = messages[run.stored]
+-        if await store.append_step(conn, run.id, encode_step(msg)) is None:
+-            return False
+-        run.last_stored = msg
+-        run.stored += 1
+-    return True
++    ended, or it or its chat was deleted. One change frame follows when at least one step was
++    stored (a replacement included), after the last write and outside any transaction."""
++    wrote = False
++    try:
++        messages = run.agent.messages
++        if run.stored > run.base + 1 and messages[run.stored - 1] is not run.last_stored:
++            # The loop replaced the last stored message (a degraded closing reply): the store
++            # is append-only, so the replacement follows the message it replaced. It passes no
++            # tokens: the message it replaces was already counted.
++            run.last_stored = messages[run.stored - 1]
++            if await store.append_step(conn, run.id, encode_step(run.last_stored)) is None:
++                return False
++            wrote = True
++        while run.stored < len(messages):
++            msg = messages[run.stored]
++            usage = msg.usage if msg.role == Role.ASSISTANT else None
++            if (
++                await store.append_step(
++                    conn,
++                    run.id,
++                    encode_step(msg),
++                    input_tokens=usage.input_tokens if usage is not None else 0,
++                    output_tokens=usage.output_tokens if usage is not None else 0,
++                )
++                is None
++            ):
++                return False
++            wrote = True
++            run.last_stored = msg
++            run.stored += 1
++        return True
++    finally:
++        if wrote:
++            notify_changed(run.session_id)
+ 
+ 
+ def _paused_server(run: LiveRun) -> str:
+@@ -149,6 +169,8 @@ async def _decide(conn, run: LiveRun) -> tuple[str, str | None] | None:
+             step = encode_step(Message.tool(ToolResult(tool_call_id=call.id, content=NOT_RUN)))
+             if await store.append_step(conn, run.id, step) is None:
+                 return None
++        if len(deferred) > 1:
++            notify_changed(run.session_id)
+         return store.NEEDS_SIGN_IN, f"It needs a sign-in to {_paused_server(run)}."
+     if agent.stopped_at_step_limit:
+         return store.STEP_LIMIT, f"It reached its limit of {agent.max_iterations} steps."
+@@ -176,6 +198,7 @@ async def drive(run: LiveRun, finish: Finisher) -> None:
+         conn = await get_connection()
+         if not await store.mark_running(conn, run.id):
+             return  # ended, or gone, before it began: no model call
++        notify_changed(run.session_id)
+         async with contextlib.aclosing(run.agent.step(run.task)) as steps:
+             async for _ in steps:
+                 if not await _store_new(conn, run) or run.stop_state is not None:
+diff --git a/the_one/subagents/manager.py b/the_one/subagents/manager.py
+index 66d661f2..0e7a06de 100644
+--- a/the_one/subagents/manager.py
++++ b/the_one/subagents/manager.py
+@@ -39,10 +39,12 @@ from typing import Any
+ from the_one.agent.core import Agent
+ from the_one.db import _subagent_runs as store
+ from the_one.subagents.driver import LiveRun, drive, summarize
++from the_one.subagents.notify import notify_changed
+ 
+ logger = logging.getLogger(__name__)
+ 
+ DEFAULT_LIMIT = 5
++MAX_TURN_RUNS = 20  # a turn starts at most this many (tools.MAX_STARTS_PER_TURN)
+ SWEPT_REASON = "The app stopped while this sub-agent was running."
+ STOP_STATES = (store.STOPPED_BY_AGENT, store.STOPPED_BY_OPERATOR, store.STOPPED_WITH_TURN)
+ 
+@@ -53,6 +55,9 @@ class SubagentManager:
+         self._running: dict[str, int] = {}  # chat id -> runs holding a slot
+         self._queues: dict[str, deque[LiveRun]] = {}  # chat id -> waiting runs, start order
+         self._limits: dict[str, int] = {}  # chat id -> the last limit read
++        # chat id -> (the turn object, the run ids it started): the chat's latest turn, kept
++        # after its runs are released so the dock can show their endings (see ``turn_runs``).
++        self._turn_runs: dict[str, tuple[object, list[str]]] = {}
+         self._aux: set[asyncio.Task] = set()  # finish, stop and pump tasks, held strongly
+         # Parameters a test can shorten.
+         self.stop_wait_seconds: float = 5.0
+@@ -61,11 +66,20 @@ class SubagentManager:
+     # ── the caller's side ────────────────────────────────────────────────
+ 
+     def submit(
+-        self, row: dict[str, Any], agent: Agent, task: str, agent_name: str, limit: int
++        self,
++        row: dict[str, Any],
++        agent: Agent,
++        task: str,
++        agent_name: str,
++        limit: int,
++        *,
++        turn_key: object | None = None,
+     ) -> bool:
+         """Register a created run row with its built agent. Synchronous: it either creates the
+         driver task or queues the run, and returns whether the run started. ``limit`` is what
+-        the caller just read from the agent's row; a queued run's start re-reads it."""
++        the caller just read from the agent's row; a queued run's start re-reads it.
++        ``turn_key`` (the turn's own object, ``None`` for no record) files the run in the
++        chat's turn record: the same object appends, a different one replaces the record."""
+         loop = asyncio.get_running_loop()
+         run = LiveRun(
+             id=row["id"],
+@@ -80,10 +94,35 @@ class SubagentManager:
+         self._runs[run.id] = run
+         self._queues.setdefault(chat, deque()).append(run)
+         self._limits[chat] = max(1, int(limit))
++        if turn_key is not None:
++            record = self._turn_runs.get(chat)
++            if record is not None and record[0] is turn_key:
++                if len(record[1]) < MAX_TURN_RUNS:
++                    record[1].append(run.id)
++            else:
++                self._turn_runs[chat] = (turn_key, [run.id])
+         self._start_ready(chat, self._limits[chat])
+         logger.info("Sub-agent %s submitted (%s)", run.id, "started" if run.runner else "queued")
+         return run.runner is not None
+ 
++    def turn_runs(self, session_id: str) -> list[str]:
++        """The run ids of the chat's latest turn that started one (a copy; empty after a
++        restart). Kept until the chat's next turn starts a run or the record is cleared: by
++        ``forget_turn_runs`` (the chat's delete, purge and reset), by ``stop_agent`` and by
++        ``reset_for_test``. Not cleared by ``end_turn`` (the endings land after the turn's end
++        and the dock shows them), by ``stop_chat`` (Stop all keeps the stopped runs listed) or
++        by a run's release."""
++        record = self._turn_runs.get(session_id)
++        return list(record[1]) if record is not None else []
++
++    def forget_turn_runs(self, session_id: str) -> None:
++        """Clear a chat's turn record."""
++        self._turn_runs.pop(session_id, None)
++
++    def limit_for(self, session_id: str) -> int:
++        """The limit the manager is using for a chat (the last one read, else the default)."""
++        return self._limits.get(session_id, DEFAULT_LIMIT)
++
+     def ended_future(self, run_id: str) -> asyncio.Future | None:
+         """The future resolved (with ``None``) when the run has ended, its slot is free and it
+         is forgotten; ``None`` when there is no live run (it has ended, or never existed)."""
+@@ -100,9 +139,12 @@ class SubagentManager:
+         empty list."""
+         await self._await_tail(self.end_turn_nowait(run_ids))
+ 
+-    def end_turn_nowait(self, run_ids: Sequence[str]) -> asyncio.Task | None:
++    def end_turn_nowait(
++        self, run_ids: Sequence[str], session_id: str | None = None
++    ) -> asyncio.Task | None:
+         """``end_turn`` without the wait (the web layer's entry point, DD13): synchronous, runs
+         the stop's first part for each listed run and returns the manager-held tail task, or
+-        ``None`` when there was nothing to do (an empty list)."""
++        ``None`` when there was nothing to do (an empty list). ``session_id`` is the turn's
++        chat: with it an orphan's row is looked up in that chat and its ending sends a frame."""
+         ids = list(dict.fromkeys(run_ids))
+         runs = [self._runs[i] for i in ids if i in self._runs]
+diff --git a/the_one/subagents/notify.py b/the_one/subagents/notify.py
+new file mode 100644
+index 00000000..6d15a07c
+--- /dev/null
++++ b/the_one/subagents/notify.py
+@@ -0,0 +1,45 @@
++"""The sub-agents' change frame (M41 F2 DD1): one content-free ``subagents_changed`` frame to a
++chat's windows whenever its sub-agents change, so a window re-reads the routes.
++
++``notify_changed`` is synchronous and never raises. It spawns a held task that awaits the
++socket send, so nothing on a sub-agent's own path (its steps, its slot release, a stopper's
++wait) ever waits for a socket. The frame carries no run content. This module imports nothing
++from ``manager``, ``driver`` or ``tools``: they import it.
++
++Call it only after the write it reports, never inside a ``write_transaction``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++
++logger = logging.getLogger(__name__)
++
++# Send tasks are held here until done, so none is collected while it runs.
++_held: set[asyncio.Task] = set()
++
++
++async def _send(session_id: str) -> None:
++    try:
++        # At call time: tests patch ``the_one.sessions._broadcast.broadcast_to_session``.
++        from the_one.sessions._broadcast import broadcast_to_session
++
++        await broadcast_to_session(
++            session_id, {"type": "subagents_changed", "session_id": session_id}
++        )
++    except Exception as exc:  # noqa: BLE001 - a lost frame is read at the next one or a reload
++        logger.debug("subagents_changed send failed (%s)", type(exc).__name__)
++
++
++def notify_changed(session_id: str | None) -> None:
++    """Tell the chat's windows that its sub-agents changed. A no-op without a chat id or a
++    running loop."""
++    if not session_id:
++        return
++    try:
++        task = asyncio.get_running_loop().create_task(_send(session_id))
++    except RuntimeError:  # no running loop
++        return
++    _held.add(task)
++    task.add_done_callback(_held.discard)
+diff --git a/the_one/subagents/tools.py b/the_one/subagents/tools.py
+index 645230d6..cc9c3f90 100644
+--- a/the_one/subagents/tools.py
++++ b/the_one/subagents/tools.py
+@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
+ from the_one.agent._context import TurnContext, current_tool_call_id, current_turn
+ from the_one.agent.tool_names import LIST_SUBAGENT_MODELS_TOOL_NAME, START_SUBAGENT_TOOL_NAME
+ from the_one.db import _subagent_runs as store
++from the_one.subagents.notify import notify_changed
+ from the_one.tools.base import Tool
+ 
+ if TYPE_CHECKING:
+@@ -174,9 +175,9 @@ class _Start:
+         self.inserting = False
+ 
+ 
+-async def _undo(run_id: str, agent: Agent | None, *, end_row: bool) -> None:
++async def _undo(run_id: str, agent: Agent | None, session_id: str, *, end_row: bool) -> None:
+     """Close a built agent's client and, when asked, end the row (a no-op for a row that was
+-    never inserted). Never raises."""
++    never inserted); a row it ended sends the chat one change frame. Never raises."""
+     if agent is not None:
+         try:
+             await asyncio.wait_for(agent.aclose(), timeout=CLOSE_TIMEOUT_SECONDS)
+@@ -184,7 +185,8 @@ async def _undo(run_id: str, agent: Agent | None, *, end_row: bool) -> None:
+             logger.warning("Could not close a sub-agent's client (%s)", type(exc).__name__)
+     if end_row:
+         try:
+-            await store.end_run(await get_conn(), run_id, state=store.STOPPED_WITH_TURN)
++            if await store.end_run(await get_conn(), run_id, state=store.STOPPED_WITH_TURN):
++                notify_changed(session_id)
+         except Exception as exc:  # noqa: BLE001
+             logger.warning("Could not end a sub-agent row (%s)", type(exc).__name__)
+ 
+@@ -247,14 +249,18 @@ class StartSubagentTool(SubagentToolBase):
+         turn.subagent_runs.append(run_id)  # before the first await: no run without an owner
+         state = _Start()
+         try:
+-            return await self._start(state, run_id, turn.session_id, label, task, provider, model)
++            return await self._start(
++                state, run_id, turn, turn.session_id, label, task, provider, model
++            )
+         except Refused as refusal:
+-            await asyncio.shield(hold(_undo(run_id, state.agent, end_row=False)))
++            await asyncio.shield(hold(_undo(run_id, state.agent, turn.session_id, end_row=False)))
+             if run_id in turn.subagent_runs:
+                 turn.subagent_runs.remove(run_id)
+             raise ValueError(str(refusal)) from None
+         except BaseException as exc:
+-            await asyncio.shield(hold(_undo(run_id, state.agent, end_row=state.inserting)))
++            await asyncio.shield(
++                hold(_undo(run_id, state.agent, turn.session_id, end_row=state.inserting))
++            )
+             if not isinstance(exc, Exception):
+                 raise  # a cancel or a timeout: the id stays on the turn
+             if run_id in turn.subagent_runs:
+@@ -266,6 +272,7 @@ class StartSubagentTool(SubagentToolBase):
+         self,
+         state: _Start,
+         run_id: str,
++        turn: TurnContext,
+         session_id: str,
+         label: str,
+         task: str,
+@@ -331,8 +338,9 @@ class StartSubagentTool(SubagentToolBase):
+             tool_call_id=current_tool_call_id.get(),
+             run_id=run_id,
+         )
+-        started = get_manager().submit(row, state.agent, task, agent_name, limit)
++        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=turn)
+         state.agent = None  # the manager owns it now
++        notify_changed(session_id)  # nothing awaits between submit and the return
+         slot = "running" if started else "waiting for a free slot"
+         return f'Started s{row["seq"]} "{label}" on {chosen.name} / {wanted_model}: {slot}.'
+ 
+diff --git a/tests/browser/test_flow_chat_composer.py b/tests/browser/test_flow_chat_composer.py
+index 6a8345d3..36428c2b 100644
+--- a/tests/browser/test_flow_chat_composer.py
++++ b/tests/browser/test_flow_chat_composer.py
+@@ -170,12 +170,14 @@ def test_composer_box_textarea_and_toolbar_match_the_board(
+     # AC1: the chrome ends in the composer wrapper; it holds the telemetry
+     # row, the chicklets and their status, the queued region, then the box.
+     # (M31 F6 L05a, deliberate: the library composer's class, and the persistent health banner
+-    # (collapsed while empty) now sits between the log and the composer.)
++    # (collapsed while empty) now sits between the log and the composer. M41 F2 L2: the
++    # sub-agents dock (hidden until a sub-agent runs) sits between the banner and the composer.)
+     assert shape["chrome"] == [
+         "chat-header",
+         "chat-new-state",
+         "messages",
+         "banner banner-warning ui-banner chat-health-banner",
++        "subagent-dock",
+         "ui-composer",
+     ], shape
+     assert shape["wrapKids"] == [
+diff --git a/tests/browser/test_flow_chats_subagents_dock.py b/tests/browser/test_flow_chats_subagents_dock.py
+new file mode 100644
+index 00000000..47459324
+--- /dev/null
++++ b/tests/browser/test_flow_chats_subagents_dock.py
+@@ -0,0 +1,78 @@
++"""The sub-agents dock above the chat composer (M41 F2 L2, flight DD1, DD2, DD6, DD7, DD12).
++
++Mock providers only: a parent agent whose script starts sub-agents on slow mock providers
++(``stream_chunks`` with ``delay_ms``) and waits for them. Covers, as state transitions:
++
++* [idle] -> [running] -> [done]: the dock appears with the first start, a slow first reply
++  reads "Waiting for the model" with a ticking time, the Chats list reads working, and the dock
++  hides after the last run ended with that ending announced;
++* [limit 1]: the second start reads Waiting "1 of 1 running";
++* Stop on one line: it reads "Stopped by you", focus goes to the next line's Stop, the other
++  runs on, the composer still shows Stop, and the parent's wait result reads the operator stop;
++* Stop all: every run ends "Stopped by you", focus goes to the composer's input, the turn
++  carries on to its reply;
++* a second window joined mid-run, and a reload mid-run, show the same dock;
++* a frame for another chat is ignored, a burst of frames reads at most twice, a 404 is quiet;
++* keyboard order and the smallest window.
++
++Falls in the ``chats`` lane via the ``test_flow_chats_*`` glob.
++"""
++
++from __future__ import annotations
++
++import httpx
++import pytest
++from browser import _chats, _nav
++from browser._credential_registry import auth_headers_for
++from browser.conftest import credentialed_context
++from browser.seeders import seed_mock_agent, seed_mock_provider
++from playwright.sync_api import Browser, Page, expect
++
++pytestmark = pytest.mark.browser
++
++SLOW, MID = "slow-sub", "mid-sub"
++DOCK = '[data-testid="subagent-dock"]'
++LINE = '[data-testid="subagent-dock-line"]'
++STATE = '[data-testid="subagent-dock-state"]'
++STOP = '[data-testid="subagent-dock-stop"]'
++STOP_ALL = '[data-testid="subagent-dock-stop-all"]'
++STATUS = '[data-testid="subagent-dock-status"]'
++INPUT = '[data-testid="chat-input"]'
++COMPOSER_STOP = '[data-testid="chat-stop-btn"]'
++LIST_WORKING = ".ui-list-pane-activity--working"
++
++
++def _start(call_id: str, label: str, provider: str) -> dict:
++    return {
++        "content": "",
++        "tool_calls": [
++            {
++                "id": call_id,
++                "name": "start_subagent",
++                "arguments": {
++                    "name": label,
++                    "task": f"Do the {label} task.",
++                    "provider": provider,
++                    "model": "mock-default",
++                },
++            }
++        ],
++    }
++
++
++def _wait() -> dict:
++    return {
++        "content": "",
++        "tool_calls": [{"id": "w1", "name": "wait_for_subagents", "arguments": {}}],
++    }
++
++
++def _world(base: str, script: list[dict], limit: int | None = None) -> str:
++    """A slow and a middling sub-agent provider, and a parent agent with the switch on."""
++    seed_mock_provider(base, name=SLOW, config={"stream_chunks": ["slow "] * 40, "delay_ms": 700})
++    seed_mock_provider(
++        base,
++        name=MID,
++        config={"stream_chunks": ["mid "] * 8, "delay_ms": 600, "response": {"content": "Mid done."}},
++    )
++    provider_id = seed_mock_provider(base, name="parent-llm", config={"responses": script})
+diff --git a/tests/browser/test_flow_gleepglorp_drawer_chat.py b/tests/browser/test_flow_gleepglorp_drawer_chat.py
+index 71767358..39c0a92d 100644
+--- a/tests/browser/test_flow_gleepglorp_drawer_chat.py
++++ b/tests/browser/test_flow_gleepglorp_drawer_chat.py
+@@ -70,6 +70,8 @@ def test_a_drawer_chat_from_library_never_changes_the_url(
+ ) -> None:
+     base = app_with_agent.base_url
+     _ready_with_reply(base, "Hello from the mock", delay_ms=1200)
++    subagent_requests: list[str] = []
++    page.on("request", lambda r: subagent_requests.append(r.url) if "/subagents" in r.url else None)
+     _boot(page, base, "library")
+     route = _nav.current_route(page)
+     _open_drawer(page)
+@@ -87,6 +89,9 @@ def test_a_drawer_chat_from_library_never_changes_the_url(
+     # The empty state is gone and Open in Chats appears.
+     expect(page.locator(EMPTY)).to_be_hidden()
+     expect(page.locator(OPEN_IN_CHATS)).to_be_visible()
++    # M41 F2 L2: the drawer's chat has no sub-agents dock and makes no sub-agent request.
++    expect(page.locator(f'{DRAWER} [data-testid="subagent-dock"]')).to_have_count(0)
++    assert subagent_requests == [], subagent_requests
+     # The Chats list (opened afterwards) lists the conversation as a GleepGlorp chat.
+     _nav.open_destination(page, "chats")
+     row = _chats.chat_row(page, sid)
+diff --git a/tests/browser/test_ui_subagent_dock_contract.py b/tests/browser/test_ui_subagent_dock_contract.py
+new file mode 100644
+index 00000000..25ba84fc
+--- /dev/null
++++ b/tests/browser/test_ui_subagent_dock_contract.py
+@@ -0,0 +1,95 @@
++# ruff: noqa: E501  (inline JS snippets are evaluated verbatim; wrapping them hurts readability)
++"""Engine-parametrized contract tests for ``App.ui.subagentDock`` (Mission 41 F2 L2, flight DD6
++and DD7): the dock above the chat composer that shows each sub-agent of the chat's latest turn.
++The structure and names, the words of every line state, Stop only on live lines, an update that
++keeps focus, the height bound, the contrast of its text in both themes and the three-row wrap
++at the smallest window.
++
++Chromium and WebKit through ``engine_page`` + ``load_harness`` (no app spawn); falls in the
++``contracts-chat`` lane. The dock only shows mid-run, so the sweep lanes never see it: the
++contrast check lives here.
++"""
++
++from __future__ import annotations
++
++import re
++
++import pytest
++from browser._ui_engines import load_harness
++from playwright.sync_api import Page, expect
++
++pytestmark = pytest.mark.browser
++
++THEMES = ["dark", "light"]
++NOW = "2026-12-20T10:00:30+00:00"  # ms are computed in the page from this
++T0 = "2026-12-20T10:00:00+00:00"
++
++MOUNT_JS = """(opts) => {
++  window.__calls = [];
++  window.__fetches = 0;
++  const realFetch = window.fetch;
++  window.fetch = function () { window.__fetches += 1; return realFetch.apply(this, arguments); };
++  const root = document.getElementById('harness-root');
++  root.style.padding = '16px';
++  root.style.width = opts.width + 'px';
++  window.__d = App.ui.subagentDock({
++    onOpen: (r) => window.__calls.push(['open', r.id]),
++    onStop: (r) => window.__calls.push(['stop', r.id]),
++    onStopAll: () => window.__calls.push(['stopAll'])
++  });
++  root.appendChild(window.__d.el);
++  return true;
++}"""
++
++UPDATE_JS = """([runs, meta]) => {
++  meta.now = Date.parse(meta.now || '%s');
++  window.__d.update(runs, meta);
++  return true;
++}""" % NOW
++
++
++def _run(rid: str, name: str, state: str, **extra: object) -> dict:
++    base = {
++        "id": rid,
++        "handle": "s" + rid[-1],
++        "name": name,
++        "model": "mock-default",
++        "provider_name": "Mock",
++        "state": state,
++        "started_at": T0,
++        "ended_at": None,
++        "step_count": 0,
++        "tool_calls": 0,
++    }
++    base.update(extra)
++    return base
++
++
++def _mount(page: Page, theme: str = "dark", width: int = 900) -> None:
++    load_harness(page, theme)
++    page.add_style_tag(content="* { transition: none !important; }")
++    page.evaluate(MOUNT_JS, {"width": width})
++
++
++def _update(page: Page, runs: list[dict], limit: int = 5) -> None:
++    page.evaluate(UPDATE_JS, [runs, {"limit": limit}])
++
++
++def _line(page: Page, rid: str):
++    return page.locator(f'[data-testid="subagent-dock-line"][data-run-id="{rid}"]')
++
++
++def _state_text(page: Page, rid: str) -> str:
++    return _line(page, rid).locator('[data-testid="subagent-dock-state"]').inner_text().strip()
++
++
++# (state, extra fields, the words)
++STATE_CASES = [
++    ("waiting", {"started_at": None}, "Waiting · 1 of 5 running"),
++    (
++        "running",
++        {"activity": {"kind": "tool", "name": "read_file", "count": 1}},
++        "Running · read_file · 0:30",
++    ),
++    (
++        "running",
+diff --git a/tests/test_gleepglorp_views.py b/tests/test_gleepglorp_views.py
+index a6a5cf97..4a714683 100644
+--- a/tests/test_gleepglorp_views.py
++++ b/tests/test_gleepglorp_views.py
+@@ -227,6 +227,7 @@ async def test_agent_detail(world) -> None:
+     assert d["knowledge_bases"] == ["Docs KB"]
+     assert d["routines_count"] == 1 and d["notes_count"] == 1
+     assert d["rich_visuals"] is True and d["self_configuration"] is True
++    assert d["subagents_enabled"] is False and d["subagents_limit"] == 5
+     plain, _ = await _call(world, "agents", "plain")
+     assert plain["self_configuration"] is False and plain["enabled_tools"] == "all"
+ 
+diff --git a/tests/test_subagent_runs_store.py b/tests/test_subagent_runs_store.py
+index e3b71ded..9b294f7b 100644
+--- a/tests/test_subagent_runs_store.py
++++ b/tests/test_subagent_runs_store.py
+@@ -117,6 +117,19 @@ async def test_steps_come_back_in_order_and_bump_the_run(conn) -> None:
+     assert got["last_activity_at"] >= r["last_activity_at"]
+ 
+ 
++async def test_append_step_adds_its_tokens_to_the_row_and_the_ending_overwrites(conn) -> None:
++    await chat(conn)
++    r = await run(conn)
++    await _subagent_runs.append_step(conn, r["id"], "a", input_tokens=10, output_tokens=4)
++    await _subagent_runs.append_step(conn, r["id"], "b")  # none given: adds nothing
++    await _subagent_runs.append_step(conn, r["id"], "c", input_tokens=7, output_tokens=1)
++    got = await _subagent_runs.get(conn, "c1", r["id"])
++    assert (got["input_tokens"], got["output_tokens"], got["step_count"]) == (17, 5, 3)
++    await _subagent_runs.end_run(conn, r["id"], state="done", input_tokens=99, output_tokens=33)
++    got = await _subagent_runs.get(conn, "c1", r["id"])
++    assert (got["input_tokens"], got["output_tokens"]) == (99, 33)  # the ending's own totals
++
++
+ async def test_append_step_for_a_gone_or_ended_run_is_none_and_writes_nothing(conn) -> None:
+     await chat(conn)
+     assert await _subagent_runs.append_step(conn, "sub_" + "0" * 16, "x") is None
+diff --git a/tests/test_subagents_api.py b/tests/test_subagents_api.py
+index 599c6f21..3b308598 100644
+--- a/tests/test_subagents_api.py
++++ b/tests/test_subagents_api.py
+@@ -166,6 +166,9 @@ async def test_reserved_and_unknown_names_and_the_body_comes_first(client) -> No
+         ("PUT", SET),
+         ("GET", "/api/chat/sessions/chat1/subagents"),
+         ("GET", "/api/chat/sessions/chat1/subagents/sub_" + "0" * 16),
++        ("GET", "/api/chat/sessions/chat1/subagents?current=1"),
++        ("POST", "/api/chat/sessions/chat1/subagents/stop"),
++        ("POST", "/api/chat/sessions/chat1/subagents/sub_" + "0" * 16 + "/stop"),
+     ],
+ )
+ async def test_every_route_needs_the_credential(tmp_path, monkeypatch, method, path) -> None:
+diff --git a/tests/test_subagents_live_api.py b/tests/test_subagents_live_api.py
+new file mode 100644
+index 00000000..49680539
+--- /dev/null
++++ b/tests/test_subagents_live_api.py
+@@ -0,0 +1,90 @@
++"""M41 F2 L1: the sub-agent routes' new halves: ``?current=1`` (the latest turn's runs with
++activity, tool calls and the limit), ``?after=`` reading only new steps, and the two operator
++stop routes (DD3, DD4, DD7)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from unittest.mock import patch
++
++import pytest
++from _subagent_env import ScriptLLM, asst, close_world, make_world
++from httpx import ASGITransport, AsyncClient
++
++from tests._api_app import shared_app
++from tests._credential_helpers import auth_headers
++from the_one.db import _subagent_runs as store
++from the_one.db import codec
++from the_one.llm.base import Message, ToolCall, ToolResult
++
++
++@pytest.fixture
++async def api(tmp_path, monkeypatch):
++    world = await make_world(tmp_path, monkeypatch)
++    with patch("the_one.interfaces.web.api.get_connection", return_value=world.conn):
++        async with AsyncClient(
++            transport=ASGITransport(app=shared_app()),
++            base_url="http://test",
++            headers=auth_headers(),
++        ) as client:
++            client.world = world  # type: ignore[attr-defined]
++            yield client
++    await close_world(world)
++
++
++def enc(msg: Message) -> str:
++    return json.dumps(codec.message_to_dict(msg))
++
++
++async def seed(api, *, state: str = store.RUNNING, chat: str = "c1", record: bool = True):
++    conn = api.world.conn
++    row = await store.create_run(
++        conn,
++        session_id=chat,
++        name="n",
++        task="t",
++        provider_name="p",
++        provider_type="mock",
++        model="m",
++        tool_call_id=None,
++    )
++    if state != store.WAITING:
++        await store.mark_running(conn, row["id"])
++    if state in store.ENDING_STATES:
++        await store.end_run(conn, row["id"], state=state)
++    if record:
++        turn = api.world.mgr._turn_runs.get(chat)
++        key = turn[0] if turn else object()
++        api.world.mgr._turn_runs[chat] = (key, [*(turn[1] if turn else []), row["id"]])
++    return row
++
++
++async def add(api, run, *messages: Message) -> None:
++    for m in messages:
++        assert await store.append_step(api.world.conn, run["id"], enc(m)) is not None
++
++
++def calls(*names: str) -> list[ToolCall]:
++    return [ToolCall(id=f"id-{n}", name=n, arguments={}) for n in names]
++
++
++def result(name: str) -> Message:
++    return Message.tool(ToolResult(tool_call_id=f"id-{name}", content=f"{name} done"))
++
++
++URL = "/api/chat/sessions/c1/subagents"
++
++
++# ── ?current=1 ───────────────────────────────────────────────────────────
++
++
++async def test_current_lists_only_the_turns_runs_with_the_limit(api) -> None:
++    old = await seed(api, record=False)
++    mine = await seed(api)
++    got = (await api.get(URL, params={"current": "1"})).json()
++    assert [r["id"] for r in got["subagents"]] == [mine["id"]]
++    assert got["limit"] == 5
++    assert old["id"] in [r["id"] for r in (await api.get(URL)).json()["subagents"]]
++    assert "limit" not in (await api.get(URL)).json()  # only the current read carries it
++    api.world.mgr._limits["c1"] = 3
+diff --git a/tests/test_subagents_live_record.py b/tests/test_subagents_live_record.py
+new file mode 100644
+index 00000000..6a16fce3
+--- /dev/null
++++ b/tests/test_subagents_live_record.py
+@@ -0,0 +1,88 @@
++"""M41 F2 L1: the live record. A content-free ``subagents_changed`` frame on every change, the
++manager's turn record, running tokens, the race fix and the operator's stop (DD1, DD3, DD4, DD7).
++
++The frame is observed at the call-time seam ``the_one.sessions._broadcast.broadcast_to_session``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from typing import Any
++
++import pytest
++from _subagent_env import Fn, ScriptLLM, asst, call, close_world, make_world
++from _subagent_tools_env import in_turn, make_tool_world
++
++from the_one.agent._context import TurnContext
++from the_one.db import _subagent_runs as store
++from the_one.subagents import notify
++from the_one.subagents import tools as tools_mod
++from the_one.subagents.manager import MAX_TURN_RUNS
++
++FRAME = {"type": "subagents_changed", "session_id": "c1"}
++
++
++class Frames:
++    """Records every frame with the row's state at the moment it was sent."""
++
++    def __init__(self, world) -> None:
++        self.world = world
++        self.sent: list[tuple[str, dict[str, Any], str | None]] = []
++        self.block: asyncio.Event | None = None
++
++    async def __call__(self, session_id: str, payload: dict[str, Any], **_: Any) -> None:
++        rows = await store.list_for_chat(self.world.conn, session_id)
++        self.sent.append((session_id, payload, rows[-1]["state"] if rows else None))
++        if self.block is not None:
++            await self.block.wait()
++
++    @property
++    def payloads(self) -> list[dict[str, Any]]:
++        return [p for _, p, _ in self.sent]
++
++    async def flush(self) -> None:
++        while notify._held:
++            await asyncio.gather(*list(notify._held))
++
++
++@pytest.fixture
++async def w(tmp_path, monkeypatch):
++    world = await make_world(tmp_path, monkeypatch)
++    frames = Frames(world)
++    monkeypatch.setattr("the_one.sessions._broadcast.broadcast_to_session", frames)
++    world.frames = frames  # type: ignore[attr-defined]
++    yield world
++    for task in list(notify._held):
++        task.cancel()
++    await close_world(world)
++
++
++@pytest.fixture
++async def tw(tmp_path, monkeypatch):
++    t = await make_tool_world(tmp_path, monkeypatch)
++    frames = Frames(t.world)
++    monkeypatch.setattr("the_one.sessions._broadcast.broadcast_to_session", frames)
++    t.frames = frames  # type: ignore[attr-defined]
++    yield t
++    for task in list(notify._held):
++        task.cancel()
++    await close_world(t.world)
++
++
++# ── the frame (DD1) ──────────────────────────────────────────────────────
++
++
++async def test_notify_changed_is_synchronous_content_free_and_never_raises(w, monkeypatch) -> None:
++    notify.notify_changed("c1")
++    notify.notify_changed(None)  # no chat: nothing
++    await w.frames.flush()
++    assert w.frames.payloads == [FRAME]
++
++    async def boom(*a: Any, **k: Any) -> None:
++        raise RuntimeError("socket gone")
++
++    monkeypatch.setattr("the_one.sessions._broadcast.broadcast_to_session", boom)
++    notify.notify_changed("c1")
++    await asyncio.gather(*list(notify._held))  # the failure is logged at debug, not raised
++
++

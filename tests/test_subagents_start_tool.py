@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -83,6 +84,27 @@ async def test_a_start_returns_one_line_at_once_and_records_the_run(tw) -> None:
     await tw.world.ended(_Ref(row["id"]))
     assert (await tw.rows())[0]["report"] == "the report"
     assert tw.factory.clients[0].calls[0]["messages"][1].content == "go fetch"
+
+
+async def test_the_result_leads_with_handle_and_name_the_tool_line_button_reads(tw) -> None:
+    """M41 F2 L4 (DD8, DD15): the browser builds a tool line's name button from the result's
+    leading ``Started s{seq} "{name}"``, with the pattern of ``App.chat.subagents.parseStart``
+    (the shortest name up to a quote followed by `` on `` or the end of a clipped result)."""
+    pattern = re.compile(r'^Started (s\d+) "(.*?)"(?: on |$)')
+    hold = asyncio.Event()
+    tw.factory.llm_factory = lambda: ScriptLLM([asst("r")], hold=hold)
+    with in_turn():
+        plain = await start(tw, name="Fetch prices")
+        awkward = await start(tw, name='say "hi" now')
+    assert pattern.match(plain).groups() == ("s1", "Fetch prices")
+    assert pattern.match(awkward).groups() == ("s2", 'say "hi" now')
+    # A result clipped for the event keeps its start, so the handle and name survive.
+    clipped = awkward.split(" on ")[0]
+    assert clipped == 'Started s2 "say "hi" now"'
+    assert pattern.match(clipped).groups() == ("s2", 'say "hi" now')
+    hold.set()
+    for row in await tw.rows():
+        await tw.world.ended(_Ref(row["id"]))
 
 
 class _Ref:

@@ -401,6 +401,20 @@
     ctx.fillReceipts = App.chat.fillReceipts.create(ctx);
     if (config.signIn) ctx.signIn = App.chat.signIn.create(ctx);
     ctx.turnFrames = App.chat.turnFrames.create(ctx);
+    // M41 F2 L2: the sub-agents dock sits between the health banner and the composer; the
+    // Chats profile only (the drawer builds none and makes no sub-agent requests). Its polite
+    // status node outlives the dock, beside the copy-status node.
+    ctx.subagents = null;
+    // M41 F2 L3: the read-only sub-agent view, a chrome child after the dock and before the
+    // composer; empty and hidden until a dock line opens it (areas/chat/subagent-view.js).
+    ctx.subagentView = null;
+    if (!isDrawer) {
+      ctx.subagents = App.chat.subagents.create(ctx);
+      chromeEl.insertBefore(ctx.subagents.el, composer.el);
+      content.appendChild(ctx.subagents.statusEl);
+      ctx.subagentView = App.chat.subagentView.create(ctx);
+      chromeEl.insertBefore(ctx.subagentView.el, composer.el);
+    }
     ctx.sessionFlow = App.chat.sessionFlow.create(ctx);
     ctx.socket = App.chat.socket.create(ctx);
     // M38 F1: tells the server when this instance is showing a chat (chat-viewing.js).
@@ -491,12 +505,15 @@
       }
       unsubs = [];
       ctx.viewing.destroy();
+      if (ctx.subagentView) ctx.subagentView.destroy();
+      if (ctx.subagents) ctx.subagents.destroy();
       if (chatsFilter) chatsFilter.destroy();
       ctx.socket.close();
       ctx.holdQueue.destroy();
       ctx.transcript.clearLog();
       if (typeof ctx.transcript.destroy === 'function') ctx.transcript.destroy();
-      var nodes = [welcomeEl, chromeEl, copyLiveEl, chatsList && chatsList.el];
+      var nodes = [welcomeEl, chromeEl, copyLiveEl, ctx.subagents && ctx.subagents.statusEl,
+        chatsList && chatsList.el];
       for (var n = 0; n < nodes.length; n++) {
         if (nodes[n] && nodes[n].parentNode) nodes[n].parentNode.removeChild(nodes[n]);
       }
