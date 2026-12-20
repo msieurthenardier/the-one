@@ -1,6 +1,6 @@
 # Flight: Seeing and stopping them
 
-**Status**: landed
+**Status**: completed
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria
