@@ -309,6 +309,13 @@ Still open:
 - What does the dock show while a sub-agent has started but its model has produced
   nothing yet? A local model that has to load first is slow to its first word, and the
   operator sees no sign of why (operator, Flight 1 HAT, 2026-12-18). (Flight 2)
+- Resolved in [Flight 3's design](flights/03-sub-agents-left-running/flight.md)
+  (operator, 2026-12-20): each check-in wakes the agent, once per interval per chat while
+  background sub-agents run; a wake turn has the ordinary rules and is untrusted from its first
+  message; a return during a turn is taken by that turn after its answer ("finish, then
+  continue", one turn); the switch turned off, a deleted chat (its turn too) and quitting the
+  app stop background sub-agents; no leave warning; the board 3 notice under the reply is not
+  built (the dock carries it). The three Flight 3 questions below are answered there.
 - How does the 15-minute check-in reach an agent that left its sub-agents in the
   background: does each check-in wake it, and how often at most? (Flight 3)
 - Is "working" in the Chats list read from what is running now (lost on restart, which
