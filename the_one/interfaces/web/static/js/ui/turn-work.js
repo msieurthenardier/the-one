@@ -24,7 +24,11 @@
   //   previewTestid  placed on the preview node
   //   state          'working' (default), 'done', 'stopped', 'error', 'step-limit' or 'sign-in'
   //
-  // Handle: el, setState(name) (an unknown name throws), setToolCalls(n), setActivity(text|null),
+  // Handle: el, setState(name) (an unknown name throws), setToolCalls(n),
+  // setSubagents({count, running, waiting, errored, stopped}) (M41 F2 L4: a node after the tool
+  // count, "· N sub-agents", then while 'working' "N running · N waiting", else "N ended with an
+  // error · N stopped", each only when above zero; hidden at count 0; in the accessible name;
+  // set in place, never added), setActivity(text|null),
   // setPreview(text|null), setOperatorOnly(bool), stopDots(), add(kind, content) -> item,
   // isEmpty(), destroy().
   //   - setActivity and setPreview show only while 'working' and are cleared on leaving it.
@@ -66,11 +70,15 @@
     spin.hidden = true;
     var labelEl = util.el('span', { className: 'ui-turn-work-label' });
     var countEl = util.el('span', { className: 'ui-turn-work-count', 'aria-hidden': 'true' });
+    var subsEl = util.el('span', { className: 'ui-turn-work-subagents', 'aria-hidden': 'true' });
+    subsEl.setAttribute('data-testid', 'turn-work-subagents');
+    subsEl.hidden = true;
     var nowEl = util.el('span', { className: 'ui-turn-work-now', 'aria-hidden': 'true' });
     var chipEl = util.el('span', { className: 'ui-turn-work-chip' });
     chipEl.hidden = true;
     var summary = util.el('summary', { className: 'ui-turn-work-toggle' },
-      [lead, spin, labelEl, countEl, nowEl, chipEl]);
+      [lead, spin, labelEl, countEl, subsEl, nowEl, chipEl]);
+    var subs = { count: 0, running: 0, waiting: 0, errored: 0, stopped: 0 };
     var body = util.el('div', { className: 'ui-turn-work-body' });
     var details = util.el('details', { className: 'ui-turn-work-details' }, [summary, body]);
     var preview = util.el('div', { className: 'ui-turn-work-preview', 'aria-hidden': 'true' });
@@ -85,12 +93,32 @@
       return '';
     }
 
+    // M41 F2 L4 (DD6): "N sub-agents", then while working "N running · N waiting", once the
+    // turn has ended "N ended with an error · N stopped" (each only when above zero).
+    function subParts() {
+      if (subs.count < 1) return [];
+      var parts = [subs.count + (subs.count === 1 ? ' sub-agent' : ' sub-agents')];
+      if (state === 'working') {
+        if (subs.running) parts.push(subs.running + ' running');
+        if (subs.waiting) parts.push(subs.waiting + ' waiting');
+      } else {
+        if (subs.errored) parts.push(subs.errored + ' ended with an error');
+        if (subs.stopped) parts.push(subs.stopped + ' stopped');
+      }
+      return parts;
+    }
+
     function refresh() {
       var count = countText();
       labelEl.textContent = LABELS[state];
       countEl.textContent = count;
+      var sp = subParts();
+      var spText = sp.length ? '· ' + sp.join(' · ') : '';
+      if (subsEl.textContent !== spText) subsEl.textContent = spText;
+      subsEl.hidden = !sp.length;
       var name = LABELS[state];
       if (count) name += ', ' + count.slice(2);
+      if (sp.length) name += ', ' + sp.join(', ');
       if (operatorOnly) name += ', operator only';
       summary.setAttribute('aria-label', name);
     }
@@ -151,6 +179,15 @@
       },
       setToolCalls: function (n) {
         toolCalls = typeof n === 'number' && isFinite(n) && n > 0 ? Math.floor(n) : 0;
+        refresh();
+      },
+      setSubagents: function (counts) {
+        counts = counts || {};
+        function n(v) { return typeof v === 'number' && isFinite(v) && v > 0 ? Math.floor(v) : 0; }
+        subs = {
+          count: n(counts.count), running: n(counts.running), waiting: n(counts.waiting),
+          errored: n(counts.errored), stopped: n(counts.stopped)
+        };
         refresh();
       },
       setActivity: function (text) {

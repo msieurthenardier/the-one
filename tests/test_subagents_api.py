@@ -166,6 +166,9 @@ async def test_reserved_and_unknown_names_and_the_body_comes_first(client) -> No
         ("PUT", SET),
         ("GET", "/api/chat/sessions/chat1/subagents"),
         ("GET", "/api/chat/sessions/chat1/subagents/sub_" + "0" * 16),
+        ("GET", "/api/chat/sessions/chat1/subagents?current=1"),
+        ("POST", "/api/chat/sessions/chat1/subagents/stop"),
+        ("POST", "/api/chat/sessions/chat1/subagents/sub_" + "0" * 16 + "/stop"),
     ],
 )
 async def test_every_route_needs_the_credential(tmp_path, monkeypatch, method, path) -> None:

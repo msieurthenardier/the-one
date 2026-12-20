@@ -118,6 +118,7 @@
     function pickAgent(agent) {
       var eff = chatState.pick(agent);
       if (eff.noop) return false;
+      if (ctx.subagents) ctx.subagents.clear();
       if (eff.leave && ctx.socket.socketOpen()) ctx.socket.sendBinding({ action: 'leave' });
       if (eff.discardHeld) ctx.holdQueue.discardAll(eff.discardHeld);
       switchDraft('n:' + agent);
@@ -158,7 +159,10 @@
     function openConversation(id) {
       // A move to another session drops the live-refresh flags; a same-id
       // re-join (rejoinForUpdate) keeps them.
-      if (chatState.boundId() !== id) clearLiveRefresh();
+      if (chatState.boundId() !== id) {
+        clearLiveRefresh();
+        if (ctx.subagents) ctx.subagents.clear(); // M41 F2: no stale dock lines
+      }
       var eff = chatState.openConversation(id);
       if (eff.discardHeld) {
         ctx.holdQueue.discardAll(eff.discardHeld);
@@ -177,6 +181,7 @@
     function resetToIdle() {
       var eff = chatState.reset();
       clearLiveRefresh();
+      if (ctx.subagents) ctx.subagents.clear();
       if (eff.discardHeld) ctx.holdQueue.discardAll(eff.discardHeld);
       ctx.holdQueue.clearPendingQueued();
       switchDraft(null);
@@ -191,6 +196,7 @@
     // The next session_list's idle rules pick what shows next.
     function clearConversation() {
       clearLiveRefresh();
+      if (ctx.subagents) ctx.subagents.clear();
       switchDraft(null);
       state.currentAgentName = null;
       state.currentSessionPlatform = null;

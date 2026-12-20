@@ -117,6 +117,19 @@ async def test_steps_come_back_in_order_and_bump_the_run(conn) -> None:
     assert got["last_activity_at"] >= r["last_activity_at"]
 
 
+async def test_append_step_adds_its_tokens_to_the_row_and_the_ending_overwrites(conn) -> None:
+    await chat(conn)
+    r = await run(conn)
+    await _subagent_runs.append_step(conn, r["id"], "a", input_tokens=10, output_tokens=4)
+    await _subagent_runs.append_step(conn, r["id"], "b")  # none given: adds nothing
+    await _subagent_runs.append_step(conn, r["id"], "c", input_tokens=7, output_tokens=1)
+    got = await _subagent_runs.get(conn, "c1", r["id"])
+    assert (got["input_tokens"], got["output_tokens"], got["step_count"]) == (17, 5, 3)
+    await _subagent_runs.end_run(conn, r["id"], state="done", input_tokens=99, output_tokens=33)
+    got = await _subagent_runs.get(conn, "c1", r["id"])
+    assert (got["input_tokens"], got["output_tokens"]) == (99, 33)  # the ending's own totals
+
+
 async def test_append_step_for_a_gone_or_ended_run_is_none_and_writes_nothing(conn) -> None:
     await chat(conn)
     assert await _subagent_runs.append_step(conn, "sub_" + "0" * 16, "x") is None

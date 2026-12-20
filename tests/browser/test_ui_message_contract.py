@@ -384,6 +384,41 @@ def test_attribution_without_copy_has_no_button_and_a_live_node_is_optional(
     )
 
 
+def test_attribution_suffix_follows_the_time_in_its_own_span_and_survives_a_relabel(
+    engine_page: Page,
+) -> None:
+    """M41 F2 L3: `suffix` adds " · {suffix}" after the time (and before Copy), in its own span,
+    so a time-zone relabel (which rewrites only the time span) leaves it alone; empty or missing
+    renders nothing; a time set later still lands before it."""
+    page = engine_page
+    _load(page)
+    out = page.evaluate(
+        """() => {
+          const frame = document.getElementById('frame');
+          const mk = (o) => { const a = App.ui.message.attribution(o); frame.appendChild(a.el); return a; };
+          const timed = mk({side: 'agent', name: 'Report to Ann', timeLabel: '3:45 PM', ts: '2026-10-27T15:45:00Z',
+                            suffix: '0:12 · 120 in · 30 out', copyText: 'x', copyTestid: 'cp'});
+          const untimed = mk({side: 'agent', name: 'Report to Ann', suffix: '0:12'});
+          const none = mk({side: 'agent', name: 'Plain', timeLabel: '1:00 PM', suffix: ''});
+          App.ui.message.relabel(frame, () => '9:99 AM');
+          untimed.setTimeLabel('4:00 PM');
+          return {
+            timed: timed.el.textContent, order: Array.from(timed.el.children).map((c) => c.className),
+            untimed: untimed.el.textContent, none: none.el.textContent,
+            noneSpans: none.el.querySelectorAll('.ui-message-attribution-suffix').length,
+          };
+        }"""
+    )
+    assert out["timed"] == "Report to Ann · 9:99 AM · 0:12 · 120 in · 30 out", out
+    assert out["order"][:2] == [
+        "ui-message-attribution-ts",
+        "ui-message-attribution-suffix",
+    ], out
+    assert "ui-copy" in out["order"][-1], out  # Copy stays last
+    assert out["untimed"] == "Report to Ann · 4:00 PM · 0:12", out
+    assert out["none"] == "Plain · 1:00 PM" and out["noneSpans"] == 0, out  # no ts: not relabelled
+
+
 def test_context_is_a_quiet_sibling_line_set_with_textcontent(engine_page: Page) -> None:
     page = engine_page
     _load(page)

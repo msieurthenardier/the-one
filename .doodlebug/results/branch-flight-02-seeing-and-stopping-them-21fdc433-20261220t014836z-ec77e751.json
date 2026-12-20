@@ -1,0 +1,99 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/02-seeing-and-stopping-them"
+  },
+  "run": {
+    "id": "20261220t014836z-ec77e751",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "60c1a43361ecb3fdf7405197bf5c2641422f0e0a",
+  "tree": "a132c9540606d8aac3873ad48f4ab0d20414dad8",
+  "target": "main",
+  "target_source": "config",
+  "base": "6bb6e16b2b65839301fba953a21be19afcc10ef6",
+  "created": "2026-12-20T01:48:36Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "af5425a6c43ef39d3f27b26bfae7193b59676a3cd7ff0e5b4c02e97bb18f783d",
+      "counts": {
+        "cases": 155,
+        "passed": 155,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 8,
+        "hash": "e8cb06b4d967220c2e37a75863cf54cf4b0316dc4f595e86d4502811c90a3dd2",
+        "ids": [
+          "tests/browser/test_flow_chat_composer.py",
+          "tests/browser/test_flow_chat_turn_work.py",
+          "tests/browser/test_flow_chat_turn_work_states.py",
+          "tests/browser/test_flow_chats_subagent_view.py",
+          "tests/browser/test_flow_chats_subagents.py",
+          "tests/browser/test_flow_chats_subagents_dock.py",
+          "tests/browser/test_ui_message_contract.py",
+          "tests/browser/test_ui_subagent_dock_contract.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "d2f0a87025724746111c3520cc0659c7258f6155",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d2f0a87025724746111c3520cc0659c7258f6155",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "c1db6d35af341fc8526514a4a9fc821b96ee90c8"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/browser/_chats.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/gleepglorp/view_agents.py",
+      "the_one/gleepglorp/view_core.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/static/css/chat.css",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/index.html",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/send.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/subagent-view.js",
+      "the_one/interfaces/web/static/js/areas/chat/subagents.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/interfaces/web/static/js/ui/message.js",
+      "the_one/interfaces/web/static/js/ui/subagent-dock.js",
+      "the_one/interfaces/web/static/js/ui/turn-work.js",
+      "the_one/interfaces/web/subagents_api.py"
+    ],
+    "total": 52,
+    "unlisted": 30,
+    "withheld": 1
+  }
+}

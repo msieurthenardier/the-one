@@ -1,0 +1,107 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/02-seeing-and-stopping-them"
+  },
+  "run": {
+    "id": "20261220t004945z-7bca0a9c",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "60c1a43361ecb3fdf7405197bf5c2641422f0e0a",
+  "tree": "a132c9540606d8aac3873ad48f4ab0d20414dad8",
+  "target": "main",
+  "target_source": "config",
+  "base": "6bb6e16b2b65839301fba953a21be19afcc10ef6",
+  "created": "2026-12-20T00:49:45Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "4617c461b20ef599075bd8ea9a65d7350bb6a9c782ca9171dd8cf4613c75a9e7",
+      "counts": {
+        "cases": 15046,
+        "passed": 15029,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "95b77e49c90d04d2fb42bd85c68ee24871ccb75c96463e62e0b28f9ce6310869",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "221a5551916c7d13796cb59326c92cd5976a9986",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "221a5551916c7d13796cb59326c92cd5976a9986",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/gleepglorp/view_agents.py",
+      "the_one/gleepglorp/view_core.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/index.html",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/subagents.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/ui/subagent-dock.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "the_one/subagents/driver.py",
+      "the_one/subagents/manager.py",
+      "the_one/subagents/notify.py",
+      "the_one/subagents/tools.py",
+      "tests/browser/test_flow_chat_composer.py",
+      "tests/browser/test_flow_chats_subagents_dock.py",
+      "tests/browser/test_flow_gleepglorp_drawer_chat.py",
+      "tests/browser/test_ui_subagent_dock_contract.py",
+      "tests/test_gleepglorp_views.py",
+      "tests/test_subagent_runs_store.py",
+      "tests/test_subagents_api.py"
+    ],
+    "total": 36,
+    "unlisted": 11,
+    "withheld": 1
+  }
+}

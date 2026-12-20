@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from the_one.agent._context import TurnContext, current_tool_call_id, current_turn
 from the_one.agent.tool_names import LIST_SUBAGENT_MODELS_TOOL_NAME, START_SUBAGENT_TOOL_NAME
 from the_one.db import _subagent_runs as store
+from the_one.subagents.notify import notify_changed
 from the_one.tools.base import Tool
 
 if TYPE_CHECKING:
@@ -174,9 +175,9 @@ class _Start:
         self.inserting = False
 
 
-async def _undo(run_id: str, agent: Agent | None, *, end_row: bool) -> None:
+async def _undo(run_id: str, agent: Agent | None, session_id: str, *, end_row: bool) -> None:
     """Close a built agent's client and, when asked, end the row (a no-op for a row that was
-    never inserted). Never raises."""
+    never inserted); a row it ended sends the chat one change frame. Never raises."""
     if agent is not None:
         try:
             await asyncio.wait_for(agent.aclose(), timeout=CLOSE_TIMEOUT_SECONDS)
@@ -184,7 +185,8 @@ async def _undo(run_id: str, agent: Agent | None, *, end_row: bool) -> None:
             logger.warning("Could not close a sub-agent's client (%s)", type(exc).__name__)
     if end_row:
         try:
-            await store.end_run(await get_conn(), run_id, state=store.STOPPED_WITH_TURN)
+            if await store.end_run(await get_conn(), run_id, state=store.STOPPED_WITH_TURN):
+                notify_changed(session_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not end a sub-agent row (%s)", type(exc).__name__)
 
@@ -247,14 +249,18 @@ class StartSubagentTool(SubagentToolBase):
         turn.subagent_runs.append(run_id)  # before the first await: no run without an owner
         state = _Start()
         try:
-            return await self._start(state, run_id, turn.session_id, label, task, provider, model)
+            return await self._start(
+                state, run_id, turn, turn.session_id, label, task, provider, model
+            )
         except Refused as refusal:
-            await asyncio.shield(hold(_undo(run_id, state.agent, end_row=False)))
+            await asyncio.shield(hold(_undo(run_id, state.agent, turn.session_id, end_row=False)))
             if run_id in turn.subagent_runs:
                 turn.subagent_runs.remove(run_id)
             raise ValueError(str(refusal)) from None
         except BaseException as exc:
-            await asyncio.shield(hold(_undo(run_id, state.agent, end_row=state.inserting)))
+            await asyncio.shield(
+                hold(_undo(run_id, state.agent, turn.session_id, end_row=state.inserting))
+            )
             if not isinstance(exc, Exception):
                 raise  # a cancel or a timeout: the id stays on the turn
             if run_id in turn.subagent_runs:
@@ -266,6 +272,7 @@ class StartSubagentTool(SubagentToolBase):
         self,
         state: _Start,
         run_id: str,
+        turn: TurnContext,
         session_id: str,
         label: str,
         task: str,
@@ -331,8 +338,9 @@ class StartSubagentTool(SubagentToolBase):
             tool_call_id=current_tool_call_id.get(),
             run_id=run_id,
         )
-        started = get_manager().submit(row, state.agent, task, agent_name, limit)
+        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=turn)
         state.agent = None  # the manager owns it now
+        notify_changed(session_id)  # nothing awaits between submit and the return
         slot = "running" if started else "waiting for a free slot"
         return f'Started s{row["seq"]} "{label}" on {chosen.name} / {wanted_model}: {slot}.'
 

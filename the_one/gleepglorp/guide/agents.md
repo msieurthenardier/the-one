@@ -12,7 +12,7 @@ You need at least one model provider first. If you have none, add one in the Lib
 
 - **Name**: up to 64 characters. It can't contain a slash or backslash, can't be just dots, and can't contain control characters. The names "default" and "GleepGlorp" are kept for the app, in any capitals. Two agents can't share a name.
 - **Description**: a short note about what the agent is for. It shows in the chat picker.
-- **Provider** and **Model**: where the agent's answers come from. The model list loads from the provider you choose. **Test** checks that the provider can be reached. It doesn't check the rest of the agent.
+- **Provider** and **Model**: where the agent's answers come from. The model list loads from the provider you choose. **Test** checks only that the provider can be reached.
 - **System prompt**: the instructions that shape how the agent behaves.
 - **Chat history retention (days)**: how long its chats are kept: 30 by default, 1 to 365.
 - **Max iterations**: the most steps the agent can take on one message, from 1 to 100 (default 20). When an agent reaches it, or a reply runs out of room before it finishes, the chat shows a notice with a **Continue** button.
@@ -27,7 +27,7 @@ An agent has six tabs in all:
 - **General**: the settings above.
 - **Rules and notes**: standing rules you write, and notes the agent keeps.
 - **Knowledge**: which knowledge bases it can search.
-- **Tools**: its built-in tools, MCP servers and secrets.
+- **Tools**: its built-in tools, MCP servers, secrets and a **Sub-agents** section (a switch and a limit).
 - **Routines**: prompts it runs on a schedule.
 - **Self-configuration**: whether it may edit its own prompt and routines.
 
@@ -37,7 +37,7 @@ Rules, notes and routines need a saved agent, so on a new agent they ask you to 
 
 ## Chatting with an agent
 
-A saved agent has a **Chat** button at the top of its settings. It starts a new chat with that agent. In a small window it is under **More actions** (the three dots). You can also start one from Chats.
+A saved agent has a **Chat** button at the top of its settings that starts a new chat with it. In a small window it is under **More actions** (the three dots). You can also start one from Chats.
 
 ## Purge and delete
 

@@ -170,12 +170,16 @@ def test_composer_box_textarea_and_toolbar_match_the_board(
     # AC1: the chrome ends in the composer wrapper; it holds the telemetry
     # row, the chicklets and their status, the queued region, then the box.
     # (M31 F6 L05a, deliberate: the library composer's class, and the persistent health banner
-    # (collapsed while empty) now sits between the log and the composer.)
+    # (collapsed while empty) now sits between the log and the composer. M41 F2 L2: the
+    # sub-agents dock (hidden until a sub-agent runs) sits between the banner and the composer.
+    # M41 F2 L3: the sub-agent view (empty and hidden until a dock line opens it) follows the dock.)
     assert shape["chrome"] == [
         "chat-header",
         "chat-new-state",
         "messages",
         "banner banner-warning ui-banner chat-health-banner",
+        "subagent-dock",
+        "subagent-view",
         "ui-composer",
     ], shape
     assert shape["wrapKids"] == [

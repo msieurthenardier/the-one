@@ -1,0 +1,106 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/02-seeing-and-stopping-them"
+  },
+  "run": {
+    "id": "20261220t010831z-b467fcce",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "60c1a43361ecb3fdf7405197bf5c2641422f0e0a",
+  "tree": "a132c9540606d8aac3873ad48f4ab0d20414dad8",
+  "target": "main",
+  "target_source": "config",
+  "base": "6bb6e16b2b65839301fba953a21be19afcc10ef6",
+  "created": "2026-12-20T01:08:31Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3c04dbc13e1e22dff254258c2ec7402b550f5ecd02d2f10dbd04f88ba89c0351",
+      "counts": {
+        "cases": 1,
+        "passed": 0,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "a62c6a696cd368ffc949dc412d2d9d6ebae37edb2b6a91a137d1a782930f4b05",
+        "ids": [
+          "tests/browser/test_flow_chats_subagent_view.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "0a6fd9018a9d62a3f494e7b17c54ca97f587e3b7",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chats_subagent_view.py",
+      "class": "tests.browser.test_flow_chats_subagent_view",
+      "case": "test_a_run_that_ran_out_of_room_shows_its_ending_and_reason_with_no_continue_or_report",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 7.852,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "0a6fd9018a9d62a3f494e7b17c54ca97f587e3b7",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "fa3834002efb65255861473c46e308f09f1bc5693d3fc5e816115e032b1df115",
+    "bytes": 65395,
+    "files": 33,
+    "withheld": 1,
+    "cut": 12,
+    "against": "base",
+    "fingerprint": "0a6fd9018a9d62a3f494e7b17c54ca97f587e3b7",
+    "fill": "tiers-shares/1",
+    "manifest": "f7583f345d2d2a7b2a1c5f57733c70c913585adfca4acd9159ac9bcc3b5d7c16",
+    "truncated": 13,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

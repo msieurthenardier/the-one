@@ -388,6 +388,7 @@ def messages_to_ui_events(
     messages: list[Message],
     *,
     index_offset: int = 0,
+    message_indices: list[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Convert stored Messages to UI event format for session replay.
 
@@ -433,11 +434,19 @@ def messages_to_ui_events(
     list (``_restore_session`` / ``_get_or_restore_session``) leave
     ``index_offset`` at the default 0 — byte-identical to pre-L6
     behavior.
+
+    M41 F2: ``message_indices`` (keyword-only, default ``None``) gives each message its own
+    index, for a slice with gaps (a sub-agent's stored steps, numbered by their ``seq``). It
+    must be as long as ``messages``; omitted, ``index_offset`` applies exactly as before.
     """
     events: list[dict[str, Any]] = []
     current_parent_id: str | None = None
+    if message_indices is not None and len(message_indices) != len(messages):
+        raise ValueError("message_indices must have one index per message")
     for relative_i, msg in enumerate(messages):
         i = relative_i + index_offset
+        if message_indices is not None:
+            i = message_indices[relative_i]
         if msg.role == Role.SYSTEM:
             continue
         # M10 F03 L02: visibility tag flows into every event derived from

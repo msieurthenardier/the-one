@@ -3161,6 +3161,20 @@
   .ui-message--assistant { align-self: flex-start; max-width: min(100%, 46rem); background: var(--surface-translucent); border: 1px solid var(--border); border-radius: var(--radius-sm); }
   .ui-message--tool { align-self: flex-start; background: var(--surface-tool); font-family: var(--font-family-mono); font-size: var(--font-size-body-sm); color: var(--fg-tool-msg); border-left: 3px solid var(--accent); }
   .ui-message--tool.ui-message--error { border-left-color: var(--status-danger); }
+  /* M41 F2 L4: the sub-agent's name on its start_subagent result line, a quiet inline button. */
+  .ui-message--tool .ui-message-subagent-open {
+    display: inline;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: underline;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
   .ui-message--system { align-self: center; color: var(--fg-tertiary); font-size: var(--font-size-body-sm); }
   .ui-message.ui-message--operator-only { border-left: 3px solid var(--border-strong); padding-left: 8px; }
   .ui-message-operator-label { display: inline-block; margin-right: 4px; font-family: var(--font-family-mono); font-size: var(--font-size-tiny); color: var(--fg-tertiary); }
@@ -3363,7 +3377,7 @@
   @media (prefers-reduced-motion: reduce) {
     .ui-turn-work-dot, .ui-turn-work-spin[data-stopped] .ui-turn-work-dot { animation: none; opacity: 0.7; }
   }
-  .ui-turn-work-count { font-weight: 400; color: var(--fg-tertiary); font-variant-numeric: tabular-nums; }
+  .ui-turn-work-count, .ui-turn-work-subagents { font-weight: 400; color: var(--fg-tertiary); font-variant-numeric: tabular-nums; }
   .ui-turn-work-now { font-family: var(--font-family-mono); font-weight: 400; color: var(--fg-tertiary); }
   .ui-turn-work-chip { display: inline-block; }
   .ui-turn-work-body {
@@ -3465,6 +3479,92 @@
   .ui-composer-toolbar .ui-composer-send { margin-left: auto; }
   .ui-composer-toolbar .ui-composer-stop { margin-left: auto; }
   .ui-composer-toolbar .ui-composer-stop:not([hidden]) + .ui-composer-send { margin-left: 0; }
+
+  /* --- Sub-agents dock (Mission 41 F2 L2, boards 1C, 3 · States, 3 · Light theme, 3 · Smallest
+     window): between the health banner and the composer. The header and Stop all stay put; the
+     list scrolls inside its own height bound (about a third of the pane). The line is a grid
+     (name, model, state, Stop); when the dock is narrower than 40rem it wraps to three rows:
+     name and Stop, the model, the state. Tokens only. */
+  .ui-subagent-dock {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    container-type: inline-size;
+    margin: 0 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+  .ui-subagent-dock[hidden] { display: none; }
+  .ui-subagent-dock-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+  .ui-subagent-dock-heading {
+    min-width: 0;
+    font-size: var(--font-size-body-sm);
+    color: var(--fg-secondary);
+    overflow-wrap: anywhere;
+  }
+  .ui-subagent-dock-title { color: var(--fg); font-weight: 600; }
+  .ui-subagent-dock-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: min(30vh, 16rem);
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .ui-subagent-dock-line {
+    display: grid;
+    grid-template-columns: minmax(6rem, 14rem) minmax(0, 1fr) minmax(0, 1.4fr) auto;
+    align-items: center;
+    column-gap: var(--space-3);
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--font-size-body-sm);
+  }
+  .ui-subagent-dock-line + .ui-subagent-dock-line { border-top: 1px solid var(--border); }
+  .ui-subagent-dock-line .ui-subagent-dock-name {
+    justify-self: start;
+    max-width: 100%;
+    min-width: 0;
+    padding-left: 0;
+    padding-right: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .ui-subagent-dock-model {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
+    color: var(--fg-tertiary);
+  }
+  .ui-subagent-dock-state { min-width: 0; overflow-wrap: anywhere; color: var(--fg-secondary); }
+  .ui-subagent-dock-line[data-state="running"] .ui-subagent-dock-state { color: var(--fg); }
+  .ui-subagent-dock-line[data-state="error"] .ui-subagent-dock-state,
+  .ui-subagent-dock-line[data-state="needs_sign_in"] .ui-subagent-dock-state { color: var(--status-danger); }
+  .ui-subagent-dock-stop { grid-column: 4; }
+  @container (max-width: 40rem) {
+    .ui-subagent-dock-line {
+      grid-template-columns: minmax(0, 1fr) auto;
+      row-gap: 0;
+    }
+    .ui-subagent-dock-name { grid-column: 1; grid-row: 1; }
+    .ui-subagent-dock-stop { grid-column: 2; grid-row: 1; }
+    .ui-subagent-dock-model { grid-column: 1 / -1; grid-row: 2; }
+    .ui-subagent-dock-state { grid-column: 1 / -1; grid-row: 3; }
+  }
+  @media (max-width: 767.98px) {
+    .ui-subagent-dock { margin: 0 12px; }
+  }
 
   /* Short windows (sortie 21 DD5; any window under 480px tall, wide ones included): the
      composer compacts so a 321px window keeps three transcript lines above it with the

@@ -351,6 +351,7 @@
           }
           ctx.send.updateStopControl();
           ctx.showChrome();
+          if (ctx.subagents) ctx.subagents.onJoined(data);
           agentDrawer.setSessionMetadata(joinedId, data.session_metadata);
           agentDrawer.refreshNotes();
           agentDrawer.refreshRoutines();

@@ -1,0 +1,103 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/02-seeing-and-stopping-them"
+  },
+  "run": {
+    "id": "20261220t002334z-7e08df5c",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "60c1a43361ecb3fdf7405197bf5c2641422f0e0a",
+  "tree": "a132c9540606d8aac3873ad48f4ab0d20414dad8",
+  "target": "main",
+  "target_source": "config",
+  "base": "6bb6e16b2b65839301fba953a21be19afcc10ef6",
+  "created": "2026-12-20T00:23:34Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "0e75b5a548ac03ac7c87a7175125a8b35996d2eb5eb898dd3c4e53a8a59c6324",
+      "counts": {
+        "cases": 15043,
+        "passed": 15026,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "95b77e49c90d04d2fb42bd85c68ee24871ccb75c96463e62e0b28f9ce6310869",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "d093b3351d8c6ffdf3e814906db096d5d87a7c7d",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d093b3351d8c6ffdf3e814906db096d5d87a7c7d",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/gleepglorp/view_agents.py",
+      "the_one/gleepglorp/view_core.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/subagents_api.py",
+      "the_one/subagents/driver.py",
+      "the_one/subagents/manager.py",
+      "the_one/subagents/notify.py",
+      "the_one/subagents/tools.py",
+      "tests/test_gleepglorp_views.py",
+      "tests/test_subagent_runs_store.py",
+      "tests/test_subagents_api.py",
+      "tests/test_subagents_live_api.py",
+      "tests/test_subagents_live_record.py",
+      "SECURITY-MODEL.md",
+      "missions/41-sub-agents/flights/02-seeing-and-stopping-them/flight-log.md",
+      "missions/41-sub-agents/flights/02-seeing-and-stopping-them/flight.md",
+      "missions/41-sub-agents/flights/02-seeing-and-stopping-them/legs/01-live-record.md",
+      "missions/41-sub-agents/flights/02-seeing-and-stopping-them/legs/02-dock.md",
+      "tests/behavior/subagents-watch-and-stop.md"
+    ],
+    "total": 21,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

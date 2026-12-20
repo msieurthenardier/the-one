@@ -136,6 +136,8 @@
         ctx.holdQueue.discardAll(active);
         ctx.holdQueue.clearPendingQueued();
       }
+      // M41 F2 L3: /reset deletes the chat's sub-agent runs, so an open sub-agent view closes.
+      if (isReset && ctx.subagentView) ctx.subagentView.leave();
 
       if (!isReset && isCurrentBusy()) {
         // CLIENT-HOLD queue (F09-04; many messages since L10a, capped at 10): hold

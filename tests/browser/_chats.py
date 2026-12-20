@@ -90,8 +90,10 @@ _PICKER_ROW = '[data-testid="agent-picker-row"]'
 _INPUT = '[data-testid="chat-input"]'
 # The Chats content panel (M36 F3 L3): the GleepGlorp drawer holds a second chat whose messages
 # carry the same per-message testids, so every page-wide message and turn locator here is scoped
-# to exclude the drawer (a suffix, so the selector still composes under a scoped locator).
-_NOT_DRAWER = ":not(#gleepglorp-drawer *)"
+# to exclude the drawer (a suffix, so the selector still composes under a scoped locator). M41
+# F2 L3: the sub-agent view is a second transcript host inside the chat pane with the same
+# per-message testids, so it is excluded too: these helpers keep meaning the parent chat.
+_NOT_DRAWER = ':not(#gleepglorp-drawer *):not([data-testid="subagent-view"] *)'
 _USER_MSG = '[data-testid="message"].ui-message--user' + _NOT_DRAWER
 
 # The chat area's current session id (null before the area is initialised).

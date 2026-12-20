@@ -255,6 +255,29 @@ factory test id option.
 | `chat-telemetry` | chat | The context-usage readout (`App.ui.telemetry`) in the composer's telemetry row; `role=status`, `tabindex=0`, shown only while a chat is joined; the chat area's `_telemetry()` is its handle (M31 F6 L05c) |
 | `chat-send-btn` | chat | The composer's Send (`btn-filled-primary`, the send icon and label, `aria-keyshortcuts="Enter"`), at the toolbar's end |
 | `chat-stop-btn` | chat | The composer's Stop (`btn-muted-destructive`), hidden unless the open chat has a turn in flight; just before Send when shown |
+| `subagent-dock` | chat | The sub-agents dock (`App.ui.subagentDock`, Mission 41 F2 L2): a `<section>` landmark named "Sub-agents" between the health banner and the composer in the Chats profile; `hidden` while no run of the chat's latest turn is waiting or running |
+| `subagent-dock-header` | chat | The dock's heading: the title "Sub-agents" then the counts ("· 2 running · 1 waiting · 1 done"); Stop all sits beside it |
+| `subagent-dock-title` | chat | The dock's title span, the landmark's `aria-labelledby` target |
+| `subagent-dock-stop-all` | chat | The dock's Stop all (named "Stop all sub-agents"); shown only while a run is waiting or running; stops the chat's sub-agents, not the turn |
+| `subagent-dock-list` | chat | The dock's scrolling list of lines (max height about a third of the pane) |
+| `subagent-dock-line` | chat | One run's `<li>` (`data-run-id`, `data-state`) |
+| `subagent-dock-name` | chat | A line's name button (opens the sub-agent's view, `subagent-view`) |
+| `subagent-dock-state` | chat | A line's state words ("Running · read_file · 0:12", "Waiting for the model · 0:03", "Done · 2 tool calls · 0:09", "Stopped by you") |
+| `subagent-dock-stop` | chat | A line's Stop (named "Stop {name}"); on waiting and running lines only |
+| `subagent-dock-status` | chat | The persistent polite status node beside the copy-status node, outside the dock: announces each ending seen live ("{name}: Done") |
+| `subagent-view` | chat | The read-only sub-agent view (Mission 41 F2 L3, `areas/chat/subagent-view.js`): a `.chat-chrome` child after the dock and before the composer; empty and `hidden` until a dock line opens it, then it takes over the pane (`chat-chrome--subagent` on the chrome hides the log, the banner, the dock and the composer). Everything inside it carries `subagent-view-*` ids; the shared ids inside it (`message`, `turn-work`, ...) are scoped by this ancestor, as the drawer's are |
+| `subagent-view-back` | chat | The view's "Back to chat" button, at its top |
+| `subagent-view-heading` | chat | The view's `h2` (the sub-agent's name, `tabindex="-1"`): focus lands here on open and when Stop leaves while focused; the `aria-labelledby` target of its section |
+| `subagent-view-subtitle` | chat | "Sub-agent of {agent}" |
+| `subagent-view-model` | chat | `model · Provider` |
+| `subagent-view-state` | chat | The state line (the dock's words: "Running · thinking · 0:12", "Done · 2 tool calls · 0:09", the ending words); its own 1 s tick patches the elapsed time while the run is live; Stop sits beside it (`subagent-view-stop`, named "Stop {name}", waiting and running only) |
+| `subagent-view-stop` | chat | The view's Stop (named "Stop {name}"); present only while the run is waiting or running |
+| `subagent-view-reason` | chat | The reason text of a run that ended without a report (`error`, `needs_sign_in`, `step_limit`, `out_of_room`); hidden when there is none |
+| `subagent-view-unavailable` | chat | "This sub-agent is no longer available." (a 404 on open, or on a later live read under the state line) |
+| `subagent-view-log` | chat | The view's own scroll container (not `role=log`, not `.messages`): the task bubble, the work group and the report, drawn by the view's own transcript |
+| `subagent-view-footer` | chat | "A sub-agent takes its task from {agent} and cannot be messaged." in the composer's place |
+| `subagent-tool-open` | chat | Mission 41 F2 L4 (DD8): the sub-agent's name as a button on its `start_subagent` result line in a turn's work (the call line has none; a refused start has none); `data-handle` is `s{seq}`, named "Open sub-agent {name}"; opens the run matched by that handle, never by tool-call id. Absent from the sub-agent view's own transcript |
+| `turn-work-subagents` | chat | Mission 41 F2 L4 (DD6): the work header's sub-agent node after the tool count ("· 2 sub-agents · 1 running · 1 waiting" while working; "· 2 sub-agents · 1 ended with an error · 1 stopped" after); `hidden` and empty when the turn started none; `aria-hidden` (the summary's `aria-label` carries the counts) |
 | `chat-welcome` | chat | The pane's empty and setup-guidance state (idle with no chat to auto-join): the mascot, the "Hello." `h1`, the idle notice, then the prompt and `chat-empty-new-btn` (setup complete) or the guidance links (setup incomplete). Since M25 F4 L4b it no longer holds an agent list |
 | `chat-welcome-mascot` | chat | |
 | `chats-filter` | chat | The Chats list's "Search and filter" panel: a plain-variant `App.ui.disclosure` in the pane's filter block, collapsed on arrival (M38 F2 L4) |

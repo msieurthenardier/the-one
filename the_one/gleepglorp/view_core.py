@@ -77,6 +77,8 @@ ALLOWED: dict[str, dict[str, frozenset[str]]] = {
                 "routines_count",
                 "notes_count",
                 "rich_visuals",
+                "subagents_enabled",
+                "subagents_limit",
                 "self_configuration",
             }
         ),
@@ -253,6 +255,8 @@ OPERATOR_PATHS: dict[str, frozenset[str]] = {
             "agents.detail.routines_count",
             "agents.detail.notes_count",
             "agents.detail.rich_visuals",
+            "agents.detail.subagents_enabled",
+            "agents.detail.subagents_limit",
             "agents.detail.self_configuration",
         }
     ),

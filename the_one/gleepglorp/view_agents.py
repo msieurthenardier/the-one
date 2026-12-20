@@ -69,6 +69,8 @@ async def agents_view(ctx: Ctx, name: str | None = None) -> Any:
             "routines_count": len(routines),
             "notes_count": await AgentNoteRepository(conn).count_for_agent(key),
             "rich_visuals": cfg.rich_visuals,
+            "subagents_enabled": cfg.subagents_enabled,
+            "subagents_limit": cfg.subagents_limit,
             "self_configuration": any(
                 owner == key and sid in cfg.mcp_source_ids for sid, owner in owners.items()
             ),

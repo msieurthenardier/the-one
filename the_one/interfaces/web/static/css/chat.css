@@ -283,6 +283,83 @@
      only its place in the chrome column is the area's. */
   .chat-instance .chat-health-banner { flex-shrink: 0; }
   .chat-instance .chat-health-banner .btn { margin-left: 12px; vertical-align: middle; }
+
+  /* M41 F2 L3 (DD8, board 2C): the sub-agent view takes over the chat pane. One class on the
+     chrome hides every child but the header and the view (the banner and the dock rewrite their
+     own `hidden`, so `hidden` is never used to hide them). The view is a column: a top bar with
+     Back to chat, the section (the heading block, then the scrolling log) and the footer words in
+     the composer's place. Tokens only. */
+  .chat-instance .chat-chrome--subagent > :not(.chat-header):not(.subagent-view) { display: none; }
+  .chat-instance .subagent-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat-instance .subagent-view[hidden] { display: none; }
+  .chat-instance .subagent-view-bar {
+    flex-shrink: 0;
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--border);
+  }
+  .chat-instance .subagent-view-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .chat-instance .subagent-view-head {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-5);
+    border-bottom: 1px solid var(--border);
+    overflow-wrap: anywhere;
+  }
+  .chat-instance .subagent-view-head p { margin: 0; }
+  .chat-instance .subagent-view-title {
+    margin: 0;
+    font-size: var(--font-size-h2);
+    font-weight: var(--font-weight-semibold);
+    color: var(--fg);
+  }
+  .chat-instance .subagent-view-title:focus { outline: none; }
+  .chat-instance .subagent-view-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chat-instance .subagent-view-sub { font-size: var(--font-size-body); color: var(--fg-secondary); }
+  .chat-instance .subagent-view-model {
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+  }
+  .chat-instance .subagent-view-state-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--font-size-body);
+    color: var(--fg);
+  }
+  .chat-instance .subagent-view-state-row[hidden] { display: none; }
+  .chat-instance .subagent-view-state { min-width: 0; overflow-wrap: anywhere; }
+  .chat-instance .subagent-view-reason { font-size: var(--font-size-body); color: var(--status-danger); }
+  .chat-instance .subagent-view-unavailable { font-size: var(--font-size-body); color: var(--fg); font-weight: var(--font-weight-semibold); }
+  .chat-instance .subagent-view-log {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .chat-instance .subagent-view-log:empty { padding: 0; }
+  @media (max-height: 479.98px) {
+    .chat-instance .subagent-view-log { padding: 8px 12px; gap: 8px; }
+  }
+  .chat-instance .subagent-view-footer {
+    flex-shrink: 0;
+    margin: 0;
+    padding: var(--space-3) var(--space-5);
+    border-top: 1px solid var(--border);
+    font-size: var(--font-size-body);
+    color: var(--fg-secondary);
+  }
+  @media (max-width: 767.98px) {
+    .chat-instance .subagent-view-bar { padding: var(--space-1) var(--space-3); }
+    .chat-instance .subagent-view-head,
+    .chat-instance .subagent-view-footer { padding-left: var(--space-3); padding-right: var(--space-3); }
+  }
   /* M36 F1 L04: the new-chat state's GleepGlorp setup block (option A, "quiet next step":
      one muted line with an info icon, then the one action; no box or warning tone). */
   .chat-instance .chat-new-gleepglorp-setup {
