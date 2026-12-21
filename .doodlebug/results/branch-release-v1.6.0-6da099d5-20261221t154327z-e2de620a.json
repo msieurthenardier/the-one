@@ -1,0 +1,138 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "release/v1.6.0"
+  },
+  "run": {
+    "id": "20261221t154327z-e2de620a",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "780e747143456a9497ec02c9e08c2f5c3b0290c9",
+  "tree": "73f93cdb0314d734a64111daae224328e2bdf7b2",
+  "target": "main",
+  "target_source": "config",
+  "base": "4b5730431c6e457a225f97b93fbfc270265af9c1",
+  "created": "2026-12-21T15:43:27Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "728a86e0edf5f6844993bb5c97a12dca5f65aaa3180ec736ae785e397d7a55ef",
+      "counts": {
+        "cases": 5689,
+        "passed": 5681,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 266,
+        "hash": "1f3c83e56be33dd17e844679d931688cececfab8232996e04a3e55d1726322c5",
+        "ids": [],
+        "skipped": [],
+        "truncated": 266,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "f7b22c6d0937520e641f9262112b727c1c536140",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chats_subagent_tool_line.py",
+      "class": "tests.browser.test_flow_chats_subagent_tool_line",
+      "case": "test_a_handle_the_map_lacks_reads_the_list_once_more_then_says_it_is_gone",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 0.086,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "f7b22c6d0937520e641f9262112b727c1c536140",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "1960a2cae2f648d09c30de34060ac0d2db12a0522b6bd0111b4064b0fae2bd5c",
+    "bytes": 19234,
+    "files": 4,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "f7b22c6d0937520e641f9262112b727c1c536140",
+    "fill": "tiers-shares/1",
+    "manifest": "e506a8643bdd1eebf261e9651d9f6609e795a446b35401921694bf5e12e6d305",
+    "truncated": 1,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}
