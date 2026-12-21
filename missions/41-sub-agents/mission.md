@@ -352,7 +352,7 @@ Still open:
   later; stopping one or all; "working" in the Chats list; a window opened mid-run;
   both themes and the smallest window. Built from the approved mockup on the event
   shape Flight 1 fixes.
-- [ ] Flight 3: **Sub-agents left running.** The agent can finish its reply while
+- [x] Flight 3: **Sub-agents left running.** The agent can finish its reply while
   sub-agents work on; a returning sub-agent wakes it; the self-started turn, its marker
   and unread; a result handed into a turn the operator started; stopping background
   sub-agents after the reply; what a restart, a deleted chat and a closed window do.

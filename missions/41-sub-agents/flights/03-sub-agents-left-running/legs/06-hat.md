@@ -1,6 +1,6 @@
 # Leg: hat
 
-**Status**: ready
+**Status**: completed
 **Flight**: [Sub-agents left running](../flight.md)
 
 ## Objective
@@ -28,32 +28,32 @@ The operator walks the flight's surfaces with real providers and makes a keep-or
 ## Acceptance Criteria
 
 **Operator walk.** One step at a time. Each step is a state transition with several checks and one negative check.
-- [ ] **[idle] → [left running].** Ask the Orchestrator for two slow sub-agents on Ollama and a reply now.
+- [x] **[idle] → [left running].** Ask the Orchestrator for two slow sub-agents on Ollama and a reply now.
   - The reply ends and the composer is free.
   - The dock stays, each line with a **Background** badge, and the header reads "· 2 running in the background".
   - No error message.
-- [ ] **[left running] → [woken].** Wait.
+- [x] **[left running] → [woken].** Wait.
   - A "Sub-agent returned" line appears (one per return, or "2 sub-agents returned").
   - The agent's work then calls `wait_for_subagents` and replies using the reports.
   - The dock leaves once nothing runs. The line's name button opens the run's view.
   - No error message.
-- [ ] **[check-in].** Start one long sub-agent and do not wait for it.
+- [x] **[check-in].** Start one long sub-agent and do not wait for it.
   - Within about 2 minutes a "Check-in · 1 sub-agent still running" line and a short reply appear.
-- [ ] **[Chats list].** With a sub-agent left running, look at the chat's row in the Chats list, from another chat or a second window.
+- [x] **[Chats list].** With a sub-agent left running, look at the chat's row in the Chats list, from another chat or a second window.
   - It reads "Orchestrator · N sub-agent(s) running".
   - When the wake's reply lands while you are elsewhere, the row turns unread.
-- [ ] **[Stop all].** Leave two running, then press Stop all in the dock.
+- [x] **[Stop all].** Leave two running, then press Stop all in the dock.
   - Both read "Stopped by you".
   - No "Sub-agent returned" line and no new turn.
   - The composer stays free.
-- [ ] **Pieces with no board,** reviewed on screen in both themes and in the smallest window:
+- [x] **Pieces with no board,** reviewed on screen in both themes and in the smallest window:
   - the check-in line;
   - the dock header's background wording;
   - the Background badge, its border and text contrast, and how the line wraps at the smallest width (the Accessibility Reviewer's notes);
   - the cap line.
     - Reaching it needs 20 self-started turns in a row, so it is shown on the dev instance with the mock provider, or through the dock's contract test's screenshot, whichever the operator prefers.
     - Its wording is "{agent} stopped continuing on its own. Sub-agents that return are handed over with your next message."
-- [ ] A keep-or-change call is recorded for each surface:
+- [x] A keep-or-change call is recorded for each surface:
   - the returned line;
   - the check-in line;
   - the badge;
@@ -62,7 +62,7 @@ The operator walks the flight's surfaces with real providers and makes a keep-or
   - the list text.
 
 **Behavior test**
-- [ ] `/mission-control:behavior-test subagents-background-wake` passes, with its run log under `tests/behavior/subagents-background-wake/runs/`. Alternatively, the operator accepts a failure as a known issue, and the disposition is recorded.
+- [x] `/mission-control:behavior-test subagents-background-wake` passes, with its run log under `tests/behavior/subagents-background-wake/runs/`. Alternatively, the operator accepts a failure as a known issue, and the disposition is recorded.
 
 ## Fixes
 
@@ -117,4 +117,14 @@ The operator walks the flight's surfaces with real providers and makes a keep-or
   - The operator was asked ("wait...its a button?"), had the choice explained, and chose **"Keep as is"**: clickable, plain-looking, underlined on hover.
   - Nits accepted: the inventory row's class column does not list `ui-notice--wake`; one `.chip` count assertion is duplicated between the two flow files.
 - HAT fix 1 commit: the tree minus `tests/behavior/` hashes to the gate's `8326c4e6…`, so the post-gate difference is the Flight Director's spec edit alone. The commit is checked against the full value `e9442bc2…`.
+- HAT fix 1 committed as `2a304cf3` and pushed.
+- Badge in the light theme and a narrow window: **kept** (operator: "badge looks fine in light and narrow"). Every surface now has a call: the returned line changed then kept; the check-in line, badge, header and list text kept; the cap line kept on its wording.
+- Behavior test `subagents-background-wake` started, 2026-12-21.
+- Behavior test `subagents-background-wake`: **pass**, 9 of 9 checkpoints (run log `tests/behavior/subagents-background-wake/runs/2026-12-21-14-04-12.md`; live mode, Executor and Validator Sonnet).
+  - Steps 2 to 6 ran twice. In attempt 1 the slow model outlasted the 120 s check-in, and the check-in turn collected both reports, so step 6 had no returned wake to judge. Attempt 2 used the instruct model with a task of about 30 s and passed steps 2, 3, 5 and 6.
+  - Step 8 reached the check-in; in its turn the agent stopped the run itself (`stopped_by_agent`), which the check-in text offers.
+  - Not exercised: a return landing during the agent's answer (step 7 returned after it), and the merged "N sub-agents returned" line (the runs returned 5 s apart). Both are covered by the flight's browser and unit tests.
+  - The Executor breached the no-pattern-kill rule once (`pkill` on its own script's name; no other process touched), the second behavior run in a row to do so. A debrief item.
+  - The Validator's spec-quality notes are in the run log, for the debrief.
+- HAT instance stopped (PID 2853509) after the run, at the operator's request.
 - Observation to check after the walk (original note): the step-1 turn's last assistant message calls a tool named `continue`. Its result is "Waiting for sub-agents s1 and s2…", and an empty assistant message follows. Not a flight surface.

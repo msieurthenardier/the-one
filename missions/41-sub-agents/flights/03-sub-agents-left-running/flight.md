@@ -1,6 +1,6 @@
 # Flight: Sub-agents left running
 
-**Status**: in-flight
+**Status**: landed
 **Mission**: [Sub-agents](../../mission.md)
 
 ## Contributing to Criteria

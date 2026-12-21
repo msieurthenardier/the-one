@@ -235,6 +235,20 @@ Planning. Branch `flight/03-sub-agents-left-running` cut from `main` at `8324255
     - the credential was created in that directory only;
     - workspace files `a.txt`, `b.txt` and `c.txt`.
 - Operator, 2026-12-20: the pieces with no board (check-in line, dock header wording, badge in the smallest window, cap notice) are reviewed in the HAT ("we can just review the screens in the hat"), not by screenshot before leg 3's review.
+- 2026-12-21: the HAT walk is complete; the walk record and every keep-or-change call are in `legs/06-hat.md`. HAT fix 1 (the wake line) was committed as `2a304cf3`.
+- 2026-12-21: behavior test `subagents-background-wake` **passed**, 9 of 9 checkpoints. Run log: `tests/behavior/subagents-background-wake/runs/2026-12-21-14-04-12.md`.
+  - Mode: live; Executor and Validator on Sonnet.
+  - Steps 2 to 6 were rerun once. The slow model outlasted the check-in, so attempt 1 produced no returned wake to judge.
+  - The Flight Director resolved the spec's model placeholders per step and recorded the choices in the run log.
+  - The Executor breached the no-pattern-kill rule once. That is the second run in a row; it is a debrief item.
+  - The Flight Director moved a stray Executor screenshot from the repo root into the evidence directory.
+  - The HAT instance (PID 2853509) was stopped after the run at the operator's request.
+  - Leg 6 `completed`.
+- Debrief candidates gathered during the HAT and the run, beyond those already listed:
+  - the behavior spec's model and timing guidance (the Validator's closing notes);
+  - Haiku's `continue` call after its "running" line;
+  - the Executor's `pkill` breach;
+  - the paths the run did not exercise: a return during the answer, and the merged returned line.
 
 ## Leg Progress
 
