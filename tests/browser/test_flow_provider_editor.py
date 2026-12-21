@@ -2,12 +2,13 @@
 
 Covers the canonical editor scaffold (header / form-actions / sections),
 disabled-SSoT for Save/Cancel, dirty tracking, Cancel revert vs navigate,
-Danger Zone presence, Test button gating, agent-usage hard-block, and the
+Danger Zone presence, Test button gating, the in-use delete box, and the
 api-key eye toggle.
 """
 
 from __future__ import annotations
 
+import json
 import re
 
 import httpx
@@ -297,21 +298,54 @@ def test_delete_error_toast_has_no_error_prefix(app_with_provider: SeededApp, pa
     delete_btn = page.locator('[data-testid="delete-provider-btn"]')
     expect(delete_btn).to_be_visible(timeout=8000)
     delete_btn.click()
+    expect(delete_btn).to_contain_text("Confirm delete?")
     delete_btn.click()
     expect(page.locator(".app-flash.error")).to_have_text("Disk is full", timeout=5000)
 
 
+def _open_delete_box(page: Page, seeded: SeededApp) -> None:
+    """Open the provider and click Delete once: a provider in use answers with the box."""
+    _nav.goto_settled(page, seeded.base_url, f"library/providers/{_nav.seg(seeded.provider_id)}")
+    page.locator('[data-testid="delete-provider-btn"]').click()
+    expect(page.locator('[data-testid="delete-blocked-message"]')).to_be_visible(timeout=8000)
+
+
+@pytest.mark.browser
+def test_provider_in_use_opens_with_the_plain_delete_button(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    """Squawk 0535: nothing in the Danger zone changes until Delete is clicked. The page is
+    settled first, so a box drawn by a read made on open would already be there."""
+    _nav.goto_settled(
+        page, app_with_agent.base_url, f"library/providers/{_nav.seg(app_with_agent.provider_id)}"
+    )
+    delete_btn = page.locator('[data-testid="delete-provider-btn"]')
+    expect(delete_btn).to_be_visible(timeout=8000)
+    page.wait_for_timeout(500)
+    expect(page.locator(".provider-delete-box")).to_have_count(0)
+    expect(page.locator('[data-testid="delete-force-checkbox"]')).to_have_count(0)
+    expect(delete_btn).to_be_enabled()
+    expect(delete_btn).to_have_text("Delete provider")
+    expect(delete_btn).not_to_have_class(re.compile(r"confirm-"))
+    assert delete_btn.get_attribute("aria-describedby") is None
+
+
 @pytest.mark.browser
 def test_delete_blocked_when_provider_in_use(app_with_agent: SeededApp, page: Page) -> None:
-    """A provider in use shows, on open, one box: who uses it (as links), the checkbox
-    and the Delete button; Delete stays disabled, with no timed lockout, until the
-    checkbox is ticked (M36 F1 HAT)."""
-    _nav.goto(
+    """Clicking Delete on a provider in use shows one box: who uses it (as links), the
+    checkbox and the Delete button; Delete stays disabled, with no timed lockout, until the
+    checkbox is ticked (M36 F1 HAT; on click since squawk 0535). Focus goes to the
+    checkbox, not to the page."""
+    _nav.goto_settled(
         page, app_with_agent.base_url, f"library/providers/{_nav.seg(app_with_agent.provider_id)}"
     )
     delete_btn = page.locator('[data-testid="delete-provider-btn"]')
     blocked_msg = page.locator('[data-testid="delete-blocked-message"]')
-    expect(blocked_msg).to_be_visible(timeout=8000)  # on open, no Delete click first
+    delete_btn.focus()
+    delete_btn.press("Enter")
+    expect(blocked_msg).to_be_visible(timeout=8000)
+    expect(page.locator('[data-testid="delete-force-checkbox"]')).to_be_focused()
+    expect(delete_btn).not_to_have_class(re.compile(r"confirm-delete"))
     expect(blocked_msg).to_contain_text("This provider is used by")
     expect(blocked_msg).to_contain_text(
         "If you delete it, it will need a new model before it can answer."
@@ -353,10 +387,10 @@ def test_forced_delete_clears_agent_and_gleepglorp(app_with_agent: SeededApp, pa
         httpx.put(f"{base}/api/gleepglorp", json=gg, headers=headers, timeout=5.0).status_code
         == 200
     )
-    _nav.goto(page, base, f"library/providers/{_nav.seg(app_with_agent.provider_id)}")
+    _open_delete_box(page, app_with_agent)
     delete_btn = page.locator('[data-testid="delete-provider-btn"]')
     blocked_msg = page.locator('[data-testid="delete-blocked-message"]')
-    expect(blocked_msg).to_contain_text("GleepGlorp", timeout=8000)
+    expect(blocked_msg).to_contain_text("GleepGlorp")
     gg_link = blocked_msg.locator('[data-testid="delete-user-link"]', has_text="GleepGlorp")
     assert (gg_link.get_attribute("href") or "").endswith("settings/gleepglorp")
     page.locator('[data-testid="delete-force-checkbox"]').check()
@@ -382,18 +416,19 @@ def test_unticking_while_armed_takes_the_arm_back_and_the_reason_is_tied(
 ) -> None:
     """Review fix: Delete is described by the explanation, the checkbox too; unticking the
     box while Delete is armed puts it back to its resting, disabled state."""
-    _nav.goto(
+    _nav.goto_settled(
         page, app_with_agent.base_url, f"library/providers/{_nav.seg(app_with_agent.provider_id)}"
     )
     delete_btn = page.locator('[data-testid="delete-provider-btn"]')
     msg = page.locator('[data-testid="delete-blocked-message"]')
+    resting = delete_btn.inner_text()
+    delete_btn.click()
     expect(msg).to_be_visible(timeout=8000)
     box = page.locator('[data-testid="delete-force-checkbox"]')
     msg_id = msg.get_attribute("id")
     assert msg_id
     assert msg_id in (delete_btn.get_attribute("aria-describedby") or "").split()
     assert msg_id in (box.get_attribute("aria-describedby") or "").split()
-    resting = delete_btn.inner_text()
     box.check()
     delete_btn.click()
     expect(delete_btn).to_contain_text("Confirm delete?")
@@ -411,9 +446,7 @@ def test_a_failed_forced_delete_returns_focus_to_the_rebuilt_checkbox(
 ) -> None:
     """Review fix: after a failed delete rebuilds the box, focus that was inside it goes to
     the new checkbox, not to the page."""
-    _nav.goto(
-        page, app_with_agent.base_url, f"library/providers/{_nav.seg(app_with_agent.provider_id)}"
-    )
+    _open_delete_box(page, app_with_agent)
     page.route(
         "**/api/providers/*?force=true",
         lambda route: (
@@ -429,10 +462,168 @@ def test_a_failed_forced_delete_returns_focus_to_the_rebuilt_checkbox(
     expect(box).to_be_visible(timeout=8000)
     box.check()
     delete_btn.click()
+    expect(delete_btn).to_contain_text("Confirm delete?")
     delete_btn.click()
     expect(page.locator(".app-flash.error")).to_have_text("Disk is full", timeout=5000)
     expect(page.locator('[data-testid="delete-force-checkbox"]')).to_be_focused(timeout=5000)
     expect(page.locator('[data-testid="delete-force-checkbox"]')).not_to_be_checked()
+
+
+# ── Delete: the read made by the click (squawk 0535) ─────────────────────
+
+
+def _hold_usage_reads(page: Page, seeded: SeededApp) -> list:
+    """Hold every agent-usage read of the seeded provider; returns the held routes."""
+    held: list = []
+    page.route(f"**/api/providers/{seeded.provider_id}/agents", lambda route: held.append(route))
+    return held
+
+
+def _release(page: Page, route, users: list[str]) -> None:
+    with page.expect_response(route.request.url):
+        route.fulfill(
+            status=200,
+            content_type="application/json",
+            body=json.dumps({"agents": users}),
+        )
+    page.wait_for_timeout(300)  # let the page act on the answer, or not
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("users", [[], ["somebody"]], ids=["unused", "in-use"])
+def test_a_second_click_during_the_usage_read_does_nothing(
+    app_with_provider: SeededApp, page: Page, users: list[str]
+) -> None:
+    deletes: list[str] = []
+    page.on("request", lambda r: deletes.append(r.url) if r.method == "DELETE" else None)
+    held = _hold_usage_reads(page, app_with_provider)
+    _nav.goto_settled(
+        page,
+        app_with_provider.base_url,
+        f"library/providers/{_nav.seg(app_with_provider.provider_id)}",
+    )
+    assert held == []  # nothing is read until the click
+    delete_btn = page.locator('[data-testid="delete-provider-btn"]')
+    delete_btn.click()
+    delete_btn.click()
+    page.wait_for_timeout(300)
+    assert len(held) == 1
+    expect(delete_btn).not_to_have_class(re.compile(r"confirm-delete"))
+    _release(page, held[0], users)
+    if users:
+        expect(page.locator(".provider-delete-box")).to_have_count(1)
+        expect(delete_btn).to_be_disabled()
+        expect(delete_btn).not_to_have_class(re.compile(r"confirm-delete"))
+    else:
+        expect(page.locator(".provider-delete-box")).to_have_count(0)
+        expect(delete_btn).to_have_class(re.compile(r"\bconfirm-delete\b"))
+    assert len(held) == 1
+    assert deletes == []
+
+
+@pytest.mark.browser
+def test_the_box_does_not_take_focus_the_user_has_moved(
+    app_with_provider: SeededApp, page: Page
+) -> None:
+    held = _hold_usage_reads(page, app_with_provider)
+    _nav.goto_settled(
+        page,
+        app_with_provider.base_url,
+        f"library/providers/{_nav.seg(app_with_provider.provider_id)}",
+    )
+    page.locator('[data-testid="delete-provider-btn"]').click()
+    page.locator("#pf-name").focus()
+    assert len(held) == 1
+    _release(page, held[0], ["somebody"])
+    expect(page.locator(".provider-delete-box")).to_have_count(1)
+    expect(page.locator("#pf-name")).to_be_focused()
+
+
+@pytest.mark.browser
+def test_the_box_takes_focus_from_an_element_holding_the_button(
+    app_with_provider: SeededApp, page: Page
+) -> None:
+    """WebKit may focus a focusable ancestor on a mouse click instead of the button."""
+    held = _hold_usage_reads(page, app_with_provider)
+    _nav.goto_settled(
+        page,
+        app_with_provider.base_url,
+        f"library/providers/{_nav.seg(app_with_provider.provider_id)}",
+    )
+    page.locator('[data-testid="delete-provider-btn"]').click()
+    page.locator("#main-content").focus()
+    expect(page.locator("#main-content")).to_be_focused()
+    assert len(held) == 1
+    _release(page, held[0], ["somebody"])
+    expect(page.locator('[data-testid="delete-force-checkbox"]')).to_be_focused()
+
+
+@pytest.mark.browser
+def test_a_late_read_after_a_failed_delete_leaves_a_newer_arm_alone(
+    app_with_provider: SeededApp, page: Page
+) -> None:
+    """The re-read after a failed delete is still pending when the next click arms; its
+    late answer must not move the armed button into the box and disable it."""
+    held = _hold_usage_reads(page, app_with_provider)
+    page.route(
+        f"**/api/providers/{app_with_provider.provider_id}",
+        lambda route: (
+            route.fulfill(
+                status=500, content_type="application/json", body='{"detail": "Disk is full"}'
+            )
+            if route.request.method == "DELETE"
+            else route.continue_()
+        ),
+    )
+    _nav.goto_settled(
+        page,
+        app_with_provider.base_url,
+        f"library/providers/{_nav.seg(app_with_provider.provider_id)}",
+    )
+    delete_btn = page.locator('[data-testid="delete-provider-btn"]')
+    delete_btn.click()
+    _release(page, held[0], [])
+    expect(delete_btn).to_contain_text("Confirm delete?")
+    delete_btn.click()
+    expect(page.locator(".app-flash.error")).to_have_text("Disk is full", timeout=5000)
+    expect(delete_btn).not_to_have_class(re.compile(r"confirm-delete"))
+    delete_btn.click()
+    page.wait_for_timeout(300)
+    assert len(held) == 3  # the failed delete's re-read, then this click's
+    _release(page, held[2], [])
+    expect(delete_btn).to_contain_text("Confirm delete?")
+    _release(page, held[1], ["somebody"])
+    assert page.locator(".provider-delete-box").count() == 0
+    assert delete_btn.is_enabled()
+    assert "Confirm delete?" in delete_btn.inner_text()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("users", [[], ["somebody"]], ids=["unused", "in-use"])
+@pytest.mark.parametrize("comes_back", [False, True], ids=["stays-away", "comes-back"])
+def test_a_usage_read_that_returns_after_leaving_does_nothing(
+    app_with_provider: SeededApp, page: Page, users: list[str], comes_back: bool
+) -> None:
+    """Switching destination leaves the editor mounted but hidden, so a late answer could
+    still draw the box or arm the button in it."""
+    held = _hold_usage_reads(page, app_with_provider)
+    route = f"library/providers/{_nav.seg(app_with_provider.provider_id)}"
+    _nav.goto_settled(page, app_with_provider.base_url, route)
+    delete_btn = page.locator('[data-testid="delete-provider-btn"]')
+    delete_btn.click()
+    _nav.open_destination(page, "chats")
+    expect(_nav.destination_panel(page, "chats")).to_be_visible()
+    expect(delete_btn).to_be_hidden()
+    if comes_back:
+        _nav.open_destination(page, "library")
+        _nav.expect_route(page, route)
+        expect(delete_btn).to_be_visible()
+    assert len(held) == 1
+    _release(page, held[0], users)
+    # Counted whether or not it is shown: the hidden editor must be untouched too. Read
+    # once, not retried: an arm lapses after 3 s, which a retrying expect would wait out.
+    assert page.locator(".provider-delete-box").count() == 0
+    assert page.locator('[data-testid="delete-provider-btn"].confirm-delete').count() == 0
 
 
 @pytest.mark.browser

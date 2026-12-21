@@ -315,7 +315,7 @@ factory test id option.
 | `delete-agent-cancel-btn` | studio | Agent delete dialog Cancel button (initial focus) |
 | `delete-agent-confirm-btn` | studio | Agent delete dialog Delete button (danger variant, disabled until the acknowledgement is ticked) |
 | `delete-agent-dialog` | studio | The agent delete confirmation modal: title `Delete "{name}"?`, the chat count message, the checkbox, Cancel and Delete (sortie 20) |
-| `delete-blocked-message` | studio | Provider-editor explanation in the neutral Danger-zone box shown on open whenever the provider is in use (no Delete click first): "This provider is used by ..." with each user a `delete-user-link` (agents to their page, GleepGlorp to its Settings page), then what deleting does (HAT, M36 F1) |
+| `delete-blocked-message` | studio | Provider-editor explanation in the neutral Danger-zone box shown when Delete is clicked on a provider in use (never on open): "This provider is used by ..." with each user a `delete-user-link` (agents to their page, GleepGlorp to its Settings page), then what deleting does (HAT, M36 F1) |
 | `delete-user-link` | studio | A link to a user (agent or GleepGlorp) inside `delete-blocked-message` |
 | `delete-force-checkbox` | studio | Provider-editor "Delete anyway and clear their model" checkbox; Delete stays disabled until it is ticked, and the commit sends `?force=true` |
 | `delete-connector-btn` | studio | Connector-editor Danger Zone (M23 F02 L02) |

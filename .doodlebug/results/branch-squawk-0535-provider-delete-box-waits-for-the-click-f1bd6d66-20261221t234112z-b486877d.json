@@ -1,0 +1,76 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "squawk/0535-provider-delete-box-waits-for-the-click"
+  },
+  "run": {
+    "id": "20261221t234112z-b486877d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "tree": "75799cd9e6aa450c00b6d1f69d6c45d19d8ec0c1",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-21T23:41:12Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "264623f09357017a7b925640455d0c8e0f5633c90426799a9c04973911ab4c62",
+      "counts": {
+        "cases": 52,
+        "passed": 52,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "1c52a72df9f6ba6cedb8849a01c23a1aa1158ae1466434283284bd417bc150a0",
+        "ids": [
+          "tests/browser/test_flow_provider_editor.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "5a737fdfe0b8b2c229f3c28d542e9eebe4b89890",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "5a737fdfe0b8b2c229f3c28d542e9eebe4b89890",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/static/js/areas/studio/provider-delete.js",
+      "tests/browser/test_flow_provider_editor.py",
+      "tests/browser/test_flow_provider_library.py",
+      "docs/ui-testid-registry.md",
+      "squawks/0535-provider-delete-box-waits-for-the-click.md",
+      "the_one/gleepglorp/guide/model-providers.md"
+    ],
+    "total": 6,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

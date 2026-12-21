@@ -5,12 +5,14 @@
 //   // dangerZone action: { beforeArm: del.beforeArm, onConfirm: del.doDelete }
 //   // del.refresh() re-reads the users.
 //
-// When the open provider is in use (agents or GleepGlorp), the Danger zone shows ONE
-// neutral box from the moment the editor opens: who uses it (links), what deleting
-// does, the "Delete anyway and clear their model" checkbox, then the Delete button
-// itself (moved into the box), disabled until the box is ticked. Once ticked, the
-// app's two-step confirm still applies and the commit sends ?force=true. A provider
-// used by nobody keeps the plain Delete button with its two-step confirm.
+// The editor opens with the plain, enabled Delete button; nothing is read until it is
+// clicked. The click reads who uses the provider. If it is in use (agents or
+// GleepGlorp), the Danger zone shows ONE neutral box instead of arming: who uses it
+// (links), what deleting does, the "Delete anyway and clear their model" checkbox
+// (which takes focus), then the Delete button itself (moved into the box), disabled
+// until the box is ticked. Once ticked, the app's two-step confirm applies and the
+// commit sends ?force=true. A provider used by nobody gets the plain two-step confirm,
+// as does a failed read. A read that returns after the editor was left does nothing.
 (function () {
   'use strict';
   window.App = window.App || {};
@@ -58,6 +60,7 @@
     var box = null;
     var forceBox = null;
     var gen = 0;
+    var reading = false;
 
     function clearBox() {
       if (!box) return;
@@ -94,18 +97,57 @@
       danger.setDisabled(true);
     }
 
-    function refresh() {
-      var mine = ++gen;
+    function readUsers() {
       return fetch('/api/providers/' + encodeURIComponent(provider.id) + '/agents')
         .then(function (r) { return r.json(); })
-        .then(function (data) { if (mine === gen) show((data && data.agents) || []); })
-        .catch(function () { /* fail open: the plain flow; the server still refuses with a 409 */ });
+        .then(function (data) { return (data && data.agents) || []; });
+    }
+
+    // Resolves true when this read drew the zone (a later click or read supersedes it).
+    function refresh() {
+      var mine = ++gen;
+      return readUsers()
+        .then(function (users) {
+          if (mine !== gen) return false;
+          show(users);
+          return true;
+        })
+        .catch(function () { return false; }); // fail open: the server still refuses with a 409
     }
 
     function beforeArm(proceed) {
-      // The button is enabled only when there are no users or the box is ticked.
-      if (forceBox) forceDelete = true;
-      proceed();
+      // A click supersedes a re-read still pending after a failed delete, so that read
+      // cannot redraw the zone under a button the click has armed.
+      gen += 1;
+      // With the box showing, the button is enabled only once it is ticked.
+      if (forceBox) {
+        forceDelete = true;
+        proceed();
+        return;
+      }
+      if (reading) return; // one read per click; further clicks wait for it
+      reading = true;
+      var button = danger.button;
+      function settle(users) {
+        reading = false;
+        // Leaving the editor voids the click: switching destination hides it (it stays
+        // mounted), and any return mounts a new one, detaching this button.
+        if (!button.getClientRects().length) return;
+        if (!users.length) {
+          proceed();
+          return;
+        }
+        // Drawing the box moves and disables the focused button: hand focus to the
+        // checkbox, unless it has gone elsewhere. Not every engine focuses a clicked
+        // button (WebKit may focus a focusable ancestor), so an element holding the
+        // button counts as not moved.
+        var active = document.activeElement;
+        var takeFocus = !active || active === document.body || active.contains(button);
+        show(users);
+        if (takeFocus) forceBox.control.focus();
+      }
+      // A failed read fails open to the plain confirm; the server still refuses with a 409.
+      readUsers().then(settle, function () { settle([]); });
     }
 
     function doDelete(revertFn) {
@@ -134,13 +176,12 @@
           if (forceBox) { forceDelete = false; forceBox.setChecked(false); danger.setDisabled(true); }
           App.ui.flash(err.message, { error: true });
           // refresh() rebuilds the box; focus that was inside it goes to the new checkbox.
-          refresh().then(function () {
-            if (hadFocus && forceBox && forceBox.control) forceBox.control.focus();
+          refresh().then(function (drawn) {
+            if (drawn && hadFocus && forceBox) forceBox.control.focus();
           });
         });
     }
 
-    refresh();
     return { beforeArm: beforeArm, doDelete: doDelete, refresh: refresh };
   }
 
