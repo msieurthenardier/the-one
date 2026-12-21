@@ -121,7 +121,9 @@ def test_chat_session_list_primes_sessions_in_the_summary_shape() -> None:
     assert re.search(r"\bunread: !!s\.unread\b", helper)
     assert re.search(r"\breply_seq: s\.reply_seq\b", helper)
     assert not re.search(r"\bturn_seq\b", helper)
-    assert helper.count(": s.") == 7
+    # M41 F3 L4: the live sub-agent count (0 when absent) rides the row for the list's meta.
+    assert re.search(r"\bsubagents_running: s\.subagents_running \|\| 0\b", helper)
+    assert helper.count(": s.") == 8
     handler = _window(
         sock, "if (data.type === 'session_list') {", "if (data.type === 'session_joined')"
     )

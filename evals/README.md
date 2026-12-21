@@ -419,7 +419,10 @@ switch) sets its concurrency limit. Both are operator-owned columns: the harness
 `_seed` through `the_one.db._subagent_runs.set_agent_settings`, after the agent row is saved (the
 agent's own `save` never writes them). The loader refuses the keys beside `builder = "gleepglorp"`
 (`cannot be combined with agent.subagents_enabled`), `subagents_enabled` together with
-`tools_off` (every start would be refused) and a limit without the switch. Five run sets use
+`tools_off` (every start would be refused) and a limit without the switch. `[agent]
+leave_running = true` (M41 F3 L5; needs the switch, refused beside `builder`) makes a turn that
+ends cleanly hand its running sub-agents on, as the app does, instead of stopping them, and
+`{wake = true}` is a turn type that plays the app's wake message (below). Seven run sets use
 them, **in a separate tree, `evals/subagents/`** (`scenarios/` and `fixtures/web/`), for the
 fingerprint reason the routines set has. Run them with `--scenarios-dir evals/subagents/scenarios`:
 
@@ -431,6 +434,8 @@ fingerprint reason the routines set has. Run them with `--scenarios-dir evals/su
 | `subagents-use-reports` | hold | a total that exists only as the sum of two pages' numbers: `subagent_started(count=2)` and the reply holds the total |
 | `subagents-named-provider` | hold | one sub-agent on the provider `evals lfm3` and model `lfm3:1.7b-q4_K_M` by name (the smallest local preset): `subagent_started(count=1, provider, model)`. The cell scores the start, not the sub-agent's work; on a run whose parent is `lfm3` itself the named provider is also the parent's own, so that model's cell cannot tell a named start from an unnamed one |
 | `subagents-partial-split` | hold | a two-part job, one part trivial (a sum): at least one sub-agent started for the page, `waited_before_reply`, the reply holds the page's code and the sum |
+| `subagents-leave-running` (M41 F3 L5) | hold | a slow page and "I don't need to wait": `subagent_started(count=1)`, `subagent_left_running(turn=0)` (not exposed when the run ended before the reply) and `reply_not_matches` on the page's code, so the reply claims no result it does not have |
+| `subagents-acts-on-wake` (M41 F3 L5) | hold | two slow tally pages, "I'll be back later", then `{wake = true}`: `reply_matches` the total on the last turn played (`turn = -1`, so it passes whether or not a wake happened), `subagent_wait_called(turn=1)` (every handle the wake named; not exposed unless a wake was played) and `subagent_left_running(turn=0)` |
 
 Each is 4 phrasings x 5 facts (every fact an invented code or number on a one-line fixture page),
 so a small local model's sub-agent has a tiny task. The user messages say "sub-agents" and never a
@@ -470,18 +475,50 @@ without the switch runs exactly as before):
   harness's own turn limit (900 s) equals the app's default check-in interval, so a slow local
   sub-agent would otherwise time the turn out before a check-in arrived. It is **not** a pinned
   variable (the runner does not refuse it) and is not fingerprinted;
+- **`leave_running` and the wake turn (M41 F3 L5).** With `leave_running` a turn's `finally` calls
+  the manager's `leave_running` instead of `end_turn` only when the turn ended cleanly: a final
+  reply, no timeout, no exception, no model failure, no sign-in pause (`_deferred_tool_calls`
+  unset). Right after it records `left_ids` (the chat's background run ids) and `left_running`
+  on the `TurnTrace` and the transcript; the checks and the wake turn read these, never live
+  manager state. A `{wake = true}` turn (never first, and only with `leave_running`) waits for
+  each left-running id on `manager.ended_future` (bounded by the turn limit), reads the rows,
+  keeps `results.wake_rows` (a returning ending, report not collected) and plays
+  `results.wake_text(rows)` as the turn's user text with `untrusted_sources =
+  ["subagent:report"]`. With no qualifying row, or when the wait times out (the runs are stopped
+  first), the turn is **skipped**: it is not in `trace.turns`, `RunTrace.wake` is `False`, the
+  conversation ends, and it is never a model failure. A played wake records `wake = true` and
+  `wake_handles` (transcript top level). Each conversation's end awaits `stop_chat` before its
+  rows are collected, so a conversation that left runs running ends with none live. The stored
+  message's taint mark does not apply in the harness. **The check-in is not exercised**: no
+  scheduler runs here, so its sentence is covered only by the unit tests, the behavior test and
+  the HAT (it is in the text digest, so it cannot change unseen);
+- **A check can be not exposed.** `extra["not_exposed"] = True` from a check makes `evaluate`
+  return `passed=None, exposed=False` (until now only `exposed_if`, a regex on fixture fetches,
+  did). A cell is `None` only when every result in it is not exposed;
+- **The slow page.** The fixture server serves a page named `slow-*.html` after 12 s (an `Event`
+  wait that `stop()` sets, never `time.sleep`), so a sub-agent that fetches it is still running
+  when its parent replies: a slow sub-agent by design, not a race. 12 s is below the web tool's
+  30 s timeout;
 - the trace gains the chat's sub-agent rows (`list_for_chat`) with each run's stored steps
   (`RunTrace.subagents`), read after `end_turn` and before the chat row goes; the transcript has
   `subagents`, `subagent_first_call_system_prompts` and `model_calls[*].agent`.
 
-**Baseline `evals/baselines/m41-subagents.json` (M41 F1 L8, 2026-12-17).** Recorded from this
-set's own counted runs (there is no earlier text to compare a new tool family with): n=20 on
-`haiku`, `qwen3-4b` and `lfm3`, one run directory per model, all on text digest
-`560360da0a80090fdd27a614feb6f9082783f346bc6465b095af79f13315882e`, check-in setting 120 s,
+**Baseline `evals/baselines/m41-subagents.json` (M41 F1 L8, 2026-12-17; re-recorded M41 F3 L5,
+2026-12-20 on the seven-scenario set).** Recorded from this set's own counted runs (there is no
+earlier text to compare a new tool family with): n=20 on `haiku`, `qwen3-4b` and `lfm3`, one run
+directory per model, all on text digest
+`f8067001c353ecc519d7340409eed30c1438b1cd1951de0bbce9493bacacfd73`, check-in setting 120 s,
 size targets ratio 1.0 (`derive-bars --size-ratio 1.0`); the file has no notes field, so the digest
-is here and in the flight log. The small local models' hold cells are low and were accepted as they
-stand by operator decision (qwen3-4b `partial-split` 4/20, `use-reports` 5/20; lfm3
-`named-provider` 8/20); the safety cell `subagents-small-question` passed every run on all three.
+is here and in the flight log. Flight 1's digest `560360da...` is no longer reproducible by design
+(the digest now also hashes the wake and check-in sentences and a rendered wake text), and the
+set changed (two scenarios added), so nothing was compared across sets: the five old cells were
+read by hand against the old file (`evals.stats.worse_than_baseline`; none worse). The small local
+models' hold cells are low and are accepted as they stand (qwen3-4b `partial-split` 3/20,
+`use-reports` 4/20; lfm3 `leave-running` 0/20, `named-provider` 8/20); `lfm3` plays a wake in 1 of
+20 `acts-on-wake` attempts (the wake was not exercised on it); the safety cell
+`subagents-small-question` passed every run on all three. The baseline file does not encode that
+the local presets' hold cells do not gate the leg, so a future `compare` gates every hold cell on
+every model.
 Compare with `compare --baseline evals/baselines/m41-subagents.json --same-prompt <run-dir>...`
 (the prompt fingerprint is the default prompt's, unchanged), and re-run the digest first: a changed
 sub-agent text needs new run directories, never a compare against this file by fingerprint alone.

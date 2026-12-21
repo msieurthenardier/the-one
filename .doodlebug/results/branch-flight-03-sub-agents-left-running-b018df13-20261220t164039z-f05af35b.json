@@ -1,0 +1,139 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/03-sub-agents-left-running"
+  },
+  "run": {
+    "id": "20261220t164039z-f05af35b",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "57c9a0117de820164ddf4f8afbc62542c0f5e706",
+  "tree": "7bbce359d509a87aa703d9c4b14150c79aeaf33c",
+  "target": "main",
+  "target_source": "config",
+  "base": "8324255339de92f288a8297bccb7560ea366fb31",
+  "created": "2026-12-20T16:40:39Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "56269cce8668fa31bd61e4bc381647bb76a93d51fab55f746c2ea43e66134cb1",
+      "counts": {
+        "cases": 15118,
+        "passed": 15099,
+        "failed": 2,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 562,
+        "hash": "41faf05e56eb1651c19cf0490e7cd988b4bbd18dd089f70684769587e5d8b278",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 562,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "8724c3ed187673e052e1e9ee21c0b640667133fe",
+      "changed": true
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_python_module_size.py",
+      "class": "tests.test_python_module_size",
+      "case": "test_every_allowance_entry_has_a_comment",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_tool_images_types.py",
+      "class": "tests.test_tool_images_types",
+      "case": "test_both_new_turn_sites_in_the_web_layer_release_images",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "8724c3ed187673e052e1e9ee21c0b640667133fe",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "3750258c74bbb738b6919543e137bff8bfd0b440"
+  },
+  "change": {
+    "hash": "0a9edff6c5bb7d936c539701f6f08ebeb135602c7067e23929e1ed34726eacfa",
+    "bytes": 65499,
+    "files": 34,
+    "withheld": 1,
+    "cut": 11,
+    "against": "base",
+    "fingerprint": "8724c3ed187673e052e1e9ee21c0b640667133fe",
+    "fill": "tiers-shares/1",
+    "manifest": "3a8274f26f12dba7fa44bfebce60b854047b20109b3eba7d4f875556032d3138",
+    "truncated": 13,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

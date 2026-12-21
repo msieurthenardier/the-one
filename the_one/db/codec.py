@@ -169,6 +169,19 @@ def _decode_page(raw: Any) -> dict | None:
     return None
 
 
+def read_subagent_wake(value: Any) -> dict[str, Any] | None:
+    """The M41 wake mark, clean or ``None``: a dict whose ``kind`` is ``returned`` or
+    ``checkin`` and whose ``handles`` and ``names`` are lists of strings (unknown keys dropped).
+    The live event and the stored mark both come through here, so they cannot differ in shape."""
+    if not isinstance(value, dict) or value.get("kind") not in ("returned", "checkin"):
+        return None
+    handles, names = value.get("handles"), value.get("names")
+    for seq in (handles, names):
+        if not isinstance(seq, list) or not all(isinstance(x, str) for x in seq):
+            return None
+    return {"kind": value["kind"], "handles": list(handles), "names": list(names)}
+
+
 def _routine_sources(raw: Any) -> list[str] | None:
     if not isinstance(raw, list):
         return None
@@ -241,6 +254,9 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
     # M36 F3 L4: the page line, emitted only when set.
     if msg.page is not None:
         d["page"] = {"line": msg.page["line"]}
+    # M41 F3 L2 (DD9): the wake mark, emitted only when set.
+    if msg.subagent_wake is not None:
+        d["subagent_wake"] = msg.subagent_wake
     # Fix: message-timestamp-on-replay. Emit created_at only when non-None.
     # Pre-fix rows had no created_at key; preserve that shape for back-compat
     # (mirrors the peer_name/channel_id/channel_name pattern above).
@@ -322,6 +338,7 @@ def message_from_dict(d: dict[str, Any]) -> Message:
             else None
         ),
         page=_decode_page(d.get("page")),
+        subagent_wake=read_subagent_wake(d.get("subagent_wake")),
         # Fix: message-timestamp-on-replay. created_at — None on pre-fix
         # rows without the key.
         created_at=d.get("created_at"),
@@ -495,6 +512,8 @@ def messages_to_ui_events(
             routine_spread["routine_name"] = msg.routine_name
         if msg.page is not None:
             routine_spread["page"] = {"line": msg.page["line"]}
+        if msg.subagent_wake is not None:
+            routine_spread["subagent_wake"] = msg.subagent_wake
         if msg.role == Role.USER:
             # M16 F12 L08: project through content_to_text — msg.content may
             # be a list[ContentBlock] (image-bearing turn). Without this, a

@@ -111,6 +111,19 @@ def test_the_shutdown_drain_follows_the_resume_tasks_and_precedes_every_other_dr
     assert drain < source.index("_viewing_reg.drain_marks()")
 
 
+def test_the_wake_scheduler_closes_first_of_all_in_the_shutdown() -> None:
+    """M41 F3 DD11: `uninstall` precedes the routine scheduler's stop (so nothing starts a turn
+    while the rest of shutdown drains), and install follows the startup sweep."""
+    source = inspect.getsource(lifespan)
+    assert source.index("_subagents_wake.uninstall()") < source.index("_routine_scheduler.stop()")
+    assert source.index("_subagents_wake.uninstall()") < source.index("_inflight_tasks")
+    assert source.index("subagents_wiring.startup_sweep()") < source.index(
+        "_subagents_wake.install("
+    )
+    assert source.count("_subagents_wake.install(") == 1
+    assert source.count("_subagents_wake.uninstall()") == 1
+
+
 # ── the sweep and the drain, on seeded rows ──────────────────────────────
 
 

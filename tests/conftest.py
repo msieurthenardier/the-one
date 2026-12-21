@@ -186,6 +186,42 @@ def _shared_app_isolation():
     check_isolation()
 
 
+def _close_leaked_db_singleton(test_id: str | None = None) -> bool:
+    """Close the ``get_connection()`` singleton if one is left open, in a fresh loop; return
+    whether there was one. Never raises: a connection that will not close is dropped. With
+    ``test_id`` it also warns, naming the test, so a leak shows in pytest's warnings summary."""
+    import asyncio
+    import warnings
+
+    from the_one.db import connection as _conn_mod
+
+    if _conn_mod._connection is None:
+        return False
+    if test_id is not None:
+        warnings.warn(
+            f"{test_id} left the process-wide DB connection open; the guard closed it",
+            stacklevel=2,
+        )
+    try:
+        asyncio.run(_conn_mod.close_connection())
+    except Exception:
+        pass
+    _conn_mod._connection = None  # best effort: never hand the next test a dead one
+    return True
+
+
+@pytest.fixture(autouse=True)
+def _no_db_singleton_outlives_its_test(request):
+    """A test that opened the process-wide ``get_connection()`` singleton and left it open
+    leaves a connection bound to its own, now closed, event loop. The next test on the worker
+    that reaches the singleton (a resume's read-state record, a real app lifespan) then awaits
+    a reply that never comes and the unit tier stalls until its timeout; its worker thread is
+    also non-daemon, so leaked ones keep the process from exiting after the summary line.
+    Close what a test left, in a fresh loop, as the session-end fixture below does."""
+    yield
+    _close_leaked_db_singleton(request.node.nodeid)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _close_db_singleton_at_session_end():
     """F5 L01.5: close the `aiosqlite` singleton at session end so its
@@ -489,10 +525,18 @@ def reset_lifespan_singletons():
 
     # M38 F1: no test leaks a turn-end hook or a socket's viewing state.
     from the_one.sessions import _viewing
-    from the_one.sessions._locks import set_turn_end_hook
+    from the_one.sessions._locks import set_turn_end_hook, set_turn_release_hook
 
     set_turn_end_hook(None)
     _viewing.clear_for_test()
+
+    # M41 F3: no test leaks the wake scheduler, the lock's release hook or the manager's hook.
+    from the_one.interfaces.web import _subagents_wake
+    from the_one.subagents.manager import get_manager
+
+    set_turn_release_hook(None)
+    _subagents_wake.reset_for_test()
+    get_manager().set_wake_hook(None)
 
 
 # Modules that own the ONLY sanctioned real embedding-model load

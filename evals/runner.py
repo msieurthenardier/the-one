@@ -263,6 +263,11 @@ def build_transcript(
         {
             "subagents": attempt.trace.subagents,
             "subagent_first_call_system_prompts": rec.subagent_systems,
+            **(
+                {"wake": attempt.trace.wake, "wake_handles": attempt.trace.wake_handles}
+                if attempt.trace.wake is not None
+                else {}
+            ),
             **({"harness_failure": attempt.harness_failure} if attempt.harness_failure else {}),
         }
         if attempt.trace.subagents_enabled
@@ -281,6 +286,12 @@ def build_transcript(
                 "user": t.user,
                 **({"step": t.step, "approve_outcome": t.approve_outcome} if t.step else {}),
                 **({"page": t.page} if t.page else {}),
+                # M41 F3 L5: what a clean turn left running (recorded, never read live)
+                **(
+                    {"left_ids": t.left_ids, "left_running": t.left_running}
+                    if attempt.trace.subagents_enabled
+                    else {}
+                ),
                 "messages": [oc.message_to_dict(m) for m in t.messages],
             }
             for t in attempt.trace.turns

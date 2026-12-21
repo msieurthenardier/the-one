@@ -3951,7 +3951,9 @@ def test_session_summary_keys_are_a_subset_of_the_ws_list_payload() -> None:
         "busy",
         "unread",
         "reply_seq",
+        "subagents_running",
     }
+    assert summary["subagents_running"] == 0
     assert summary["busy"] is False
     assert summary["unread"] is False and summary["reply_seq"] == 0
     for key in summary:

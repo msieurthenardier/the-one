@@ -2192,6 +2192,19 @@ class TestChatSessionRepository:
         assert len(survivors) == 1
         assert survivors[0].id == "s2"
 
+    async def test_delete_all_for_agent_with_ids_returns_the_count_and_the_chat_ids(
+        self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
+    ) -> None:
+        """Squawk 0429: Purge now evicts the chats it deleted, so it needs their ids."""
+        await agent_store.save(AgentConfig(name="a1"))
+        await agent_store.save(AgentConfig(name="a2"))
+        for sid, agent in (("s1", "a1"), ("s2", "a1"), ("s3", "a2")):
+            await chat_repo.create(ChatSession(id=sid, agent_name=agent))
+        count, ids = await chat_repo.delete_all_for_agent_with_ids("a1")
+        assert count == 2 and sorted(ids) == ["s1", "s2"]
+        assert [s.id for s in await chat_repo.list(agent_name="a2")] == ["s3"]
+        assert await chat_repo.delete_all_for_agent_with_ids("a1") == (0, [])
+
     async def test_delete_all_for_agent_empty_is_noop(
         self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
     ) -> None:

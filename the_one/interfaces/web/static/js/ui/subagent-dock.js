@@ -75,6 +75,13 @@
     return label;
   }
 
+  // The cap line (DD8, DD10): the agent stopped starting its own turns; returns wait for the
+  // operator's next message.
+  function capText(agentName) {
+    return (agentName || 'The agent') + ' stopped continuing on its own. ' +
+      'Sub-agents that return are handed over with your next message.';
+  }
+
   // App.ui.subagentDock(opts) -> {el, update(runs, meta), tick(), destroy()}
   // (Mission 41 F2 L2, DD6, DD7)
   //
@@ -90,10 +97,15 @@
   //   onStopAll()      Stop all (shown only while any run is waiting or running)
   //
   // update(runs, meta): runs are the server's views (id, name, model, provider_name, state,
-  //   started_at, ended_at, step_count, tool_calls, activity {kind, name, count}); meta is
-  //   {limit, now}. A line whose run persists is changed in place (focus survives); lines are
-  //   added and removed to match. The root is `hidden` while no run is waiting or running
-  //   (the caller may also hide it); every line carries data-run-id and data-state.
+  //   started_at, ended_at, step_count, tool_calls, activity {kind, name, count}, background);
+  //   meta is {limit, now, wakesPaused, agentName}. A line whose run persists is changed in
+  //   place (focus survives); lines are added and removed to match. A live line with
+  //   `background: true` shows a "Background" badge (`subagent-dock-badge`) beside its name; when
+  //   every live line is one, the header reads "· N running in the background". With
+  //   `meta.wakesPaused` a muted cap line (`subagent-dock-cap`, "{agentName} stopped continuing
+  //   on its own...") sits under the header. The root is `hidden` while no run is waiting or
+  //   running and wakes are not paused (the caller may also hide it); every line carries
+  //   data-run-id and data-state.
   // tick(): re-words the lines from the last update (elapsed times only).
   // After destroy() every method is a no-op.
   App.ui.subagentDock = function (opts) {
@@ -122,9 +134,14 @@
     stopAll.hidden = true;
     var header = util.el('div', { className: 'ui-subagent-dock-header' }, [heading, stopAll]);
 
+    // M41 F3 L4 (DD10): shown while wakes are paused (the cap was reached and something waits).
+    var cap = util.el('p', { className: 'ui-subagent-dock-cap' });
+    cap.setAttribute('data-testid', 'subagent-dock-cap');
+    cap.hidden = true;
+
     var list = util.el('ul', { className: 'ui-subagent-dock-list' });
     list.setAttribute('data-testid', 'subagent-dock-list');
-    var root = util.el('section', { className: 'ui-subagent-dock', 'aria-labelledby': titleId }, [header, list]);
+    var root = util.el('section', { className: 'ui-subagent-dock', 'aria-labelledby': titleId }, [header, cap, list]);
     root.setAttribute('data-testid', 'subagent-dock');
     root.hidden = true;
 
@@ -138,10 +155,11 @@
       var model = util.el('span', { className: 'ui-subagent-dock-model' });
       var state = util.el('span', { className: 'ui-subagent-dock-state' });
       state.setAttribute('data-testid', 'subagent-dock-state');
-      var li = util.el('li', { className: 'ui-subagent-dock-line' }, [name, model, state]);
+      var who = util.el('span', { className: 'ui-subagent-dock-who' }, [name]);
+      var li = util.el('li', { className: 'ui-subagent-dock-line' }, [who, model, state]);
       li.setAttribute('data-testid', 'subagent-dock-line');
       li.setAttribute('data-run-id', run.id);
-      var entry = { li: li, name: name, model: model, state: state, stop: null, run: run };
+      var entry = { li: li, who: who, badge: null, name: name, model: model, state: state, stop: null, run: run };
       name.addEventListener('click', function () {
         if (!destroyed && opts.onOpen) opts.onOpen(entry.run);
       });
@@ -162,6 +180,17 @@
       entry.li.setAttribute('data-state', run.state);
       setText(entry.state, words(run, runningCount, meta));
       var live = !!LIVE[run.state];
+      // The Background badge is text beside the name button (never inside it, so the button's
+      // accessible name is unchanged); a run that ended shows none.
+      var bg = live && run.background === true;
+      if (bg && !entry.badge) {
+        entry.badge = util.el('span', { className: 'ui-subagent-dock-badge', text: 'Background' });
+        entry.badge.setAttribute('data-testid', 'subagent-dock-badge');
+        entry.who.appendChild(entry.badge);
+      } else if (!bg && entry.badge) {
+        entry.who.removeChild(entry.badge);
+        entry.badge = null;
+      }
       if (live && !entry.stop) {
         entry.stop = App.ui.button({
           variant: 'ghost',
@@ -183,12 +212,16 @@
       var running = 0;
       var waiting = 0;
       var done = 0;
+      var background = 0;
       var i;
       for (i = 0; i < runs.length; i++) {
         if (runs[i].state === 'running') running += 1;
         else if (runs[i].state === 'waiting') waiting += 1;
         else done += 1;
+        if (LIVE[runs[i].state] && runs[i].background === true) background += 1;
       }
+      // "in the background" only when every live line is one (a mixed set reads plain).
+      var allBackground = running + waiting > 0 && background === running + waiting;
       var seen = Object.create(null);
       var prev = null;
       for (i = 0; i < runs.length; i++) {
@@ -214,13 +247,17 @@
         }
       }
       var text = '';
-      if (running) text += ' · ' + running + ' running';
+      if (running) text += ' · ' + running + ' running' + (allBackground ? ' in the background' : '');
       if (waiting) text += ' · ' + waiting + ' waiting';
       if (done) text += ' · ' + done + ' done';
       setText(counts, text);
       var any = running + waiting > 0;
+      var paused = meta.wakesPaused === true;
+      setText(cap, paused ? capText(meta.agentName) : '');
+      cap.hidden = !paused;
       stopAll.hidden = !any;
-      root.hidden = !any;
+      // Shown while a run waits or runs, and while the cap line has something to say.
+      root.hidden = !(any || paused);
     }
 
     return {
@@ -244,6 +281,9 @@
 
   // App.ui.subagentDock.endWords(state) -> the words of an ended state ("Done", "Stopped by
   // you", ...), for the announcement of an ending; an unknown state is returned as it is.
+  // App.ui.subagentDock.capText(agentName) -> the cap line's words (announced once by the caller).
+  App.ui.subagentDock.capText = capText;
+
   App.ui.subagentDock.endWords = function (state) {
     return ENDED_WORDS[state] || state;
   };

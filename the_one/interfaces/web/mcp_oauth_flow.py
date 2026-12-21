@@ -45,6 +45,8 @@ from typing import Any
 
 import httpx2
 
+from the_one.interfaces.web._subagents_wake import wake_recheck
+
 logger = logging.getLogger(__name__)
 
 #: ``auth_failed.description`` when the final response was not 2xx and nothing was saved.
@@ -85,6 +87,7 @@ def _schedule_resume(chat_session_id: str, session: Any) -> None:
     web_app._inflight_resume_tasks.add(task)
     task.add_done_callback(web_app._inflight_resume_tasks.discard)
     task.add_done_callback(lambda _t: _resuming.discard(chat_session_id))
+    task.add_done_callback(lambda _t: wake_recheck(chat_session_id))  # M41 F3: look again
 
 
 async def _send(chat_session_id: str, frame: dict[str, Any]) -> Any:

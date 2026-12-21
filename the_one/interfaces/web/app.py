@@ -57,6 +57,7 @@ from the_one.db.codec import (
     decode_messages,
     encode_messages_with_images,
     messages_to_ui_events,
+    read_subagent_wake,
     thinking_display_text,
     truncate_for_event,
 )
@@ -80,6 +81,7 @@ from the_one.db.repositories import (
 from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
 from the_one.encryption import get_encryptor
 from the_one.interfaces.web import _catalog_refresh as catalog_refresh
+from the_one.interfaces.web import _subagents_wake, mcp_oauth_flow
 from the_one.interfaces.web import _subagents_wiring as subagents_wiring
 from the_one.interfaces.web._cut_off import send_cut_off
 from the_one.interfaces.web._sessions_push import _SessionsPushListener
@@ -543,6 +545,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # M38 F1 DD2: record each finished web reply (unregistered after the turn drain).
         set_turn_end_hook(_read_state.make_turn_end_hook(get_connection))
         await subagents_wiring.startup_sweep()  # M41: before the scheduler's catch-up runs
+        _subagents_wake.install(  # M41 F3 DD4: the agent wakes when its sub-agents return
+            is_session_busy=is_session_busy,
+            sessions=_sessions,
+            resuming=mcp_oauth_flow._resuming,
+            get_or_restore=_get_or_restore_session,
+            spawn=_spawn_subagent_turn,
+        )
         # M33 F1 L5: the routine scheduler starts last (its first step is the
         # startup sweep and catch-up pass, run on its own task so boot is not
         # delayed). A scheduler failure never blocks boot.
@@ -555,6 +564,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:
             logger.exception("routine scheduler startup failed")
         yield
+        await _subagents_wake.uninstall()  # M41 F3 DD11: the wake scheduler closes first of all
         # Sortie 07 DD10: drop the posture warm-up and its cached value with the
         # app's run, so the next run (the module `app` is reused) starts empty.
         _warm_task = getattr(app.state, "execution_sandbox_task", None)
@@ -1295,8 +1305,14 @@ async def _locked_message_processing(
     exclude_user_echo: WebSocket | None,
     turn_info: dict[str, Any] | None = None,
 ) -> None:
-    """The lock + `_process_and_broadcast` body of `_spawn_message_processing`."""
-    async with track_turn(session.id) as turn:
+    """The lock + `_process_and_broadcast` body of `_spawn_message_processing`.
+
+    M41 F3 DD1: the body is one *hold* (``hold_scope``): its end, still inside the lock, leaves
+    the sub-agents it started running or stops them."""
+    async with (
+        track_turn(session.id) as turn,
+        subagents_wiring.hold_scope(session.id, source) as hold,
+    ):
         turn.ran = True
         if turn_info is not None:
             turn_info["started"] = True
@@ -1358,14 +1374,26 @@ async def _locked_message_processing(
             # stand-in) that never asked for the out-parameter sees the
             # pre-M33 call shape.
             extra = {} if turn_info is None else {"turn_info": turn_info}
-            await _process_and_broadcast(
-                session, user_input, source=source, exclude_user_echo=exclude_user_echo, **extra
+            await _subagents_wake.run_hold(  # M41 F3 DD4, DD5: a wake's text; continuations
+                hold,
+                turn,
+                turn_info,
+                _running_tasks,
+                _cancel_tokens,
+                lambda: _process_and_broadcast(
+                    session, user_input, source=source, exclude_user_echo=exclude_user_echo, **extra
+                ),
+                lambda text, mark: _process_and_broadcast(
+                    session, text, source="subagent", turn_info={"subagent_wake": mark}
+                ),
+                lambda: _send_to_session(session, {"type": "done"}),
             )
         except asyncio.CancelledError:
             # Lifespan-shutdown cancellation; let it propagate so the task
             # cleanup observes the cancel.
             raise
         except Exception:
+            hold.failed = True  # M41 DD1: the sub-agents are stopped, not left running
             logger.exception("session %s processing failed", session.id)
             if turn_info is not None:
                 turn_info["error"] = "An error occurred while processing your message."
@@ -1432,6 +1460,13 @@ def _spawn_proposal_turn(session: Session, prompt: str, turn_info: dict[str, Any
     return _register_turn_task(session, task)
 
 
+def _spawn_subagent_turn(session: Session, turn_info: dict[str, Any]) -> asyncio.Task:
+    """The wake scheduler's one spawn (M41 F3 DD4): a web-style turn with no inherited hold."""
+    coro = _spawn_message_processing(session, "", "subagent", None, turn_info)
+    task = asyncio.create_task(coro, context=_subagents_wake.cleared_context())
+    return _register_turn_task(session, task)
+
+
 async def _append_marked_user_message(session: Session, text: str, marks: dict[str, Any]) -> None:
     """Append a marked USER message with no turn, lock-free (the caller holds the session's
     lock): repair, append, history event, save (which notifies the Chats list), send."""
@@ -1475,6 +1510,7 @@ def _register_turn_task(session: Session, task: asyncio.Task) -> asyncio.Task:
             _cancel_tokens.pop(_sid, None)
 
     task.add_done_callback(_clear_session_inflight)
+    task.add_done_callback(lambda _t: _subagents_wake.wake_recheck(sid))  # M41 F3 DD4
     return task
 
 
@@ -2276,6 +2312,8 @@ def _session_to_list_payload(s: ChatSessionModel) -> dict[str, Any]:
         # M38 F1 DD8: stored read state (connector chats are never unread).
         "unread": s.platform is None and s.reply_seq > s.read_seq,
         "reply_seq": s.reply_seq,
+        # M41 F3 DD10: sub-agents the chat has running (queued or started); `busy` is unchanged.
+        "subagents_running": subagents_wiring.subagents_running(s.id),
     }
 
 
@@ -2315,6 +2353,7 @@ def _build_session_joined_ok(session: Session, is_processing: bool | None = None
         # delivered tool result to a top-level bubble instead of folding
         # it into the turn's work group.
         "platform": session.platform,
+        "subagents_running": subagents_wiring.subagents_running(session.id),  # M41 F3 DD10
     }
 
 
@@ -2626,6 +2665,7 @@ def _bind_turn_user_marks(
     pre_step_len: int,
     routine: dict[str, Any] | None,
     proposal: dict[str, Any] | None = None,
+    wake: dict[str, Any] | None = None,
 ) -> None:
     """Bind the turn's marks onto its USER message (M33 F1 L3).
 
@@ -2649,6 +2689,8 @@ def _bind_turn_user_marks(
         # M36 F2 L5: the approval continuation's mark (the operator's own message).
         msg.proposal_id = proposal.get("id")
         msg.proposal_event = proposal.get("event")
+    if wake is not None:
+        msg.subagent_wake = wake  # M41 F3 DD9: a self-started turn's mark
     if session.platform is not None:
         msg.visibility = OPERATOR_VISIBILITY
 
@@ -2682,6 +2724,12 @@ async def _process_and_broadcast(
     page = (turn_info or {}).get("page")
     if not (isinstance(page, dict) and isinstance(page.get("line"), str)):
         page = None
+    # M41 F3 DD9: a self-started turn's mark, read through the codec (live and stored agree).
+    wake = read_subagent_wake((turn_info or {}).get("subagent_wake"))
+    # M41 F3 DD1: the hold this call runs in (none for REST, a resume or a direct call).
+    hold = _subagents_wake.live_hold(session.id)
+    if hold is not None:
+        hold.begin_call()  # not clean until this call says so; no list carried from the last
     # Auto-load Ollama model if needed (fast check, safe to run every message)
     await _ensure_ollama_model_loaded(session)
 
@@ -2708,6 +2756,9 @@ async def _process_and_broadcast(
         user_event["session_id"] = session.id
     if page is not None:
         user_event["page"] = {"line": page["line"]}
+    if wake is not None:
+        user_event["subagent_wake"] = wake
+        user_event["session_id"] = session.id
     # M10 F06 L6: close the F5 live-broadcast carry-forward. The
     # operator-typed message on a connector-attached session must
     # carry the visibility tag at LIVE broadcast time (the refresh
@@ -2840,6 +2891,8 @@ async def _process_and_broadcast(
         routine_name=routine.get("name") if routine is not None else None,
         routine_sources=_routine_turn_sources(routine),
         page=page,
+        turn_key=hold,
+        untrusted_sources=["subagent:report"] if source == "subagent" else [],
     )
     turn_token = current_turn.set(turn_ctx)
 
@@ -2852,7 +2905,7 @@ async def _process_and_broadcast(
         with contextlib.suppress(Exception):
             if session.platform is not None:
                 tag_post_step_visibility(session.agent.messages, pre_step_len)
-            _bind_turn_user_marks(session, pre_step_len, routine, proposal)
+            _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
         with contextlib.suppress(Exception):
             await _save_session_to_db(session)
         await _notify_cancelled_once(session)
@@ -3054,6 +3107,17 @@ async def _process_and_broadcast(
         # the iteration budget runs out).
         hit_step_limit = bool(session.agent.stopped_at_step_limit)
         cut_off_msg = turn_cut_off(session.agent.messages, pre_step_len)
+        if hold is not None:
+            # M41 DD1: the call ended clean. (`_deferred_tool_calls` is redundant with `paused`,
+            # kept as a guard.) The except branches below never set this.
+            clean = not (
+                paused
+                or hit_step_limit
+                or cut_off_msg
+                or getattr(session.agent, "_deferred_tool_calls", None) is not None
+            )
+            hold.next = await _subagents_wake.pending_for(hold, clean)  # DD5, before the flag
+            hold.last_clean = clean
     except asyncio.CancelledError:
         # F7 L03 (cancel-backend): operator cancelled the task (or lifespan
         # shutdown is tearing down). CancelledError is a BaseException — it
@@ -3100,6 +3164,8 @@ async def _process_and_broadcast(
         )
     finally:
         current_turn.reset(turn_token)
+        if hold is not None and hold.next:  # DD5: a Stop from here on is answered by `cancelled`
+            _running_tasks.discard(_me)
         subagents_wiring.end_turn(turn_ctx)  # synchronous, no await (M41 DD13)
 
     # F5 L4: apply visibility tagging if this is a connector-
@@ -3110,7 +3176,7 @@ async def _process_and_broadcast(
         tag_post_step_visibility(session.agent.messages, pre_step_len)
     # The helper SKIPS USER messages; it binds the operator mark (connector
     # chat) and the routine marker onto the typed message at pre_step_len.
-    _bind_turn_user_marks(session, pre_step_len, routine, proposal)
+    _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
 
     # Save to DB after each complete exchange
     try:
@@ -3153,7 +3219,7 @@ async def _process_and_broadcast(
                 session, {"type": "step_limit", "steps": session.agent.max_iterations}
             )
         await send_cut_off(_send_to_session, session, cut_off_msg)
-        await _send_to_session(session, {"type": "done"})
+        await _send_to_session(session, _subagents_wake.done_frame(hold))
     if turn_info is not None:
         turn_info["step_limit"] = hit_step_limit
         turn_info["cut_off"] = cut_off_reason(cut_off_msg) if cut_off_msg else None
@@ -3941,24 +4007,32 @@ async def _websocket_loop(ws: WebSocket) -> None:
             if action == "delete_session":
                 sid = payload.get("session_id")
                 if sid:
-                    subagents_wiring.stop_chat(sid)  # M41 DD13, before the delete
                     _viewing_reg.clear_shows_if(ws, sid)
-                    # Remove from memory — under _sessions_lock to serialize
-                    # with the reaper. F05 L01.
-                    async with _sessions_lock:
-                        if sid in _sessions:
-                            if session and session.id == sid:
-                                remove_subscriber(session.id, ws)
-                                session = None
-                            del _sessions[sid]
                     # Remove from DB
+                    gone = True
                     try:
                         repo = await _chat_repo()
                         await repo.delete(sid)
                     except KeyError:
                         pass
                     except Exception:
+                        gone = False
                         logger.warning("Failed to delete session %s from DB", sid, exc_info=True)
+                    if gone:
+                        # The calling socket leaves the chat's subscribers; the helper then
+                        # cancels a running turn (from any window), stops its sub-agents, tells
+                        # the other windows and evicts the cache entry (squawk 0515).
+                        if session and session.id == sid:
+                            remove_subscriber(sid, ws)
+                            session = None
+                        await _evict_deleted_sessions([sid])
+                    else:  # the row is still there: as before, stop its sub-agents, drop the cache
+                        subagents_wiring.stop_chat(sid)
+                        async with _sessions_lock:
+                            if session and session.id == sid:
+                                remove_subscriber(session.id, ws)
+                                session = None
+                            _sessions.pop(sid, None)
                 await ws.send_json({"type": "session_deleted", "session_id": sid})
                 continue
 

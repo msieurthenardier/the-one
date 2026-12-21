@@ -1,0 +1,1360 @@
+diff --git a/the_one/agent/_context.py b/the_one/agent/_context.py
+index 65cf3c5e..126d8f1b 100644
+--- a/the_one/agent/_context.py
++++ b/the_one/agent/_context.py
+@@ -112,6 +112,11 @@ class TurnContext:
+     # appends (never sets); the turn's end stops exactly these, and a wait with no ids covers
+     # exactly these.
+     subagent_runs: list[str] = field(default_factory=list)
++    # M41 F3 L2 (DD2): the key the dock's turn record is filed under: the web hold (several
++    # calls of one turn share it), else None (the context itself is the key).
++    turn_key: object | None = None
++    # M41 F3 L2 (DD9): sources a call is untrusted from its first message (a wake turn).
++    untrusted_sources: list[str] = field(default_factory=list)
+ 
+ 
+ current_turn: ContextVar[TurnContext | None] = ContextVar("current_turn", default=None)
+diff --git a/the_one/agent/taint.py b/the_one/agent/taint.py
+index 798c302d..3ee28bfc 100644
+--- a/the_one/agent/taint.py
++++ b/the_one/agent/taint.py
+@@ -68,6 +68,9 @@ UNKNOWN_POSITION = "unknown position"
+ UNKNOWN_TOOL = "unknown tool"
+ UNKNOWN_CONTEXT = "unknown context"
+ LISTED_SOURCE = "routine:listed"
++# M41 F3 (DD9): a self-started turn (a sub-agent wake or check-in) is untrusted from its first
++# message; the stored mark covers later turns, ``TurnContext.untrusted_sources`` the current one.
++SUBAGENT_REPORT_SOURCE = "subagent:report"
+ 
+ 
+ def _add_source(sources: list[str], source: str) -> None:
+@@ -126,7 +129,8 @@ def compute_taint(
+     - a USER message with ``peer_name is not None`` adds ``peer:{name}``;
+     - a USER message whose ``routine_untrusted_sources`` is a non-empty list (the
+       flag snapshot taken when a routine run was posted) adds
+-      ``routine:{routine_name}`` plus those sources.
++      ``routine:{routine_name}`` plus those sources;
++    - a USER message with ``subagent_wake`` (M41) adds ``subagent:report``.
+ 
+     Then the turn context: a current peer adds ``peer:{name}``; a current flagged
+     routine run adds ``routine:{name}`` plus its sources; no context at all adds
+@@ -160,6 +164,8 @@ def compute_taint(
+                 _add_source(sources, f"routine:{m.routine_name or 'unnamed'}")
+                 for src in m.routine_untrusted_sources:
+                     _add_source(sources, src)
++            if m.subagent_wake is not None:
++                _add_source(sources, SUBAGENT_REPORT_SOURCE)
+     if turn is None:
+         _add_source(sources, UNKNOWN_CONTEXT)
+     else:
+@@ -169,4 +175,6 @@ def compute_taint(
+             _add_source(sources, f"routine:{turn.routine_name or 'unnamed'}")
+             for src in turn.routine_sources:
+                 _add_source(sources, src)
++        for src in turn.untrusted_sources:
++            _add_source(sources, src)
+     return bool(sources), sources
+diff --git a/the_one/db/_chat_search.py b/the_one/db/_chat_search.py
+index 0c3b1803..a193394c 100644
+--- a/the_one/db/_chat_search.py
++++ b/the_one/db/_chat_search.py
+@@ -214,7 +214,9 @@ def extract(messages_json: str | None) -> Extracted:
+ 
+     Pinned to ``codec.messages_to_ui_events``: every ``user`` message (string content, or its
+     ``text`` blocks; image blocks skipped) and every ``assistant`` message with non-empty string
+-    content, marker messages included. System and tool messages, tool calls and results and
++    content, marker messages included; the one exception is a ``user`` message carrying
++    ``subagent_wake`` (M41: the transcript draws a notice, never its text), which is skipped
++    (its position stays taken). System and tool messages, tool calls and results and
+     thinking are not indexed. Whitespace runs collapse to one space; empty text is skipped.
+     Positions at or past 2**20 are not indexed. Never raises.
+     """
+@@ -233,6 +235,8 @@ def extract(messages_json: str | None) -> Extracted:
+         role = msg.get("role")
+         content = msg.get("content")
+         if role == "user":
++            if msg.get("subagent_wake") is not None:
++                continue  # M41 F3: model-facing text the transcript does not show
+             if isinstance(content, str):
+                 text = _clean(content)
+             elif isinstance(content, list):
+diff --git a/the_one/db/_subagent_runs.py b/the_one/db/_subagent_runs.py
+index a3ca03f1..5cce83cc 100644
+--- a/the_one/db/_subagent_runs.py
++++ b/the_one/db/_subagent_runs.py
+@@ -410,21 +410,31 @@ async def end_run(
+             return cur.rowcount > 0
+ 
+ 
+-async def mark_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
+-    """Stamp ``delivered_at`` on these runs (those not already delivered)."""
++async def claim_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> list[str]:
++    """Claim these runs' reports: stamp ``delivered_at`` on those not yet delivered, in one
++    transaction, and return the ids this call stamped (input order). A second caller for the
++    same id gets nothing for it. The caller passes only ended rows; the state is not checked."""
+     if not run_ids:
+-        return
++        return []
+     marks = ", ".join("?" for _ in run_ids)
+     async with write_transaction(conn):
+-        await conn.execute(
+-            f"UPDATE subagent_runs SET delivered_at = ? WHERE delivered_at IS NULL"
+-            f" AND id IN ({marks})",
+-            (now_iso(), *run_ids),
+-        )
+-
+-
+-async def clear_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
+-    """Undo ``mark_delivered`` for these runs."""
++        async with conn.execute(
++            f"SELECT id FROM subagent_runs WHERE delivered_at IS NULL AND id IN ({marks})",
++            tuple(run_ids),
++        ) as cur:
++            free = {row[0] for row in await cur.fetchall()}
++        won = [i for i in dict.fromkeys(run_ids) if i in free]
++        if won:
++            await conn.execute(
++                "UPDATE subagent_runs SET delivered_at = ? WHERE delivered_at IS NULL"
++                f" AND id IN ({', '.join('?' for _ in won)})",
++                (now_iso(), *won),
++            )
++    return won
++
++
++async def release_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
++    """Undo ``claim_delivered`` for exactly these runs."""
+     if not run_ids:
+         return
+     marks = ", ".join("?" for _ in run_ids)
+diff --git a/the_one/db/codec.py b/the_one/db/codec.py
+index e035c638..29a66ba3 100644
+--- a/the_one/db/codec.py
++++ b/the_one/db/codec.py
+@@ -169,6 +169,19 @@ def _decode_page(raw: Any) -> dict | None:
+     return None
+ 
+ 
++def read_subagent_wake(value: Any) -> dict[str, Any] | None:
++    """The M41 wake mark, clean or ``None``: a dict whose ``kind`` is ``returned`` or
++    ``checkin`` and whose ``handles`` and ``names`` are lists of strings (unknown keys dropped).
++    The live event and the stored mark both come through here, so they cannot differ in shape."""
++    if not isinstance(value, dict) or value.get("kind") not in ("returned", "checkin"):
++        return None
++    handles, names = value.get("handles"), value.get("names")
++    for seq in (handles, names):
++        if not isinstance(seq, list) or not all(isinstance(x, str) for x in seq):
++            return None
++    return {"kind": value["kind"], "handles": list(handles), "names": list(names)}
++
++
+ def _routine_sources(raw: Any) -> list[str] | None:
+     if not isinstance(raw, list):
+         return None
+@@ -241,6 +254,9 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
+     # M36 F3 L4: the page line, emitted only when set.
+     if msg.page is not None:
+         d["page"] = {"line": msg.page["line"]}
++    # M41 F3 L2 (DD9): the wake mark, emitted only when set.
++    if msg.subagent_wake is not None:
++        d["subagent_wake"] = msg.subagent_wake
+     # Fix: message-timestamp-on-replay. Emit created_at only when non-None.
+     # Pre-fix rows had no created_at key; preserve that shape for back-compat
+     # (mirrors the peer_name/channel_id/channel_name pattern above).
+@@ -322,6 +338,7 @@ def message_from_dict(d: dict[str, Any]) -> Message:
+             else None
+         ),
+         page=_decode_page(d.get("page")),
++        subagent_wake=read_subagent_wake(d.get("subagent_wake")),
+         # Fix: message-timestamp-on-replay. created_at — None on pre-fix
+         # rows without the key.
+         created_at=d.get("created_at"),
+@@ -495,6 +512,8 @@ def messages_to_ui_events(
+             routine_spread["routine_name"] = msg.routine_name
+         if msg.page is not None:
+             routine_spread["page"] = {"line": msg.page["line"]}
++        if msg.subagent_wake is not None:
++            routine_spread["subagent_wake"] = msg.subagent_wake
+         if msg.role == Role.USER:
+             # M16 F12 L08: project through content_to_text — msg.content may
+             # be a list[ContentBlock] (image-bearing turn). Without this, a
+diff --git a/the_one/db/repositories.py b/the_one/db/repositories.py
+index fcae3998..57f043a8 100644
+--- a/the_one/db/repositories.py
++++ b/the_one/db/repositories.py
+@@ -3547,6 +3547,14 @@ class ChatSessionRepository:
+         # the ids of the chats already deleted on ``exc.partial_chat_ids``. Notifies itself.
+         return await delete_chats_chunked(self.conn, agent_name, [])
+ 
++    async def delete_all_for_agent_with_ids(self, agent_name: str) -> tuple[int, list[str]]:
++        """:meth:`delete_all_for_agent` that also returns the ids of the chats it processed
++        (Purge now evicts them: squawk 0429). Returns ``(count, ids)``; on a failure the
++        exception carries the committed chats' ids on ``partial_chat_ids``, as there."""
++        ids: list[str] = []
++        count = await delete_chats_chunked(self.conn, agent_name, ids)
++        return count, ids
++
+     async def delete_older_than(self, agent_name: str, cutoff: str) -> list[str]:
+         """Delete an agent's chat sessions whose ``updated_at`` predates
+         ``cutoff`` and return the ids of the deleted rows.
+diff --git a/the_one/gleepglorp/outside.py b/the_one/gleepglorp/outside.py
+index b45a1842..b14fc41c 100644
+--- a/the_one/gleepglorp/outside.py
++++ b/the_one/gleepglorp/outside.py
+@@ -288,6 +288,8 @@ def _typed_text(m: Any) -> str | None:
+         return None
+     if m.proposal_id is not None or m.proposal_event is not None:
+         return None
++    if m.subagent_wake is not None:  # M41 F3: a wake message is model-facing, not typed
++        return None
+     if isinstance(m.content, str):
+         return m.content
+     return "\n".join(b.text for b in m.content if isinstance(b, TextContent))
+@@ -319,9 +321,9 @@ def collect(agent: Any, tool_call_id: str | None, turn: Any = None) -> Sources |
+     """The operator's sources before the assistant message holding ``tool_call_id``.
+ 
+     ``None`` means no anchor (an unbound tool, no id, an unknown id): the caller fails
+-    closed. When ``turn`` names a peer or a routine run, the current turn's USER message is
+-    not yet marked (the app binds the marks after the step), so the last unmarked USER
+-    message before the anchor is dropped from tier 1.
++    closed. When ``turn`` names a peer, a routine run or untrusted sources, the current turn's
++    USER message is not yet marked (the app binds the marks after the step), so the last
++    unmarked USER message before the anchor is dropped from tier 1.
+     """
+     if agent is None or not tool_call_id:
+         return None
+@@ -332,7 +334,10 @@ def collect(agent: Any, tool_call_id: str | None, turn: Any = None) -> Sources |
+     window = messages[:anchor]
+     skip_idx: int | None = None
+     if turn is not None and (
+-        turn.peer is not None or turn.routine_sources or turn.routine_id is not None
++        turn.peer is not None
++        or turn.routine_sources
++        or turn.routine_id is not None
++        or getattr(turn, "untrusted_sources", None)
+     ):
+         for i in range(len(window) - 1, -1, -1):
+             if window[i].role == Role.USER:
+diff --git a/the_one/interfaces/web/_subagents_wake.py b/the_one/interfaces/web/_subagents_wake.py
+new file mode 100644
+index 00000000..0eccea2c
+--- /dev/null
++++ b/the_one/interfaces/web/_subagents_wake.py
+@@ -0,0 +1,50 @@
++"""The web turn's hold (M41 F3 DD1): the record of one run under the chat lock.
++
++A web turn the app runs under the chat lock is one *hold*. ``_locked_message_processing`` creates
++a :class:`Hold`, sets :data:`current_hold` for the body and, at the end, hands the hold to
++``_subagents_wiring.end_hold``, which leaves its sub-agents running or stops them. The hold
++travels in a ContextVar and not in ``turn_info`` (the REST path, the sign-in resume and connector
++turns never set one, so they keep stopping a turn's sub-agents). This module imports neither
++``app`` nor ``api``.
++"""
++
++from __future__ import annotations
++
++from contextvars import ContextVar
++from dataclasses import dataclass, field
++
++# The sources whose hold may leave its sub-agents running: the operator's own message and a
++# self-started turn. A routine or proposal hold never does.
++LEAVES_RUNNING_SOURCES = ("web", "subagent")
++
++
++@dataclass
++class Hold:
++    """One lock hold: the chat, the source, the sub-agent runs its calls started and how it
++    ended. ``last_clean`` is the last call's own flag (set at the end of its ``try`` body),
++    ``failed`` is set by a cancel or an exception anywhere in the hold, ``closed`` once its
++    end ran (a task created inside the hold, which inherits the ContextVar, then sees it closed)."""
++
++    session_id: str
++    source: str
++    run_ids: list[str] = field(default_factory=list)
++    last_clean: bool = False
++    failed: bool = False
++    closed: bool = False
++
++    def leaves_running(self) -> bool:
++        """DD1: the body finished without a cancel or an exception, its last call was clean and
++        its source is the operator's or a wake's."""
++        return not self.failed and self.last_clean and self.source in LEAVES_RUNNING_SOURCES
++
++
++current_hold: ContextVar[Hold | None] = ContextVar("current_hold", default=None)
++"""The hold the current task runs inside; ``None`` outside one."""
++
++
++def live_hold(session_id: str) -> Hold | None:
++    """The current hold, only when it is set, not closed and for this chat."""
++    hold = current_hold.get()
++    if hold is None or hold.closed or hold.session_id != session_id:
++        return None
++    return hold
+diff --git a/the_one/interfaces/web/_subagents_wiring.py b/the_one/interfaces/web/_subagents_wiring.py
+index 0a6d4a91..0dd108ba 100644
+--- a/the_one/interfaces/web/_subagents_wiring.py
++++ b/the_one/interfaces/web/_subagents_wiring.py
+@@ -10,10 +10,13 @@ endings and the ending write) itself. This module imports neither ``app`` nor ``
+ from __future__ import annotations
+ 
+ import logging
++from collections.abc import AsyncIterator
++from contextlib import asynccontextmanager
+ 
+ from the_one.agent._context import TurnContext
+ from the_one.db import _subagent_runs as subagent_store
+ from the_one.db._write_lock import write_transaction
++from the_one.interfaces.web._subagents_wake import Hold, current_hold, live_hold
+ from the_one.subagents.manager import get_manager
+ from the_one.subagents.notify import notify_changed
+ 
+@@ -21,16 +24,63 @@ logger = logging.getLogger(__name__)
+ 
+ 
+ def end_turn(turn: TurnContext) -> None:
+-    """A turn's end: stop the sub-agents it started. Returns at once for a turn that started
+-    none, before touching the manager."""
++    """A call's end: with a live hold of this chat, hand the call's sub-agents to the hold (it
++    decides at its own end, ``end_hold``); with none, stop them. Returns at once for a call that
++    started none, before touching the manager."""
+     if not turn.subagent_runs:
+         return
++    hold = live_hold(turn.session_id) if turn.session_id else None
++    if hold is not None:
++        hold.run_ids.extend(r for r in turn.subagent_runs if r not in hold.run_ids)
++        return
+     try:
+         get_manager().end_turn_nowait(list(turn.subagent_runs), turn.session_id)
+     except Exception:  # noqa: BLE001 - a turn's end never fails on this
+         logger.warning("Could not stop a turn's sub-agents", exc_info=True)
+ 
+ 
++def end_hold(hold: Hold | None, *, leave_running: bool) -> None:
++    """A hold's end (still inside the chat lock): close it, then leave its runs running or stop
++    them. Synchronous, waits for nothing, never raises; a no-op for ``None``."""
++    if hold is None:
++        return
++    hold.closed = True
++    if not hold.run_ids:
++        return
++    try:
++        if leave_running:
++            get_manager().leave_running(hold.run_ids)
++        else:
++            get_manager().end_turn_nowait(list(hold.run_ids), hold.session_id)
++    except Exception:  # noqa: BLE001 - a turn's end never fails on this
++        logger.warning("Could not end a hold's sub-agents", exc_info=True)
++
++
++@asynccontextmanager
++async def hold_scope(session_id: str, source: str) -> AsyncIterator[Hold]:
++    """One lock hold (DD1), entered inside ``track_turn``: create the hold and set
++    ``current_hold`` for the body; a cancel or an exception out of the body marks it failed
++    (and is re-raised); at the end, still inside the lock, ``end_hold`` and reset the var."""
++    hold = Hold(session_id, source)
++    token = current_hold.set(hold)
++    try:
++        yield hold
++    except BaseException:
++        hold.failed = True
++        raise
++    finally:
++        end_hold(hold, leave_running=hold.leaves_running())
++        current_hold.reset(token)
++
++
++def subagents_running(session_id: str) -> int:
++    """How many sub-agents the chat has live (the Chats list's count); 0 on any failure."""
++    try:
++        return get_manager().live_count(session_id)
++    except Exception:  # noqa: BLE001
++        return 0
++
++
+ def stop_chat(session_id: str) -> None:
+     """Stop every live sub-agent of a chat (before a delete, a purge, a reset) and forget the
+     chat's turn record (the dock's set of runs)."""
+@@ -49,6 +99,27 @@ def stop_agent(name: str) -> None:
+         logger.warning("Could not stop an agent's sub-agents: agent=%s", name, exc_info=True)
+ 
+ 
++def stop_background(agent_name: str) -> None:
++    """The agent's switch turned off: mark it off, then stop its background runs as
++    ``stopped_by_operator`` (a running turn's own runs are left to that turn, whose end stops
++    them while the mark is set)."""
++    try:
++        get_manager().set_agent_off(agent_name, True)
++        get_manager().stop_background_nowait(agent_name)
++    except Exception:  # noqa: BLE001
++        logger.warning(
++            "Could not stop an agent's background runs: agent=%s", agent_name, exc_info=True
++        )
++
++
++def allow_agent(agent_name: str) -> None:
++    """The agent's switch turned on: clear the off mark."""
++    try:
++        get_manager().set_agent_off(agent_name, False)
++    except Exception:  # noqa: BLE001
++        logger.warning("Could not clear an agent's off mark: agent=%s", agent_name, exc_info=True)
++
++
+ async def reset_chat(session_id: str) -> None:
+     """``/reset``: stop the chat's sub-agents, then delete its runs so the next one is ``s1``."""
+     stop_chat(session_id)
+diff --git a/the_one/interfaces/web/api.py b/the_one/interfaces/web/api.py
+index ff008e43..d8dec085 100644
+--- a/the_one/interfaces/web/api.py
++++ b/the_one/interfaces/web/api.py
+@@ -3665,6 +3665,10 @@ async def delete_chat_session(session_id: str) -> dict[str, str]:
+         await repo.delete(session_id)
+     except KeyError:
+         raise HTTPException(status_code=404, detail=f"Chat session not found: {session_id}")
++    # Squawk 0515: cancel the chat's running turn, tell its windows and evict its cache entry.
++    from the_one.interfaces.web.app import _evict_deleted_sessions
++
++    await _evict_deleted_sessions([session_id])
+     return {"status": "ok"}
+ 
+ 
+@@ -3673,10 +3677,14 @@ async def delete_agent_chat_sessions(name: str) -> dict[str, Any]:
+     repo = await _chat_repo()
+     subagents_wiring.stop_agent(name)  # M41 DD13: Purge now, before the delete
+     try:
+-        deleted = await repo.delete_all_for_agent(name)
++        deleted, chat_ids = await repo.delete_all_for_agent_with_ids(name)
+     except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
+         await _evict_partial_chats(exc)
+         raise
++    if chat_ids:  # Squawk 0429: cancel each deleted chat's running turn and evict it
++        from the_one.interfaces.web.app import _evict_deleted_sessions
++
++        await _evict_deleted_sessions(chat_ids)
+     # M33 F1 (DD1): run history refers to the chats just deleted; the routines stay.
+     runs_deleted = await RoutineRunRepository(repo.conn).delete_all_for_agent(name)
+     # M33 F3 (DD4): resolved routine changes go too; pending ones and routines stay.
+@@ -3791,6 +3799,8 @@ def _session_summary(session: ChatSession) -> dict[str, Any]:
+         # M38 F1 DD8: stored read state (a subset of the WS shape, like the rest).
+         "unread": session.platform is None and session.reply_seq > session.read_seq,
+         "reply_seq": session.reply_seq,
++        # M41 F3 DD10: the chat's running sub-agents (the WS shape's key).
++        "subagents_running": subagents_wiring.subagents_running(session.id),
+     }
+ 
+ 
+diff --git a/the_one/interfaces/web/app.py b/the_one/interfaces/web/app.py
+index dcfb904a..6987691f 100644
+--- a/the_one/interfaces/web/app.py
++++ b/the_one/interfaces/web/app.py
+@@ -57,6 +57,7 @@ from the_one.db.codec import (
+     decode_messages,
+     encode_messages_with_images,
+     messages_to_ui_events,
++    read_subagent_wake,
+     thinking_display_text,
+     truncate_for_event,
+ )
+@@ -83,6 +84,7 @@ from the_one.interfaces.web import _catalog_refresh as catalog_refresh
+ from the_one.interfaces.web import _subagents_wiring as subagents_wiring
+ from the_one.interfaces.web._cut_off import send_cut_off
+ from the_one.interfaces.web._sessions_push import _SessionsPushListener
++from the_one.interfaces.web._subagents_wake import live_hold
+ from the_one.interfaces.web.api import read_execution_sandbox
+ from the_one.interfaces.web.api import router as api_router
+ from the_one.interfaces.web.handoff_store import HANDOFF_QUERY_PARAM, mint_handoff_credential
+@@ -1295,8 +1297,14 @@ async def _locked_message_processing(
+     exclude_user_echo: WebSocket | None,
+     turn_info: dict[str, Any] | None = None,
+ ) -> None:
+-    """The lock + `_process_and_broadcast` body of `_spawn_message_processing`."""
+-    async with track_turn(session.id) as turn:
++    """The lock + `_process_and_broadcast` body of `_spawn_message_processing`.
++
++    M41 F3 DD1: the body is one *hold* (``hold_scope``): its end, still inside the lock, leaves
++    the sub-agents it started running or stops them."""
++    async with (
++        track_turn(session.id) as turn,
++        subagents_wiring.hold_scope(session.id, source) as hold,
++    ):
+         turn.ran = True
+         if turn_info is not None:
+             turn_info["started"] = True
+@@ -1366,6 +1374,7 @@ async def _locked_message_processing(
+             # cleanup observes the cancel.
+             raise
+         except Exception:
++            hold.failed = True  # M41 DD1: the sub-agents are stopped, not left running
+             logger.exception("session %s processing failed", session.id)
+             if turn_info is not None:
+                 turn_info["error"] = "An error occurred while processing your message."
+@@ -2276,6 +2285,8 @@ def _session_to_list_payload(s: ChatSessionModel) -> dict[str, Any]:
+         # M38 F1 DD8: stored read state (connector chats are never unread).
+         "unread": s.platform is None and s.reply_seq > s.read_seq,
+         "reply_seq": s.reply_seq,
++        # M41 F3 DD10: sub-agents the chat has running (queued or started); `busy` is unchanged.
++        "subagents_running": subagents_wiring.subagents_running(s.id),
+     }
+ 
+ 
+@@ -2315,6 +2326,7 @@ def _build_session_joined_ok(session: Session, is_processing: bool | None = None
+         # delivered tool result to a top-level bubble instead of folding
+         # it into the turn's work group.
+         "platform": session.platform,
++        "subagents_running": subagents_wiring.subagents_running(session.id),  # M41 F3 DD10
+     }
+ 
+ 
+@@ -2626,6 +2638,7 @@ def _bind_turn_user_marks(
+     pre_step_len: int,
+     routine: dict[str, Any] | None,
+     proposal: dict[str, Any] | None = None,
++    wake: dict[str, Any] | None = None,
+ ) -> None:
+     """Bind the turn's marks onto its USER message (M33 F1 L3).
+ 
+@@ -2649,6 +2662,8 @@ def _bind_turn_user_marks(
+         # M36 F2 L5: the approval continuation's mark (the operator's own message).
+         msg.proposal_id = proposal.get("id")
+         msg.proposal_event = proposal.get("event")
++    if wake is not None:
++        msg.subagent_wake = wake  # M41 F3 DD9: a self-started turn's mark
+     if session.platform is not None:
+         msg.visibility = OPERATOR_VISIBILITY
+ 
+@@ -2682,6 +2697,12 @@ async def _process_and_broadcast(
+     page = (turn_info or {}).get("page")
+     if not (isinstance(page, dict) and isinstance(page.get("line"), str)):
+         page = None
++    # M41 F3 DD9: a self-started turn's mark, read through the codec (live and stored agree).
++    wake = read_subagent_wake((turn_info or {}).get("subagent_wake"))
++    # M41 F3 DD1: the hold this call runs in (none for REST, a resume or a direct call).
++    hold = live_hold(session.id)
++    if hold is not None:
++        hold.last_clean = False
+     # Auto-load Ollama model if needed (fast check, safe to run every message)
+     await _ensure_ollama_model_loaded(session)
+ 
+@@ -2708,6 +2729,9 @@ async def _process_and_broadcast(
+         user_event["session_id"] = session.id
+     if page is not None:
+         user_event["page"] = {"line": page["line"]}
++    if wake is not None:
++        user_event["subagent_wake"] = wake
++        user_event["session_id"] = session.id
+     # M10 F06 L6: close the F5 live-broadcast carry-forward. The
+     # operator-typed message on a connector-attached session must
+     # carry the visibility tag at LIVE broadcast time (the refresh
+@@ -2840,6 +2864,8 @@ async def _process_and_broadcast(
+         routine_name=routine.get("name") if routine is not None else None,
+         routine_sources=_routine_turn_sources(routine),
+         page=page,
++        turn_key=hold,
++        untrusted_sources=["subagent:report"] if source == "subagent" else [],
+     )
+     turn_token = current_turn.set(turn_ctx)
+ 
+@@ -2852,7 +2878,7 @@ async def _process_and_broadcast(
+         with contextlib.suppress(Exception):
+             if session.platform is not None:
+                 tag_post_step_visibility(session.agent.messages, pre_step_len)
+-            _bind_turn_user_marks(session, pre_step_len, routine, proposal)
++            _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
+         with contextlib.suppress(Exception):
+             await _save_session_to_db(session)
+         await _notify_cancelled_once(session)
+@@ -3054,6 +3080,15 @@ async def _process_and_broadcast(
+         # the iteration budget runs out).
+         hit_step_limit = bool(session.agent.stopped_at_step_limit)
+         cut_off_msg = turn_cut_off(session.agent.messages, pre_step_len)
++        if hold is not None:
++            # M41 DD1: the call ended clean. (`_deferred_tool_calls` is redundant with `paused`,
++            # kept as a guard.) The except branches below never set this.
++            hold.last_clean = not (
++                paused
++                or hit_step_limit
++                or cut_off_msg
++                or getattr(session.agent, "_deferred_tool_calls", None) is not None
++            )
+     except asyncio.CancelledError:
+         # F7 L03 (cancel-backend): operator cancelled the task (or lifespan
+         # shutdown is tearing down). CancelledError is a BaseException — it
+@@ -3110,7 +3145,7 @@ async def _process_and_broadcast(
+         tag_post_step_visibility(session.agent.messages, pre_step_len)
+     # The helper SKIPS USER messages; it binds the operator mark (connector
+     # chat) and the routine marker onto the typed message at pre_step_len.
+-    _bind_turn_user_marks(session, pre_step_len, routine, proposal)
++    _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
+ 
+     # Save to DB after each complete exchange
+     try:
+@@ -3941,20 +3976,12 @@ async def _websocket_loop(ws: WebSocket) -> None:
+             if action == "delete_session":
+                 sid = payload.get("session_id")
+                 if sid:
+-                    subagents_wiring.stop_chat(sid)  # M41 DD13, before the delete
+                     _viewing_reg.clear_shows_if(ws, sid)
+-                    # Remove from memory — under _sessions_lock to serialize
+-                    # with the reaper. F05 L01.
+-                    async with _sessions_lock:
+-                        if sid in _sessions:
+-                            if session and session.id == sid:
+-                                remove_subscriber(session.id, ws)
+-                                session = None
+-                            del _sessions[sid]
+                     # Remove from DB
++                    gone = True
+                     try:
+                         repo = await _chat_repo()
+                         await repo.delete(sid)
+                     except KeyError:
+                         pass
+                     except Exception:
+diff --git a/the_one/interfaces/web/subagents_api.py b/the_one/interfaces/web/subagents_api.py
+index c9a5560e..87022419 100644
+--- a/the_one/interfaces/web/subagents_api.py
++++ b/the_one/interfaces/web/subagents_api.py
+@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Request
+ from pydantic import BaseModel, Field, StrictBool, StrictInt
+ 
+ from the_one.db import _subagent_runs, codec
++from the_one.interfaces.web import _subagents_wiring
+ from the_one.naming import is_reserved_agent_name
+ from the_one.subagents.manager import get_manager
+ 
+@@ -80,6 +81,10 @@ async def set_agent_subagents(name: str, request: Request) -> dict[str, Any]:
+         await _subagent_runs.set_agent_settings(conn, name, enabled=body.enabled, limit=body.limit)
+     except KeyError:
+         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
++    if body.enabled is False:
++        _subagents_wiring.stop_background(name)
++    elif body.enabled is True:
++        _subagents_wiring.allow_agent(name)
+     _store, fresh = await _api._load_agent_or_404(name)
+     return {"enabled": fresh.subagents_enabled, "limit": fresh.subagents_limit}
+ 
+@@ -155,11 +160,16 @@ async def list_chat_subagents(session_id: str, request: Request) -> dict[str, An
+         rows = await _subagent_runs.list_for_chat(conn, session_id)
+         return {"subagents": [_view(r, whole=False) for r in rows]}
+     manager = get_manager()
+-    rows = await _subagent_runs.get_many(conn, session_id, manager.turn_runs(session_id))
++    # The latest turn's runs plus every live run of the chat (a run left running by an earlier
++    # turn is not in the turn record).
++    ids = list(dict.fromkeys([*manager.turn_runs(session_id), *manager.live_ids(session_id)]))
++    rows = await _subagent_runs.get_many(conn, session_id, ids)
++    background = set(manager.background_ids(session_id))
+     counts = await _subagent_runs.tool_call_counts(conn, [r["id"] for r in rows])
+     views = []
+     for row in rows:
+         view = _view(row, whole=False)
++        view["background"] = row["id"] in background
+         view["tool_calls"] = counts.get(row["id"], 0)
+         activity = await _activity(conn, row)
+         if activity is not None:
+diff --git a/the_one/llm/base.py b/the_one/llm/base.py
+index 764c8575..25f20014 100644
+--- a/the_one/llm/base.py
++++ b/the_one/llm/base.py
+@@ -277,6 +277,11 @@ class Message:
+     # events, and projected to the provider as one leading ``[Page: ...]`` line by
+     # ``build_user_message_content``.
+     page: dict | None = None
++    # M41 F3 L2 (DD9): the mark of a self-started turn's first message (a sub-agent wake or
++    # check-in), ``{"kind": "returned" | "checkin", "handles": [...], "names": [...]}``. USER-only;
++    # stored and shown in UI events, never sent to a provider; read through
++    # ``codec.read_subagent_wake``. Makes the turn untrusted (``agent/taint.py``).
++    subagent_wake: dict | None = None
+     # Fix: message-timestamp-on-replay. Per-message creation timestamp (ISO
+     # 8601, UTC) so historical USER/ASSISTANT turns can render a "You ·
+     # HH:MM UTC" / "<agent> · HH:MM UTC" attribution on session replay —
+diff --git a/the_one/subagents/driver.py b/the_one/subagents/driver.py
+index 8bf04ee0..a0fb2fc3 100644
+--- a/the_one/subagents/driver.py
++++ b/the_one/subagents/driver.py
+@@ -64,6 +64,8 @@ class LiveRun:
+     finishing: asyncio.Task | None = None  # the one finish task
+     holds_slot: bool = False
+     abandoned: bool = False  # the manager was reset: nothing more is written for this run
++    background: bool = False  # left running when its turn ended (always a started run)
++    stop_reason: str | None = None  # the reason the first stopper gave, written with the ending
+ 
+     def __post_init__(self) -> None:
+         self.stored = self.base + 1  # skip the task message
+diff --git a/the_one/subagents/manager.py b/the_one/subagents/manager.py
+index 0e7a06de..84da3792 100644
+--- a/the_one/subagents/manager.py
++++ b/the_one/subagents/manager.py
+@@ -33,11 +33,12 @@ from __future__ import annotations
+ import asyncio
+ import logging
+ from collections import deque
+-from collections.abc import Coroutine, Sequence
++from collections.abc import Callable, Coroutine, Sequence
+ from typing import Any
+ 
+ from the_one.agent.core import Agent
+ from the_one.db import _subagent_runs as store
++from the_one.db._session_changes import notify_sessions_changed
+ from the_one.subagents.driver import LiveRun, drive, summarize
+ from the_one.subagents.notify import notify_changed
+ 
+@@ -46,7 +47,16 @@ logger = logging.getLogger(__name__)
+ DEFAULT_LIMIT = 5
+ MAX_TURN_RUNS = 20  # a turn starts at most this many (tools.MAX_STARTS_PER_TURN)
+ SWEPT_REASON = "The app stopped while this sub-agent was running."
++DRAIN_REASON = "The app closed while this sub-agent was running."
+ STOP_STATES = (store.STOPPED_BY_AGENT, store.STOPPED_BY_OPERATOR, store.STOPPED_WITH_TURN)
++# The endings that wake the agent (a returning, not a stopped or interrupted, run).
++WAKE_STATES = (
++    store.DONE,
++    store.ERROR,
++    store.NEEDS_SIGN_IN,
++    store.STEP_LIMIT,
++    store.OUT_OF_ROOM,
++)
+ 
+ 
+ class SubagentManager:
+@@ -59,6 +69,9 @@ class SubagentManager:
+         # after its runs are released so the dock can show their endings (see ``turn_runs``).
+         self._turn_runs: dict[str, tuple[object, list[str]]] = {}
+         self._aux: set[asyncio.Task] = set()  # finish, stop and pump tasks, held strongly
++        self._agents_off: set[str] = set()  # agents whose switch is off (see ``leave_running``)
++        # Called with (chat id, run id) after a returning ending is written and released.
++        self._wake_hook: Callable[[str, str], None] | None = None
+         # Parameters a test can shorten.
+         self.stop_wait_seconds: float = 5.0
+         self.close_timeout_seconds: float = 5.0
+@@ -103,8 +116,52 @@ class SubagentManager:
+                 self._turn_runs[chat] = (turn_key, [run.id])
+         self._start_ready(chat, self._limits[chat])
+         logger.info("Sub-agent %s submitted (%s)", run.id, "started" if run.runner else "queued")
++        notify_sessions_changed()  # the chat's live count changed
+         return run.runner is not None
+ 
++    # ── background runs ──────────────────────────────────────────────────
++
++    def set_wake_hook(self, fn: Callable[[str, str], None] | None) -> None:
++        """Register (or clear) the wake hook: ``fn(session_id, run_id)``, called synchronously
++        from the finish path for each returning ending (``WAKE_STATES``), after the run is out
++        of the manager. A failure is logged and never reaches the finish path."""
++        self._wake_hook = fn
++
++    def set_agent_off(self, agent_name: str, off: bool) -> None:
++        """Mark an agent's switch off (or on): ``leave_running`` stops, not keeps, its runs."""
++        (self._agents_off.add if off else self._agents_off.discard)(agent_name)
++
++    def leave_running(self, run_ids: Sequence[str]) -> None:
++        """A turn ended and these runs are to carry on. Synchronous. Per live run: one already
++        stopping or finishing is left alone; one whose agent is marked off, or still queued, is
++        stopped as ``stopped_with_turn``; a started one becomes ``background``. Ids with no live
++        run are ignored."""
++        stop: list[LiveRun] = []
++        for run_id in dict.fromkeys(run_ids):
++            run = self._runs.get(run_id)
++            if run is None or run.stop_state is not None or run.finishing is not None:
++                continue
++            if run.agent_name in self._agents_off or run.runner is None:
++                stop.append(run)
++            else:
++                run.background = True
++        if stop:
++            self._begin(stop, [], store.STOPPED_WITH_TURN, self.stop_wait_seconds)
++
++    def background_ids(self, session_id: str) -> list[str]:
++        """The live runs of a chat that were left running."""
++        return [r.id for r in self._runs.values() if r.session_id == session_id and r.background]
++
++    def live_count(self, session_id: str) -> int:
++        """The chat's live runs, queued or started."""
++        return sum(1 for r in self._runs.values() if r.session_id == session_id)
++
++    def stop_background_nowait(self, agent_name: str) -> asyncio.Task | None:
++        """The switch turned off: stop the agent's background runs as ``stopped_by_operator``,
++        without waiting. A running turn's own runs are left to that turn."""
++        runs = [r for r in self._runs.values() if r.agent_name == agent_name and r.background]
++        return self._stop_nowait(runs, [], store.STOPPED_BY_OPERATOR, self.stop_wait_seconds)
++
+     def turn_runs(self, session_id: str) -> list[str]:
+         """The run ids of the chat's latest turn that started one (a copy; empty after a
+         restart). Kept until the chat's next turn starts a run or the record is cleared: by
+@@ -163,8 +220,7 @@ class SubagentManager:
+     async def stop_chat(self, session_id: str, state: str = store.STOPPED_WITH_TURN) -> int:
+         """Stop every live run of a chat (call before deleting it); returns how many."""
+         runs = [r for r in self._runs.values() if r.session_id == session_id]
+-        await self._stop(runs, [], state, self.stop_wait_seconds)
+-        return len(runs)
++        return await self._stop(runs, [], state, self.stop_wait_seconds)
+ 
+     def stop_chat_nowait(self, session_id: str) -> asyncio.Task | None:
+         """``stop_chat`` without the wait: the tail task, or ``None`` (and no task) when the
+@@ -177,8 +233,7 @@ class SubagentManager:
+         runs = [r for r in self._runs.values() if r.agent_name == agent_name]
+         for chat in {r.session_id for r in runs}:
+             self.forget_turn_runs(chat)
+-        await self._stop(runs, [], state, self.stop_wait_seconds)
+-        return len(runs)
++        return await self._stop(runs, [], state, self.stop_wait_seconds)
+ 
+     def stop_agent_nowait(self, agent_name: str) -> asyncio.Task | None:
+         """``stop_agent`` without the wait: the tail task, or ``None`` with no live run."""
+@@ -196,10 +251,25 @@ class SubagentManager:
+         return count
+ 
+     async def drain(self, wait_seconds: float = 3.0) -> None:
+-        """Shutdown: stop everything live with the stop path; returns when all have ended or
+-        after ``wait_seconds``."""
++        """Shutdown: stop everything live with the stop path. Background runs end
++        ``interrupted`` with ``DRAIN_REASON``, the others ``stopped_with_turn``. Returns when all
++        have ended or after ``wait_seconds``, then waits for the touched runs' finish tasks (their
++        client closes), at most ``close_timeout_seconds + 1``."""
+         runs = list(self._runs.values())
+-        await self._stop(runs, [], store.STOPPED_WITH_TURN, wait_seconds)
++        if not runs:
++            return
++        background = [r for r in runs if r.background]
++        rest = [r for r in runs if not r.background]
++        tails = [
++            self._begin(background, [], store.INTERRUPTED, wait_seconds, DRAIN_REASON, True)[0],
++            self._begin(rest, [], store.STOPPED_WITH_TURN, wait_seconds)[0],
++        ]
++        await asyncio.gather(*(self._await_tail(t) for t in tails))
++        finishing = [
++            r.finishing for r in runs if r.finishing is not None and not r.finishing.done()
++        ]
++        if finishing:
++            await asyncio.wait(finishing, timeout=self.close_timeout_seconds + 1)
+ 
+     def reset_for_test(self) -> list[asyncio.Task]:
+         """Cancel and forget everything live; nothing more is written for a forgotten run.
+@@ -215,6 +285,8 @@ class SubagentManager:
+         self._queues.clear()
+         self._limits.clear()
+         self._turn_runs.clear()
++        self._agents_off.clear()
++        self._wake_hook = None
+         self._aux.clear()
+         for task in tasks:
+             try:
+diff --git a/the_one/subagents/tools.py b/the_one/subagents/tools.py
+index cc9c3f90..8376689d 100644
+--- a/the_one/subagents/tools.py
++++ b/the_one/subagents/tools.py
+@@ -338,7 +338,8 @@ class StartSubagentTool(SubagentToolBase):
+             tool_call_id=current_tool_call_id.get(),
+             run_id=run_id,
+         )
+-        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=turn)
++        key = turn.turn_key if turn.turn_key is not None else turn  # M41 F3: the hold, if any
++        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=key)
+         state.agent = None  # the manager owns it now
+         notify_changed(session_id)  # nothing awaits between submit and the return
+         slot = "running" if started else "waiting for a free slot"
+diff --git a/the_one/subagents/wait_tools.py b/the_one/subagents/wait_tools.py
+index 1b4bc0d2..5999d1fc 100644
+--- a/the_one/subagents/wait_tools.py
++++ b/the_one/subagents/wait_tools.py
+@@ -4,10 +4,13 @@
+ Both refuse only when the agent is gone (not when its switch is off), so an agent whose switch
+ was turned off mid-turn can still collect reports and stop what it started.
+ 
+-**A report is delivered once, and only if it is returned.** The wait builds its text first (no
+-``await``), then writes the delivered marks through a held task awaited with ``asyncio.shield``,
+-then returns. A cancel around the mark write clears the marks again, once the write has landed
+-(best effort under a second cancel).
++**A report is delivered once, and only if it is returned.** The wait claims the ended reports it
++has not delivered (``claim_delivered``: one transaction, the caller wins an id or does not)
++through a held task awaited with ``asyncio.shield`` as its last await, then builds its text (no
++``await``) and releases the claimed ids that did not fit. A report another waiter claimed reads
++"already received", even if that waiter later releases it (budget or cancel); it is reachable
++by handle at the next wait. A cancel around the claim, or after it, releases every id this
++call won, once the claim has landed (best effort under a second cancel).
+ 
+ **The result is sized to the parent's budget** (``results.py``), computed at call time from the
+ bound parent's window with the governor's own function, so the governor never clips a report.
+@@ -65,21 +68,37 @@ def _handles(ids: Any) -> list[str]:
+     return out
+ 
+ 
+-async def _deliver(conn: Any, run_ids: list[str]) -> None:
+-    """Mark these reports delivered; if the call is cancelled around it, clear the marks."""
+-    marker = hold(store.mark_delivered(conn, run_ids))
++async def _release(conn: Any, run_ids: list[str]) -> None:
++    """Release claimed reports; a failure is logged (the report stays reachable by handle only
++    after a later release, so this is best effort)."""
+     try:
+-        await asyncio.shield(marker)
++        await store.release_delivered(conn, run_ids)
++    except Exception as exc:  # noqa: BLE001
++        logger.warning("Could not release sub-agent reports (%s)", type(exc).__name__)
++
++
++async def _claim(conn: Any, run_ids: list[str]) -> list[str]:
++    """Claim these reports, returning the ids this call won. The claim is a held task awaited
++    through a shield: if the call is cancelled around it, a held undo waits for the claim's
++    result and releases every id it won."""
++    claim = hold(store.claim_delivered(conn, run_ids))
++    try:
++        return await asyncio.shield(claim)
+     except asyncio.CancelledError:
+ 
+         async def undo() -> None:
+-            await asyncio.wait([marker])  # let the mark land first, then clear it
+-            await store.clear_delivered(conn, run_ids)
++            await asyncio.wait([claim])
++            if not claim.cancelled() and claim.exception() is None:
++                await _release(conn, claim.result())
+ 
+         await asyncio.shield(hold(undo()))
+         raise
+ 
+ 
++def _unclaimed(row: dict) -> bool:
++    return is_ended(row) and not row["delivered_at"]
++
++
+ class WaitForSubagentsTool(SubagentToolBase):
+     name = WAIT_FOR_SUBAGENTS_TOOL_NAME
+     description = (
+@@ -143,19 +162,36 @@ class WaitForSubagentsTool(SubagentToolBase):
+             )
+             for i in targets
+         ]
++        # The claim is the last await before the build: a report goes to one waiter only.
++        want = [i.row["id"] for i in items if i.row is not None and _unclaimed(i.row)]
++        won: list[str] = []
++        if want:
++            try:
++                won = await _claim(conn, want)
++            except asyncio.CancelledError:
++                raise
++            except Exception as exc:  # noqa: BLE001
++                logger.warning("Could not claim sub-agent reports (%s)", type(exc).__name__)
++                raise Refused(DELIVERY_FAILED) from None
++            lost = set(want) - set(won)
++            if lost:  # another waiter has these: say so, deliver nothing
++                stamp = datetime.now(timezone.utc).isoformat()
++                items = [
++                    WaitItem(i.handle, {**i.row, "delivered_at": stamp}, i.last_tool)
++                    if i.row is not None and i.row["id"] in lost
++                    else i
++                    for i in items
++                ]
+         text, delivered = build_wait_result(
+             items, avail_bytes=self._available_bytes(), now=datetime.now(timezone.utc)
+         )
+-        if delivered:
++        left_out = [i for i in won if i not in delivered]
++        if left_out:
+             try:
+-                await _deliver(conn, delivered)
++                await asyncio.shield(hold(_release(conn, left_out)))
+             except asyncio.CancelledError:
++                await asyncio.shield(hold(_release(conn, won)))  # nothing is returned
+                 raise
+-            except Exception as exc:  # noqa: BLE001
+-                logger.warning(
+-                    "Could not mark sub-agent reports delivered (%s)", type(exc).__name__
+-                )
+-                raise Refused(DELIVERY_FAILED) from None
+         return text
+ 
+     def _available_bytes(self) -> int:
+diff --git a/tests/test_chat_search_index.py b/tests/test_chat_search_index.py
+index b291bab2..c905148a 100644
+--- a/tests/test_chat_search_index.py
++++ b/tests/test_chat_search_index.py
+@@ -203,6 +203,12 @@ def _fixture_messages():
+         msg("user", "approved", proposal_event="approved", proposal_id="p1"),
+         msg("assistant", "   "),
+         msg("user", ""),
++        # M41 F3 DD9: a wake message is model-facing text the transcript does not show.
++        msg(
++            "user",
++            "wakeonlyword returned",
++            subagent_wake={"kind": "returned", "handles": ["s1"], "names": ["Scout"]},
++        ),
+     ]
+ 
+ 
+@@ -213,9 +219,17 @@ def test_extract_texts_rules():
+     assert texts[5] == "look at this please"
+     assert texts[7] == "routine prompt text"
+     assert texts[8] == "approved"
++    # Position 11 (the wake message) is skipped, and its position stays taken.
+     assert set(texts) == {1, 4, 5, 7, 8}
+     blob = " ".join(texts.values())
+-    for hidden in ("toolargword", "toolresultword", "thinkword", "system prompt", "image/png"):
++    for hidden in (
++        "toolargword",
++        "toolresultword",
++        "thinkword",
++        "system prompt",
++        "image/png",
++        "wakeonlyword",
++    ):
+         assert hidden not in blob
+ 
+ 
+diff --git a/tests/test_db_api.py b/tests/test_db_api.py
+index 4e4d9a08..b602a8cb 100644
+--- a/tests/test_db_api.py
++++ b/tests/test_db_api.py
+@@ -3951,7 +3951,9 @@ def test_session_summary_keys_are_a_subset_of_the_ws_list_payload() -> None:
+         "busy",
+         "unread",
+         "reply_seq",
++        "subagents_running",
+     }
++    assert summary["subagents_running"] == 0
+     assert summary["busy"] is False
+     assert summary["unread"] is False and summary["reply_seq"] == 0
+     for key in summary:
+diff --git a/tests/test_db_repositories.py b/tests/test_db_repositories.py
+index ca5decc3..bb89fd06 100644
+--- a/tests/test_db_repositories.py
++++ b/tests/test_db_repositories.py
+@@ -2192,6 +2192,19 @@ class TestChatSessionRepository:
+         assert len(survivors) == 1
+         assert survivors[0].id == "s2"
+ 
++    async def test_delete_all_for_agent_with_ids_returns_the_count_and_the_chat_ids(
++        self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
++    ) -> None:
++        """Squawk 0429: Purge now evicts the chats it deleted, so it needs their ids."""
++        await agent_store.save(AgentConfig(name="a1"))
++        await agent_store.save(AgentConfig(name="a2"))
++        for sid, agent in (("s1", "a1"), ("s2", "a1"), ("s3", "a2")):
++            await chat_repo.create(ChatSession(id=sid, agent_name=agent))
++        count, ids = await chat_repo.delete_all_for_agent_with_ids("a1")
++        assert count == 2 and sorted(ids) == ["s1", "s2"]
++        assert [s.id for s in await chat_repo.list(agent_name="a2")] == ["s3"]
++        assert await chat_repo.delete_all_for_agent_with_ids("a1") == (0, [])
++
+     async def test_delete_all_for_agent_empty_is_noop(
+         self, agent_store: SQLiteAgentStore, chat_repo: ChatSessionRepository
+     ) -> None:
+diff --git a/tests/test_llm_provider_cross_provider_history.py b/tests/test_llm_provider_cross_provider_history.py
+index b80b4d2b..07cd9f12 100644
+--- a/tests/test_llm_provider_cross_provider_history.py
++++ b/tests/test_llm_provider_cross_provider_history.py
+@@ -182,6 +182,18 @@ class TestCrossProviderHistoryPureEncoder:
+             for leaked in ("rt-123456", "Morning brief", "web_fetch", planted, "routine_"):
+                 assert leaked not in payload, (type(provider).__name__, leaked)
+ 
++        # M41 F3 DD9: the wake mark is stored only too; a planted handle and name never leave.
++        wake = Message.user("a sub-agent returned")
++        wake.subagent_wake = {
++            "kind": "returned",
++            "handles": ["s-planted-handle"],
++            "names": ["Planted Name"],
++        }
++        for provider in (anthropic_provider, openai_provider, ollama_provider, openrouter_provider):
++            payload = json.dumps(provider._to_api_message(wake), default=str)
++            for leaked in ("s-planted-handle", "Planted Name", "subagent_wake", "checkin"):
++                assert leaked not in payload, (type(provider).__name__, leaked)
++
+     def test_anthropic_encodes_canonical_history_without_error(
+         self,
+         anthropic_provider: AnthropicProvider,
+diff --git a/tests/test_python_module_size.py b/tests/test_python_module_size.py
+index 5a382451..1beb13b0 100644
+--- a/tests/test_python_module_size.py
++++ b/tests/test_python_module_size.py
+@@ -27,11 +27,13 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
+ 
+ # path relative to the_one/ -> ceiling (the line count when the guard landed).
+ ALLOWANCE: dict[str, int] = {
+-    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846 (M41 L1); 4851 (M41 L2); 4856 (M41 L6).
+-    "interfaces/web/api.py": 4856,
+-    # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029, 4039 (M41); 4041 (M41 HAT: info field).
+-    "interfaces/web/app.py": 4041,
+-    # Every repository. 4170 (S20); 4098 (M38 F2 L5); 4116 (S29 L2); 4119 (M41 L2: row reads).
+-    "db/repositories.py": 4119,
++    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846-4856 (M41); 4864 (M41 F3: 0515, 0429).
++    # 4866 (M41 F3 L2: subagents_running in the chat summary).
++    "interfaces/web/api.py": 4866,
++    # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029-4041 (M41); 4049 (M41 F3: squawk 0515).
++    # 4084 (M41 F3 L2: the hold's scope, the wake mark's bind and event, the list key).
++    "interfaces/web/app.py": 4084,
++    # Every repository. 4170 (S20); 4098 (M38); 4116 (S29 L2); 4119 (M41); 4127 (M41 F3: 0429).
++    "db/repositories.py": 4127,
+     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2); 3508 (M41 L2: v64).
+     "db/schema.py": 3508,
+diff --git a/tests/test_subagent_runs_store.py b/tests/test_subagent_runs_store.py
+index 9b294f7b..fd970839 100644
+--- a/tests/test_subagent_runs_store.py
++++ b/tests/test_subagent_runs_store.py
+@@ -192,12 +192,14 @@ async def test_end_run_refuses_a_state_that_is_not_an_ending_and_skips_a_gone_ro
+     assert await _subagent_runs.end_run(conn, "sub_" + "0" * 16, state="done") is False
+ 
+ 
+-async def test_delivered_marks_are_set_once_and_cleared(conn) -> None:
++async def test_a_claim_is_won_once_and_released(conn) -> None:
+     await chat(conn)
+     a, b = await run(conn), await run(conn)
+-    await _subagent_runs.mark_delivered(conn, [])
+-    await _subagent_runs.mark_delivered(conn, [a["id"]])
++    assert await _subagent_runs.claim_delivered(conn, []) == []
++    assert await _subagent_runs.claim_delivered(conn, [a["id"]]) == [a["id"]]
+     stamp = (await _subagent_runs.get(conn, "c1", a["id"]))["delivered_at"]
+     assert stamp is not None
+-    await _subagent_runs.mark_delivered(conn, [a["id"], b["id"]])
++    # a second claim wins only what is still free, in input order
++    assert await _subagent_runs.claim_delivered(conn, [a["id"], b["id"]]) == [b["id"]]
++    assert await _subagent_runs.claim_delivered(conn, [a["id"], b["id"]]) == []
+     assert (await _subagent_runs.get(conn, "c1", a["id"]))["delivered_at"] == stamp
+diff --git a/tests/test_subagent_wake_mark.py b/tests/test_subagent_wake_mark.py
+new file mode 100644
+index 00000000..524abbaa
+--- /dev/null
++++ b/tests/test_subagent_wake_mark.py
+@@ -0,0 +1,38 @@
++"""The wake mark on a user message (M41 F3 L2, DD9): codec, replay, taint and the outside reader.
++
++The chat search skip and the provider payload have their cases in
++``test_chat_search_index.py`` and ``test_llm_provider_cross_provider_history.py``.
++"""
++
++from __future__ import annotations
++
++from types import SimpleNamespace
++
++import pytest
++from _routine_tools_env import NAME, add_chat, asst, call, done, make_agent, run_turn, setup_agent
++
++from the_one.agent._context import TurnContext
++from the_one.agent.taint import SUBAGENT_REPORT_SOURCE, compute_taint
++from the_one.db.codec import (
++    decode_messages,
++    encode_messages,
++    message_from_dict,
++    message_to_dict,
++    messages_to_ui_events,
++    read_subagent_wake,
++)
++from the_one.db.connection import get_connection
++from the_one.db.repositories import AgentNoteRepository
++from the_one.gleepglorp.outside import _typed_text, collect
++from the_one.interfaces.web.app import _bind_turn_user_marks
++from the_one.llm.base import Message, Role, ToolCall
++
++WAKE = {"kind": "returned", "handles": ["s1", "s2"], "names": ["Scout", "Writer"]}
++
++
++def wake_message(text: str = "s1 returned") -> Message:
++    msg = Message.user(text)
++    msg.subagent_wake = dict(WAKE)
++    return msg
++
++
+diff --git a/tests/test_subagents_background.py b/tests/test_subagents_background.py
+new file mode 100644
+index 00000000..cb3bed0d
+--- /dev/null
++++ b/tests/test_subagents_background.py
+@@ -0,0 +1,36 @@
++"""M41 F3 L1 (DD2, DD7, DD11): the manager's background runs, the wake hook, the live-count
++push, Stop all's count and the shutdown drain's two endings."""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++import time
++
++import pytest
++from _subagent_env import ScriptLLM, asst, close_world, make_world
++
++from the_one.db import _session_changes
++from the_one.db import _subagent_runs as store
++from the_one.subagents.manager import DRAIN_REASON, WAKE_STATES
++
++
++@pytest.fixture
++async def w(tmp_path, monkeypatch):
++    world = await make_world(tmp_path, monkeypatch)
++    yield world
++    await close_world(world)
++
++
++def held(**kw) -> ScriptLLM:
++    return ScriptLLM([asst("r")], hold=asyncio.Event(), **kw)
++
++
++# ── leave_running ────────────────────────────────────────────────────────
++
++
++async def test_leave_running_makes_a_started_run_background_and_stops_a_queued_one(w) -> None:
++    started = await w.launch(held(), limit=1)
++    queued = await w.launch(held(), limit=1)
++    assert (started.started, queued.started) == (True, False)
++    w.mgr.leave_running([started.id, queued.id, "sub_" + "0" * 16, started.id])
+diff --git a/tests/test_subagents_hold.py b/tests/test_subagents_hold.py
+new file mode 100644
+index 00000000..bb5e1a57
+--- /dev/null
++++ b/tests/test_subagents_hold.py
+@@ -0,0 +1,32 @@
++"""M41 F3 L2 (DD1, DD2): the hold. A web turn under the chat lock leaves the sub-agents it started
++running when its last call ended clean, and stops them on every other ending; the REST path and
++the sign-in resume have no hold and keep stopping them.
++
++Through the real ``_locked_message_processing`` and the real ``start_subagent`` tool (the
++``make_tool_world`` harness); the parent is a stub whose scripted body starts the runs.
++"""
++
++# ruff: noqa: F811
++from __future__ import annotations
++
++import asyncio
++import contextlib
++from typing import Any
++
++import pytest
++from _subagent_env import ScriptLLM, asst, close_world
++from _subagent_tools_env import ToolWorld, in_turn, make_tool_world
++from test_subagents_wiring import Frames, StubParent, make_session, pause_message
++
++from tests._routine_app import ScriptLLM as _HarnessLLM
++from tests._routine_app import routine_app, wait_for  # noqa: F401
++from the_one.db import _subagent_runs as store
++from the_one.interfaces.web import _subagents_wiring as wiring
++from the_one.interfaces.web import app as web_app
++from the_one.interfaces.web._subagents_wake import Hold, current_hold, live_hold
++from the_one.llm.base import Message, Role, ToolCall
++from the_one.subagents.manager import get_manager
++
++STOPPED = store.STOPPED_WITH_TURN
++
++
+diff --git a/tests/test_subagents_live_record.py b/tests/test_subagents_live_record.py
+index afdfebc0..ae9255d5 100644
+--- a/tests/test_subagents_live_record.py
++++ b/tests/test_subagents_live_record.py
+@@ -255,7 +255,8 @@ async def test_a_stop_between_finish_and_its_first_step_keeps_the_drivers_ending
+     if how == "stop_run":
+         assert await w.mgr.stop_run("c1", run.id, store.STOPPED_BY_OPERATOR) is True
+     elif how == "stop_chat":
+-        assert await w.mgr.stop_chat("c1", state=store.STOPPED_BY_OPERATOR) == 1
++        # a finishing run is not given a stop state, so it is not counted (squawk 0523)
++        assert await w.mgr.stop_chat("c1", state=store.STOPPED_BY_OPERATOR) == 0
+     else:
+         await w.mgr.drain()
+     assert live.stop_state is None  # the stop changed nothing
+diff --git a/tests/test_subagents_wait_tool.py b/tests/test_subagents_wait_tool.py
+index 77d88a4b..7b612fd3 100644
+--- a/tests/test_subagents_wait_tool.py
++++ b/tests/test_subagents_wait_tool.py
+@@ -17,6 +17,7 @@ from the_one.db import _subagent_runs as store
+ from the_one.subagents import results
+ from the_one.subagents import tools as tools_mod
+ from the_one.subagents.manager import get_manager
++from the_one.subagents.wait_tools import WaitForSubagentsTool
+ 
+ START, WAIT, STOP = "start_subagent", "wait_for_subagents", "stop_subagent"
+ 
+@@ -69,7 +70,7 @@ async def test_nothing_to_wait_for_and_a_mix_of_handles_in_one_result(tw) -> Non
+         turn.subagent_runs.append("sub_" + "0" * 16)  # an id with no row is skipped silently
+         assert "nothing to wait for" in await wait(tw)
+         delivered = await ended_row(tw, "old", "old report")
+-        await store.mark_delivered(tw.conn, [delivered["id"]])
++        await store.claim_delivered(tw.conn, [delivered["id"]])
+         await ended_row(tw, "fresh", "fresh report", state=store.STOPPED_BY_AGENT)
+         hold = asyncio.Event()
+         holding(tw, hold)
+diff --git a/tests/test_subagents_wiring.py b/tests/test_subagents_wiring.py
+index 4b8dcb53..8bc1ebdd 100644
+--- a/tests/test_subagents_wiring.py
++++ b/tests/test_subagents_wiring.py
+@@ -178,7 +178,11 @@ ENDINGS = ["reply", "error", "stop", "double-stop", "pause"]
+ 
+ 
+ @pytest.mark.parametrize("ending", ENDINGS)
+-async def test_every_way_a_turn_ends_stops_its_sub_agents(world, monkeypatch, ending) -> None:
++async def test_every_way_a_turn_with_no_hold_ends_stops_its_sub_agents(
++    world, monkeypatch, ending
++) -> None:
++    """The no-hold path (a REST turn, a direct call): ``_process_and_broadcast`` is called
++    directly, so no ``current_hold`` is set. The hold cases are in ``test_subagents_hold.py``."""
+     frames = Frames(monkeypatch, slow_save=0.05 if ending == "double-stop" else 0.0)
+     runs: list = []
+     started = asyncio.Event()
+diff --git a/tests/test_web_list_sessions_projection.py b/tests/test_web_list_sessions_projection.py
+index 34406daf..9f5cf5dd 100644
+--- a/tests/test_web_list_sessions_projection.py
++++ b/tests/test_web_list_sessions_projection.py
+@@ -51,6 +51,9 @@ L10B_FIELDS = ("busy",)
+ # M38 F1 DD8: the stored read state.
+ M38_FIELDS = ("unread", "reply_seq")
+ 
++# M41 F3 DD10: the sub-agents a chat has running.
++M41_FIELDS = ("subagents_running",)
++
+ 
+ def test_projects_pre_f5_fields_unchanged_for_web_native_session() -> None:
+     """A web-native session's projection carries the pre-F5 five fields
+@@ -143,8 +146,8 @@ def test_does_not_project_session_metadata_or_messages() -> None:
+     )
+ 
+ 
+-def test_projection_shape_is_exactly_fourteen_keys() -> None:
+-    """Pin the wire contract to the fourteen documented keys. A new key
++def test_projection_shape_is_exactly_fifteen_keys() -> None:
++    """Pin the wire contract to the fifteen documented keys. A new key
+     appearing here forces a deliberate edit to this test (and a
+     corresponding leg/flight design decision) rather than landing
+     silently.
+diff --git a/tests/test_ws_start_session.py b/tests/test_ws_start_session.py
+index 3908047e..5bd12739 100644
+--- a/tests/test_ws_start_session.py
++++ b/tests/test_ws_start_session.py
+@@ -495,6 +495,25 @@ class TestLeave:
+         assert sid not in app_module._sessions
+         assert await _row_ids() == set()
+ 
++    async def test_the_bound_socket_deleting_its_chat_gets_one_session_deleted(
++        self, recorder: _Recorder
++    ) -> None:
++        """Squawk 0515: the helper broadcasts to the remaining subscribers, so the deleting
++        socket (unsubscribed first) hears its direct reply only."""
++        sid = _sid(9)
++        ws = FakeWebSocket(
++            [
++                _start(sid),
++                WaitFrame("done"),
++                {"action": "delete_session", "session_id": sid},
++                {"action": "list_sessions"},
++            ]
++        )
++        await _run(ws)
++        assert ws.types().count("session_deleted") == 1
++        assert sid not in app_module._sessions
++        assert await _row_ids() == set()
++
+     async def test_the_websocket_delete_removes_the_chats_images(self) -> None:
+         """Sortie 29 leg 2 (AC12): ``delete_session`` goes through ``repo.delete``, which
+         deletes the chat's images; another chat's image stays."""
+diff --git a/missions/41-sub-agents/flights/03-sub-agents-left-running/flight-log.md b/missions/41-sub-agents/flights/03-sub-agents-left-running/flight-log.md
+new file mode 100644
+index 00000000..96b40313
+--- /dev/null
++++ b/missions/41-sub-agents/flights/03-sub-agents-left-running/flight-log.md
+@@ -0,0 +1,2 @@
++# Flight Log: Sub-agents left running
++
+diff --git a/missions/41-sub-agents/flights/03-sub-agents-left-running/flight.md b/missions/41-sub-agents/flights/03-sub-agents-left-running/flight.md
+new file mode 100644
+index 00000000..2d99acd9
+--- /dev/null
++++ b/missions/41-sub-agents/flights/03-sub-agents-left-running/flight.md
+@@ -0,0 +1,3 @@
++# Flight: Sub-agents left running
++
++**Status**: in-flight
+diff --git a/missions/41-sub-agents/flights/03-sub-agents-left-running/legs/01-background-runs.md b/missions/41-sub-agents/flights/03-sub-agents-left-running/legs/01-background-runs.md
+new file mode 100644
+index 00000000..d72b5487
+--- /dev/null
++++ b/missions/41-sub-agents/flights/03-sub-agents-left-running/legs/01-background-runs.md
+@@ -0,0 +1,1 @@
++# Leg: background-runs

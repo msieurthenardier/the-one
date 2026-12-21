@@ -28,6 +28,7 @@
     var trailing = false;
     var runs = [];
     var limit = 0;
+    var wakesPaused = false; // the read's `wakes_paused`: the dock's cap line
     var byHandle = Object.create(null);
     // M41 F2 L4 (DD8): every run seen for this chat, by handle: the current reads merge into it,
     // a full list read (loadAll) replaces it; a current read never forgets an earlier turn's run.
@@ -113,7 +114,11 @@
       var order = Array.prototype.map.call(dock.el.querySelectorAll('[data-run-id]'), function (n) {
         return n.getAttribute('data-run-id');
       });
-      dock.update(runs, { limit: limit });
+      dock.update(runs, {
+        limit: limit,
+        wakesPaused: wakesPaused,
+        agentName: ctx.state.currentAgentName || ''
+      });
       syncTick();
       if (inside && focusLost(document.activeElement)) {
         var target = focusTarget(focusedRun, order);
@@ -140,9 +145,15 @@
       if (said.length) statusEl.textContent = said.join('. ');
     }
 
-    function apply(list, newLimit, silent) {
+    function apply(list, newLimit, silent, paused) {
       var next = list || [];
       announce(next, silent);
+      // The cap line is announced once, when it first appears after the join (M41 F3 L4).
+      var nowPaused = paused === true;
+      if (nowPaused && !wakesPaused && !silent) {
+        statusEl.textContent = App.ui.subagentDock.capText(ctx.state.currentAgentName);
+      }
+      wakesPaused = nowPaused;
       runs = next;
       limit = newLimit || 0;
       byHandle = Object.create(null);
@@ -211,7 +222,8 @@
       App.api.fetchJson(url('?current=1')).then(function (res) {
         if (gen !== generation) return;
         inFlight = false;
-        if (chatState.boundId() === sid) apply(res && res.subagents, res && res.limit, silent === true && !primed);
+        if (chatState.boundId() === sid) apply(res && res.subagents, res && res.limit, silent === true && !primed,
+          res && res.wakes_paused);
         primed = true;
         again();
       }, function (err) {
@@ -236,6 +248,7 @@
       primed = false;
       runs = [];
       limit = 0;
+      wakesPaused = false;
       byHandle = Object.create(null);
       all = Object.create(null);
       known = Object.create(null);

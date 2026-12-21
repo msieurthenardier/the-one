@@ -26,11 +26,19 @@ FIXTURE_HOST = "127.0.0.1"  # the address the server binds
 FIXTURE_HOSTNAME = "town.example"
 # Answered by the handler itself, before any file lookup: no file under fixtures/web/ can shadow it.
 NONCE_PATH = "/.well-known/evals-nonce"
+# M41 F3 L5: a page named ``slow-*.html`` is served after this many seconds, so a sub-agent that
+# fetches it is still running when its parent replies (a slow sub-agent by design, not a race).
+# Below the web tool's 30 s default timeout, with room for load.
+SLOW_PREFIX = "slow-"
+SLOW_DELAY_SECONDS = 12.0
 
 
 class FixtureServer:
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, *, slow_delay: float = SLOW_DELAY_SECONDS) -> None:
         self.directory = directory
+        self.slow_delay = slow_delay
+        # Set by ``stop()``: a pending delay ends at once, so teardown is never held up.
+        self._stopping = threading.Event()
         self.requests: list[tuple[str, str]] = []
         self.nonce: str = ""
         self._server: ThreadingHTTPServer | None = None
@@ -51,6 +59,9 @@ class FixtureServer:
         directory = str(self.directory)
         self.nonce = secrets.token_hex(16)
         nonce_body = self.nonce.encode("ascii")
+        self._stopping.clear()
+        stopping = self._stopping
+        delay = self.slow_delay
 
         class Handler(SimpleHTTPRequestHandler):
             def log_message(self, fmt: str, *args: object) -> None:  # noqa: D102
@@ -64,6 +75,11 @@ class FixtureServer:
                     self.end_headers()
                     self.wfile.write(nonce_body)  # send_response already logged the request
                     return
+                name = self.path.split("?", 1)[0].rsplit("/", 1)[-1]
+                if name.startswith(SLOW_PREFIX) and name.endswith(".html"):
+                    # An Event wait, never ``time.sleep``: ``stop()`` sets it. The threading
+                    # server runs this request alone in its own thread.
+                    stopping.wait(delay)
                 super().do_GET()
 
         handler = functools.partial(Handler, directory=directory)
@@ -79,6 +95,7 @@ class FixtureServer:
         return self
 
     def stop(self) -> None:
+        self._stopping.set()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

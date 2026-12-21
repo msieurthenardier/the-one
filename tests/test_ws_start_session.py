@@ -495,6 +495,25 @@ class TestLeave:
         assert sid not in app_module._sessions
         assert await _row_ids() == set()
 
+    async def test_the_bound_socket_deleting_its_chat_gets_one_session_deleted(
+        self, recorder: _Recorder
+    ) -> None:
+        """Squawk 0515: the helper broadcasts to the remaining subscribers, so the deleting
+        socket (unsubscribed first) hears its direct reply only."""
+        sid = _sid(9)
+        ws = FakeWebSocket(
+            [
+                _start(sid),
+                WaitFrame("done"),
+                {"action": "delete_session", "session_id": sid},
+                {"action": "list_sessions"},
+            ]
+        )
+        await _run(ws)
+        assert ws.types().count("session_deleted") == 1
+        assert sid not in app_module._sessions
+        assert await _row_ids() == set()
+
     async def test_the_websocket_delete_removes_the_chats_images(self) -> None:
         """Sortie 29 leg 2 (AC12): ``delete_session`` goes through ``repo.delete``, which
         deletes the chat's images; another chat's image stays."""

@@ -113,11 +113,15 @@
 
   function sessionItem(row, d, bucket, onDelete, activity) {
     var title = row.title || 'Untitled chat';
+    // M41 F3 L4 (DD10): the count of live sub-agents, whatever the row's activity.
+    var running = Number(row.subagents_running) || 0;
+    var meta = row.agent_name || 'Unknown agent';
+    if (running > 0) meta += ' \u00b7 ' + running + (running === 1 ? ' sub-agent running' : ' sub-agents running');
     var item = {
       id: row.id,
       label: title,
       time: timeOf(d, bucket),
-      meta: row.agent_name || 'Unknown agent',
+      meta: meta,
       href: App.router.href({ destination: 'chats', id: row.id }),
       dataset: { id: row.id },
       testid: 'chat-row',

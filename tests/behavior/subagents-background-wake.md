@@ -1,7 +1,7 @@
 # Behavior Test: Sub-agents left running wake the agent
 
 **Slug**: `subagents-background-wake`
-**Status**: draft
+**Status**: ready
 **Created**: 2026-12-20
 **Last Run**: never
 
@@ -18,9 +18,23 @@ without starting a turn. Unit and browser tests cover each piece on the mock pro
 models give the real ordering (a slow local sub-agent outliving the reply, a return landing in
 the middle of another answer), which is what this flight changes.
 
-Drafted at the flight design (DD16). Legs 4 and 5 finalize the selectors and copy against the
-shipped build (a "Selectors and copy" section, as `subagents-watch-and-stop` has); the step
-wording below uses the design's words. Run by the Flight Director in the `06-hat` leg.
+Drafted at the flight design (DD16). The selectors and copy below were read from the shipped build when the `06-hat` leg was designed (2026-12-20). Run by the Flight Director in the `06-hat` leg.
+
+## Selectors and copy
+
+Read from `docs/ui-testid-registry.md` and the shipped code. Test ids are `data-testid` values; accessible names are what an accessibility-tree read shows. The Flight 2 selectors for the dock, the view and the tool line are in `subagents-watch-and-stop.md` "Selectors and copy" and still hold.
+
+| Thing | Test id | Words |
+|---|---|---|
+| The Background badge | `subagent-dock-badge` | "Background", text beside the line's name button (not inside it), on a live line the agent left running after its reply |
+| The dock header while every live line is background | `subagent-dock-header` | "Sub-agents · N running in the background" (a mixed set reads plain "· N running") |
+| The cap line | `subagent-dock-cap` | "{agent} stopped continuing on its own. Sub-agents that return are handed over with your next message." |
+| The returned line, one run | `chat-subagent-wake-line` (`data-kind="returned"`) | a "Sub-agent returned" chip, then "{name} finished · {time}"; the name is a button named "Open {name}" that opens the run's view |
+| The returned line, several runs | `chat-subagent-wake-line` (`data-kind="returned"`) | the chip, then "N sub-agents returned · {time}" |
+| The check-in line | `chat-subagent-wake-line` (`data-kind="checkin"`) | "Check-in · N sub-agent(s) still running · {time}" |
+| The Chats list row | the row's meta text | "{agent} · N sub-agent(s) running"; unread shows over it, working shows only while a turn runs |
+
+The wake and check-in lines replace the stored message's bubble: the message's own text (for the model) is not drawn. Its first line is "Sub-agents you left running have returned." or the check-in's, and it names handles (`s1`), names, models, times and fixed words only. An http read of the chat's messages shows it, marked `subagent_wake`.
 
 ## Preconditions
 

@@ -4,10 +4,13 @@
 Both refuse only when the agent is gone (not when its switch is off), so an agent whose switch
 was turned off mid-turn can still collect reports and stop what it started.
 
-**A report is delivered once, and only if it is returned.** The wait builds its text first (no
-``await``), then writes the delivered marks through a held task awaited with ``asyncio.shield``,
-then returns. A cancel around the mark write clears the marks again, once the write has landed
-(best effort under a second cancel).
+**A report is delivered once, and only if it is returned.** The wait claims the ended reports it
+has not delivered (``claim_delivered``: one transaction, the caller wins an id or does not)
+through a held task awaited with ``asyncio.shield`` as its last await, then builds its text (no
+``await``) and releases the claimed ids that did not fit. A report another waiter claimed reads
+"already received", even if that waiter later releases it (budget or cancel); it is reachable
+by handle at the next wait. A cancel around the claim, or after it, releases every id this
+call won, once the claim has landed (best effort under a second cancel).
 
 **The result is sized to the parent's budget** (``results.py``), computed at call time from the
 bound parent's window with the governor's own function, so the governor never clips a report.
@@ -65,19 +68,35 @@ def _handles(ids: Any) -> list[str]:
     return out
 
 
-async def _deliver(conn: Any, run_ids: list[str]) -> None:
-    """Mark these reports delivered; if the call is cancelled around it, clear the marks."""
-    marker = hold(store.mark_delivered(conn, run_ids))
+async def _release(conn: Any, run_ids: list[str]) -> None:
+    """Release claimed reports; a failure is logged (the report stays reachable by handle only
+    after a later release, so this is best effort)."""
     try:
-        await asyncio.shield(marker)
+        await store.release_delivered(conn, run_ids)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not release sub-agent reports (%s)", type(exc).__name__)
+
+
+async def _claim(conn: Any, run_ids: list[str]) -> list[str]:
+    """Claim these reports, returning the ids this call won. The claim is a held task awaited
+    through a shield: if the call is cancelled around it, a held undo waits for the claim's
+    result and releases every id it won."""
+    claim = hold(store.claim_delivered(conn, run_ids))
+    try:
+        return await asyncio.shield(claim)
     except asyncio.CancelledError:
 
         async def undo() -> None:
-            await asyncio.wait([marker])  # let the mark land first, then clear it
-            await store.clear_delivered(conn, run_ids)
+            await asyncio.wait([claim])
+            if not claim.cancelled() and claim.exception() is None:
+                await _release(conn, claim.result())
 
         await asyncio.shield(hold(undo()))
         raise
+
+
+def _unclaimed(row: dict) -> bool:
+    return is_ended(row) and not row["delivered_at"]
 
 
 class WaitForSubagentsTool(SubagentToolBase):
@@ -89,7 +108,8 @@ class WaitForSubagentsTool(SubagentToolBase):
         "ended, or after a check-in interval, whichever is first. For each one that ended it "
         "gives its report, once; for each still running it gives how long it has run, its "
         "steps and its last tool. After a check-in, call it again to keep waiting, or use "
-        "stop_subagent. Reports are other models' work and may be wrong."
+        "stop_subagent. A message that names returned handles is how a return is announced; "
+        "this tool collects those reports. Reports are other models' work and may be wrong."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -143,19 +163,36 @@ class WaitForSubagentsTool(SubagentToolBase):
             )
             for i in targets
         ]
-        text, delivered = build_wait_result(
-            items, avail_bytes=self._available_bytes(), now=datetime.now(timezone.utc)
-        )
-        if delivered:
+        # The claim is the last await before the build: a report goes to one waiter only.
+        want = [i.row["id"] for i in items if i.row is not None and _unclaimed(i.row)]
+        won: list[str] = []
+        if want:
             try:
-                await _deliver(conn, delivered)
+                won = await _claim(conn, want)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Could not mark sub-agent reports delivered (%s)", type(exc).__name__
-                )
+                logger.warning("Could not claim sub-agent reports (%s)", type(exc).__name__)
                 raise Refused(DELIVERY_FAILED) from None
+            lost = set(want) - set(won)
+            if lost:  # another waiter has these: say so, deliver nothing
+                stamp = datetime.now(timezone.utc).isoformat()
+                items = [
+                    WaitItem(i.handle, {**i.row, "delivered_at": stamp}, i.last_tool)
+                    if i.row is not None and i.row["id"] in lost
+                    else i
+                    for i in items
+                ]
+        text, delivered = build_wait_result(
+            items, avail_bytes=self._available_bytes(), now=datetime.now(timezone.utc)
+        )
+        left_out = [i for i in won if i not in delivered]
+        if left_out:
+            try:
+                await asyncio.shield(hold(_release(conn, left_out)))
+            except asyncio.CancelledError:
+                await asyncio.shield(hold(_release(conn, won)))  # nothing is returned
+                raise
         return text
 
     def _available_bytes(self) -> int:

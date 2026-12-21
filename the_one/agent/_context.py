@@ -112,6 +112,11 @@ class TurnContext:
     # appends (never sets); the turn's end stops exactly these, and a wait with no ids covers
     # exactly these.
     subagent_runs: list[str] = field(default_factory=list)
+    # M41 F3 L2 (DD2): the key the dock's turn record is filed under: the web hold (several
+    # calls of one turn share it), else None (the context itself is the key).
+    turn_key: object | None = None
+    # M41 F3 L2 (DD9): sources a call is untrusted from its first message (a wake turn).
+    untrusted_sources: list[str] = field(default_factory=list)
 
 
 current_turn: ContextVar[TurnContext | None] = ContextVar("current_turn", default=None)

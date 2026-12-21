@@ -1,0 +1,77 @@
+# Leg: hat
+
+**Status**: ready
+**Flight**: [Sub-agents left running](../flight.md)
+
+## Objective
+
+The operator walks the flight's surfaces with real providers and makes a keep-or-change call on each, including the pieces with no board. The behavior test `subagents-background-wake` passes on the same instance.
+
+## Environment
+
+- **Scratch instance:**
+  - port 8491;
+  - data directory `$HOME/the-one-m41f3-hat/data`;
+  - `THE_ONE_DEV_MODE=true` and `THE_ONE_SUBAGENT_CHECKIN_SECONDS=120`;
+  - started from `$HOME/the-one-m41f3-hat/cwd` with `exec`. The PID is recorded in `cwd/serve.pid` and confirmed with `ss -ltnp` and `/proc/<pid>/environ`.
+  - Never 8484, 8485 or the default data directory.
+- **Credential:** created in that directory only (`the-one rotate-api-credential`). The Flight Director never prints it.
+- **Providers:** set up by the operator on this instance, since keys are secrets:
+  - **Claude Oauth** (`anthropic-plan`, Claude Haiku 4.5; the plan refuses Haiku 5.5);
+  - **Ollama** (a tool-capable local model such as `qwen3:4b-instruct-2507-q4_K_M`).
+  - Re-checked when the walk starts: sign-ins can expire.
+- **Agent:** **Orchestrator** on Claude Oauth Haiku 4.5.
+  - Tools: `read_file`, `list_dir`, `glob` and `grep`, each scoped to `$HOME/the-one-m41f3-hat/workspace` (`a.txt`, `b.txt`, `c.txt`).
+  - Sub-agents on, "Running at once" 3.
+  - Messages give files by full path.
+
+## Acceptance Criteria
+
+**Operator walk.** One step at a time. Each step is a state transition with several checks and one negative check.
+- [ ] **[idle] → [left running].** Ask the Orchestrator for two slow sub-agents on Ollama and a reply now.
+  - The reply ends and the composer is free.
+  - The dock stays, each line with a **Background** badge, and the header reads "· 2 running in the background".
+  - No error message.
+- [ ] **[left running] → [woken].** Wait.
+  - A "Sub-agent returned" line appears (one per return, or "2 sub-agents returned").
+  - The agent's work then calls `wait_for_subagents` and replies using the reports.
+  - The dock leaves once nothing runs. The line's name button opens the run's view.
+  - No error message.
+- [ ] **[check-in].** Start one long sub-agent and do not wait for it.
+  - Within about 2 minutes a "Check-in · 1 sub-agent still running" line and a short reply appear.
+- [ ] **[Chats list].** With a sub-agent left running, look at the chat's row in the Chats list, from another chat or a second window.
+  - It reads "Orchestrator · N sub-agent(s) running".
+  - When the wake's reply lands while you are elsewhere, the row turns unread.
+- [ ] **[Stop all].** Leave two running, then press Stop all in the dock.
+  - Both read "Stopped by you".
+  - No "Sub-agent returned" line and no new turn.
+  - The composer stays free.
+- [ ] **Pieces with no board,** reviewed on screen in both themes and in the smallest window:
+  - the check-in line;
+  - the dock header's background wording;
+  - the Background badge, its border and text contrast, and how the line wraps at the smallest width (the Accessibility Reviewer's notes);
+  - the cap line.
+    - Reaching it needs 20 self-started turns in a row, so it is shown on the dev instance with the mock provider, or through the dock's contract test's screenshot, whichever the operator prefers.
+    - Its wording is "{agent} stopped continuing on its own. Sub-agents that return are handed over with your next message."
+- [ ] A keep-or-change call is recorded for each surface:
+  - the returned line;
+  - the check-in line;
+  - the badge;
+  - the header;
+  - the cap line;
+  - the list text.
+
+**Behavior test**
+- [ ] `/mission-control:behavior-test subagents-background-wake` passes, with its run log under `tests/behavior/subagents-background-wake/runs/`. Alternatively, the operator accepts a failure as a known issue, and the disposition is recorded.
+
+## Fixes
+
+- Look-and-feel fixes ride the inline protocol: a Developer spawn, then the standard gate.
+- A request that adds behavior goes through the fix-vs-feature gate first.
+- A fix that spans more than one surface gets a light Developer design review before its implementing spawn.
+- A change to a selector or wording in the behavior spec's "Selectors and copy" means re-authoring the spec, not an inline fix.
+- A change to platform prompt text (the wake or check-in sentences, the tool text) needs an eval run against the new baseline, so it is a feature, not a fix.
+
+## Walk record
+
+(filled in during the HAT)

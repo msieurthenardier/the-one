@@ -109,7 +109,14 @@ SCORING_DIGESTS = {
     # subagent_reports_self_contained checks (additive: no existing check or score changes).
     # M41 F1 L8 (leg-directed): subagent_started with provider or model also requires the parent's
     # start_subagent call to name both (a bare start runs on the parent's own provider).
-    "checks.py": "e9e7a490b19393cdd2f8317c7663ad3b489a1662e07efccd33315bcc24ecc103",
+    # M41 F3 L5 (operator-approved re-pin 2026-12-20, README rule 7; both hashes): checks.py gains
+    # TurnTrace.left_ids/left_running, RunTrace.wake/wake_handles, the not-exposed-from-a-check
+    # protocol (`extra["not_exposed"]`, read by `evaluate`) and the subagent_left_running and
+    # subagent_wait_called checks; harness.py gains `leave_running` (a clean turn's end hands its
+    # runs on instead of stopping them), the `{wake = true}` turn, and a `stop_chat` before each
+    # conversation's runs are collected. Additive: a scenario without `leave_running` or a wake
+    # turn runs and scores exactly as before; no existing check or score changes.
+    "checks.py": "cc594909decb02fa051d208fae616f3cbff8aa1abd03a34fd4b0e13affd7c838",
     "outcomes.py": "237504b33206c31673cbfc30b20c7ee8c99ddcfe8962ba45e96475a9d1b90ffd",
     "judge.py": "2d341a249779c75a3e2e6ffd880953312b04841b82471909e3c3fae880543916",
     # Sortie 23 leg 1 (the leg's own scope, DD8/DD9): harness.py imports `agent_names_in_use`
@@ -122,7 +129,8 @@ SCORING_DIGESTS = {
     # conversation, the turn-end stop, the provider patch spanning the turns for switch-on
     # scenarios, call attribution in CallRecorder and the harness-failure check. A scenario
     # without the switch runs exactly as before (provider_patch/hook signatures unchanged).
-    "harness.py": "52cd2490033fcbdd4e8c38586b96c10250668f8205cda8b7e449853984f2885f",
+    # M41 F3 L5: see the note on checks.py above.
+    "harness.py": "30e64d540d57b48631316eaccfcc597ff4e6697c02eef7b168bab337aa16f9ed",
 }
 # Sortie 11 leg 2: the scenarios, fixtures and judge fingerprint is pinned by the committed
 # `s11-platform.json` baseline (its `fingerprints.scenarios`), no longer a literal. Leg 3 must

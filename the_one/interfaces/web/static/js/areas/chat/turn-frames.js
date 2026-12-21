@@ -75,11 +75,74 @@
       }
     }
 
+    // The `done` frame. M41 F3 L4 (DD5): a `done` with `continues: true` ends one call of a hold
+    // that goes on (the server runs a continuation for returns that came during it, and always
+    // follows with a terminal frame: another `done`, a `cancelled` or a `system` error). Each
+    // consumer's choice:
+    //   - reply (turnWork.onDone), model-loading line, page-bubble slot: run on every `done`;
+    //   - pendingCutOff: waits for the last `done` (a continuing call is clean, never cut off);
+    //   - proposal cards, fill receipts: wait for the last `done` (the turn is still running);
+    //   - inFlightSessions, ownTurn, Stop control, composer state: untouched (still a turn);
+    //   - a held message: stays held until the last `done`, then goes out as before;
+    //   - session-list refresh, refreshAfterTurn / rejoinForUpdate: wait for the last `done`.
+    // `cancelled` and `system` (error) end the whole hold and are unchanged.
+    function onDone(data) {
+      state.pendingPageBubble = null;
+      ctx.transcript.dropModelLoading();
+      // End of agent step: the reply lands now (only from "working"), before a held
+      // message is sent, so it sits above the queued message's bubble.
+      ctx.turnWork.onDone();
+      if (data.continues) return;
+      // Sortie 30: the cut-off notice follows the reply, before held cards and receipts.
+      if (state.pendingCutOff) {
+        ctx.transcript.addCutOffNotice(state.pendingCutOff.reason, state.pendingCutOff.output_tokens,
+          { withContinue: true, gated: true });
+        state.pendingCutOff = null;
+      }
+      // M36 F2 L6: held proposal cards land after the reply.
+      ctx.proposalCards.turnEnded();
+      ctx.fillReceipts.turnEnded();
+      // AC6: the joined session (activeId); a held message goes out on
+      // the joined path (performSend), never as a start.
+      var sid = chatState.activeId();
+      // F09-02 (client-hold): the held queued message was NOT sent during
+      // the turn — it waited locally. Now the running turn has finished, so
+      // dequeue it and send it via the NORMAL send path. This renders the
+      // user bubble in the correct order (after this turn's response, before
+      // the queued turn's response) and starts the queued turn — the sender's
+      // optimistic render + the backend's sender-exclusion (app.py) align
+      // because it flows through the same path as a normal send.
+      var held = sid && ctx.holdQueue.count(sid) > 0;
+      var canDrain = held && ctx.socket.socketOpen() && !state.rebinding;
+      if (canDrain) {
+        ctx.send.sendHeld(sid);
+      } else {
+        // No held message — normal idle reset.
+        if (sid) {
+          delete state.inFlightSessions[sid];
+          delete state.ownTurn[sid];
+        }
+        ctx.holdQueue.refresh();
+        ctx.send.updateStopControl();
+        ctx.applyComposerState();
+      }
+      ctx.sessionFlow.refreshSessionList();
+      // A session_updated waited for this turn: re-join now (a held message
+      // started a new own turn above, so the wait continues).
+      if (sid && state.refreshAfterTurn[sid] && !state.ownTurn[sid]) {
+        delete state.refreshAfterTurn[sid];
+        ctx.sessionFlow.rejoinForUpdate(sid);
+      }
+    }
+
     function handle(data) {
       if (data.type === 'user') {
         // M10 F05 L05 / M11 F06 L04: visibility and peer_name ride the live event; the
         // transcript's addUserEvent owns the bubble (routine marker, source prefix).
         // A new user message ends the previous turn (its work group closes in place).
+        // M41 F3 L4: a re-join in the gap between two calls of a hold may have opened an empty
+        // group; the wake frame's own turn gets a fresh one below, so the empty one goes first.
+        if (data.subagent_wake && data.session_id === chatState.boundId()) ctx.turnWork.dropEmpty();
         ctx.turnWork.onUserEvent();
         ctx.transcript.addUserEvent(data);
         // M33 F1 L7: a routine run in the bound chat is a turn in flight that this window did
@@ -87,8 +150,11 @@
         // after the bubble. Gated on the frame's own session id, like the chat's other frames.
         // M36 F2 L5: so is the turn after an approved proposal (`approved` only; the
         // `approved_no_turn` and `dismissed` marks start no turn).
-        if ((data.source === 'routine' || data.proposal_event === 'approved') && data.session_id &&
-            data.session_id === chatState.boundId()) {
+        // M41 F3 L4: so is a sub-agent wake or check-in (`subagent_wake`): the server started
+        // the turn, or continues the operator's own hold (then inFlightSessions and ownTurn are
+        // already set; ownTurn is never written here).
+        if ((data.source === 'routine' || data.proposal_event === 'approved' || data.subagent_wake) &&
+            data.session_id && data.session_id === chatState.boundId()) {
           state.inFlightSessions[data.session_id] = true;
           ctx.send.updateStopControl();
           ctx.applyComposerState();
@@ -169,53 +235,7 @@
         // reply so the notice sits directly under it. Broadcast-only; a re-join replays it.
         state.pendingCutOff = data;
       }
-      else if (data.type === 'done') {
-        state.pendingPageBubble = null;
-        ctx.transcript.dropModelLoading();
-        // End of agent step: the reply lands now (only from "working"), before a held
-        // message is sent, so it sits above the queued message's bubble.
-        ctx.turnWork.onDone();
-        // Sortie 30: the cut-off notice follows the reply, before held cards and receipts.
-        if (state.pendingCutOff) {
-          ctx.transcript.addCutOffNotice(state.pendingCutOff.reason, state.pendingCutOff.output_tokens,
-            { withContinue: true, gated: true });
-          state.pendingCutOff = null;
-        }
-        // M36 F2 L6: held proposal cards land after the reply.
-        ctx.proposalCards.turnEnded();
-        ctx.fillReceipts.turnEnded();
-        // AC6: the joined session (activeId); a held message goes out on
-        // the joined path (performSend), never as a start.
-        var sid = chatState.activeId();
-        // F09-02 (client-hold): the held queued message was NOT sent during
-        // the turn — it waited locally. Now the running turn has finished, so
-        // dequeue it and send it via the NORMAL send path. This renders the
-        // user bubble in the correct order (after this turn's response, before
-        // the queued turn's response) and starts the queued turn — the sender's
-        // optimistic render + the backend's sender-exclusion (app.py) align
-        // because it flows through the same path as a normal send.
-        var held = sid && ctx.holdQueue.count(sid) > 0;
-        var canDrain = held && ctx.socket.socketOpen() && !state.rebinding;
-        if (canDrain) {
-          ctx.send.sendHeld(sid);
-        } else {
-          // No held message — normal idle reset.
-          if (sid) {
-            delete state.inFlightSessions[sid];
-            delete state.ownTurn[sid];
-          }
-          ctx.holdQueue.refresh();
-          ctx.send.updateStopControl();
-          ctx.applyComposerState();
-        }
-        ctx.sessionFlow.refreshSessionList();
-        // A session_updated waited for this turn: re-join now (a held message
-        // started a new own turn above, so the wait continues).
-        if (sid && state.refreshAfterTurn[sid] && !state.ownTurn[sid]) {
-          delete state.refreshAfterTurn[sid];
-          ctx.sessionFlow.rejoinForUpdate(sid);
-        }
-      }
+      else if (data.type === 'done') onDone(data);
       else if (data.type === 'cancelled') {
         // F7 L04: cancel — mirror the FULL done reset (binding per design review).
         // The work group folds its pending text and reads "Stopped" (no reply bubble; with no

@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from the_one.db import _subagent_runs, codec
+from the_one.interfaces.web import _subagents_wiring
 from the_one.naming import is_reserved_agent_name
 from the_one.subagents.manager import get_manager
 
@@ -80,6 +81,10 @@ async def set_agent_subagents(name: str, request: Request) -> dict[str, Any]:
         await _subagent_runs.set_agent_settings(conn, name, enabled=body.enabled, limit=body.limit)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+    if body.enabled is False:
+        _subagents_wiring.stop_background(name)
+    elif body.enabled is True:
+        _subagents_wiring.allow_agent(name)
     _store, fresh = await _api._load_agent_or_404(name)
     return {"enabled": fresh.subagents_enabled, "limit": fresh.subagents_limit}
 
@@ -155,17 +160,26 @@ async def list_chat_subagents(session_id: str, request: Request) -> dict[str, An
         rows = await _subagent_runs.list_for_chat(conn, session_id)
         return {"subagents": [_view(r, whole=False) for r in rows]}
     manager = get_manager()
-    rows = await _subagent_runs.get_many(conn, session_id, manager.turn_runs(session_id))
+    # The latest turn's runs plus every live run of the chat (a run left running by an earlier
+    # turn is not in the turn record).
+    ids = list(dict.fromkeys([*manager.turn_runs(session_id), *manager.live_ids(session_id)]))
+    rows = await _subagent_runs.get_many(conn, session_id, ids)
+    background = set(manager.background_ids(session_id))
     counts = await _subagent_runs.tool_call_counts(conn, [r["id"] for r in rows])
     views = []
     for row in rows:
         view = _view(row, whole=False)
+        view["background"] = row["id"] in background
         view["tool_calls"] = counts.get(row["id"], 0)
         activity = await _activity(conn, row)
         if activity is not None:
             view["activity"] = activity
         views.append(view)
-    return {"subagents": views, "limit": manager.limit_for(session_id)}
+    return {
+        "subagents": views,
+        "limit": manager.limit_for(session_id),
+        "wakes_paused": _subagents_wiring.wakes_paused(session_id),  # DD8: the cap was reached
+    }
 
 
 def _decode(pairs: list[tuple[int, str]], run_id: str) -> list[tuple[int, Any]]:

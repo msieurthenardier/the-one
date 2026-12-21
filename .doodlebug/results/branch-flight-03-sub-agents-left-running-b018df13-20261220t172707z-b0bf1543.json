@@ -1,0 +1,115 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/03-sub-agents-left-running"
+  },
+  "run": {
+    "id": "20261220t172707z-b0bf1543",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "57c9a0117de820164ddf4f8afbc62542c0f5e706",
+  "tree": "7bbce359d509a87aa703d9c4b14150c79aeaf33c",
+  "target": "main",
+  "target_source": "config",
+  "base": "8324255339de92f288a8297bccb7560ea366fb31",
+  "created": "2026-12-20T17:27:07Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "ae312ee9a9f9f65a4ec506f28098e9d65979735b21ccaf3314ae721b4039c08e",
+      "counts": {
+        "cases": 15203,
+        "passed": 15191,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 12,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 565,
+        "hash": "4241094b6946529ce0a3141ad67add7603a7115fde28ce12a807c7d2daed70b3",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 565,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "d9c358dc4e5d91966fbdb9f20d7caca272a16cfc",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d9c358dc4e5d91966fbdb9f20d7caca272a16cfc",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "4a26564b09b78f1db06cd92532e0162e755722a7"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/agent/_context.py",
+      "the_one/agent/taint.py",
+      "the_one/db/_chat_search.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/outside.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/subagents_api.py",
+      "the_one/llm/base.py",
+      "the_one/sessions/_locks.py",
+      "the_one/subagents/driver.py",
+      "the_one/subagents/manager.py",
+      "the_one/subagents/results.py",
+      "the_one/subagents/tools.py",
+      "the_one/subagents/wait_tools.py",
+      "tests/test_chat_search_index.py",
+      "tests/test_db_api.py",
+      "tests/test_db_repositories.py",
+      "tests/test_llm_provider_cross_provider_history.py",
+      "tests/test_python_module_size.py",
+      "tests/test_subagent_runs_store.py",
+      "tests/test_subagent_wake_mark.py",
+      "tests/test_subagents_background.py",
+      "tests/test_subagents_hold.py",
+      "tests/test_subagents_live_api.py",
+      "tests/test_subagents_live_record.py",
+      "tests/test_subagents_wait_tool.py"
+    ],
+    "total": 56,
+    "unlisted": 23,
+    "withheld": 2
+  }
+}

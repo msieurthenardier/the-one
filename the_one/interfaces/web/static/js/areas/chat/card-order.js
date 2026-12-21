@@ -73,7 +73,7 @@
     if (node.nodeType !== 1) return false;
     if (node.getAttribute('data-role') === 'user') return true;
     var tid = node.getAttribute('data-testid');
-    if (tid === 'turn-work' || tid === 'chat-approval-line') return true;
+    if (tid === 'turn-work' || tid === 'chat-approval-line' || tid === 'chat-subagent-wake-line') return true;
     if (node.hasAttribute('data-card-kind')) return compare(messagesEl, infoOf(node), info) > 0;
     return false;
   }
