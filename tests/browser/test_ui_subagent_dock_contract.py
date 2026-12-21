@@ -407,6 +407,88 @@ def test_destroy_makes_every_method_a_no_op(engine_page: Page) -> None:
     assert p.evaluate("() => __fetches") == 0
 
 
+# ── M41 F3 L4: left-running runs (the badge, the header, the cap line) ──────────────────
+
+
+def _update_meta(page: Page, runs: list[dict], **meta: object) -> None:
+    page.evaluate(UPDATE_JS, [runs, {"limit": 5, **meta}])
+
+
+def test_a_background_line_shows_the_badge_as_text_outside_the_name_button(
+    engine_page: Page,
+) -> None:
+    p = engine_page
+    _mount(p)
+    _update(
+        p,
+        [
+            _run("sub_1", "alpha", "running", background=True, activity={"kind": "thinking"}),
+            _run("sub_2", "beta", "running", background=False, activity={"kind": "thinking"}),
+            _run("sub_3", "gamma", "done", background=True, ended_at=T0),
+        ],
+    )
+    badge = _line(p, "sub_1").get_by_test_id("subagent-dock-badge")
+    expect(badge).to_have_text("Background")
+    assert badge.evaluate("n => n.className") == "ui-subagent-dock-badge"
+    # Outside the name button, so the accessible names do not change.
+    assert (
+        p.evaluate("() => !!__d.el.querySelector('button [data-testid=subagent-dock-badge]')")
+        is False
+    )
+    expect(p.get_by_role("button", name="alpha", exact=True)).to_have_count(1)
+    expect(p.get_by_role("button", name="Stop alpha")).to_have_count(1)
+    expect(_line(p, "sub_2").get_by_test_id("subagent-dock-badge")).to_have_count(0)
+    expect(_line(p, "sub_3").get_by_test_id("subagent-dock-badge")).to_have_count(0)  # ended
+    # The badge goes when the run is no longer background (an in-place update).
+    _update(p, [_run("sub_1", "alpha", "running", activity={"kind": "thinking"})])
+    expect(p.get_by_test_id("subagent-dock-badge")).to_have_count(0)
+
+
+def test_the_header_says_in_the_background_only_when_every_live_line_is(engine_page: Page) -> None:
+    p = engine_page
+    _mount(p)
+    header = p.get_by_test_id("subagent-dock-header")
+    bg = _run("sub_1", "alpha", "running", background=True, activity={"kind": "thinking"})
+    _update(p, [bg])
+    expect(header).to_have_text("Sub-agents · 1 running in the background")
+    _update(p, [bg, _run("sub_3", "gamma", "done", ended_at=T0)])
+    expect(header).to_have_text("Sub-agents · 1 running in the background · 1 done")
+    # A mixed set (one background line, one live line that is not) reads plain.
+    plain = _run("sub_2", "beta", "running", activity={"kind": "thinking"})
+    _update(p, [bg, plain])
+    expect(header).to_have_text("Sub-agents · 2 running")
+    # A background line plus a waiting background line: every live line is one.
+    waiting = _run("sub_4", "delta", "waiting", background=True, started_at=None)
+    _update(p, [bg, waiting])
+    expect(header).to_have_text("Sub-agents · 1 running in the background · 1 waiting")
+
+
+def test_the_cap_line_shows_with_wakes_paused_and_keeps_the_dock_shown(engine_page: Page) -> None:
+    p = engine_page
+    _mount(p)
+    cap = p.get_by_test_id("subagent-dock-cap")
+    done = _run("sub_1", "alpha", "done", ended_at=T0)
+    # Not paused: no cap line, and the dock hides with no live run (as before).
+    _update_meta(p, [done], agentName="Scout")
+    expect(cap).to_be_hidden()
+    expect(p.get_by_test_id("subagent-dock")).to_be_hidden()
+    # Paused with every run ended: the dock stays, with its ended line and the cap line.
+    _update_meta(p, [done], wakesPaused=True, agentName="Scout")
+    expect(p.get_by_test_id("subagent-dock")).to_be_visible()
+    expect(cap).to_have_text(
+        "Scout stopped continuing on its own. Sub-agents that return are handed over with your next message."
+    )
+    expect(p.get_by_test_id("subagent-dock-line")).to_have_count(1)
+    expect(p.get_by_test_id("subagent-dock-stop-all")).to_be_hidden()
+    # Paused with no run at all: the cap line alone keeps the dock shown.
+    _update_meta(p, [], wakesPaused=True, agentName="Scout")
+    expect(p.get_by_test_id("subagent-dock")).to_be_visible()
+    # Cleared again: the dock and the line go.
+    _update_meta(p, [], agentName="Scout")
+    expect(p.get_by_test_id("subagent-dock")).to_be_hidden()
+    expect(cap).to_be_hidden()
+
+
 def _rgb(css: str) -> tuple[float, float, float]:
     m = re.search(r"rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)", css)
     assert m, css

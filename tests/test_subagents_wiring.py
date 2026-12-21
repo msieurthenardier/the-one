@@ -178,7 +178,11 @@ ENDINGS = ["reply", "error", "stop", "double-stop", "pause"]
 
 
 @pytest.mark.parametrize("ending", ENDINGS)
-async def test_every_way_a_turn_ends_stops_its_sub_agents(world, monkeypatch, ending) -> None:
+async def test_every_way_a_turn_with_no_hold_ends_stops_its_sub_agents(
+    world, monkeypatch, ending
+) -> None:
+    """The no-hold path (a REST turn, a direct call): ``_process_and_broadcast`` is called
+    directly, so no ``current_hold`` is set. The hold cases are in ``test_subagents_hold.py``."""
     frames = Frames(monkeypatch, slow_save=0.05 if ending == "double-stop" else 0.0)
     runs: list = []
     started = asyncio.Event()

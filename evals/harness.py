@@ -52,7 +52,7 @@ from evals.fixtures import (
     KBFixtures,
 )
 from evals.models import Preset, effective_values, provider_row
-from evals.scenario import PageTurn, Scenario, StepTurn, Variant, expand
+from evals.scenario import PageTurn, Scenario, StepTurn, Variant, WakeTurn, expand
 
 FS_TOOLS = (
     "read_file",
@@ -881,7 +881,9 @@ class Harness:
     ) -> None:
         """A switch-on conversation's end: read its sub-agent rows and their stored steps into
         the trace, then delete the chat row (the rows go by cascade). Called after the turn's
-        ``end_turn``, so every run has ended and its steps are final."""
+        ``end_turn`` (or, for a conversation that left runs running, after ``stop_chat`` here),
+        so every run has ended and its steps are final."""
+        await sas.stop_chat(session_id)
         trace.subagents.extend(await sas.collect_runs(conn, session_id, conversation))
         await sas.delete_chat(conn, session_id)
         open_chats.remove((session_id, conversation))
@@ -953,10 +955,29 @@ class Harness:
                     for turn in turns:
                         is_step = isinstance(turn, StepTurn)
                         is_page = isinstance(turn, PageTurn)
+                        wake_user = ""
+                        if isinstance(turn, WakeTurn):
+                            # The app's own message, played when the runs the previous turn left
+                            # running have returned; a turn with nothing to say is skipped, is
+                            # not in ``trace.turns`` and ends the conversation (never a failure).
+                            prev = trace.turns[-1] if trace.turns else None
+                            left = prev.left_ids if prev is not None else []
+                            rows = await sas.await_wake(conn, session_id, left, self.turn_timeout)
+                            trace.wake = rows is not None
+                            if rows is None:
+                                break
+                            from the_one.subagents import results as sub_results
+
+                            wake_user = sub_results.wake_text(rows)
+                            trace.wake_handles = [
+                                sub_results.handle_of(r) for r in rows[: sub_results.WAKE_LINE_CAP]
+                            ]
                         tt = TurnTrace(
                             conversation=ci,
                             index=turn_index,
-                            user="" if is_step else (turn.text if is_page else turn),
+                            user=wake_user
+                            if wake_user
+                            else ("" if is_step else (turn.text if is_page else turn)),
                             skip_empty_reply=sc.skip_empty_final_reply,
                             step=turn.kind if is_step else None,
                             page=dict(turn.page) if is_page else None,
@@ -988,20 +1009,39 @@ class Harness:
                                 "line": tt.page["line"],
                                 "descriptor": tt.page.get("descriptor"),
                             }
+                        if wake_user:
+                            from the_one.agent.taint import SUBAGENT_REPORT_SOURCE
+
+                            turn_ctx.untrusted_sources = [SUBAGENT_REPORT_SOURCE]
                         token = current_turn.set(turn_ctx)
+                        ended_cleanly = False
                         try:
                             async with asyncio.timeout(self.turn_timeout):
                                 async for msg in agent.step(text, **page_kw):
                                     tt.messages.append(msg)
+                            ended_cleanly = True
                         except TimeoutError:
                             attempt.model_failure = f"turn timed out after {self.turn_timeout:.0f}s"
                         finally:
                             current_turn.reset(token)
                             if sc.subagents_enabled:
                                 # As the app does when a reply ends, outside the time limit: a
-                                # turn that timed out or failed leaves no sub-agent running.
+                                # turn that timed out or failed leaves no sub-agent running. With
+                                # ``leave_running`` a clean end hands them on, as the app does.
                                 try:
-                                    await sas.end_turn(turn_ctx.subagent_runs)
+                                    if (
+                                        sc.leave_running
+                                        and ended_cleanly
+                                        and tt.has_final_reply
+                                        and not attempt.model_failure
+                                        and getattr(agent, "_deferred_tool_calls", None) is None
+                                    ):
+                                        tt.left_ids = sas.leave_running(
+                                            turn_ctx.subagent_runs, session_id
+                                        )
+                                        tt.left_running = len(tt.left_ids)
+                                    else:
+                                        await sas.end_turn(turn_ctx.subagent_runs)
                                 except Exception as exc:  # noqa: BLE001 - a harness fault
                                     attempt.exc = attempt.exc or exc
                             attempt.turn_s.append(round(time.monotonic() - t0, 3))

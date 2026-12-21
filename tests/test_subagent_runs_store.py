@@ -192,20 +192,22 @@ async def test_end_run_refuses_a_state_that_is_not_an_ending_and_skips_a_gone_ro
     assert await _subagent_runs.end_run(conn, "sub_" + "0" * 16, state="done") is False
 
 
-async def test_delivered_marks_are_set_once_and_cleared(conn) -> None:
+async def test_a_claim_is_won_once_and_released(conn) -> None:
     await chat(conn)
     a, b = await run(conn), await run(conn)
-    await _subagent_runs.mark_delivered(conn, [])
-    await _subagent_runs.mark_delivered(conn, [a["id"]])
+    assert await _subagent_runs.claim_delivered(conn, []) == []
+    assert await _subagent_runs.claim_delivered(conn, [a["id"]]) == [a["id"]]
     stamp = (await _subagent_runs.get(conn, "c1", a["id"]))["delivered_at"]
     assert stamp is not None
-    await _subagent_runs.mark_delivered(conn, [a["id"], b["id"]])
+    # a second claim wins only what is still free, in input order
+    assert await _subagent_runs.claim_delivered(conn, [a["id"], b["id"]]) == [b["id"]]
+    assert await _subagent_runs.claim_delivered(conn, [a["id"], b["id"]]) == []
     assert (await _subagent_runs.get(conn, "c1", a["id"]))["delivered_at"] == stamp
+    await _subagent_runs.release_delivered(conn, [a["id"]])
+    await _subagent_runs.release_delivered(conn, [])
+    assert (await _subagent_runs.get(conn, "c1", a["id"]))["delivered_at"] is None
     assert (await _subagent_runs.get(conn, "c1", b["id"]))["delivered_at"] is not None
-    await _subagent_runs.clear_delivered(conn, [a["id"], b["id"]])
-    await _subagent_runs.clear_delivered(conn, [])
-    for r in (a, b):
-        assert (await _subagent_runs.get(conn, "c1", r["id"]))["delivered_at"] is None
+    assert await _subagent_runs.claim_delivered(conn, [a["id"]]) == [a["id"]]  # wins again
 
 
 async def test_the_startup_sweep_interrupts_only_live_runs(conn) -> None:

@@ -27,7 +27,7 @@ An agent has six tabs in all:
 - **General**: the settings above.
 - **Rules and notes**: standing rules you write, and notes the agent keeps.
 - **Knowledge**: which knowledge bases it can search.
-- **Tools**: its built-in tools, MCP servers, secrets and a **Sub-agents** section (a switch and a limit).
+- **Tools**: its built-in tools, MCP servers, secrets and a **Sub-agents** section (a switch and a limit; they may run on after a reply).
 - **Routines**: prompts it runs on a schedule.
 - **Self-configuration**: whether it may edit its own prompt and routines.
 
@@ -37,7 +37,7 @@ Rules, notes and routines need a saved agent, so on a new agent they ask you to 
 
 ## Chatting with an agent
 
-A saved agent has a **Chat** button at the top of its settings that starts a new chat with it. In a small window it is under **More actions** (the three dots). You can also start one from Chats.
+A saved agent has a **Chat** button at the top of its settings that starts a new chat with it. In a small window it is under **More actions** (the three dots).
 
 ## Purge and delete
 

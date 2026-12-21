@@ -3104,6 +3104,25 @@
   .ui-notice-icon { display: inline-flex; flex: none; }
   .ui-notice-body { flex: 0 1 auto; min-width: 0; }
   .ui-notice-action { margin-left: auto; flex: none; }
+  /* The sub-agent wake line (M41 F3 HAT fix 1): one left-aligned muted line of text. The run's
+     name is a ghost button restyled to read as inline text of the line (no chrome). */
+  .ui-notice--wake { align-self: flex-start; }
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open,
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open:hover {
+    display: inline;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open:hover { text-decoration: underline; }
 
   /* --- Change table (M36 F2 L6): label, then Now and Proposed (or Proposed alone) --- */
   .ui-change-table {
@@ -3528,6 +3547,29 @@
     font-size: var(--font-size-body-sm);
   }
   .ui-subagent-dock-line + .ui-subagent-dock-line { border-top: 1px solid var(--border); }
+  /* The name button and, for a run left running, its Background badge (text, not colour alone). */
+  .ui-subagent-dock-who {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .ui-subagent-dock-badge {
+    flex: 0 0 auto;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+    white-space: nowrap;
+  }
+  .ui-subagent-dock-cap {
+    margin: 0;
+    padding: var(--space-1) var(--space-3);
+    border-bottom: 1px solid var(--border);
+    font-size: var(--font-size-caption);
+    color: var(--fg-secondary);
+  }
   .ui-subagent-dock-line .ui-subagent-dock-name {
     justify-self: start;
     max-width: 100%;
@@ -3557,7 +3599,7 @@
       grid-template-columns: minmax(0, 1fr) auto;
       row-gap: 0;
     }
-    .ui-subagent-dock-name { grid-column: 1; grid-row: 1; }
+    .ui-subagent-dock-who { grid-column: 1; grid-row: 1; flex-wrap: wrap; }
     .ui-subagent-dock-stop { grid-column: 2; grid-row: 1; }
     .ui-subagent-dock-model { grid-column: 1 / -1; grid-row: 2; }
     .ui-subagent-dock-state { grid-column: 1 / -1; grid-row: 3; }

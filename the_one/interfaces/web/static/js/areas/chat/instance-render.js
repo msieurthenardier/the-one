@@ -118,7 +118,9 @@
         // (`unread` and the `reply_seq` it was computed from; connector chats are never unread).
         busy: !!s.busy,
         unread: !!s.unread,
-        reply_seq: s.reply_seq || 0
+        reply_seq: s.reply_seq || 0,
+        // M41 F3 L4: how many sub-agents the chat has live (the row's meta says so).
+        subagents_running: s.subagents_running || 0
       };
     }
 

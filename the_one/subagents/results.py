@@ -204,3 +204,95 @@ def build_wait_result(
             texts[i] = held[i]
     text = SEPARATOR.join(t for t in texts if t is not None)
     return cut_bytes(text, avail_bytes), delivered
+
+
+# ── the self-started turn's own texts (M41 F3 DD4, DD6) ───────────────────────────────────
+# Platform prompt text (leg 5 settles the wording with the eval run). Neither text carries
+# anything a sub-agent wrote: no last tool name, no error reason, no report, no task. The name
+# is the model's own choice for the run, so it is clipped and has its line breaks stripped.
+
+WAKE_LINE_CAP = 20  # the per-call start bound (tools.MAX_STARTS_PER_TURN)
+NAME_CLIP = 60
+WAKE_SENTENCE = "Sub-agents you left running have returned."
+CHECKIN_SENTENCE = (
+    "Wait for them, stop one with stop_subagent, or carry on; you will be told when they return."
+)
+
+
+# The endings that wake the agent (a returning, not a stopped or interrupted, run).
+WAKE_STATES = (
+    store.DONE,
+    store.ERROR,
+    store.NEEDS_SIGN_IN,
+    store.STEP_LIMIT,
+    store.OUT_OF_ROOM,
+)
+
+
+def wake_rows(rows: list[dict]) -> list[dict]:
+    """The rows a wake names: a returning ending (``WAKE_STATES``) whose report the agent has
+    not collected. Shared by the wake scheduler and the eval harness, so neither copies the
+    other."""
+    return [r for r in rows if r["state"] in WAKE_STATES and not r["delivered_at"]]
+
+
+def clip_name(name: object) -> str:
+    """A run's model-chosen name on one line, at most ``NAME_CLIP`` characters."""
+    text = " ".join(str(name).split())
+    return text if len(text) <= NAME_CLIP else text[: NAME_CLIP - 1].rstrip() + "…"
+
+
+def _more(count: int) -> str:
+    return f"and {count} more"
+
+
+def _returned_lines(rows: list[dict]) -> list[str]:
+    shown = rows[:WAKE_LINE_CAP]
+    lines = [
+        f'{handle_of(r)} "{clip_name(r["name"])}": {ending_words(r["state"], None)}' for r in shown
+    ]
+    if len(rows) > len(shown):
+        lines.append(_more(len(rows) - len(shown)))
+    return lines
+
+
+def wake_text(rows: list[dict]) -> str:
+    """The returned-turn message: one sentence, a line per run (handle, name, ending) and how to
+    collect the reports. At most ``WAKE_LINE_CAP`` lines, then "and N more"."""
+    handles = ", ".join(f'"{handle_of(r)}"' for r in rows[:WAKE_LINE_CAP])
+    return "\n".join(
+        [
+            WAKE_SENTENCE,
+            *_returned_lines(rows),
+            f"Collect their reports with wait_for_subagents(ids=[{handles}]).",
+        ]
+    )
+
+
+def _running_line(row: dict, now: datetime) -> str:
+    started = row.get("started_at")
+    run_time = "waiting"
+    if started:
+        try:
+            run_time = elapsed_words((now - datetime.fromisoformat(started)).total_seconds())
+        except (TypeError, ValueError):
+            pass
+    return (
+        f'{handle_of(row)} "{clip_name(row["name"])}" (model {row["model"]}): {run_time}, '
+        f"{row['step_count']} steps"
+    )
+
+
+def checkin_text(rows: list[dict], pending_rows: list[dict], now: datetime) -> str:
+    """The check-in message: a line per background run, one sentence, then the returned runs'
+    lines when there are any. Each list is capped at ``WAKE_LINE_CAP``."""
+    shown = rows[:WAKE_LINE_CAP]
+    lines = [f"Your sub-agents are still running: {len(rows)}."]
+    lines += [_running_line(r, now) for r in shown]
+    if len(rows) > len(shown):
+        lines.append(_more(len(rows) - len(shown)))
+    lines.append(CHECKIN_SENTENCE)
+    if pending_rows:
+        lines.append("These have returned since:")
+        lines += _returned_lines(pending_rows)
+    return "\n".join(lines)

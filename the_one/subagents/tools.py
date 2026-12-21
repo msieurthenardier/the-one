@@ -201,9 +201,12 @@ class StartSubagentTool(SubagentToolBase):
         "tools (but not these sub-agent tools, notes or routines) and runs on your provider "
         "and model unless you name `model` (your provider) or both `provider` and `model`; "
         "`provider` alone is refused. The app does not know which model is good at what. This "
-        "returns at once with a handle (s1, s2, ...). Wait for your sub-agents with "
-        "wait_for_subagents before you reply: any still running when you finish are stopped. "
-        "After an interruption, check on earlier sub-agents by naming their handles to "
+        "returns at once with a handle (s1, s2, ...). When your reply needs their reports, wait "
+        "for them with wait_for_subagents first. Otherwise you may reply and leave them "
+        "running: you will be told when they return, then collect their reports with "
+        "wait_for_subagents and their handles. You will also be told at each check-in while "
+        "they run. One still waiting for a slot when you reply is stopped. After an "
+        "interruption, check on earlier sub-agents by naming their handles to "
         "wait_for_subagents. A report is another model's work and may be wrong; check what "
         "matters."
     )
@@ -338,7 +341,8 @@ class StartSubagentTool(SubagentToolBase):
             tool_call_id=current_tool_call_id.get(),
             run_id=run_id,
         )
-        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=turn)
+        key = turn.turn_key if turn.turn_key is not None else turn  # M41 F3: the hold, if any
+        started = get_manager().submit(row, state.agent, task, agent_name, limit, turn_key=key)
         state.agent = None  # the manager owns it now
         notify_changed(session_id)  # nothing awaits between submit and the return
         slot = "running" if started else "waiting for a free slot"

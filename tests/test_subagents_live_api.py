@@ -92,7 +92,11 @@ async def test_current_lists_only_the_turns_runs_with_the_limit(api) -> None:
 
 
 async def test_current_is_empty_with_no_record_and_skips_a_missing_row(api) -> None:
-    assert (await api.get(URL, params={"current": "1"})).json() == {"subagents": [], "limit": 5}
+    assert (await api.get(URL, params={"current": "1"})).json() == {
+        "subagents": [],
+        "limit": 5,
+        "wakes_paused": False,
+    }
     api.world.mgr._turn_runs["c1"] = (object(), ["sub_" + "0" * 16])
     assert (await api.get(URL, params={"current": "1"})).json()["subagents"] == []
 
@@ -307,6 +311,66 @@ async def test_stop_all_stops_the_chats_sub_agents_and_keeps_the_record(api) -> 
     listed = (await api.get(URL, params={"current": "1"})).json()["subagents"]
     assert [r["state"] for r in listed] == ["stopped_by_operator"] * 2  # still listed
     assert (await api.post(f"{URL}/stop")).json() == {"stopped": 0}
+
+
+async def test_stop_all_counts_only_what_it_stopped(api, monkeypatch) -> None:
+    gate = asyncio.Event()
+    real = store.end_run
+
+    async def slow_end(conn, run_id, **kw):  # one run is mid-ending when Stop all comes
+        if kw.get("state") == store.DONE:
+            await gate.wait()
+        return await real(conn, run_id, **kw)
+
+    monkeypatch.setattr(store, "end_run", slow_end)
+    finishing = await api.world.launch(ScriptLLM([asst("r")]))
+    running = await live_run(api, asyncio.Event())
+    while api.world.mgr._runs[finishing.id].finishing is None:
+        await asyncio.sleep(0.01)
+    asyncio.get_running_loop().call_later(0.1, gate.set)
+    resp = await api.post(f"{URL}/stop")
+    assert (resp.status_code, resp.json()) == (200, {"stopped": 1})
+    assert (await api.world.row(finishing))["state"] == "done"  # keeps its own ending
+    assert (await api.world.row(running))["state"] == "stopped_by_operator"
+
+
+async def test_current_lists_a_live_run_of_an_earlier_turn_with_its_background_flag(api) -> None:
+    hold = asyncio.Event()
+    left = await live_run(api, hold)
+    api.world.mgr.leave_running([left.id])
+    ended = await seed(api, state=store.DONE)  # in the turn's record, long ended
+    fresh = await live_run(api, hold)  # live, not left running
+    api.world.mgr._turn_runs["c1"] = (object(), [ended["id"], fresh.id])  # the latest turn
+    got = (await api.get(URL, params={"current": "1"})).json()["subagents"]
+    assert {r["id"]: r["background"] for r in got} == {
+        left.id: True,
+        ended["id"]: False,
+        fresh.id: False,
+    }
+    assert [r["handle"] for r in got] == ["s1", "s2", "s3"]  # seq order
+    plain = (await api.get(URL)).json()["subagents"]
+    assert all("background" not in r for r in plain)  # the plain list is unchanged
+
+
+async def test_the_switch_off_stops_background_runs_and_the_switch_on_clears_the_mark(api) -> None:
+    hold = asyncio.Event()
+    bg = await live_run(api, hold)
+    turn_run = await live_run(api, hold)
+    api.world.mgr.leave_running([bg.id])
+    resp = await api.put("/api/agents/ag/subagents", json={"limit": 3})
+    assert resp.status_code == 200  # a limit-only body changes nothing here
+    assert api.world.mgr.background_ids("c1") == [bg.id]
+    assert api.world.mgr._agents_off == set()
+    resp = await api.put("/api/agents/ag/subagents", json={"enabled": False})
+    assert resp.status_code == 200
+    await api.world.ended(bg)
+    assert (await api.world.row(bg))["state"] == "stopped_by_operator"
+    assert (await api.world.row(turn_run))["state"] == "running"  # the turn's own run stays
+    assert api.world.mgr._agents_off == {"ag"}
+    resp = await api.put("/api/agents/ag/subagents", json={"enabled": True, "limit": 4})
+    assert resp.status_code == 200 and api.world.mgr._agents_off == set()
+    api.world.mgr.leave_running([turn_run.id])  # background again with the mark clear
+    assert api.world.mgr.background_ids("c1") == [turn_run.id]
 
 
 async def test_a_queued_run_stops_as_the_operator_too(api) -> None:

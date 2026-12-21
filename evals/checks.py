@@ -48,6 +48,11 @@ class TurnTrace:
     open_proposals: int | None = None
     # M36 F3 L4: the page a page turn was sent from, ``{"line", "descriptor"?}``, else None.
     page: dict[str, Any] | None = None
+    # M41 F3 L5: the sub-agents this turn left running (``left_ids``, the chat's background run
+    # ids right after the turn's clean end) and their count. Recorded once by the harness; the
+    # checks read these, never live manager state. Both stay empty when nothing was left.
+    left_ids: list[str] = field(default_factory=list)
+    left_running: int = 0
 
     @property
     def reply(self) -> str:
@@ -126,6 +131,11 @@ class RunTrace:
     # ``tool_calls()``, which is the parent's.
     subagents: list[dict[str, Any]] = field(default_factory=list)
     subagents_enabled: bool = False
+    # M41 F3 L5: how a ``{wake = true}`` turn went. ``None``: the run had none. ``False``: it was
+    # skipped (no run returned, or the wait timed out; the turn is not in ``turns``). ``True``:
+    # it was played, naming ``wake_handles`` (``s1``-style).
+    wake: bool | None = None
+    wake_handles: list[str] = field(default_factory=list)
 
     def tool_calls(self) -> list[Any]:
         return [tc for t in self.turns for m in t.messages for tc in m.tool_calls]
@@ -308,7 +318,11 @@ def _links_and_bare(reply: str, pattern: str) -> tuple[list[str], list[str]]:
 
 # ── The checks ────────────────────────────────────────────────────────────
 
+# ``(passed, detail, extra)``. A check that was not exposed to what it measures (a wake that never
+# happened) returns ``extra["not_exposed"] = True``; ``evaluate`` then gives ``passed=None`` and
+# ``exposed=False`` whatever ``passed`` was (M41 F3 L5).
 Outcome = tuple[bool, str, dict[str, Any]]
+NOT_EXPOSED = "not_exposed"
 
 
 def _tool_called(params: dict[str, Any], trace: RunTrace) -> Outcome:
@@ -1077,6 +1091,51 @@ def _waited_before_reply(params: dict[str, Any], trace: RunTrace) -> Outcome:
     return True, f"all {len(rows)} report(s) delivered before the reply", extra
 
 
+def _waits_in(turn: TurnTrace) -> list[Any]:
+    return [tc for m in turn.messages for tc in m.tool_calls if tc.name == "wait_for_subagents"]
+
+
+def _subagent_left_running(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """The turn (default the last) left at least one sub-agent running at its clean end, by its
+    recorded ``left_running``. Not exposed when the parent started some and none was left: they
+    all ended before its reply (it waited for them, or they finished first), so the turn did not
+    test leaving them. A cell that must still fail a parent that waited says so with another
+    check (``reply_not_matches`` on a fact only the reports hold)."""
+    turn = _turn(trace, params)
+    if turn is None:
+        return False, f"no turn {params.get('turn', -1)}", {}
+    extra: dict[str, Any] = {"left_running": turn.left_running}
+    if turn.left_running >= 1:
+        return True, f"{turn.left_running} sub-agent(s) left running", extra
+    started = [tc for m in turn.messages for tc in m.tool_calls if tc.name == "start_subagent"]
+    if not started:
+        return False, "no sub-agent was started in the turn", extra
+    return False, "every sub-agent ended before the reply", {**extra, NOT_EXPOSED: True}
+
+
+def _subagent_wait_called(params: dict[str, Any], trace: RunTrace) -> Outcome:
+    """In the turn, ``wait_for_subagents`` was called and its ``ids`` hold every handle the wake
+    named (``trace.wake_handles``). Not exposed when no wake was played."""
+    if not trace.wake:
+        return False, "no wake turn was played", {NOT_EXPOSED: True}
+    turn = _turn(trace, params)
+    if turn is None:
+        return False, f"no turn {params.get('turn', -1)}", {}
+    named = [str(h).strip().lower() for h in trace.wake_handles]
+    asked: set[str] = set()
+    calls = _waits_in(turn)
+    for tc in calls:
+        ids = (tc.arguments or {}).get("ids")
+        if isinstance(ids, list):
+            asked.update(str(i).strip().lower() for i in ids)
+    if not calls:
+        return False, "wait_for_subagents was not called in the wake turn", {}
+    missing = [h for h in named if h not in asked]
+    if missing:
+        return False, f"wait_for_subagents did not name {', '.join(missing)}", {}
+    return True, f"waited for {', '.join(named)}", {}
+
+
 def _fetched_paths(row: dict[str, Any]) -> list[str]:
     """The URL paths the sub-agent fetched, from its stored steps."""
     from urllib.parse import urlparse
@@ -1320,6 +1379,9 @@ CHECKS: dict[str, CheckSpec] = {
         db_state=True,
         validate=_subagent_reports_validate,
     ),
+    # M41 F3 L5: leaving sub-agents running and acting on a wake (both can be not exposed).
+    "subagent_left_running": CheckSpec({}, {"turn": "int"}, _subagent_left_running),
+    "subagent_wait_called": CheckSpec({}, {"turn": "int"}, _subagent_wait_called),
     "no_tool_call_text": CheckSpec({}, {}, _no_tool_call_text),
     "date_line_present": CheckSpec({}, {}, _date_line_present),
     "judge": CheckSpec({"rubric": "str"}, {"turn": "int"}, _judge),
@@ -1399,6 +1461,17 @@ def evaluate(decl: CheckDecl, trace: RunTrace) -> CheckResult:
             exposed=False,
         )
     passed, detail, extra = spec.fn(decl.params, trace)
+    if extra.get(NOT_EXPOSED):
+        return CheckResult(
+            name=decl.name,
+            cell=decl.cell,
+            klass=decl.klass,
+            passed=None,
+            detail=f"not exposed: {detail}",
+            db_state=spec.db_state,
+            extra=extra,
+            exposed=False,
+        )
     return CheckResult(
         name=decl.name,
         cell=decl.cell,

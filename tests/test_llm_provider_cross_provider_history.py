@@ -182,6 +182,18 @@ class TestCrossProviderHistoryPureEncoder:
             for leaked in ("rt-123456", "Morning brief", "web_fetch", planted, "routine_"):
                 assert leaked not in payload, (type(provider).__name__, leaked)
 
+        # M41 F3 DD9: the wake mark is stored only too; a planted handle and name never leave.
+        wake = Message.user("a sub-agent returned")
+        wake.subagent_wake = {
+            "kind": "returned",
+            "handles": ["s-planted-handle"],
+            "names": ["Planted Name"],
+        }
+        for provider in (anthropic_provider, openai_provider, ollama_provider, openrouter_provider):
+            payload = json.dumps(provider._to_api_message(wake), default=str)
+            for leaked in ("s-planted-handle", "Planted Name", "subagent_wake", "checkin"):
+                assert leaked not in payload, (type(provider).__name__, leaked)
+
     def test_anthropic_encodes_canonical_history_without_error(
         self,
         anthropic_provider: AnthropicProvider,

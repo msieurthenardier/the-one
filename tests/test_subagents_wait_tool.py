@@ -17,6 +17,7 @@ from the_one.db import _subagent_runs as store
 from the_one.subagents import results
 from the_one.subagents import tools as tools_mod
 from the_one.subagents.manager import get_manager
+from the_one.subagents.wait_tools import WaitForSubagentsTool
 
 START, WAIT, STOP = "start_subagent", "wait_for_subagents", "stop_subagent"
 
@@ -69,7 +70,7 @@ async def test_nothing_to_wait_for_and_a_mix_of_handles_in_one_result(tw) -> Non
         turn.subagent_runs.append("sub_" + "0" * 16)  # an id with no row is skipped silently
         assert "nothing to wait for" in await wait(tw)
         delivered = await ended_row(tw, "old", "old report")
-        await store.mark_delivered(tw.conn, [delivered["id"]])
+        await store.claim_delivered(tw.conn, [delivered["id"]])
         await ended_row(tw, "fresh", "fresh report", state=store.STOPPED_BY_AGENT)
         hold = asyncio.Event()
         holding(tw, hold)
@@ -147,17 +148,18 @@ async def test_a_check_in_names_live_runs_and_a_later_wait_delivers_once(tw) -> 
 
 
 @pytest.mark.parametrize("second_cancel", [False, True], ids=["one-cancel", "two-cancels"])
-async def test_a_cancel_around_the_mark_write_clears_the_marks(tw, monkeypatch, second_cancel):
+async def test_a_cancel_around_the_claim_releases_what_it_won(tw, monkeypatch, second_cancel):
     row = await ended_row(tw, "r", "a report")
-    real = store.mark_delivered
+    real = store.claim_delivered
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def slow_mark(conn, ids):
-        await real(conn, ids)  # written ...
+    async def slow_claim(conn, ids):
+        won = await real(conn, ids)  # written ...
         entered.set()
         await release.wait()  # ... but the call is cancelled before it returns
+        return won
 
-    monkeypatch.setattr(store, "mark_delivered", slow_mark)
+    monkeypatch.setattr(store, "claim_delivered", slow_claim)
     with in_turn() as turn:
         turn.subagent_runs.append(row["id"])
         task = asyncio.create_task(wait(tw))
@@ -170,11 +172,50 @@ async def test_a_cancel_around_the_mark_write_clears_the_marks(tw, monkeypatch, 
         with pytest.raises(asyncio.CancelledError):
             await task
         await asyncio.gather(*tools_mod._held)
-    monkeypatch.setattr(store, "mark_delivered", real)
+    monkeypatch.setattr(store, "claim_delivered", real)
     assert (await tw.rows())[0]["delivered_at"] is None  # never marked without being returned
     with in_turn() as turn:
         turn.subagent_runs.append(row["id"])
         assert "a report" in await wait(tw)  # it arrives on the next call
+
+
+async def test_two_concurrent_waits_deliver_a_report_to_one(tw) -> None:
+    row = await ended_row(tw, "r", "the one report")
+    with in_turn() as turn:
+        turn.subagent_runs.append(row["id"])
+        texts = await asyncio.gather(wait(tw), wait(tw))
+    carrying = [t for t in texts if "the one report" in t]
+    already = [t for t in texts if t == 's1 "r": ended; you already received its report.']
+    assert (len(carrying), len(already)) == (1, 1)
+
+
+async def test_a_report_claimed_elsewhere_reads_already_received(tw, monkeypatch) -> None:
+    row = await ended_row(tw, "r", "a report")
+    real = store.list_for_chat
+
+    async def stale(conn, session_id):  # the row is read, then another waiter claims it
+        rows = await real(conn, session_id)
+        await store.claim_delivered(conn, [row["id"]])
+        return rows
+
+    monkeypatch.setattr(store, "list_for_chat", stale)
+    with in_turn() as turn:
+        turn.subagent_runs.append(row["id"])
+        text = await wait(tw)
+    assert text == 's1 "r": ended; you already received its report.'
+
+
+async def test_a_claimed_report_that_did_not_fit_is_released(tw, monkeypatch) -> None:
+    first = await ended_row(tw, "r", "x" * 4000)
+    second = await ended_row(tw, "s", "y" * 4000)
+    monkeypatch.setattr(WaitForSubagentsTool, "_available_bytes", lambda self: 420)
+    with in_turn() as turn:
+        turn.subagent_runs.extend([first["id"], second["id"]])
+        text = await wait(tw)
+    assert "xxx" in text and "yyy" not in text and "did not fit" in text
+    rows = {r["id"]: r for r in await tw.rows()}
+    assert rows[first["id"]]["delivered_at"] is not None  # delivered
+    assert rows[second["id"]]["delivered_at"] is None  # claimed, then released
 
 
 async def test_a_cancel_during_a_wait_marks_nothing_and_leaves_the_runs_to_the_turn(tw) -> None:

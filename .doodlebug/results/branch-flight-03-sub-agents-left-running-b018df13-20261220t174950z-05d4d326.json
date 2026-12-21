@@ -1,0 +1,434 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/03-sub-agents-left-running"
+  },
+  "run": {
+    "id": "20261220t174950z-05d4d326",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "57c9a0117de820164ddf4f8afbc62542c0f5e706",
+  "tree": "7bbce359d509a87aa703d9c4b14150c79aeaf33c",
+  "target": "main",
+  "target_source": "config",
+  "base": "8324255339de92f288a8297bccb7560ea366fb31",
+  "created": "2026-12-20T17:49:50Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "91754f8732d2dab6a6e9ae36786cf668b0ecc3f7aa7c99ebc570fe87b90780e4",
+      "counts": {
+        "cases": 70,
+        "passed": 55,
+        "failed": 15,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "f5128b9ae03e4f65eb70637673cf32bb75ad48477ee68895350085af5c52875b",
+        "ids": [
+          "tests/browser/test_flow_chats_subagents_wake_frames.py",
+          "tests/browser/test_ui_subagent_dock_contract.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "07fbc8a36e36008ed1ba0ecdb2c0ad8bc49e47c2",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_a_checkin_frame_is_a_line_and_a_turn_in_flight",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 7.066,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_a_continuing_done_keeps_the_turn_running_and_the_held_message_held",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.934,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_a_restored_event_with_the_mark_is_the_same_line",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.559,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_a_returned_frame_names_one_run_with_an_open_button",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.574,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_the_dock_reads_the_cap_line_from_the_read_and_stays_shown",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.589,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_a_background_line_shows_the_badge_as_text_outside_the_name_button[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.107,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_a_background_line_shows_the_badge_as_text_outside_the_name_button[webkit]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.195,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_header_counts_follow_the_runs[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.109,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_header_counts_follow_the_runs[webkit]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.189,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_structure_landmark_header_and_names[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.408,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_structure_landmark_header_and_names[webkit]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.437,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_the_cap_line_shows_with_wakes_paused_and_keeps_the_dock_shown[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.131,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_the_cap_line_shows_with_wakes_paused_and_keeps_the_dock_shown[webkit]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.257,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_the_header_says_in_the_background_only_when_every_live_line_is[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.133,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_ui_subagent_dock_contract.py",
+      "class": "tests.browser.test_ui_subagent_dock_contract",
+      "case": "test_the_header_says_in_the_background_only_when_every_live_line_is[webkit]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.223,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "07fbc8a36e36008ed1ba0ecdb2c0ad8bc49e47c2",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 2,
+    "cut": 76,
+    "against": "base",
+    "fingerprint": "07fbc8a36e36008ed1ba0ecdb2c0ad8bc49e47c2",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 1,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 2
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/agent/_context.py",
+      "the_one/agent/taint.py",
+      "the_one/db/_chat_search.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/outside.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/js/areas/chat/card-order.js",
+      "the_one/interfaces/web/static/js/areas/chat/chats-list.js",
+      "the_one/interfaces/web/static/js/areas/chat/instance-render.js",
+      "the_one/interfaces/web/static/js/areas/chat/subagents.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/ui/subagent-dock.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "the_one/llm/base.py",
+      "the_one/sessions/_locks.py",
+      "the_one/subagents/driver.py",
+      "the_one/subagents/manager.py",
+      "the_one/subagents/results.py"
+    ],
+    "total": 76,
+    "unlisted": 49,
+    "withheld": 2
+  }
+}

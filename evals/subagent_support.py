@@ -22,7 +22,8 @@ set.
   of an attempt (the harness's own turn limit equals the app's default interval, so a turn would
   time out before a check-in arrived). It is not a pinned variable and is not fingerprinted.
 * **The text digest.** ``text_digest`` is one sha256 over the four tools' descriptions and
-  parameter schemas and ``SUBAGENT_PROMPT``. The prompt fingerprint leaves extra configurations
+  parameter schemas, ``SUBAGENT_PROMPT``, the wake and check-in sentences and a rendered
+  ``wake_text``. The prompt fingerprint leaves extra configurations
   out, so it cannot see an edit to this text; record the digest beside every run.
 """
 
@@ -121,6 +122,49 @@ async def end_turn(run_ids: list[str]) -> None:
     await get_manager().end_turn(run_ids)
 
 
+def leave_running(run_ids: list[str], session_id: str) -> list[str]:
+    """A clean turn's end with ``leave_running``: hand the turn's runs to the manager as the app
+    does, and return the chat's background run ids as they stand right after (``left_ids``)."""
+    from the_one.subagents.manager import get_manager
+
+    manager = get_manager()
+    manager.leave_running(run_ids)
+    return list(manager.background_ids(session_id))
+
+
+async def stop_chat(session_id: str) -> None:
+    """Stop every live run of the chat (``stopped_with_turn``), as deleting a chat does, before
+    its rows are read: a conversation that left runs running ends with none live."""
+    from the_one.subagents.manager import get_manager
+
+    await get_manager().stop_chat(session_id)
+
+
+async def await_wake(
+    conn: Any, session_id: str, left_ids: list[str], timeout: float
+) -> list[dict[str, Any]] | None:
+    """The rows a wake would name, or ``None`` when the turn is skipped.
+
+    Waits for each left-running id on the manager's ``ended_future`` (``None``: already ended),
+    bounded by ``timeout``; on a timeout the chat's runs are stopped first and the turn is skipped.
+    Reads the rows with ``store.get_many`` and keeps ``results.wake_rows``: a run that ended in
+    a stop, or whose report was already collected, is not named."""
+    from the_one.db import _subagent_runs as store
+    from the_one.subagents import results
+    from the_one.subagents.manager import get_manager
+
+    manager = get_manager()
+    futures = [f for f in (manager.ended_future(i) for i in left_ids) if f is not None]
+    if futures:
+        _done, pending = await asyncio.wait(futures, timeout=timeout)
+        if pending:
+            await manager.stop_chat(session_id)
+            return None
+    if not left_ids:
+        return None
+    return results.wake_rows(await store.get_many(conn, session_id, left_ids)) or None
+
+
 async def collect_runs(conn: Any, session_id: str, conversation: int) -> list[dict[str, Any]]:
     """The chat's sub-agent rows as plain views in start order, each with its decoded steps."""
     from the_one.db import _subagent_runs as store
@@ -167,8 +211,11 @@ def extra_presets(all_presets: dict[str, Any], selected: dict[str, Any]) -> dict
 
 
 def text_digest() -> str:
-    """One sha256 over the four sub-agent tools' names, descriptions and parameter schemas and
-    ``SUBAGENT_PROMPT``: the platform prompt text this feature adds."""
+    """One sha256 over the four sub-agent tools' names, descriptions and parameter schemas,
+    ``SUBAGENT_PROMPT``, the wake and check-in fixed sentences and a rendered ``wake_text`` of a
+    fixed fake row: the platform prompt text this feature adds. (M41 F3 L5 added the last three;
+    Flight 1's digest ``560360da...`` is no longer reproducible by design.)"""
+    from the_one.subagents import results
     from the_one.subagents.prompt import SUBAGENT_PROMPT
     from the_one.subagents.tools import ListSubagentModelsTool, StartSubagentTool
     from the_one.subagents.wait_tools import StopSubagentTool, WaitForSubagentsTool
@@ -182,5 +229,15 @@ def text_digest() -> str:
             StopSubagentTool,
         )
     ]
-    blob = json.dumps({"tools": tools, "prompt": SUBAGENT_PROMPT}, sort_keys=True)
+    fake = {"seq": 1, "name": "fixed name", "state": "done", "reason": None}
+    blob = json.dumps(
+        {
+            "tools": tools,
+            "prompt": SUBAGENT_PROMPT,
+            "wake": results.WAKE_SENTENCE,
+            "checkin": results.CHECKIN_SENTENCE,
+            "wake_text": results.wake_text([fake]),
+        },
+        sort_keys=True,
+    )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()

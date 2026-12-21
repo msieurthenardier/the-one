@@ -1,0 +1,139 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/03-sub-agents-left-running"
+  },
+  "run": {
+    "id": "20261220t161823z-9f4554ca",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "57c9a0117de820164ddf4f8afbc62542c0f5e706",
+  "tree": "7bbce359d509a87aa703d9c4b14150c79aeaf33c",
+  "target": "main",
+  "target_source": "config",
+  "base": "8324255339de92f288a8297bccb7560ea366fb31",
+  "created": "2026-12-20T16:18:23Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "798a396f8696e8acd00879bc0e087e4303b77bcc48a90fad1a0d2fdcdea48a78",
+      "counts": {
+        "cases": 15078,
+        "passed": 15064,
+        "failed": 2,
+        "errors": 0,
+        "skipped": 12,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 560,
+        "hash": "ef0e7db72f62f40fd1d44a419bc4b6065b96fdd82a8b62d274d4fbcd204b118a",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 560,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "48a3981483b598592ce7061cded5852f18e1b772",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_python_module_size.py",
+      "class": "tests.test_python_module_size",
+      "case": "test_every_allowance_entry_has_a_comment",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_subagents_live_record.py",
+      "class": "tests.test_subagents_live_record",
+      "case": "test_a_stop_between_finish_and_its_first_step_keeps_the_drivers_ending[stop_chat]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.043,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "48a3981483b598592ce7061cded5852f18e1b772",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "6590f7e2d4cacbc94b5444181110fd54c257068335856a7d681ca3b5d98472b4",
+    "bytes": 64957,
+    "files": 26,
+    "withheld": 1,
+    "cut": 2,
+    "against": "base",
+    "fingerprint": "48a3981483b598592ce7061cded5852f18e1b772",
+    "fill": "tiers-shares/1",
+    "manifest": "f714d527ffb1f15b493412257004a1aa835952216e2e1c378dc72f4bb3819a22",
+    "truncated": 11,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

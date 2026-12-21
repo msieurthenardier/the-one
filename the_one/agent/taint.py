@@ -68,6 +68,9 @@ UNKNOWN_POSITION = "unknown position"
 UNKNOWN_TOOL = "unknown tool"
 UNKNOWN_CONTEXT = "unknown context"
 LISTED_SOURCE = "routine:listed"
+# M41 F3 (DD9): a self-started turn (a sub-agent wake or check-in) is untrusted from its first
+# message; the stored mark covers later turns, ``TurnContext.untrusted_sources`` the current one.
+SUBAGENT_REPORT_SOURCE = "subagent:report"
 
 
 def _add_source(sources: list[str], source: str) -> None:
@@ -126,7 +129,8 @@ def compute_taint(
     - a USER message with ``peer_name is not None`` adds ``peer:{name}``;
     - a USER message whose ``routine_untrusted_sources`` is a non-empty list (the
       flag snapshot taken when a routine run was posted) adds
-      ``routine:{routine_name}`` plus those sources.
+      ``routine:{routine_name}`` plus those sources;
+    - a USER message with ``subagent_wake`` (M41) adds ``subagent:report``.
 
     Then the turn context: a current peer adds ``peer:{name}``; a current flagged
     routine run adds ``routine:{name}`` plus its sources; no context at all adds
@@ -160,6 +164,8 @@ def compute_taint(
                 _add_source(sources, f"routine:{m.routine_name or 'unnamed'}")
                 for src in m.routine_untrusted_sources:
                     _add_source(sources, src)
+            if m.subagent_wake is not None:
+                _add_source(sources, SUBAGENT_REPORT_SOURCE)
     if turn is None:
         _add_source(sources, UNKNOWN_CONTEXT)
     else:
@@ -169,4 +175,6 @@ def compute_taint(
             _add_source(sources, f"routine:{turn.routine_name or 'unnamed'}")
             for src in turn.routine_sources:
                 _add_source(sources, src)
+        for src in turn.untrusted_sources:
+            _add_source(sources, src)
     return bool(sources), sources

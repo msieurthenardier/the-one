@@ -181,6 +181,75 @@ async def test_each_site_stops_the_sub_agents_it_names_and_no_others(
         assert row is None or row["state"] == store.STOPPED_WITH_TURN
 
 
+# ── a deleted chat's running turn is cancelled (squawks 0515, 0429) ─────────
+
+
+class CachedAgent(ResetAgent):
+    async def aclose(self) -> None:
+        pass
+
+
+async def held_turn(sid: str) -> asyncio.Task:
+    """A fake running turn of ``sid``: a task registered in-flight, blocked until cancelled."""
+    session = Session(id=sid, agent=CachedAgent(), created="2026-12-17T00:00:00+00:00")  # type: ignore[arg-type]
+    web_app._sessions[sid] = session
+    task = asyncio.get_running_loop().create_task(asyncio.Event().wait())
+    web_app._session_inflight.setdefault(sid, set()).add(task)
+    return task
+
+
+async def chat_rows(w, ids: tuple[str, ...]) -> set[str]:
+    marks = ", ".join("?" for _ in ids)
+    async with w.conn.execute(f"SELECT id FROM chat_sessions WHERE id IN ({marks})", ids) as cur:
+        return {r[0] for r in await cur.fetchall()}
+
+
+@pytest.fixture
+def inflight_clean():
+    yield
+    web_app._session_inflight.clear()
+    web_app._cancel_tokens.clear()
+
+
+async def test_the_websocket_delete_cancels_the_running_turn_and_tells_the_other_window(
+    w, inflight_clean
+) -> None:
+    from the_one.sessions._broadcast import add_subscriber, remove_subscriber
+
+    task = await held_turn("c1")
+    other = FakeWS([])
+    add_subscriber("c1", other)
+    try:
+        deleting = FakeWS([{"action": "delete_session", "session_id": "c1"}])
+        await web_app.websocket_endpoint(deleting)  # type: ignore[arg-type]
+    finally:
+        remove_subscriber("c1", other)
+    assert task.cancelled()
+    assert "c1" not in web_app._sessions
+    assert await chat_rows(w, ("c1",)) == set()  # no row left after the cancel
+    assert [m["type"] for m in deleting.sent].count("session_deleted") == 1
+    assert [m["type"] for m in other.sent].count("session_deleted") == 1
+
+
+async def test_the_rest_delete_cancels_the_running_turn(w, client, inflight_clean) -> None:
+    task = await held_turn("c1")
+    assert (await client.delete("/api/chat/sessions/c1")).status_code == 200
+    assert task.cancelled() and "c1" not in web_app._sessions
+    assert await chat_rows(w, ("c1",)) == set()
+    assert (await client.delete("/api/chat/sessions/nope")).status_code == 404  # evicts nothing
+
+
+async def test_purge_now_cancels_and_evicts_the_agents_running_turns(
+    w, client, inflight_clean
+) -> None:
+    mine, theirs = await held_turn("c1"), await held_turn("c3")
+    assert (await client.delete("/api/agents/ag/chat/sessions")).status_code == 200
+    assert mine.cancelled() and "c1" not in web_app._sessions
+    assert not theirs.done() and "c3" in web_app._sessions  # another agent's chat is untouched
+    assert await chat_rows(w, ("c1", "c2", "c3")) == {"c3"}
+    theirs.cancel()
+
+
 # ── the three /reset sites ───────────────────────────────────────────────
 
 

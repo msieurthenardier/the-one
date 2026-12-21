@@ -64,6 +64,8 @@ class LiveRun:
     finishing: asyncio.Task | None = None  # the one finish task
     holds_slot: bool = False
     abandoned: bool = False  # the manager was reset: nothing more is written for this run
+    background: bool = False  # left running when its turn ended (always a started run)
+    stop_reason: str | None = None  # the reason the first stopper gave, written with the ending
 
     def __post_init__(self) -> None:
         self.stored = self.base + 1  # skip the task message

@@ -240,6 +240,60 @@ async def test_a_cancel_during_the_hook_propagates_and_the_end_notify_runs() -> 
     assert len(calls) == 2
 
 
+# ── the release hook (M41 F3 DD4) ────────────────────────────────────────
+
+
+async def test_release_hook_runs_after_the_end_notify_with_the_lock_free() -> None:
+    order: list[str] = []
+    _session_changes.add_listener(lambda: order.append("notify"))
+    _locks.set_turn_end_hook(None)
+    _locks.set_turn_release_hook(
+        lambda sid: order.append(f"release:{sid}:{session_locks[sid].locked()}")
+    )
+    async with track_turn("s") as turn:
+        turn.ran = True
+    assert order == ["notify", "notify", "release:s:False"]
+
+
+async def test_release_hook_is_not_called_for_a_cancel_before_the_lock() -> None:
+    calls: list[str] = []
+    _locks.set_turn_release_hook(calls.append)
+    await session_locks["s"].acquire()
+    task = asyncio.create_task(_enter_and_leave("s"))
+    await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    session_locks["s"].release()
+    assert calls == []
+
+
+async def _enter_and_leave(sid: str) -> None:
+    async with track_turn(sid):
+        pass
+
+
+async def test_a_raising_release_hook_is_swallowed() -> None:
+    def boom(_sid: str) -> None:
+        raise RuntimeError("hook down")
+
+    _locks.set_turn_release_hook(boom)
+    async with track_turn("s") as turn:
+        turn.ran = True
+    assert not is_session_processing("s")
+
+
+async def test_release_hook_runs_when_the_body_raises_and_for_hold_session_lock() -> None:
+    calls: list[tuple[str, bool]] = []
+    _locks.set_turn_release_hook(lambda sid: calls.append((sid, session_locks[sid].locked())))
+    with pytest.raises(RuntimeError):
+        async with track_turn("s"):
+            raise RuntimeError("x")
+    async with _locks.hold_session_lock("h"):
+        assert calls == [("s", False)]
+    assert calls == [("s", False), ("h", False)]
+
+
 def test_is_session_busy_never_creates_a_lock() -> None:
     assert is_session_busy("zzz") is False
     assert "zzz" not in session_locks

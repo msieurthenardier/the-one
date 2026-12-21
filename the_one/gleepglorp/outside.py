@@ -288,6 +288,8 @@ def _typed_text(m: Any) -> str | None:
         return None
     if m.proposal_id is not None or m.proposal_event is not None:
         return None
+    if m.subagent_wake is not None:  # M41 F3: a wake message is model-facing, not typed
+        return None
     if isinstance(m.content, str):
         return m.content
     return "\n".join(b.text for b in m.content if isinstance(b, TextContent))
@@ -319,9 +321,9 @@ def collect(agent: Any, tool_call_id: str | None, turn: Any = None) -> Sources |
     """The operator's sources before the assistant message holding ``tool_call_id``.
 
     ``None`` means no anchor (an unbound tool, no id, an unknown id): the caller fails
-    closed. When ``turn`` names a peer or a routine run, the current turn's USER message is
-    not yet marked (the app binds the marks after the step), so the last unmarked USER
-    message before the anchor is dropped from tier 1.
+    closed. When ``turn`` names a peer, a routine run or untrusted sources, the current turn's
+    USER message is not yet marked (the app binds the marks after the step), so the last
+    unmarked USER message before the anchor is dropped from tier 1.
     """
     if agent is None or not tool_call_id:
         return None
@@ -332,7 +334,10 @@ def collect(agent: Any, tool_call_id: str | None, turn: Any = None) -> Sources |
     window = messages[:anchor]
     skip_idx: int | None = None
     if turn is not None and (
-        turn.peer is not None or turn.routine_sources or turn.routine_id is not None
+        turn.peer is not None
+        or turn.routine_sources
+        or turn.routine_id is not None
+        or getattr(turn, "untrusted_sources", None)
     ):
         for i in range(len(window) - 1, -1, -1):
             if window[i].role == Role.USER:

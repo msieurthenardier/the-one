@@ -214,7 +214,9 @@ def extract(messages_json: str | None) -> Extracted:
 
     Pinned to ``codec.messages_to_ui_events``: every ``user`` message (string content, or its
     ``text`` blocks; image blocks skipped) and every ``assistant`` message with non-empty string
-    content, marker messages included. System and tool messages, tool calls and results and
+    content, marker messages included; the one exception is a ``user`` message carrying
+    ``subagent_wake`` (M41: the transcript draws a notice, never its text), which is skipped
+    (its position stays taken). System and tool messages, tool calls and results and
     thinking are not indexed. Whitespace runs collapse to one space; empty text is skipped.
     Positions at or past 2**20 are not indexed. Never raises.
     """
@@ -233,6 +235,8 @@ def extract(messages_json: str | None) -> Extracted:
         role = msg.get("role")
         content = msg.get("content")
         if role == "user":
+            if msg.get("subagent_wake") is not None:
+                continue  # M41 F3: model-facing text the transcript does not show
             if isinstance(content, str):
                 text = _clean(content)
             elif isinstance(content, list):

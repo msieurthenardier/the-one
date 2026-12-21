@@ -255,7 +255,8 @@ async def test_a_stop_between_finish_and_its_first_step_keeps_the_drivers_ending
     if how == "stop_run":
         assert await w.mgr.stop_run("c1", run.id, store.STOPPED_BY_OPERATOR) is True
     elif how == "stop_chat":
-        assert await w.mgr.stop_chat("c1", state=store.STOPPED_BY_OPERATOR) == 1
+        # a finishing run is not given a stop state, so it is not counted (squawk 0523)
+        assert await w.mgr.stop_chat("c1", state=store.STOPPED_BY_OPERATOR) == 0
     else:
         await w.mgr.drain()
     assert live.stop_state is None  # the stop changed nothing

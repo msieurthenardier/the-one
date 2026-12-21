@@ -33,11 +33,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
 
 from the_one.agent.core import Agent
 from the_one.db import _subagent_runs as store
+from the_one.db._session_changes import notify_sessions_changed
+from the_one.subagents import results
 from the_one.subagents.driver import LiveRun, drive, summarize
 from the_one.subagents.notify import notify_changed
 
@@ -46,7 +48,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_LIMIT = 5
 MAX_TURN_RUNS = 20  # a turn starts at most this many (tools.MAX_STARTS_PER_TURN)
 SWEPT_REASON = "The app stopped while this sub-agent was running."
+DRAIN_REASON = "The app closed while this sub-agent was running."
 STOP_STATES = (store.STOPPED_BY_AGENT, store.STOPPED_BY_OPERATOR, store.STOPPED_WITH_TURN)
+WAKE_STATES = results.WAKE_STATES  # defined beside ``wake_rows``, which the eval harness shares
 
 
 class SubagentManager:
@@ -59,6 +63,9 @@ class SubagentManager:
         # after its runs are released so the dock can show their endings (see ``turn_runs``).
         self._turn_runs: dict[str, tuple[object, list[str]]] = {}
         self._aux: set[asyncio.Task] = set()  # finish, stop and pump tasks, held strongly
+        self._agents_off: set[str] = set()  # agents whose switch is off (see ``leave_running``)
+        # Called with (chat id, run id, agent name) after a returning ending is written.
+        self._wake_hook: Callable[[str, str, str], None] | None = None
         # Parameters a test can shorten.
         self.stop_wait_seconds: float = 5.0
         self.close_timeout_seconds: float = 5.0
@@ -103,7 +110,64 @@ class SubagentManager:
                 self._turn_runs[chat] = (turn_key, [run.id])
         self._start_ready(chat, self._limits[chat])
         logger.info("Sub-agent %s submitted (%s)", run.id, "started" if run.runner else "queued")
+        notify_sessions_changed()  # the chat's live count changed
         return run.runner is not None
+
+    # ── background runs ──────────────────────────────────────────────────
+
+    def set_wake_hook(self, fn: Callable[[str, str, str], None] | None) -> None:
+        """Register (or clear) the wake hook: ``fn(session_id, run_id, agent_name)``, called
+        synchronously from the finish path for each returning ending (``WAKE_STATES``), after the
+        run is out of the manager. A failure is logged and never reaches the finish path."""
+        self._wake_hook = fn
+
+    def set_agent_off(self, agent_name: str, off: bool) -> None:
+        """Mark an agent's switch off (or on): ``leave_running`` stops, not keeps, its runs."""
+        (self._agents_off.add if off else self._agents_off.discard)(agent_name)
+
+    def is_agent_off(self, agent_name: str) -> bool:
+        """Whether the agent's switch is marked off (a wake must not start for it)."""
+        return agent_name in self._agents_off
+
+    def leave_running(self, run_ids: Sequence[str]) -> None:
+        """A turn ended and these runs are to carry on. Synchronous. Per live run: one already
+        stopping or finishing is left alone; one whose agent is marked off, or still queued, is
+        stopped as ``stopped_with_turn``; a started one becomes ``background``. Ids with no live
+        run are ignored."""
+        stop: list[LiveRun] = []
+        changed: dict[str, None] = {}  # the chats whose runs this call changed, in order
+        for run_id in dict.fromkeys(run_ids):
+            run = self._runs.get(run_id)
+            if run is None or run.stop_state is not None or run.finishing is not None:
+                continue
+            if run.agent_name in self._agents_off or run.runner is None:
+                stop.append(run)
+            else:
+                run.background = True
+            changed[run.session_id] = None
+        if stop:
+            self._begin(stop, [], store.STOPPED_WITH_TURN, self.stop_wait_seconds)
+        for session_id in changed:
+            notify_changed(session_id)  # the dock re-reads: the Background badge shows
+
+    def background_ids(self, session_id: str) -> list[str]:
+        """The live runs of a chat that were left running."""
+        return [r.id for r in self._runs.values() if r.session_id == session_id and r.background]
+
+    def background_agent(self, session_id: str) -> str | None:
+        """The agent name of a chat's background runs, or ``None`` when it has none."""
+        runs = [r for r in self._runs.values() if r.session_id == session_id and r.background]
+        return runs[0].agent_name if runs else None
+
+    def live_count(self, session_id: str) -> int:
+        """The chat's live runs, queued or started."""
+        return sum(1 for r in self._runs.values() if r.session_id == session_id)
+
+    def stop_background_nowait(self, agent_name: str) -> asyncio.Task | None:
+        """The switch turned off: stop the agent's background runs as ``stopped_by_operator``,
+        without waiting. A running turn's own runs are left to that turn."""
+        runs = [r for r in self._runs.values() if r.agent_name == agent_name and r.background]
+        return self._stop_nowait(runs, [], store.STOPPED_BY_OPERATOR, self.stop_wait_seconds)
 
     def turn_runs(self, session_id: str) -> list[str]:
         """The run ids of the chat's latest turn that started one (a copy; empty after a
@@ -163,8 +227,7 @@ class SubagentManager:
     async def stop_chat(self, session_id: str, state: str = store.STOPPED_WITH_TURN) -> int:
         """Stop every live run of a chat (call before deleting it); returns how many."""
         runs = [r for r in self._runs.values() if r.session_id == session_id]
-        await self._stop(runs, [], state, self.stop_wait_seconds)
-        return len(runs)
+        return await self._stop(runs, [], state, self.stop_wait_seconds)
 
     def stop_chat_nowait(self, session_id: str) -> asyncio.Task | None:
         """``stop_chat`` without the wait: the tail task, or ``None`` (and no task) when the
@@ -177,8 +240,7 @@ class SubagentManager:
         runs = [r for r in self._runs.values() if r.agent_name == agent_name]
         for chat in {r.session_id for r in runs}:
             self.forget_turn_runs(chat)
-        await self._stop(runs, [], state, self.stop_wait_seconds)
-        return len(runs)
+        return await self._stop(runs, [], state, self.stop_wait_seconds)
 
     def stop_agent_nowait(self, agent_name: str) -> asyncio.Task | None:
         """``stop_agent`` without the wait: the tail task, or ``None`` with no live run."""
@@ -196,10 +258,25 @@ class SubagentManager:
         return count
 
     async def drain(self, wait_seconds: float = 3.0) -> None:
-        """Shutdown: stop everything live with the stop path; returns when all have ended or
-        after ``wait_seconds``."""
+        """Shutdown: stop everything live with the stop path. Background runs end
+        ``interrupted`` with ``DRAIN_REASON``, the others ``stopped_with_turn``. Returns when all
+        have ended or after ``wait_seconds``, then waits for the touched runs' finish tasks (their
+        client closes), at most ``close_timeout_seconds + 1``."""
         runs = list(self._runs.values())
-        await self._stop(runs, [], store.STOPPED_WITH_TURN, wait_seconds)
+        if not runs:
+            return
+        background = [r for r in runs if r.background]
+        rest = [r for r in runs if not r.background]
+        tails = [
+            self._begin(background, [], store.INTERRUPTED, wait_seconds, DRAIN_REASON, True)[0],
+            self._begin(rest, [], store.STOPPED_WITH_TURN, wait_seconds)[0],
+        ]
+        await asyncio.gather(*(self._await_tail(t) for t in tails))
+        finishing = [
+            r.finishing for r in runs if r.finishing is not None and not r.finishing.done()
+        ]
+        if finishing:
+            await asyncio.wait(finishing, timeout=self.close_timeout_seconds + 1)
 
     def reset_for_test(self) -> list[asyncio.Task]:
         """Cancel and forget everything live; nothing more is written for a forgotten run.
@@ -215,6 +292,8 @@ class SubagentManager:
         self._queues.clear()
         self._limits.clear()
         self._turn_runs.clear()
+        self._agents_off.clear()
+        self._wake_hook = None
         self._aux.clear()
         for task in tasks:
             try:
@@ -272,13 +351,14 @@ class SubagentManager:
 
     async def _finish(self, run: LiveRun, state: str | None, reason: str | None) -> None:
         final = run.stop_state or state or store.STOPPED_WITH_TURN
+        wrote = False
         try:
             report, tokens_in, tokens_out = summarize(run.agent.messages, run.base)
             wrote = await store.end_run(
                 await self._conn(),
                 run.id,
                 state=final,
-                reason=None if run.stop_state else reason,
+                reason=run.stop_reason if run.stop_state else reason,
                 report=report,
                 input_tokens=tokens_in,
                 output_tokens=tokens_out,
@@ -291,6 +371,11 @@ class SubagentManager:
         # After the write and the release, before the close (which can take seconds): a held
         # send task, so a slow socket delays nothing here.
         notify_changed(run.session_id)
+        if wrote and not run.abandoned and final in WAKE_STATES and self._wake_hook is not None:
+            try:
+                self._wake_hook(run.session_id, run.id, run.agent_name)
+            except Exception as exc:  # noqa: BLE001 - a hook never reaches the finish path
+                logger.warning("A sub-agent wake hook failed (%s)", type(exc).__name__)
         try:
             await asyncio.wait_for(run.agent.aclose(), timeout=self.close_timeout_seconds)
         except Exception as exc:  # noqa: BLE001 - includes the close timeout
@@ -300,6 +385,7 @@ class SubagentManager:
         """Synchronous, always both: free the slot and resolve the ended future. Also forgets
         the run and schedules the queue's next start."""
         chat = run.session_id
+        was_live = self._runs.get(run.id) is run
         if run.holds_slot:
             run.holds_slot = False
             left = self._running.get(chat, 1) - 1
@@ -307,8 +393,9 @@ class SubagentManager:
                 self._running[chat] = left
             else:
                 self._running.pop(chat, None)
-        if self._runs.get(run.id) is run:
+        if was_live:
             del self._runs[run.id]
+            notify_sessions_changed()  # the chat's live count changed
         queue = self._queues.get(chat)
         if queue is not None and run in queue:
             queue.remove(run)
@@ -322,15 +409,19 @@ class SubagentManager:
 
     # ── the one stop path ────────────────────────────────────────────────
 
-    def _begin_stop(self, run: LiveRun, state: str) -> None:
-        """Synchronous. The first stopper's state stays; a queued run leaves the queue (so no
-        slot release can start it); a started run's task is cancelled; a queued run has no
-        task, so its finish is started here. A run that is already finishing keeps its own
-        ending (done, a step limit, ...): the stop changes nothing for it."""
+    def _begin_stop(self, run: LiveRun, state: str, reason: str | None = None) -> bool:
+        """Synchronous. The first stopper's state (and reason) stays; a queued run leaves the
+        queue (so no slot release can start it); a started run's task is cancelled; a queued
+        run has no task, so its finish is started here. A run that is already finishing keeps
+        its own ending (done, a step limit, ...): the stop changes nothing for it. Returns
+        whether this call gave the run its stop state (False when finishing or already
+        stopping)."""
         if run.finishing is not None:
-            return
-        if run.stop_state is None:
+            return False
+        gave = run.stop_state is None
+        if gave:
             run.stop_state = state
+            run.stop_reason = reason
         queue = self._queues.get(run.session_id)
         if queue is not None and run in queue:
             queue.remove(run)
@@ -340,6 +431,7 @@ class SubagentManager:
             run.runner.cancel()
         else:
             self.finish_task(run, None, None)
+        return gave
 
     async def _stop(
         self,
@@ -347,8 +439,11 @@ class SubagentManager:
         orphans: list[tuple[str | None, str]],
         state: str,
         wait: float,
-    ) -> None:
-        await self._await_tail(self._begin(runs, orphans, state, wait))
+    ) -> int:
+        """Stop and wait; returns how many runs this call gave a stop state."""
+        tail, count = self._begin(runs, orphans, state, wait)
+        await self._await_tail(tail)
+        return count
 
     def _stop_nowait(
         self,
@@ -361,7 +456,7 @@ class SubagentManager:
         is no run and no row that could be live."""
         if not runs and not orphans:
             return None
-        return self._begin(runs, orphans, state, wait)
+        return self._begin(runs, orphans, state, wait)[0]
 
     def _begin(
         self,
@@ -369,12 +464,15 @@ class SubagentManager:
         orphans: list[tuple[str | None, str]],
         state: str,
         wait: float,
-    ) -> asyncio.Task:
-        if state not in STOP_STATES:
+        reason: str | None = None,
+        allow_interrupted: bool = False,
+    ) -> tuple[asyncio.Task, int]:
+        """The stop's synchronous first part: ``(the held tail, runs given a stop state)``.
+        ``interrupted`` is accepted only through ``allow_interrupted`` (the drain's)."""
+        if state not in STOP_STATES and not (allow_interrupted and state == store.INTERRUPTED):
             raise ValueError(f"Not a stop state: {state}")
-        for run in runs:
-            self._begin_stop(run, state)
-        return self._spawn(self._stop_tail(runs, orphans, state, wait))
+        count = sum(self._begin_stop(run, state, reason) for run in runs)
+        return self._spawn(self._stop_tail(runs, orphans, state, wait)), count
 
     @staticmethod
     async def _await_tail(tail: asyncio.Task | None) -> None:

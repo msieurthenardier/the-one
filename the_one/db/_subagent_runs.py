@@ -410,21 +410,31 @@ async def end_run(
             return cur.rowcount > 0
 
 
-async def mark_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
-    """Stamp ``delivered_at`` on these runs (those not already delivered)."""
+async def claim_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> list[str]:
+    """Claim these runs' reports: stamp ``delivered_at`` on those not yet delivered, in one
+    transaction, and return the ids this call stamped (input order). A second caller for the
+    same id gets nothing for it. The caller passes only ended rows; the state is not checked."""
     if not run_ids:
-        return
+        return []
     marks = ", ".join("?" for _ in run_ids)
     async with write_transaction(conn):
-        await conn.execute(
-            f"UPDATE subagent_runs SET delivered_at = ? WHERE delivered_at IS NULL"
-            f" AND id IN ({marks})",
-            (now_iso(), *run_ids),
-        )
+        async with conn.execute(
+            f"SELECT id FROM subagent_runs WHERE delivered_at IS NULL AND id IN ({marks})",
+            tuple(run_ids),
+        ) as cur:
+            free = {row[0] for row in await cur.fetchall()}
+        won = [i for i in dict.fromkeys(run_ids) if i in free]
+        if won:
+            await conn.execute(
+                "UPDATE subagent_runs SET delivered_at = ? WHERE delivered_at IS NULL"
+                f" AND id IN ({', '.join('?' for _ in won)})",
+                (now_iso(), *won),
+            )
+    return won
 
 
-async def clear_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
-    """Undo ``mark_delivered`` for these runs."""
+async def release_delivered(conn: aiosqlite.Connection, run_ids: list[str]) -> None:
+    """Undo ``claim_delivered`` for exactly these runs."""
     if not run_ids:
         return
     marks = ", ".join("?" for _ in run_ids)

@@ -203,6 +203,12 @@ def _fixture_messages():
         msg("user", "approved", proposal_event="approved", proposal_id="p1"),
         msg("assistant", "   "),
         msg("user", ""),
+        # M41 F3 DD9: a wake message is model-facing text the transcript does not show.
+        msg(
+            "user",
+            "wakeonlyword returned",
+            subagent_wake={"kind": "returned", "handles": ["s1"], "names": ["Scout"]},
+        ),
     ]
 
 
@@ -213,9 +219,17 @@ def test_extract_texts_rules():
     assert texts[5] == "look at this please"
     assert texts[7] == "routine prompt text"
     assert texts[8] == "approved"
+    # Position 11 (the wake message) is skipped, and its position stays taken.
     assert set(texts) == {1, 4, 5, 7, 8}
     blob = " ".join(texts.values())
-    for hidden in ("toolargword", "toolresultword", "thinkword", "system prompt", "image/png"):
+    for hidden in (
+        "toolargword",
+        "toolresultword",
+        "thinkword",
+        "system prompt",
+        "image/png",
+        "wakeonlyword",
+    ):
         assert hidden not in blob
 
 
@@ -247,6 +261,8 @@ def test_extract_positions_match_the_transcript():
         for event in events:
             if event["type"] not in ("user", "assistant"):
                 continue
+            if "subagent_wake" in event:
+                continue  # the one user event the index leaves out (M41 F3 DD9)
             text = event["content"]
             if message.role == Role.USER:
                 # content_to_text renders each image as "[image]"; compare any non-image text.

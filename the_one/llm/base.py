@@ -277,6 +277,11 @@ class Message:
     # events, and projected to the provider as one leading ``[Page: ...]`` line by
     # ``build_user_message_content``.
     page: dict | None = None
+    # M41 F3 L2 (DD9): the mark of a self-started turn's first message (a sub-agent wake or
+    # check-in), ``{"kind": "returned" | "checkin", "handles": [...], "names": [...]}``. USER-only;
+    # stored and shown in UI events, never sent to a provider; read through
+    # ``codec.read_subagent_wake``. Makes the turn untrusted (``agent/taint.py``).
+    subagent_wake: dict | None = None
     # Fix: message-timestamp-on-replay. Per-message creation timestamp (ISO
     # 8601, UTC) so historical USER/ASSISTANT turns can render a "You ·
     # HH:MM UTC" / "<agent> · HH:MM UTC" attribution on session replay —

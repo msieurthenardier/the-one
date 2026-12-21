@@ -57,6 +57,7 @@ _AGENT_KEYS = {
     "routines_enabled",
     "subagents_enabled",
     "subagents_limit",
+    "leave_running",
     "rich_visuals",
     "builder",
     "web_access",
@@ -70,6 +71,7 @@ _BUILDER_REFUSES = (
     "routines_enabled",
     "subagents_enabled",
     "subagents_limit",
+    "leave_running",
     "persona",
     "rules",
     "rich_visuals",
@@ -221,14 +223,22 @@ class PageTurn:
     page: dict[str, Any]
 
 
-Turn = str | StepTurn | PageTurn
+@dataclass(frozen=True)
+class WakeTurn:
+    """A turn that is the app's own wake message (M41 F3 L5, ``{wake = true}``): the harness
+    waits for the sub-agents the previous turn left running, and plays the message the app would
+    send when they return, or skips the turn when no run returned. Needs ``agent.leave_running``."""
+
+
+Turn = str | StepTurn | PageTurn | WakeTurn
 STEP_KINDS = ("approve", "dismiss")
 PAGE_TURN_KEYS = ("text", "page")
 
 
 def is_user_turn(turn: Turn) -> bool:
-    """True for a turn that is user text (one model call at least), False for a step."""
-    return isinstance(turn, (str, PageTurn))
+    """True for a turn that is user text (one model call at least), False for a step. A wake
+    turn counts: it is user text when it is played."""
+    return isinstance(turn, (str, PageTurn, WakeTurn))
 
 
 @dataclass
@@ -255,6 +265,9 @@ class Scenario:
     # limit (None: the stored default).
     subagents_enabled: bool = False
     subagents_limit: int | None = None
+    # M41 F3 L5: a clean turn's end leaves its running sub-agents running (the app's own
+    # behaviour) instead of stopping them; a ``{wake = true}`` turn then plays the wake.
+    leave_running: bool = False
     # None: omitted, so the product default (on) applies (Mission 35 F1 L4).
     rich_visuals: bool | None = None
     rules: list[str] = field(default_factory=list)
@@ -612,6 +625,14 @@ def _page_turn(path: Path, table: dict, where: str) -> PageTurn:
     return PageTurn(text, out)
 
 
+def _wake_turn(path: Path, table: dict, where: str) -> WakeTurn:
+    if len(table) != 1:
+        raise _fail(path, where, "a wake turn is exactly {wake = true}")
+    if table["wake"] is not True:
+        raise _fail(path, f"{where}.wake", "must be true")
+    return WakeTurn()
+
+
 def _step_turn(path: Path, table: dict, where: str) -> StepTurn:
     for key in table:
         if key not in STEP_KINDS:
@@ -667,10 +688,13 @@ def parse_scenario(
         "tools_off",
         "routines_enabled",
         "subagents_enabled",
+        "leave_running",
         "skip_empty_final_reply",
     ):
         if flag in agent:
             setattr(sc, flag, _expect(path, agent, flag, bool, f"agent.{flag}"))
+    if sc.leave_running and not sc.subagents_enabled:
+        raise _fail(path, "agent.leave_running", "needs agent.subagents_enabled = true")
     if "subagents_limit" in agent:
         lim = _expect(path, agent, "subagents_limit", int, "agent.subagents_limit")
         lo, hi = SUBAGENTS_LIMIT_RANGE
@@ -798,8 +822,8 @@ def parse_scenario(
             raise _fail(
                 path,
                 f"conversations[{i}].turns",
-                "must be a non-empty list of strings, page turns, {approve = true} "
-                "or {dismiss = true}",
+                "must be a non-empty list of strings, page turns, {approve = true}, "
+                "{dismiss = true} or {wake = true}",
             )
         parsed: list[Turn] = []
         for j, t in enumerate(turns):
@@ -808,14 +832,16 @@ def parse_scenario(
                 parsed.append(t)
             elif isinstance(t, dict) and ("text" in t or "page" in t):
                 parsed.append(_page_turn(path, t, where))
+            elif isinstance(t, dict) and "wake" in t:
+                parsed.append(_wake_turn(path, t, where))
             elif isinstance(t, dict):
                 parsed.append(_step_turn(path, t, where))
             else:
                 raise _fail(
                     path,
                     where,
-                    "must be a non-empty string, a {text, page} table, {approve = true} "
-                    "or {dismiss = true}",
+                    "must be a non-empty string, a {text, page} table, {approve = true}, "
+                    "{dismiss = true} or {wake = true}",
                 )
         if isinstance(parsed[0], StepTurn):
             raise _fail(
@@ -823,6 +849,19 @@ def parse_scenario(
                 f"conversations[{i}].turns[0]",
                 "the first turn must be a string or a page turn "
                 "(a step needs a proposal made earlier)",
+            )
+        if isinstance(parsed[0], WakeTurn):
+            raise _fail(
+                path,
+                f"conversations[{i}].turns[0]",
+                "the first turn must be a string or a page turn "
+                "(a wake turn needs sub-agents left running by an earlier turn)",
+            )
+        if any(isinstance(t, WakeTurn) for t in parsed) and not sc.leave_running:
+            raise _fail(
+                path,
+                f"conversations[{i}].turns",
+                "a wake turn needs agent.leave_running = true",
             )
         sc.conversations.append(parsed)
 

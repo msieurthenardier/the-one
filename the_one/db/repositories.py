@@ -3547,6 +3547,14 @@ class ChatSessionRepository:
         # the ids of the chats already deleted on ``exc.partial_chat_ids``. Notifies itself.
         return await delete_chats_chunked(self.conn, agent_name, [])
 
+    async def delete_all_for_agent_with_ids(self, agent_name: str) -> tuple[int, list[str]]:
+        """:meth:`delete_all_for_agent` that also returns the ids of the chats it processed
+        (Purge now evicts them: squawk 0429). Returns ``(count, ids)``; on a failure the
+        exception carries the committed chats' ids on ``partial_chat_ids``, as there."""
+        ids: list[str] = []
+        count = await delete_chats_chunked(self.conn, agent_name, ids)
+        return count, ids
+
     async def delete_older_than(self, agent_name: str, cutoff: str) -> list[str]:
         """Delete an agent's chat sessions whose ``updated_at`` predates
         ``cutoff`` and return the ids of the deleted rows.

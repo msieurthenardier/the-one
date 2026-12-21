@@ -3665,6 +3665,10 @@ async def delete_chat_session(session_id: str) -> dict[str, str]:
         await repo.delete(session_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Chat session not found: {session_id}")
+    # Squawk 0515: cancel the chat's running turn, tell its windows and evict its cache entry.
+    from the_one.interfaces.web.app import _evict_deleted_sessions
+
+    await _evict_deleted_sessions([session_id])
     return {"status": "ok"}
 
 
@@ -3673,10 +3677,14 @@ async def delete_agent_chat_sessions(name: str) -> dict[str, Any]:
     repo = await _chat_repo()
     subagents_wiring.stop_agent(name)  # M41 DD13: Purge now, before the delete
     try:
-        deleted = await repo.delete_all_for_agent(name)
+        deleted, chat_ids = await repo.delete_all_for_agent_with_ids(name)
     except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
         await _evict_partial_chats(exc)
         raise
+    if chat_ids:  # Squawk 0429: cancel each deleted chat's running turn and evict it
+        from the_one.interfaces.web.app import _evict_deleted_sessions
+
+        await _evict_deleted_sessions(chat_ids)
     # M33 F1 (DD1): run history refers to the chats just deleted; the routines stay.
     runs_deleted = await RoutineRunRepository(repo.conn).delete_all_for_agent(name)
     # M33 F3 (DD4): resolved routine changes go too; pending ones and routines stay.
@@ -3791,6 +3799,8 @@ def _session_summary(session: ChatSession) -> dict[str, Any]:
         # M38 F1 DD8: stored read state (a subset of the WS shape, like the rest).
         "unread": session.platform is None and session.reply_seq > session.read_seq,
         "reply_seq": session.reply_seq,
+        # M41 F3 DD10: the chat's running sub-agents (the WS shape's key).
+        "subagents_running": subagents_wiring.subagents_running(session.id),
     }
 
 

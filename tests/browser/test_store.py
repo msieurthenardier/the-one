@@ -343,6 +343,7 @@ def test_chats_session_list_primes_sessions_in_the_summary_shape(
         "busy",
         "unread",
         "reply_seq",
+        "subagents_running",
     }
     assert all(set(row) == keys for row in primed), primed
     assert sorted(r["platform"] or "" for r in primed) == ["", "discord"]

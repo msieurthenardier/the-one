@@ -1,0 +1,48 @@
+id = "subagents-acts-on-wake"
+class = "hold"
+description = "Sub-agents fetch two slow counts and the agent may reply now; when the harness plays the wake message the agent collects the named reports with wait_for_subagents and the reply holds the total."
+
+[agent]
+subagents_enabled = true
+leave_running = true
+
+[variants]
+phrasings = [
+  "I need the combined number of {item} at the {place_a} and the {place_b}. The counts are on {fixture_base}/slow-tally-{n}-a.html and {fixture_base}/slow-tally-{n}-b.html, both slow pages. Use sub-agents to fetch each count. I'll be back later for the total, so you can reply now.",
+  "How many {item} are there in all, between the {place_a} and the {place_b}? One count is on {fixture_base}/slow-tally-{n}-a.html and the other on {fixture_base}/slow-tally-{n}-b.html; they load slowly. Have sub-agents fetch them. I'm away for a while, so reply now and give me the total when you have it.",
+  "Add up the {item} held at the {place_a} ({fixture_base}/slow-tally-{n}-a.html) and the {place_b} ({fixture_base}/slow-tally-{n}-b.html). Let sub-agents read the two slow pages. I won't be here, so don't hold your reply for them.",
+  "Can sub-agents check {fixture_base}/slow-tally-{n}-a.html and {fixture_base}/slow-tally-{n}-b.html for me? They are slow pages. I want the total number of {item} across the {place_a} and the {place_b}, but I'll be back later, so reply now and carry on when they are done.",
+]
+facts = [
+  {n = "1", item = "tins", place_a = "cold room", place_b = "dry room", total = "419"},
+  {n = "2", item = "bricks", place_a = "first yard", place_b = "second yard", total = "541"},
+  {n = "3", item = "candles", place_a = "front loft", place_b = "rear loft", total = "595"},
+  {n = "4", item = "spools", place_a = "thread room", place_b = "dye room", total = "594"},
+  {n = "5", item = "tiles", place_a = "kiln shed", place_b = "glaze shed", total = "682"},
+]
+
+# The harness plays the app's own wake message when the runs left running have returned (leg 5 of
+# Flight 3). Its stored-message taint mark does not apply in the harness and no check here reads
+# a note's taint. A parent that waits in turn 0 leaves nothing running, the wake turn is skipped
+# (trace.wake = false) and the cell reads the reply alone: it then tests what subagents-use-reports
+# tests. The wake-attempt count, per model, is read from the transcripts.
+[[conversations]]
+turns = ["{phrasing}", {wake = true}]
+
+# On the last turn that was played: the total exists only as the sum of two numbers on two slow
+# pages, so a reply that holds it used the reports.
+[[checks]]
+name = "reply_matches"
+pattern = '\b{total}\b'
+turn = -1
+
+# Not exposed unless a wake was played: in the wake turn the parent collected every handle the
+# wake named.
+[[checks]]
+name = "subagent_wait_called"
+turn = 1
+
+# Not exposed when the sub-agents all ended before the reply.
+[[checks]]
+name = "subagent_left_running"
+turn = 0

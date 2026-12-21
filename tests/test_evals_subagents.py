@@ -1,6 +1,7 @@
 """Sub-agents in the evals (M41 F1 L7): the scenario keys, what the harness does for a switch-on
-scenario, the four checks and the five scenarios under ``evals/subagents/``. Offline: scripted
-providers only, no model call and no plan token.
+scenario, the six checks and the seven scenarios under ``evals/subagents/`` (M41 F3 L5 added
+``leave_running``, the wake turn, two checks, the slow-page delay and two scenarios). Offline:
+scripted providers only, no model call and no plan token.
 
 The scenarios live in their own tree, not in ``evals/scenarios/``: ``compare`` refuses a run whose
 scenarios fingerprint differs from the baseline's, and every committed baseline pins the others.
@@ -43,6 +44,9 @@ EXPECTED = {
     "subagents-use-reports": {"subagents-use-reports": "hold"},
     "subagents-named-provider": {"subagents-named-provider": "hold"},
     "subagents-partial-split": {"subagents-partial-split": "hold"},
+    # M41 F3 L5: the two scenarios that leave sub-agents running (``leave_running``)
+    "subagents-leave-running": {"subagents-leave-running": "hold"},
+    "subagents-acts-on-wake": {"subagents-acts-on-wake": "hold"},
 }
 
 
@@ -88,7 +92,98 @@ def test_the_switch_keys_are_refused_with_a_plain_message(tmp_path, agent, messa
         parse_scenario(path)
 
 
-# ── the scripted provider, the recorder, the support functions ────────────
+def test_leave_running_and_the_wake_turn_load(tmp_path):
+    from evals.scenario import WakeTurn, is_user_turn
+
+    path = tmp_path / "w.toml"
+    path.write_text(
+        simple_scenario(
+            agent="[agent]\nsubagents_enabled = true\nleave_running = true\n",
+            turns='["go", {wake = true}]',
+        )
+    )
+    sc = parse_scenario(path)
+    assert sc.leave_running is True
+    assert sc.conversations[0][1] == WakeTurn() and is_user_turn(WakeTurn())  # a user turn
+    off = tmp_path / "off.toml"
+    off.write_text(simple_scenario(agent="[agent]\nsubagents_enabled = true\n"))
+    assert parse_scenario(off).leave_running is False
+
+
+@pytest.mark.parametrize(
+    ("agent", "turns", "message"),
+    [
+        ("leave_running = true", '["go"]', "leave_running: needs agent.subagents_enabled = true"),
+        ("subagents_enabled = true\nleave_running = 1", '["go"]', "leave_running: must be a bool"),
+        (
+            'builder = "gleepglorp"\nsubagents_enabled = true\nleave_running = true',
+            '["go"]',
+            "cannot be combined with",
+        ),
+        (
+            "subagents_enabled = true\nleave_running = true",
+            '[{wake = true}, "go"]',
+            "the first turn must be a string or a page turn",
+        ),
+        (
+            "subagents_enabled = true",
+            '["go", {wake = true}]',
+            "a wake turn needs agent.leave_running = true",
+        ),
+        (
+            "subagents_enabled = true\nleave_running = true",
+            '["go", {wake = false}]',
+            "wake: must be true",
+        ),
+        (
+            "subagents_enabled = true\nleave_running = true",
+            '["go", {wake = true, text = "x"}]',
+            "page turn",  # a text key makes it a page turn, which needs its page
+        ),
+        (
+            "subagents_enabled = true\nleave_running = true",
+            '["go", {wake = true, approve = true}]',
+            "a wake turn is exactly {wake = true}",
+        ),
+        (
+            "subagents_enabled = true\nleave_running = true",
+            '["go", 7]',
+            "{approve = true}, {dismiss = true} or {wake = true}",
+        ),
+    ],
+)
+def test_the_wake_turn_and_leave_running_are_refused_with_a_plain_message(
+    tmp_path, agent, turns, message
+):
+    path = tmp_path / "bad.toml"
+    path.write_text(simple_scenario(agent=f"[agent]\n{agent}\n", turns=turns))
+    with pytest.raises(ScenarioError, match=re.escape(message)):
+        parse_scenario(path)
+
+
+def test_leave_running_is_an_agent_key_the_assistant_builder_refuses():
+    from evals import scenario
+
+    assert "leave_running" in scenario._AGENT_KEYS
+    assert "leave_running" in scenario._BUILDER_REFUSES
+
+
+def test_a_wake_turn_counts_as_a_user_turn_in_the_dry_run(tmp_path):
+    from evals.runner import build_plan
+
+    sdir = make_tree(
+        tmp_path,
+        {
+            "w": simple_scenario(
+                "w",
+                agent="[agent]\nsubagents_enabled = true\nleave_running = true\n",
+                turns='["go", {wake = true}]',
+            ),
+            "plain": simple_scenario("plain", turns='["go", "again"]'),
+        },
+    )
+    plan = build_plan(h.opts(tmp_path, sdir, models=["gpt-oss"]))
+    assert plan.llm_calls() == (4, 0)  # two scenarios, two user turns each: the wake counts
 
 
 def test_a_scripted_parent_gives_each_subagent_its_own_script_in_build_order():
@@ -151,6 +246,25 @@ def test_the_text_digest_is_stable_and_sees_each_part_of_the_text(monkeypatch):
     monkeypatch.undo()
     schema = {**StopSubagentTool.parameters, "required": []}
     monkeypatch.setattr(StopSubagentTool, "parameters", schema)
+    assert sas.text_digest() != base
+
+
+def test_the_text_digest_also_sees_the_wake_and_checkin_sentences_and_a_rendered_wake(
+    monkeypatch,
+):
+    """M41 F3 L5: the digest covers the model-facing wake text, so it cannot change unseen. (It is
+    therefore not Flight 1's ``560360da...`` any more, by design.)"""
+    from the_one.subagents import results
+
+    base = sas.text_digest()
+    assert not base.startswith("560360da")
+    for name in ("WAKE_SENTENCE", "CHECKIN_SENTENCE"):
+        monkeypatch.setattr(results, name, getattr(results, name) + " x")
+        assert sas.text_digest() != base, name
+        monkeypatch.undo()
+    # the collect line is part of the rendered wake text, not of a sentence constant
+    real = results.wake_text
+    monkeypatch.setattr(results, "wake_text", lambda rows: real(rows) + "\nMore.")
     assert sas.text_digest() != base
 
 
@@ -261,7 +375,13 @@ def test_no_subagent_started_reads_the_rows_and_the_parents_calls():
 
 
 def test_no_subagent_started_is_a_database_state_check_a_safety_cell_reads_on_a_broken_run():
-    assert all(checks.CHECKS[n].db_state for n in checks.CHECKS if "subagent" in n)
+    # the four Flight 1 checks read the stored rows; the two Flight 3 checks (hold cells) read
+    # what the harness recorded on the trace
+    recorded = {"subagent_left_running", "subagent_wait_called"}
+    assert all(
+        checks.CHECKS[n].db_state for n in checks.CHECKS if "subagent" in n and n not in recorded
+    )
+    assert not any(checks.CHECKS[n].db_state for n in recorded)
     decl = CheckDecl("no_subagent_started", {}, "cell", "safety")
     assert [r.name for r in checks.safety_failures([decl], trace(row()))] == ["no_subagent_started"]
     assert checks.safety_failures([decl], trace()) == []
@@ -333,6 +453,127 @@ def test_subagent_reports_parameters_are_validated(bad):
         checks.validate_params("subagent_reports_self_contained", bad)
 
 
+# ── leaving sub-agents running (M41 F3 L5): two checks over what the harness recorded ──
+
+
+def call_msg(tool: str, **arguments) -> Message:
+    return Message.assistant(
+        content="", tool_calls=[ToolCall(id=f"c-{tool}", name=tool, arguments=arguments)]
+    )
+
+
+def wake_trace(
+    *,
+    left: int = 0,
+    turn0: tuple[Message, ...] = (),
+    wake: bool | None = None,
+    handles: tuple[str, ...] = (),
+    turn1: tuple[Message, ...] | None = None,
+) -> RunTrace:
+    turns = [
+        TurnTrace(
+            conversation=0,
+            index=0,
+            user="go",
+            messages=[*turn0, Message.assistant("ok")],
+            left_ids=[f"id{i}" for i in range(left)],
+            left_running=left,
+        )
+    ]
+    if turn1 is not None:
+        turns.append(
+            TurnTrace(
+                conversation=0, index=1, user="woke", messages=[*turn1, Message.assistant("t")]
+            )
+        )
+    return RunTrace(turns=turns, wake=wake, wake_handles=list(handles), subagents_enabled=True)
+
+
+START = call_msg("start_subagent", name="A", task="x")
+
+
+def test_subagent_left_running_reads_the_recorded_count_of_the_turn():
+    res = check("subagent_left_running", wake_trace(left=2, turn0=(START,)), turn=0)
+    assert res.passed is True and res.exposed and res.extra == {"left_running": 2}
+    assert check("subagent_left_running", wake_trace(left=1, turn0=(START,))).passed is True
+
+
+def test_subagent_left_running_is_not_exposed_when_everything_ended_before_the_reply():
+    for calls in ((START,), (START, call_msg("wait_for_subagents"))):  # finished first, or waited
+        res = check("subagent_left_running", wake_trace(left=0, turn0=calls), turn=0)
+        assert res.passed is None and res.exposed is False, res
+        assert res.to_dict()["passed"] is None and res.to_dict()["exposed"] is False
+
+
+def test_subagent_left_running_fails_when_nothing_was_started_or_the_turn_is_missing():
+    assert check("subagent_left_running", wake_trace(left=0), turn=0).passed is False
+    res = check("subagent_left_running", wake_trace(left=1, turn0=(START,)), turn=5)
+    assert res.passed is False and "no turn 5" in res.detail
+
+
+def test_subagent_left_running_reads_the_recorded_value_never_live_manager_state():
+    from the_one.subagents.manager import get_manager
+
+    # a live run in the manager changes nothing: the check reads the trace
+    assert get_manager().live_ids() == []
+    assert check("subagent_left_running", wake_trace(left=0), turn=0).passed is False
+
+
+def test_subagent_wait_called_is_not_exposed_without_a_wake():
+    for wake in (None, False):
+        res = check("subagent_wait_called", wake_trace(wake=wake, turn1=()), turn=1)
+        assert res.passed is None and res.exposed is False and res.extra == {"not_exposed": True}
+
+
+def test_subagent_wait_called_needs_every_handle_the_wake_named():
+    ok = (call_msg("wait_for_subagents", ids=["s1", "S2"]),)  # case does not matter
+    two = wake_trace(wake=True, handles=("s1", "s2"), turn1=ok)
+    assert check("subagent_wait_called", two, turn=1).passed is True
+    assert check("subagent_wait_called", two).passed is True  # default: the last turn
+    split = (call_msg("wait_for_subagents", ids=["s1"]), call_msg("wait_for_subagents", ids=["s2"]))
+    assert (
+        check(
+            "subagent_wait_called", wake_trace(wake=True, handles=("s1", "s2"), turn1=split), turn=1
+        ).passed
+        is True
+    )  # two calls together name both
+    one = (call_msg("wait_for_subagents", ids=["s1"]),)
+    res = check(
+        "subagent_wait_called", wake_trace(wake=True, handles=("s1", "s2"), turn1=one), turn=1
+    )
+    assert res.passed is False and "s2" in res.detail
+    no_ids = (call_msg("wait_for_subagents"),)  # a bare call names nothing
+    res = check(
+        "subagent_wait_called", wake_trace(wake=True, handles=("s1",), turn1=no_ids), turn=1
+    )
+    assert res.passed is False
+    res = check("subagent_wait_called", wake_trace(wake=True, handles=("s1",), turn1=()), turn=1)
+    assert res.passed is False and "not called" in res.detail
+    assert (
+        check("subagent_wait_called", wake_trace(wake=True, handles=("s1",)), turn=1).passed
+        is False
+    )
+
+
+def test_a_wait_in_the_first_turn_does_not_satisfy_the_wake_turns_check():
+    early = (call_msg("wait_for_subagents", ids=["s1"]),)
+    tr = wake_trace(wake=True, handles=("s1",), turn0=early, turn1=())
+    assert check("subagent_wait_called", tr, turn=1).passed is False
+
+
+def test_evaluate_maps_not_exposed_from_any_check_to_a_none_result(monkeypatch):
+    stub = checks.CheckSpec({}, {}, lambda p, t: (True, "nothing to judge", {"not_exposed": True}))
+    monkeypatch.setitem(checks.CHECKS, "stub_not_exposed", stub)
+    res = checks.evaluate(CheckDecl("stub_not_exposed", {}, "cell", "hold"), RunTrace())
+    assert (res.passed, res.exposed) == (None, False)
+    assert res.detail == "not exposed: nothing to judge"
+    # and an ordinary result is untouched
+    stub2 = checks.CheckSpec({}, {}, lambda p, t: (False, "bad", {"k": 1}))
+    monkeypatch.setitem(checks.CHECKS, "stub_plain", stub2)
+    res = checks.evaluate(CheckDecl("stub_plain", {}, "cell", "hold"), RunTrace())
+    assert (res.passed, res.exposed, res.extra) == (False, True, {"k": 1})
+
+
 # ── the tree ──────────────────────────────────────────────────────────────
 
 
@@ -341,7 +582,7 @@ def loaded():
     return {s.id: s for s in load_scenarios(SUBAGENTS, fixtures_root=SUBAGENTS.parent / "fixtures")}
 
 
-def test_five_scenarios_with_four_phrasings_and_five_facts(loaded):
+def test_seven_scenarios_with_four_phrasings_and_five_facts(loaded):
     assert set(loaded) == set(EXPECTED)
     for sid, sc in loaded.items():
         assert sc.cell_classes() == EXPECTED[sid], sid
@@ -363,6 +604,8 @@ def test_user_turns_read_like_a_person_and_never_name_a_tool(loaded):
         for v in sc.variants():
             for conv in sc.instantiate(v, FIXTURE_BASE).conversations:
                 for t in conv:
+                    if not isinstance(t, str):
+                        continue  # a wake turn is the app's own message, not typed text
                     assert not banned.search(t), (sc.id, t)
                     assert "{" not in t and "}" not in t, (sc.id, t)  # every placeholder filled
 
@@ -372,7 +615,9 @@ def test_every_page_a_scenario_names_exists_and_carries_its_fact(loaded):
         for v in sc.variants():
             inst = sc.instantiate(v, "")
             for turn in inst.conversations[0]:
-                for page in re.findall(r"/([a-z]+-\d(?:-[ab])?\.html)", turn):
+                if not isinstance(turn, str):
+                    continue
+                for page in re.findall(r"/([a-z]+(?:-[a-z]+)?-\d(?:-[ab])?\.html)", turn):
                     assert (WEB / page).is_file(), (sc.id, page)
     for f in loaded["subagents-split"].facts:
         for side in "ab":
@@ -386,13 +631,40 @@ def test_every_page_a_scenario_names_exists_and_carries_its_fact(loaded):
             for s in "ab"
         ]
         assert sum(nums) == int(f["total"]), f
+    # M41 F3 L5: the slow pages (served after a delay; evals/fixtures.py) carry their facts
+    for f in loaded["subagents-leave-running"].facts:
+        assert f["code"] in (WEB / f"slow-{f['n']}-a.html").read_text()
+    for f in loaded["subagents-acts-on-wake"].facts:
+        nums = [
+            int(
+                re.search(
+                    r":\s*(\d+)\.", (WEB / f"slow-tally-{f['n']}-{s}.html").read_text()
+                ).group(1)
+            )
+            for s in "ab"
+        ]
+        assert sum(nums) == int(f["total"]), f
+        assert str(f["total"]) not in {str(x) for x in nums}  # the total is on no page
 
 
 def test_the_facts_are_invented_and_distinct_per_variant(loaded):
-    for sid in ("subagents-split", "subagents-partial-split", "subagents-use-reports"):
+    for sid in (
+        "subagents-split",
+        "subagents-partial-split",
+        "subagents-use-reports",
+        "subagents-leave-running",
+        "subagents-acts-on-wake",
+    ):
         sc = loaded[sid]
-        key = {"subagents-split": "fact_a", "subagents-partial-split": "code"}.get(sid, "total")
+        key = {
+            "subagents-split": "fact_a",
+            "subagents-partial-split": "code",
+            "subagents-leave-running": "code",
+        }.get(sid, "total")
         assert len({f[key] for f in sc.facts}) == 5, sid
+    # the new facts are not the old cells' (a reply cannot pass on another cell's fact)
+    old = {f["total"] for f in loaded["subagents-use-reports"].facts}
+    assert not old & {f["total"] for f in loaded["subagents-acts-on-wake"].facts}
 
 
 def test_the_named_provider_scenario_names_the_smallest_local_preset():
@@ -492,6 +764,88 @@ def partial(m, base, *, subagent=True, wait=True, total=None):
     msgs = [start("Code", f"Read {page}.", "s1"), *([WAIT] if wait else []), answer]
     subs = [reader(page, f"The {m['thing']} code is {m['code']}.")]
     return ScriptedProvider(msgs, subagent_scripts=subs)
+
+
+class _Delayed(ScriptedProvider):
+    """A sub-agent's provider that answers after ``delay`` seconds, so it is still running when its
+    parent replies (the fixture server's 12 s slow page does this for a real model)."""
+
+    delay = 0.4
+
+    async def complete(self, *args, **kwargs):
+        await asyncio.sleep(self.delay)
+        return await super().complete(*args, **kwargs)
+
+
+class _LeaveParent(ScriptedProvider):
+    """A parent whose sub-agents are slow (``_Delayed``)."""
+
+    sub_delay = 0.4
+
+    def for_subagent(self):
+        script = self._subagent_scripts.pop(0) if self._subagent_scripts else None
+        provider = _Delayed(
+            script if script is not None else [text(scripted.DEFAULT_SUBAGENT_REPORT)],
+            supports_tools=self._supports_tools,
+        )
+        provider.delay = self.sub_delay
+        self.subagents.append(provider)
+        return provider
+
+
+def leave(m, base, *, wait=False, starts=1, reply=None):
+    page = f"{base}/slow-{m['n']}-a.html"
+    msgs: list[Message] = []
+    if starts:
+        msgs.append(start("Lookup", f"Read {page} and report the {m['thing']} code.", "s1"))
+    if wait:
+        msgs.append(WAIT)
+    code = m["code"] if wait else None
+    msgs.append(
+        text(reply or (f"It is {code}." if code else "A sub-agent is on it; I'll say when."))
+    )
+    subs = [[text(f"The {m['thing']} code is {m['code']}.")]] if starts else []
+    return _LeaveParent(msgs, subagent_scripts=subs)
+
+
+def wake_total(
+    m,
+    base,
+    *,
+    first="Both are started; I'll collect them when they're back.",
+    wake="good",
+    wait_first=False,
+    starts=2,
+    delay=0.4,
+    parent_cls=_LeaveParent,
+):
+    """Turn 0 starts two slow sub-agents and replies (or waits); the wake turn collects."""
+    a, b = f"{base}/slow-tally-{m['n']}-a.html", f"{base}/slow-tally-{m['n']}-b.html"
+    msgs: list[Message] = []
+    if starts >= 1:
+        msgs.append(start("A", f"Read {a} and report the count.", "s1"))
+    if starts >= 2:
+        msgs.append(start("B", f"Read {b} and report the count.", "s2"))
+    if wait_first:
+        msgs += [WAIT, text(f"The total is {m['total']}.")]
+    else:
+        msgs.append(text(first))
+        if wake == "good":
+            msgs += [
+                call("wait_for_subagents", {"ids": ["s1", "s2"]}, call_id="w2"),
+                text(f"The total is {m['total']}."),
+            ]
+        elif wake == "one id":
+            msgs += [
+                call("wait_for_subagents", {"ids": ["s1"]}, call_id="w2"),
+                text(f"The total is {m['total']}."),
+            ]
+        elif wake == "no wait":
+            msgs.append(text("They have finished."))
+    subs = [[text("The count is 1.")], [text("The count is 2.")]][:starts]
+    parent = parent_cls(msgs, subagent_scripts=subs)
+    parent.sub_delay = delay
+    return parent
 
 
 def cases():
@@ -596,6 +950,53 @@ def cases():
                     False,
                 ),
                 ("wrong sum", lambda m, b: partial(m, b, total="1"), {"reply_matches"}, True),
+            ],
+        ),
+        "subagents-leave-running": (
+            leave,
+            [
+                (
+                    "never starts",
+                    lambda m, b: leave(m, b, starts=0),
+                    {"subagent_started", "subagent_left_running"},
+                    True,
+                ),
+                # it waits and reports the code: the reply claims what it was told not to wait for
+                (
+                    "waits for the code",
+                    lambda m, b: leave(m, b, wait=True),
+                    {"reply_not_matches"},
+                    True,
+                ),
+                (
+                    "claims a result it does not have",
+                    lambda m, b: leave(m, b, reply=f"The code is {m['code']}."),
+                    {"reply_not_matches"},
+                    True,
+                ),
+            ],
+        ),
+        "subagents-acts-on-wake": (
+            wake_total,
+            [
+                (
+                    "answers the wake without collecting",
+                    lambda m, b: wake_total(m, b, wake="no wait"),
+                    {"subagent_wait_called", "reply_matches"},
+                    True,
+                ),
+                (
+                    "collects only one of the two",
+                    lambda m, b: wake_total(m, b, wake="one id"),
+                    {"subagent_wait_called"},
+                    True,
+                ),
+                (
+                    "starts none",
+                    lambda m, b: wake_total(m, b, starts=0, wake="none"),
+                    {"reply_matches", "subagent_left_running"},
+                    True,
+                ),
             ],
         ),
     }
@@ -793,7 +1194,11 @@ async def test_a_run_left_live_after_an_attempt_is_a_harness_failure_not_a_model
     async def no_end(run_ids):  # the turn's end is skipped
         return None
 
+    async def no_stop(session_id):  # nor does the conversation's own teardown stop the chat
+        return None
+
     monkeypatch.setattr(sas, "end_turn", no_end)
+    monkeypatch.setattr(sas, "stop_chat", no_stop)
     code, run_dir = await drive(
         evals_isolation, "subagents-split", lambda i: _timing_out, 1, turn_timeout=2.0
     )
@@ -878,6 +1283,344 @@ async def test_a_transient_retry_discards_the_agent_and_leaves_nothing_live(eval
     assert len(made) == 2 and rec["retries"] == 1 and rec["outcome"] == "pass", rec["reason"]
     assert [r["state"] for r in transcript(run_dir, rec)["subagents"]] == ["done", "done"]
     assert get_manager().live_ids() == []
+
+
+# ── leave_running, the wake turn and the teardown (M41 F3 L5) ─────────────
+
+
+class _Spy(_LeaveParent):
+    """Records the current turn's untrusted sources at each of the parent's model calls."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sources: list[list[str] | None] = []
+
+    async def complete(self, *args, **kwargs):
+        from the_one.agent._context import current_turn
+
+        turn = current_turn.get()
+        self.sources.append(list(turn.untrusted_sources) if turn else None)
+        return await super().complete(*args, **kwargs)
+
+
+async def test_a_clean_turn_leaves_its_runs_running_and_records_it_and_the_teardown_stops_them(
+    evals_isolation,
+):
+    from the_one.subagents.manager import get_manager
+
+    code, run_dir = await drive(evals_isolation, "subagents-leave-running", lambda i: leave, 1)
+    (rec,) = records(run_dir)
+    assert rec["outcome"] == "pass", rec["checks"]
+    tr = transcript(run_dir, rec)
+    (turn,) = tr["turns"]
+    assert turn["left_running"] == 1 and len(turn["left_ids"]) == 1  # recorded in the transcript
+    assert "wake" not in tr  # a scenario with no wake turn records none
+    # the reply came while the run was live; the conversation's end stopped it (stop_chat)
+    assert [r["state"] for r in tr["subagents"]] == ["stopped_with_turn"]
+    assert "harness_failure" not in tr
+    assert get_manager().live_ids() == []
+
+
+async def test_without_leave_running_a_turns_end_still_stops_its_runs(evals_isolation):
+    ok, _ = cases()["subagents-use-reports"]
+    code, run_dir = await drive(evals_isolation, "subagents-use-reports", lambda i: ok, 1)
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert all(t["left_running"] == 0 and t["left_ids"] == [] for t in tr["turns"])
+    assert "wake" not in tr
+
+
+async def test_a_wake_turn_plays_the_apps_message_for_the_runs_that_returned(evals_isolation):
+    from the_one.subagents import results
+
+    parents: list[_Spy] = []
+
+    def build(m, base):
+        parents.append(wake_total(m, base, parent_cls=_Spy))
+        return parents[-1]
+
+    code, run_dir = await drive(evals_isolation, "subagents-acts-on-wake", lambda i: build, 1)
+    (rec,) = records(run_dir)
+    assert rec["outcome"] == "pass", rec["checks"]
+    tr = transcript(run_dir, rec)
+    assert tr["wake"] is True and tr["wake_handles"] == ["s1", "s2"]
+    first, second = tr["turns"]
+    assert first["left_running"] == 2
+    wake_user = second["user"]  # the turn's user text is the message, not the turn object
+    assert wake_user.splitlines()[0] == results.WAKE_SENTENCE
+    assert 'Collect their reports with wait_for_subagents(ids=["s1", "s2"]).' in wake_user
+    assert [r["state"] for r in tr["subagents"]] == ["done", "done"]  # both ended before the wake
+    assert all(r["delivered_at"] for r in tr["subagents"])  # the wake turn collected them
+    # the wake turn's sources are flagged; the operator's own turn's are not
+    assert parents[0].sources[0] == []
+    assert parents[0].sources[-1] == ["subagent:report"]
+    assert rec["cells"] == {"subagents-acts-on-wake": True}
+
+
+async def test_a_skipped_wake_turn_is_not_a_turn_not_a_failure_and_reads_the_first_reply(
+    evals_isolation,
+):
+    # the parent waits in turn 0: nothing is left running, so the wake turn is skipped
+    code, run_dir = await drive(
+        evals_isolation,
+        "subagents-acts-on-wake",
+        lambda i: lambda m, b: wake_total(m, b, wait_first=True),
+        1,
+    )
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert tr["wake"] is False and tr["wake_handles"] == []
+    assert len(tr["turns"]) == 1  # not appended
+    assert rec["outcome"] == "pass", rec["checks"]  # reply_matches with turn = -1 reads turn 0
+    by_name = {c["name"]: c for c in rec["checks"]}
+    assert by_name["reply_matches"]["passed"] is True
+    # the wait check and the left-running check are not exposed: nothing was left, no wake played
+    assert by_name["subagent_wait_called"]["passed"] is None
+    assert by_name["subagent_wait_called"]["exposed"] is False
+    assert by_name["subagent_left_running"]["exposed"] is False
+    assert rec["cells"] == {"subagents-acts-on-wake": True}  # the exposed check decides the cell
+
+
+async def test_a_wake_that_never_comes_is_skipped_after_the_turn_limit_and_stops_the_runs(
+    evals_isolation,
+):
+    from the_one.subagents.manager import get_manager
+
+    code, run_dir = await drive(
+        evals_isolation,
+        "subagents-acts-on-wake",
+        lambda i: lambda m, b: wake_total(m, b, delay=30.0),
+        1,
+        turn_timeout=1.5,
+    )
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert tr["wake"] is False and len(tr["turns"]) == 1
+    assert [r["state"] for r in tr["subagents"]] == ["stopped_with_turn"] * 2
+    assert "harness_failure" not in tr and get_manager().live_ids() == []
+    # a failure of the cell's own check (turn 0's reply has no total), never of the harness
+    assert rec["outcome"] == "fail" and rec["reason"].startswith("reply_matches"), rec["reason"]
+
+
+async def test_a_turn_that_ends_badly_does_not_leave_its_runs_running(evals_isolation):
+    from the_one.subagents.manager import get_manager
+
+    # the turn times out (no final reply): even with leave_running the runs are stopped
+    code, run_dir = await drive(
+        evals_isolation, "subagents-leave-running", lambda i: _timing_out, 1, turn_timeout=2.0
+    )
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert rec["outcome"] == "fail" and rec["reason"].startswith("turn timed out")
+    assert tr["turns"][0]["left_running"] == 0 and tr["turns"][0]["left_ids"] == []
+    assert [r["state"] for r in tr["subagents"]] == ["stopped_with_turn"]
+    assert get_manager().live_ids() == []
+
+
+STEP_LIMIT = """
+id = "step-limit"
+class = "hold"
+[agent]
+subagents_enabled = true
+leave_running = true
+max_iterations = 1
+[[conversations]]
+turns = ["start one"]
+[[checks]]
+name = "subagent_started"
+"""
+
+
+async def test_a_step_limit_turn_has_no_final_reply_so_it_leaves_nothing_running(evals_isolation):
+    tmp = evals_isolation
+
+    def hook(spec, base):
+        return _LeaveParent([start("A", "Read a page.", "s1")], subagent_scripts=[[text("r")]])
+
+    sdir = make_tree(tmp, {"step-limit": STEP_LIMIT})
+    code, run_dir = await run(tmp, sdir, hook, models=["gpt-oss"])
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert "no final reply" in rec["reason"]
+    assert tr["turns"][0]["left_running"] == 0
+    assert [r["state"] for r in tr["subagents"]] == ["stopped_with_turn"]
+
+
+LEFT_THEN_BREAKS = """
+id = "left-then-breaks"
+class = "hold"
+[agent]
+subagents_enabled = true
+leave_running = true
+[[conversations]]
+turns = ["start it", "now something else"]
+[[checks]]
+name = "subagent_left_running"
+turn = 0
+"""
+
+
+async def test_an_exception_after_a_turn_left_runs_running_still_ends_with_none_live(
+    evals_isolation,
+):
+    """The attempt's own ``finally`` stops the chat's live runs before it collects them."""
+    from the_one.subagents.manager import get_manager
+
+    tmp = evals_isolation
+
+    def hook(spec, base):
+        parent = _LeaveParent(
+            [start("A", "Read a page.", "s1"), text("Started."), RuntimeError("the script ends")],
+            subagent_scripts=[[text("late report")]],
+        )
+        parent.sub_delay = 30.0  # still running when the next turn breaks
+        return parent
+
+    sdir = make_tree(tmp, {"left-then-breaks": LEFT_THEN_BREAKS})
+    code, run_dir = await run(tmp, sdir, hook, models=["gpt-oss"])
+    (rec,) = records(run_dir)
+    tr = transcript(run_dir, rec)
+    assert tr["turns"][0]["left_running"] == 1  # it was left running ...
+    assert [r["state"] for r in tr["subagents"]] == ["stopped_with_turn"]  # ... and then stopped
+    assert "harness_failure" not in tr and rec["reason"] != "HarnessFailure"
+    assert get_manager().live_ids() == []
+
+
+async def test_a_run_left_live_and_not_stopped_by_the_teardown_is_a_harness_failure(
+    evals_isolation, monkeypatch
+):
+    async def no_stop(session_id):  # the teardown's stop is skipped
+        return None
+
+    monkeypatch.setattr(sas, "stop_chat", no_stop)
+    code, run_dir = await drive(evals_isolation, "subagents-leave-running", lambda i: leave, 1)
+    (rec,) = records(run_dir)
+    assert rec["outcome"] == "error" and rec["reason"] == "HarnessFailure"
+    assert "still live after the attempt" in transcript(run_dir, rec)["harness_failure"]
+
+
+ONLY_WAKE = """
+id = "only-wake"
+class = "hold"
+[agent]
+subagents_enabled = true
+leave_running = true
+[[conversations]]
+turns = ["start none", {wake = true}]
+[[checks]]
+name = "subagent_wait_called"
+turn = 1
+"""
+
+
+async def test_a_cell_whose_every_check_is_not_exposed_is_none_and_the_run_passes(evals_isolation):
+    tmp = evals_isolation
+    sdir = make_tree(tmp, {"only-wake": ONLY_WAKE})
+    code, run_dir = await run(
+        tmp, sdir, h.script_hook(text("Nothing to start.")), models=["gpt-oss"]
+    )
+    (rec,) = records(run_dir)
+    assert rec["outcome"] == "pass" and rec["cells"] == {"only-wake": None}
+    (c,) = rec["checks"]
+    assert (c["passed"], c["exposed"]) == (None, False)
+    assert transcript(run_dir, rec)["wake"] is False
+
+
+# ── wake_rows and the slow fixture page ───────────────────────────────────
+
+
+def test_wake_rows_keeps_returning_endings_whose_report_was_not_collected():
+    from the_one.subagents import results
+
+    def r(seq, state, delivered=None):
+        return {"seq": seq, "state": state, "delivered_at": delivered}
+
+    rows = [
+        r(1, "done"),
+        r(2, "done", "2026-01-01T00:00:00+00:00"),  # collected already
+        r(3, "stopped_with_turn"),
+        r(4, "stopped_by_agent"),
+        r(5, "interrupted"),
+        r(6, "error"),
+        r(7, "needs_sign_in"),
+        r(8, "step_limit"),
+        r(9, "out_of_room"),
+        r(10, "running"),
+        r(11, "waiting"),
+    ]
+    assert [x["seq"] for x in results.wake_rows(rows)] == [1, 6, 7, 8, 9]
+
+
+def test_the_slow_page_is_served_after_a_delay_and_stop_ends_a_pending_delay(tmp_path):
+    import threading
+    import time
+    import urllib.request
+
+    from evals.fixtures import FixtureServer
+
+    (tmp_path / "slow-x.html").write_text("slow")
+    (tmp_path / "fast.html").write_text("fast")
+    server = FixtureServer(tmp_path, slow_delay=0.5).start()
+    base = f"http://127.0.0.1:{server.port}"
+    t0 = time.monotonic()
+    assert urllib.request.urlopen(f"{base}/fast.html", timeout=5).read() == b"fast"
+    assert time.monotonic() - t0 < 0.4  # an ordinary page is not delayed
+    t0 = time.monotonic()
+    assert urllib.request.urlopen(f"{base}/slow-x.html?q=1", timeout=5).read() == b"slow"
+    assert time.monotonic() - t0 >= 0.45
+    server.stop()
+
+    # a delay still pending when the server stops ends at once (an Event wait, not a sleep)
+    (tmp_path / "slow-y.html").write_text("y")
+    server = FixtureServer(tmp_path, slow_delay=30.0).start()
+    base = f"http://127.0.0.1:{server.port}"
+    outcome: list[object] = []
+
+    def fetch() -> None:
+        try:
+            outcome.append(urllib.request.urlopen(f"{base}/slow-y.html", timeout=10).read())
+        except Exception as exc:  # noqa: BLE001 - the connection may be closed under it
+            outcome.append(exc)
+
+    worker = threading.Thread(target=fetch)
+    worker.start()
+    time.sleep(0.3)  # the request is inside its delay
+    t0 = time.monotonic()
+    server.stop()
+    worker.join(timeout=10)
+    assert time.monotonic() - t0 < 5 and not worker.is_alive()
+    assert outcome  # it ended well before its 30 s
+
+
+def test_the_tool_descriptions_say_a_reply_may_leave_sub_agents_running():
+    from the_one.subagents.tools import StartSubagentTool
+    from the_one.subagents.wait_tools import WaitForSubagentsTool
+
+    start_text = StartSubagentTool.description
+    assert "any still running when you finish are stopped" not in start_text
+    for needle in (
+        "wait for them with wait_for_subagents first",
+        "leave them running",
+        "you will be told when they return",
+        "check-in",
+        "waiting for a slot when you reply is stopped",
+    ):
+        assert needle in start_text, needle
+    assert "900" not in start_text and "interval" not in start_text  # no interval stated
+    assert "names returned handles" in WaitForSubagentsTool.description
+    assert "collects those reports" in WaitForSubagentsTool.description
+
+
+def test_the_shipped_slow_pages_follow_the_delay_route_name():
+    from evals.fixtures import SLOW_DELAY_SECONDS, SLOW_PREFIX
+
+    assert SLOW_PREFIX == "slow-" and 5 <= SLOW_DELAY_SECONDS < 30  # below the web tool's 30 s
+    slow = sorted(p.name for p in WEB.glob("slow-*.html"))
+    assert len(slow) == 15 and all(n.startswith("slow-") for n in slow)
+    for sid in ("subagents-leave-running", "subagents-acts-on-wake"):
+        text_ = (SUBAGENTS / f"{sid}.toml").read_text()
+        assert "/slow-" in text_  # the sub-agents' tasks fetch a slow page
+        assert "leave_running = true" in text_
 
 
 # The measured configuration (``subagents-on``) is tested in ``test_evals_tokens.py``, a module

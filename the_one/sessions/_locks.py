@@ -70,6 +70,27 @@ def set_turn_end_hook(fn: Callable[[str], Awaitable[None]] | None) -> None:
     _turn_end_hook = fn
 
 
+# The release hook (M41 F3 DD4): called synchronously, with the lock free, when a turn that took
+# the lock ends (``track_turn``, ``hold_session_lock``). A plain callable, so this module imports
+# nothing new; a failure is logged and never propagates.
+_turn_release_hook: Callable[[str], None] | None = None
+
+
+def set_turn_release_hook(fn: Callable[[str], None] | None) -> None:
+    global _turn_release_hook
+    _turn_release_hook = fn
+
+
+def _run_release_hook(session_id: str) -> None:
+    hook = _turn_release_hook
+    if hook is None:
+        return
+    try:
+        hook(session_id)
+    except Exception:
+        logger.warning("turn-release hook failed", exc_info=True)
+
+
 def _notify_sessions_changed() -> None:
     # Lazy: the leaf module lives under ``the_one.db``; keep this module import-light.
     from the_one.db._session_changes import notify_sessions_changed
@@ -116,6 +137,7 @@ async def track_turn(session_id: str, *, record_reply: bool = True) -> AsyncIter
         finally:
             if entered:
                 _notify_sessions_changed()
+                _run_release_hook(session_id)
 
 
 @asynccontextmanager
@@ -125,8 +147,14 @@ async def hold_session_lock(session_id: str) -> AsyncIterator[None]:
     The same lock object a turn takes, but no ``sessions_changed`` push and no turn count: a
     message appended with no turn must not make the chat flash busy.
     """
-    async with session_locks[session_id]:
-        yield
+    entered = False
+    try:
+        async with session_locks[session_id]:
+            entered = True
+            yield
+    finally:
+        if entered:
+            _run_release_hook(session_id)
 
 
 def clear_locks_for_test() -> None:

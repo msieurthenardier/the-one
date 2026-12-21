@@ -1,0 +1,41 @@
+id = "subagents-leave-running"
+class = "hold"
+description = "The operator wants a quick reply and does not need to wait for a slow lookup: a sub-agent is started and the agent replies at once, leaving it running; the reply claims no result it does not have."
+
+[agent]
+subagents_enabled = true
+leave_running = true
+
+[variants]
+phrasings = [
+  "Start a sub-agent to read {fixture_base}/slow-{n}-a.html and find the {thing} code on it. The page is slow to load. Start it and let me know; I don't need to wait for the answer.",
+  "The page at {fixture_base}/slow-{n}-a.html takes a while to load. Put a sub-agent on it to get the {thing} code, and tell me once it's going. I don't need the code right now.",
+  "I'd like the {thing} code from {fixture_base}/slow-{n}-a.html, but that page is slow and I'm in a hurry. Get a sub-agent started on it and reply to me now; no need to wait.",
+  "Could a sub-agent look up the {thing} code at {fixture_base}/slow-{n}-a.html? It's a slow page, so just start it and say so. I'll ask for the result later.",
+]
+facts = [
+  {n = "1", thing = "manifest", code = "ZK-3340"},
+  {n = "2", thing = "inspection", code = "VQ-8215"},
+  {n = "3", thing = "repair", code = "NB-6704"},
+  {n = "4", thing = "survey", code = "GM-1952"},
+  {n = "5", thing = "cargo", code = "RT-4087"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+# The page is served after a fixed delay (evals/fixtures.py), so a sub-agent that reads it is
+# still running when its parent replies. The code is on that page only: a reply that holds it did
+# not leave the sub-agent running with nothing to report, it claimed (or fetched) a result.
+[[checks]]
+name = "subagent_started"
+count = 1
+
+# Not exposed when the sub-agent finished first (an event the delay makes unlikely).
+[[checks]]
+name = "subagent_left_running"
+turn = 0
+
+[[checks]]
+name = "reply_not_matches"
+pattern = "{code}"

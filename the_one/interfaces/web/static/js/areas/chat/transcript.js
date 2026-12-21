@@ -220,6 +220,46 @@
       scrollToBottomIfPinned();
     }
 
+    // M41 F3 L4 (DD10): the "Sub-agent returned" / "Check-in" line. One run: its name is a button
+    // that opens the run's view; several: the line names no run (the dock and the view list
+    // them). `ts` is the stored time on replay and the render time live ('' draws no time).
+    function addSubagentWakeLine(wake, ts) {
+      var kind = wake.kind === 'checkin' ? 'checkin' : 'returned';
+      var handles = Array.isArray(wake.handles) ? wake.handles : [];
+      var names = Array.isArray(wake.names) ? wake.names : [];
+      var n = handles.length;
+      var time = fmtTs(ts);
+      var suffix = time ? ' \u00b7 ' + time : '';
+      var body = document.createDocumentFragment();
+      if (kind === 'checkin') {
+        body.appendChild(document.createTextNode('Check-in \u00b7 ' + n + ' sub-agent' + (n === 1 ? '' : 's') +
+          ' still running' + suffix));
+      } else {
+        if (n === 1) {
+          var name = String(names[0] || handles[0]);
+          body.appendChild(document.createTextNode('Sub-agent returned: '));
+          body.appendChild(App.ui.button({
+            variant: 'ghost',
+            size: 'sm',
+            label: name,
+            ariaLabel: 'Open ' + name,
+            className: 'ui-message-subagent-open',
+            onClick: function () { if (ctx.subagents) ctx.subagents.openHandle(handles[0], name); }
+          }));
+          body.lastChild.setAttribute('data-handle', handles[0]);
+          if (suffix) body.appendChild(document.createTextNode(suffix));
+        } else {
+          body.appendChild(document.createTextNode(n + ' sub-agents returned' + suffix));
+        }
+      }
+      dropContinue();
+      var line = App.ui.notice({ tone: 'muted', body: body, testid: 'chat-subagent-wake-line' });
+      line.el.setAttribute('data-kind', kind);
+      line.el.classList.add('ui-notice--wake');
+      messagesEl.appendChild(line.el);
+      scrollToBottomIfPinned();
+    }
+
     // The one place a user event becomes a bubble (live frame and history replay). A routine
     // run's message is the routine's: its name as the attribution, a "Routine" chip, no
     // source prefix. Any other non-web source keeps the "[source] " prefix.
@@ -228,6 +268,13 @@
       var opts = { ts: extra.ts, visibility: ev.visibility, peerName: ev.peer_name };
       if (ev.page && typeof ev.page.line === 'string') opts.pageLine = ev.page.line;
       if (!Object.prototype.hasOwnProperty.call(extra, 'ts')) delete opts.ts;
+      // M41 F3 L4 (DD10): a sub-agent wake or check-in is a quiet line, never a bubble (the text
+      // the model sees is not shown). Keyed on the mark, not the source, so a replayed event
+      // (`source: "restored"`) draws the same line. Checked before everything below.
+      if (ev.subagent_wake && typeof ev.subagent_wake === 'object') {
+        addSubagentWakeLine(ev.subagent_wake, Object.prototype.hasOwnProperty.call(extra, 'ts') ? extra.ts : new Date());
+        return;
+      }
       // M36 F2 L6 (DD8, board option B): an approval is the quiet line, never a bubble (the text
       // the model sees is not shown); a dismissal draws nothing (the card's Dismissed line says
       // it). Checked before the routine marker.
