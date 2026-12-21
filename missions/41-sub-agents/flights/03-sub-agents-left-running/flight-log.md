@@ -226,6 +226,14 @@ Planning. Branch `flight/03-sub-agents-left-running` cut from `main` at `8324255
     - legs 1–5 `completed`;
     - squawks 0515, 0429 and 0523 `completed`, signed off by the flight Reviewer, their commit given as this flight's commit.
   - Commit spawned (Developer). Leg 6 (the HAT) runs after the commit; its fixes, if any, get their own commits.
+- 2026-12-20: flight committed as **`4a783d49`** (146 files; the fingerprint matched the gate's `9c0a52bd…`; the pre-commit hook passed). Pushed; **draft PR #452**, with legs 1–5 checked and the HAT open.
+  - Squawks 0515, 0429 and 0523 are completed in this commit.
+  - HAT scratch instance started by the Flight Director:
+    - port 8491, data directory `$HOME/the-one-m41f3-hat/data`;
+    - `THE_ONE_DEV_MODE=true`, `THE_ONE_SUBAGENT_CHECKIN_SECONDS=120`;
+    - cwd `$HOME/the-one-m41f3-hat/cwd`, PID 2853509, confirmed by `ss -ltnp` and `/proc/<pid>/environ`;
+    - the credential was created in that directory only;
+    - workspace files `a.txt`, `b.txt` and `c.txt`.
 - Operator, 2026-12-20: the pieces with no board (check-in line, dock header wording, badge in the smallest window, cap notice) are reviewed in the HAT ("we can just review the screens in the hat"), not by screenshot before leg 3's review.
 
 ## Leg Progress
@@ -358,3 +366,16 @@ Planning. Branch `flight/03-sub-agents-left-running` cut from `main` at `8324255
   - `standard gate: FULL change (harness or build file changed: tests/conftest.py (rule full-suite-harness)): ran the capped set in chromium; the full suite next runs at the release gate` (last line; gate unit 15235 passed, 17 skipped under NETNS; browser 77 passed, 0 failed)
   - (also: warnings: 61 untracked .doodlebug files ignored; per-test store 2089 of 2129 stale)
 - Tree fingerprint before and after the gate: `9c0a52bdf924ddecd62eca7c123a0ca86d617d51090c9556d643b0391449091a` (equal). Load before the gate was 3.46 from my own just-finished unit run (nothing else running), so no TEST_TIMEOUT change.
+
+### HAT fix 1: the wake line
+
+- `transcript.js::addSubagentWakeLine`: one left-aligned muted line, no chip. Words: "Sub-agent returned: {name} · {time}" (one run), "{N} sub-agents returned · {time}", "Check-in · {N} sub-agent(s) still running · {time}"; no time when `ts` is empty. The line gets `ui-notice--wake` (`align-self: flex-start`); the one-run name stays an `App.ui.button` (ghost, `Open {name}`, `data-handle`) restyled in `components.css` as inline text (no padding, border or background; font and colour inherited; underline on hover; ghost focus ring kept). `App.ui.notice` unchanged for other callers.
+- Docs: `docs/ui-testid-registry.md`, `docs/ui-control-inventory.md`, `the_one/agents.md` reworded; the guide pages did not quote the line.
+- Tests: `test_flow_chats_subagents_wake_frames.py` (chip gone, new words, computed-style assertion; both engines, 8 passed), `test_flow_chats_subagents_background.py` (5 passed). Static guards: 509 passed. Not falsified.
+- Gate query: `The sub-agent wake line in the chat transcript is now one left-aligned muted line of text ("Sub-agent returned: {name} · {time}", "{N} sub-agents returned · {time}", "Check-in ...") with the run name restyled as inline text instead of a chip plus ghost button; could break the wake-line browser tests, the notice and button styling, and the control inventory and testid docs`
+  - `standard gate: capped: 76 item(s) of at most 100 (floor 27, edited 0, change 0, in-file 0, query 40, score 9)`
+  - `standard gate: engines: chromium`
+  - `standard gate: picker: doodlebug 0.4.0 (fused), 266 files ranked, 0 without vectors`
+  - `standard gate: FULL change (harness or build file changed: tests/conftest.py (rule full-suite-harness)): running the capped set in chromium`
+  - `standard gate: FULL change (harness or build file changed: tests/conftest.py (rule full-suite-harness)): ran the capped set in chromium; the full suite next runs at the release gate` (last line; no `selector failed`)
+- Tree fingerprint before and after: `8326c4e639f7ec3352723ef3c79bbbbd7ea864847f8515a9e56ad11d1831cfdf` (equal).

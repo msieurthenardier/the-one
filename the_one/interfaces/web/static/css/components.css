@@ -3104,6 +3104,25 @@
   .ui-notice-icon { display: inline-flex; flex: none; }
   .ui-notice-body { flex: 0 1 auto; min-width: 0; }
   .ui-notice-action { margin-left: auto; flex: none; }
+  /* The sub-agent wake line (M41 F3 HAT fix 1): one left-aligned muted line of text. The run's
+     name is a ghost button restyled to read as inline text of the line (no chrome). */
+  .ui-notice--wake { align-self: flex-start; }
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open,
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open:hover {
+    display: inline;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+    text-align: start;
+  }
+  .ui-notice--wake .btn-ghost.ui-message-subagent-open:hover { text-decoration: underline; }
 
   /* --- Change table (M36 F2 L6): label, then Now and Proposed (or Proposed alone) --- */
   .ui-change-table {

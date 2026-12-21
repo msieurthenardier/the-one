@@ -235,10 +235,9 @@
         body.appendChild(document.createTextNode('Check-in \u00b7 ' + n + ' sub-agent' + (n === 1 ? '' : 's') +
           ' still running' + suffix));
       } else {
-        body.appendChild(App.ui.chip({ label: 'Sub-agent returned', size: 'sm' }));
         if (n === 1) {
           var name = String(names[0] || handles[0]);
-          body.appendChild(document.createTextNode(' '));
+          body.appendChild(document.createTextNode('Sub-agent returned: '));
           body.appendChild(App.ui.button({
             variant: 'ghost',
             size: 'sm',
@@ -248,14 +247,15 @@
             onClick: function () { if (ctx.subagents) ctx.subagents.openHandle(handles[0], name); }
           }));
           body.lastChild.setAttribute('data-handle', handles[0]);
-          body.appendChild(document.createTextNode(' finished' + suffix));
+          if (suffix) body.appendChild(document.createTextNode(suffix));
         } else {
-          body.appendChild(document.createTextNode(' ' + n + ' sub-agents returned' + suffix));
+          body.appendChild(document.createTextNode(n + ' sub-agents returned' + suffix));
         }
       }
       dropContinue();
       var line = App.ui.notice({ tone: 'muted', body: body, testid: 'chat-subagent-wake-line' });
       line.el.setAttribute('data-kind', kind);
+      line.el.classList.add('ui-notice--wake');
       messagesEl.appendChild(line.el);
       scrollToBottomIfPinned();
     }

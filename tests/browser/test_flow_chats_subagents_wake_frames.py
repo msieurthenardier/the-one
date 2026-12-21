@@ -82,11 +82,32 @@ def test_a_returned_frame_names_one_run_with_an_open_button(
     _chats.emit_frame(page, _wake(sid, "returned", 1))
     line = _line(page)
     expect(line).to_have_attribute("data-kind", "returned")
-    expect(line.locator(".chip")).to_have_text("Sub-agent returned")
-    expect(line).to_contain_text("Scout finished · ")
+    expect(line.locator(".chip")).to_have_count(0)
+    expect(line).to_contain_text("Sub-agent returned: Scout · ")
     button = page.get_by_role("button", name="Open Scout")
     expect(button).to_have_count(1)
     expect(button).to_have_text("Scout")
+    # One style, left-aligned: the name carries no chrome and the line's own size and colour.
+    style = line.evaluate(
+        """el => {
+          const b = el.querySelector('[data-handle]');
+          const s = getComputedStyle(b), l = getComputedStyle(el);
+          return {
+            pad: s.paddingLeft, border: s.borderTopWidth, bg: s.backgroundColor,
+            size: s.fontSize === l.fontSize, color: s.color === l.color,
+            weight: s.fontWeight === l.fontWeight, align: l.alignSelf,
+          };
+        }"""
+    )
+    assert style == {
+        "pad": "0px",
+        "border": "0px",
+        "bg": "rgba(0, 0, 0, 0)",
+        "size": True,
+        "color": True,
+        "weight": True,
+        "align": "flex-start",
+    }
     assert SECRET not in page.content()
     # Several runs: the line names none, and has no button.
     _chats.emit_frame(page, _wake(sid, "returned", 3))
@@ -114,8 +135,7 @@ def test_a_restored_event_with_the_mark_is_the_same_line(
     _chats.open_chat(page, sid)
     line = _line(page)
     expect(line).to_have_count(1)
-    expect(line.locator(".chip")).to_have_text("Sub-agent returned")
-    expect(line).to_contain_text("Scout finished")
+    expect(line).to_contain_text("Sub-agent returned: Scout")
     # Only the operator's own message is a bubble; the wake's text is nowhere in the page.
     expect(_chats.messages(page, "user")).to_have_count(1)
     assert SECRET not in page.content()

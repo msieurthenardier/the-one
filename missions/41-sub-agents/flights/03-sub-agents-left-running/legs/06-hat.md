@@ -74,4 +74,47 @@ The operator walks the flight's surfaces with real providers and makes a keep-or
 
 ## Walk record
 
-(filled in during the HAT)
+- 2026-12-20, setup:
+  - The operator set up the providers **Claude OAuth** (`anthropic-plan`) and **Ollama**.
+  - The Flight Director created **Orchestrator** through the API:
+    - `claude-haiku-4-5-20251001`;
+    - `read_file`, `list_dir`, `glob` and `grep`, each with `path_allowlist` = the workspace;
+    - sub-agents on, limit 3.
+- Steps 1 and 2 (**[idle] → [left running] → [woken]**): **pass**, per the operator ("that was pass").
+  - Stored record, chat `17a40cff…`:
+    - two `start_subagent` calls on Ollama `qwen3:4b-instruct-2507-q4_K_M`;
+    - the reply "Both sub-agents are running (s1 and s2)."
+  - Both runs ended `done` in about 9 s and returned together.
+  - One wake message followed, marked `{"kind":"returned","handles":["s1","s2"]}`, holding only handles and names.
+  - Then one `wait_for_subagents` call collected both reports, and a reply used them.
+- Step 3 (check-in): **not exposed**. The one sub-agent returned before the 120 s check-in, so a "Sub-agent returned" line appeared instead. To be retried with a slower sub-agent.
+- Step 3 retry (check-in): **pass** (operator, with a screenshot).
+  - The sub-agent ran on `qwen3:4b-thinking-2507-q4_K_M`.
+  - The operator also sent "whats 2+2" while it ran. That turn answered normally, with no wake inside it.
+  - At 10:30 the line "Check-in · 1 sub-agent still running · 10:30 PM" appeared, followed by a short agent reply ("I'll carry on for now…").
+  - The dock read "Sub-agents · 1 running in the background", with the **Background** badge, "Running · thinking · 2:49" and Stop all.
+  - The check-in line is still centered in the screenshot; HAT fix 1 applies to it as well.
+- Step 4 (Chats list): **pass** (operator: "row showed 1 sub-agent running then unread"). The list text is kept.
+  - In the first run, the unread dot came from the check-in's reply before the return; the operator calls that fine.
+  - A second run, watched to the end, worked as expected: the row read "1 sub-agent running" and then turned unread after the return.
+- Step 5 (Stop all): **pass** (operator).
+- Cap line: **kept on its wording alone**. The operator chose "Wording only" and did not view it on screen.
+- Dock header and Background badge: kept, as seen in the step-3 screenshot (dark theme).
+- **Keep-or-change, the returned line: CHANGE** (operator: "it kinda looks like a button with 3 different text shapes. Should be left justified and more consistently formatted as a subtle message").
+  - The screenshot shows a centered line in three styles: the "Sub-agent returned" chip, then the name as a ghost button, then muted "finished · 10:24 PM".
+  - Flight Director call: a **look-and-feel fix**, on one surface (the transcript's wake and check-in line), so it takes the inline protocol.
+  - The line becomes one left-aligned muted text run in a single style:
+    - "Sub-agent returned: {name} · {time}", where the name is still the control that opens the view but is styled as inline text, with no button chrome;
+    - "N sub-agents returned · {time}";
+    - "Check-in · N sub-agent(s) still running · {time}".
+  - The behavior spec's copy is re-authored to match.
+- The `continue` observation, checked by the Flight Director: `continue` is the agent loop's existing signal tool for keeping a turn (`agent/core.py::CONTINUE_SCHEMA`). Haiku called it after its "running" line, as if it meant "wait", and then ended the turn with an empty message. That cost one extra model call. It is existing behaviour and not a flight defect. Noted for the debrief.
+- HAT fix 1 (the wake line): landed, and the gate passed. The operator reloaded: "looks good", so the new line is **kept**.
+  - The behavior spec's copy was re-authored by the Flight Director: the returned line's words, and a slow model for step 8.
+  - Code Reviewer (Haiku, UI-only) and Accessibility Reviewer (Sonnet) spawned. The name is now a button styled as inline text.
+- HAT fix 1 reviews: code (Haiku) **[HANDOFF:confirmed]**, accessibility (Sonnet) **[HANDOFF:confirmed]**.
+  - The accessibility review found no non-hover cue that the name is a control. That is not an AA failure.
+  - The operator was asked ("wait...its a button?"), had the choice explained, and chose **"Keep as is"**: clickable, plain-looking, underlined on hover.
+  - Nits accepted: the inventory row's class column does not list `ui-notice--wake`; one `.chip` count assertion is duplicated between the two flow files.
+- HAT fix 1 commit: the tree minus `tests/behavior/` hashes to the gate's `8326c4e6…`, so the post-gate difference is the Flight Director's spec edit alone. The commit is checked against the full value `e9442bc2…`.
+- Observation to check after the walk (original note): the step-1 turn's last assistant message calls a tool named `continue`. Its result is "Waiting for sub-agents s1 and s2…", and an empty assistant message follows. Not a flight surface.

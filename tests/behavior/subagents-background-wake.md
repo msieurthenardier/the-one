@@ -29,8 +29,8 @@ Read from `docs/ui-testid-registry.md` and the shipped code. Test ids are `data-
 | The Background badge | `subagent-dock-badge` | "Background", text beside the line's name button (not inside it), on a live line the agent left running after its reply |
 | The dock header while every live line is background | `subagent-dock-header` | "Sub-agents · N running in the background" (a mixed set reads plain "· N running") |
 | The cap line | `subagent-dock-cap` | "{agent} stopped continuing on its own. Sub-agents that return are handed over with your next message." |
-| The returned line, one run | `chat-subagent-wake-line` (`data-kind="returned"`) | a "Sub-agent returned" chip, then "{name} finished · {time}"; the name is a button named "Open {name}" that opens the run's view |
-| The returned line, several runs | `chat-subagent-wake-line` (`data-kind="returned"`) | the chip, then "N sub-agents returned · {time}" |
+| The returned line, one run | `chat-subagent-wake-line` (`data-kind="returned"`) | one left-aligned muted line, "Sub-agent returned: {name} · {time}". The name is drawn as inline text but is a button named "Open {name}" (`data-handle`) that opens the run's view. Re-authored after HAT fix 1, 2026-12-20: there is no chip and no "finished" |
+| The returned line, several runs | `chat-subagent-wake-line` (`data-kind="returned"`) | "N sub-agents returned · {time}" |
 | The check-in line | `chat-subagent-wake-line` (`data-kind="checkin"`) | "Check-in · N sub-agent(s) still running · {time}" |
 | The Chats list row | the row's meta text | "{agent} · N sub-agent(s) running"; unread shows over it, working shows only while a turn runs |
 
@@ -64,7 +64,7 @@ The wake and check-in lines replace the stored message's bubble: the message's o
 
 ## Steps
 
-Sub-agent names are the agent's choice; find lines by provider and model. Steps 2 to 4 act on
+`{provider B slow model}` is a slower local model on provider B, for example `qwen3:4b-thinking-2507-q4_K_M`. In the HAT the instruct model finished the step-8 task before the 120 s check-in. Sub-agent names are the agent's choice; find lines by provider and model. Steps 2 to 4 act on
 the same background runs: the Executor performs them in one continuous turn (a report per step).
 
 | # | Actions | Expected Results |
@@ -76,7 +76,7 @@ the same background runs: the Executor performs them in one continuous turn (a r
 | 5 | (Wait point) | Within 5 minutes, window 2's row for the chat turns unread after the agent's follow-up reply (unread shows even if a sub-agent still runs; the row then still reads "· 1 sub-agent running"); the "sub-agents running" text is gone once both have returned. |
 | 6 | Return window 1 to the chat. | The transcript shows, after the step-2 reply, one or two "Sub-agent returned" lines (one line reading "2 sub-agents returned" if they came back together); after each, the agent's work shows a `wait_for_subagents` call collecting the named reports, then a reply that uses them. The returned line's text holds no report text. The dock is gone. No error message. |
 | 7 | Send: "Start one sub-agent on {provider B model} that reads all three files by full path and summarizes each in a paragraph, and do not wait for it. Then tell me the line counts of {workspace}/a.txt and {workspace}/b.txt yourself, reading them one at a time." | The agent replies; the sub-agent's line shows the Background badge after the reply if it is still running. If the sub-agent returned while the agent was answering, that same turn shows a "Sub-agent returned" line and a follow-up after the answer, and the composer did not become usable in between (one turn). Either way, exactly one "Sub-agent returned" line appears for it before step 8 ends, and no second turn starts for a return already taken. |
-| 8 | Send: "Start one sub-agent on {provider B model} that reads each of the three files five times, one read at a time, by full path, then summarizes them. Do not wait for it." Then wait up to 3 minutes. | The agent replies and the sub-agent runs on with the Background badge. Within 3 minutes (the check-in interval is 120 s) a check-in line ("Check-in · 1 sub-agent still running") appears followed by a short agent reply, unless the sub-agent returned first (then a "Sub-agent returned" line; record which). |
+| 8 | Send: "Start one sub-agent on {provider B slow model} that reads each of the three files five times, one read at a time, by full path, then summarizes them. Do not wait for it." Then wait up to 3 minutes. | The agent replies and the sub-agent runs on with the Background badge. Within 3 minutes (the check-in interval is 120 s) a check-in line ("Check-in · 1 sub-agent still running") appears followed by a short agent reply, unless the sub-agent returned first (then a "Sub-agent returned" line; record which). |
 | 9 | Send: "Start two sub-agents on {provider B model}, each summarizing all three files one read at a time by full path. Do not wait." When the reply ends and both lines show Background, press **Stop all** in the dock. | Both lines read "Stopped by you" within 10 s; no "Sub-agent returned" line and no new agent turn appears in the next 30 s; the composer stays enabled throughout. |
 | 10 | Read `GET /api/chat/sessions/{id}/subagents` with the bearer credential. | Every run's state is an ending (none `running` or `waiting`); the step-9 runs read `stopped_by_operator`; the others read `done` (or another ending, which the run log records). |
 

@@ -1,0 +1,97 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.4.0",
+  "key": {
+    "branch": "flight/03-sub-agents-left-running"
+  },
+  "run": {
+    "id": "20261221t042906z-a613473d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "4a783d49ce7b357963f2826a1fc53d1e587b51e3",
+  "tree": "5a927f16104fd5a132511f0933848b55a9d16c60",
+  "target": "main",
+  "target_source": "config",
+  "base": "8324255339de92f288a8297bccb7560ea366fb31",
+  "created": "2026-12-21T04:29:06Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3f9836d367427f4774edf817838847920e308c68de89ff11ed0241eef2be7261",
+      "counts": {
+        "cases": 5,
+        "passed": 5,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "b292c36e65f4a95f1f9fea8bb51c74ffb169ca0b99bf9d1de1bb3b84b0bdd0cd",
+        "ids": [
+          "tests/browser/test_flow_chats_subagents_background.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "914cbde0cb7f6ea6e2e12c26f2a7c1293f8e2047",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "914cbde0cb7f6ea6e2e12c26f2a7c1293f8e2047",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "tests/conftest.py",
+      "the_one/agent/_context.py",
+      "the_one/agent/taint.py",
+      "the_one/db/_chat_search.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/codec.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/outside.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/card-order.js",
+      "the_one/interfaces/web/static/js/areas/chat/chats-list.js",
+      "the_one/interfaces/web/static/js/areas/chat/instance-render.js",
+      "the_one/interfaces/web/static/js/areas/chat/subagents.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/ui/subagent-dock.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "the_one/llm/base.py",
+      "the_one/sessions/_locks.py",
+      "the_one/subagents/driver.py",
+      "the_one/subagents/manager.py",
+      "the_one/subagents/results.py"
+    ],
+    "total": 81,
+    "unlisted": 54,
+    "withheld": 2
+  }
+}
