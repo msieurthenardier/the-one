@@ -1,0 +1,100 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "release/v1.6.0"
+  },
+  "run": {
+    "id": "20261221t155113z-92a8d7dc",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "780e747143456a9497ec02c9e08c2f5c3b0290c9",
+  "tree": "73f93cdb0314d734a64111daae224328e2bdf7b2",
+  "target": "main",
+  "target_source": "config",
+  "base": "4b5730431c6e457a225f97b93fbfc270265af9c1",
+  "created": "2026-12-21T15:51:13Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "c6b60ff642f0f7780f9ee83059f83f876e5fb0ba21871ab7bfec6b5a506fe0dc",
+      "counts": {
+        "cases": 226,
+        "passed": 226,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 24,
+        "hash": "244f626342c35f3fee47c5fd5ed78a9993beb1f539565001930a62b3a90ab2fb",
+        "ids": [
+          "tests/browser/test_chats_helper.py",
+          "tests/browser/test_flow_chat.py",
+          "tests/browser/test_flow_chat_build_failed.py",
+          "tests/browser/test_flow_chat_composer_library.py",
+          "tests/browser/test_flow_chat_cut_off.py",
+          "tests/browser/test_flow_chat_drawer.py",
+          "tests/browser/test_flow_chat_drawer_notices.py",
+          "tests/browser/test_flow_chat_instance_factory.py",
+          "tests/browser/test_flow_chat_list.py",
+          "tests/browser/test_flow_chat_live_updates.py",
+          "tests/browser/test_flow_chat_no_page_context.py",
+          "tests/browser/test_flow_chat_pane.py",
+          "tests/browser/test_flow_chat_picker.py",
+          "tests/browser/test_flow_chat_row_status.py",
+          "tests/browser/test_flow_chat_session_state.py",
+          "tests/browser/test_flow_chat_start_flow.py",
+          "tests/browser/test_flow_chat_start_reconnect.py",
+          "tests/browser/test_flow_chats_subagent_tool_line.py",
+          "tests/browser/test_flow_chats_subagent_view.py",
+          "tests/browser/test_flow_chats_subagents.py",
+          "tests/browser/test_flow_chats_subagents_background.py",
+          "tests/browser/test_flow_chats_subagents_dock.py",
+          "tests/browser/test_flow_chats_subagents_wake_frames.py",
+          "tests/browser/test_flow_new_chat.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": true,
+        "partial": []
+      },
+      "fingerprint": "cbc637ef706b0dc67b0d6d88c47dcf07c1e97d01",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "cbc637ef706b0dc67b0d6d88c47dcf07c1e97d01",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "squawks/0534-tool-line-route-handler-outlives-its-page.md",
+      "docs/releases/v1.6.0.md",
+      "missions/41-sub-agents/mission-debrief.md",
+      "missions/41-sub-agents/mission.md"
+    ],
+    "total": 5,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

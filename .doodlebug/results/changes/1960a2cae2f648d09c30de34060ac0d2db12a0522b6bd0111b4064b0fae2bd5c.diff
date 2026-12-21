@@ -1,0 +1,222 @@
+diff --git a/the_one/__init__.py b/the_one/__init__.py
+index 31925b13..209b9428 100644
+--- a/the_one/__init__.py
++++ b/the_one/__init__.py
+@@ -1,3 +1,3 @@
+ """GleepGlorp AI: A personal agentic system. (Python package: the_one)"""
+ 
+-__version__ = "1.5.1"
++__version__ = "1.6.0"
+diff --git a/docs/releases/v1.6.0.md b/docs/releases/v1.6.0.md
+new file mode 100644
+index 00000000..71269f49
+--- /dev/null
++++ b/docs/releases/v1.6.0.md
+@@ -0,0 +1,21 @@
++# v1.6.0 — Sub-agents
++
++An agent can now hand parts of a bigger job to sub-agents: short-lived workers, each with its own task and its own model, which you can watch, read and stop while they run.
++
++## Added
++- **Sub-agents, off until you turn them on.** Open an agent's **Tools** tab, then the **Sub-agents** section, and switch on **Let this agent start sub-agents**. **Running at once** (1 to 20, 5 unless you change it) caps how many run together in one chat; the rest wait their turn. The switch and the limit are yours alone: the agent can't change them, and GleepGlorp can't either. The agent's panel in Chats shows the setting, and **Settings › Prompts** shows the text a sub-agent starts with.
++- **Any model you have set up.** The agent writes each sub-agent's task and chooses its provider and model, so a strong model can plan while cheaper or local models do the legwork. A model that can't do the job ends that sub-agent with a plain reason, and the agent carries on.
++- **No more reach than the agent.** A sub-agent has the agent's tools, secrets, connections and knowledge and nothing more. It can't start sub-agents of its own, write the agent's notes, change its routines or revise its prompt. It starts with only the task it is given, not the chat so far.
++- **A dock above the message box** lists the chat's sub-agents while they run. Each line shows the name, the model and provider, what it is doing and how long it has run, with **Stop** for each and **Stop all**. "Waiting for the model" means a model has not answered yet, for example a local model that is still loading. Every open window of the chat shows the same dock, including one opened mid-run.
++- **Read a sub-agent's whole work.** Choose its name in the dock, or in the agent's work for that turn, to see its task, its steps, its report and the tokens it used, live while it runs and later. **Back to chat** returns you to the chat. The work is kept with the chat through reloads and restarts and is deleted with it.
++- **Sub-agents can keep working after the reply.** The agent may answer you while sub-agents it started are still running; they show as **Background** in the dock, and you can keep chatting. When one returns, the agent takes a turn on its own to read the result, marked "Sub-agent returned" in the transcript, and the chat turns unread as with any reply. If you send a message first, the agent picks up the result in that turn instead. Every 15 minutes while sub-agents are still running, the agent gets a **Check-in** and decides whether to wait, stop one or carry on. After 20 turns in a row that it started itself, it stops starting new ones until you send a message.
++- **The Chats list** shows a chat as working while its sub-agents run, for example "Researcher · 2 sub-agents running".
++
++## Notes
++- **Sub-agents cost model calls.** Each one makes its own calls on the model it runs on, and an agent with sub-agents on sends a little more text with every request. Its tokens are shown for each sub-agent. Leave the switch off for agents that don't need it.
++- **What stops them.** Stopping a reply stops the sub-agents it is waiting for. Sub-agents left running after a reply are stopped by **Stop** or **Stop all**, by turning the agent's switch off, by deleting or clearing the chat, by deleting the agent, or by quitting the app. They don't survive a restart: the chat then says they ended, and the work they did is kept.
++- **A sub-agent's report is treated like text from the web.** Once an agent has read a report, or taken a turn on its own, the notes it writes in that chat are stored as unverified and its routine changes are flagged **Check this**.
++- **Where sub-agents are not available.** GleepGlorp doesn't use sub-agents, and Discord and Telegram chats can't start them. A routine run can use them but waits for them before it ends.
++- **A local model server that handles one request at a time** runs sub-agents one after another, whatever the limit says.
++- **The database is upgraded automatically,** from schema 63 to 64.
++- Nothing to reconfigure.
+diff --git a/missions/41-sub-agents/mission-debrief.md b/missions/41-sub-agents/mission-debrief.md
+new file mode 100644
+index 00000000..24143884
+--- /dev/null
++++ b/missions/41-sub-agents/mission-debrief.md
+@@ -0,0 +1,74 @@
++# Mission Debrief: Sub-agents
++
++**Date**: 2026-12-21
++**Mission**: [Sub-agents](mission.md)
++**Status**: completed
++**Duration**: 2026-12-17 (mission planned, Flight 1 designed) to 2026-12-21 (Flight 3 merged as #452). Flights merged as #443, #451 and #452.
++**Flights Completed**: 3 of 3 planned flights. Optional Flight 4 (alignment) was not flown: the operator skipped it on 2026-12-21 and dropped its inputs (see Overall Outcome).
++**Plugin version**: mission-control 1.2.6
++
++Sources:
++- the mission, the three flight specs, logs and debriefs, and the three behavior-test run logs;
++- an Architect review of `main` at `4b573043` (Sonnet, read-only; claims marked as checked against code or taken from a debrief);
++- a short operator interview (2026-12-21);
++- the Flight Director's own checks of `main`.
++
++## Outcome Assessment
++
++### Success Criteria Results
++| Criterion | Status | Notes |
++|-----------|--------|-------|
++| An agent can hand a task to a sub-agent and use what comes back | **Met** | Flight 1: HAT steps 1-3 and 5, unit and browser flows, Haiku 20/20 on the sub-agents eval set. |
++| Several sub-agents run side by side, up to the limit | **Met, one recorded exception** | Flight 1 HAT step 5: four started at limit 2, never more than two running. A tool that swallows its cancel can briefly leave one more alive than the limit (`manager._stop_tail` frees the slot after its 5 s close). This is recorded in `the_one/agents.md` and not bounded. |
++| A sub-agent can run on any provider and model set up in the app | **Met** | Real runs on Claude OAuth and Ollama side by side (Flights 2 and 3). The dock and the view name the model and provider. A wrong model name fails at the first call with the provider's own text. The operator found that plain enough (Flight 1 HAT). |
++| A sub-agent never has more reach than its parent | **Met in code and review** | The threat model was updated in Flight 1. The refused set and identity were reviewed, and the eval safety cell scored 60/60 across three models. The HAT's look at reach (Flight 1 step 4) was skipped by the operator. |
++| The agent can leave sub-agents running and be woken when they return | **Met** | Flight 3. Behavior test `subagents-background-wake` passed 9/9. A return handed into a turn the operator started is covered by the unit and browser tests; the live run did not reach it. |
++| The operator can see every sub-agent while it runs | **Met** | Flight 2: the dock in every window, catch-up on open or reload, and "working" in the Chats list. Flight 3 added background runs to the dock, header and list. |
++| The operator can read a sub-agent's whole work, then and later | **Met** | Flight 2's view, live and after reload and restart, opened from the dock or the tool line. Flight 1 deletes the record with the chat. |
++| The operator can stop one sub-agent or all of them | **Met** | Stop ends the turn and its runs (Flight 1). Per-line Stop and Stop all (Flight 2). Background runs stop without starting a turn (Flight 3, behavior step 9). |
++| Every ending is told plainly, and work done is kept | **Met** | All nine endings are worded for the agent and the operator, and work is kept on every ending. A restart ends runs as `interrupted` (unclean) or `stopped_with_turn` (clean). Seen live: done, both operator stops, by agent, with turn and error. The others are covered by tests only. An error reads "Ended with an error" and the reason text, with no kind; the operator dropped the error kind. |
++| It is off until the operator turns it on, per agent | **Met** | Off by default after upgrade. Turned on per agent in a Sub-agents section on the Tools tab, also listed in the agent drawer and GleepGlorp's agent view. Not a built-in tool. |
++| Every new surface passes the project's existing gates | **Met at every flight's gate** | Static guards, inventory and ownership tests, a gate per leg and per flight, and the Accessibility Reviewer on each UI leg. The operator checked both themes and the smallest window in the HATs. A both-engine `make gate-release` runs on the release branch before the v1.6.0 tag. |
++
++### Overall Outcome
++- **The mission delivered its outcome.** An agent with the setting on can now:
++  - split work across throwaway sub-agents on any configured model;
++  - wait for them, or leave them running and be woken when they return;
++  - be watched, read and stopped by the operator at every stage.
++
++  It took three flights in five days, with no flight added or dropped from the original plan apart from the optional alignment flight.
++- **The goal held to the end.** Flight 3's planning took several rounds to settle what "left running" meant. The operator's own restatement ("like Claude Code does it today") settled it, and the shape did not move after that.
++- **Flight 4 was not flown, and its inputs were dropped** (operator, 2026-12-21). The three items were:
++  - the check-in text offering "stop" as readily as "wait";
++  - the twice-deferred error kind;
++  - seeing the 20-turn cap line live.
++
++  They are recorded here as considered and dropped, not carried. If a later change to sub-agent endings or the check-in text brings one back, Flight 3's debrief has the evidence.
++- **Operator retrospective:** autonomy and check-ins were "About right", and "Nothing major" would change if starting over.
++
++## Flight Summary
++| Flight | Status | Key Outcome |
++|--------|--------|-------------|
++| 1. The engine | completed (#443) | Manager, driver, four tools, the sub-agent prompt, a record beside the chat (schema 64), nine endings, and the per-agent setting. One approved loop change: a tool declares its own time limit. Evals baselined. Grew from 6 to 9 legs. The HAT added the drawer line and the Prompts block. |
++| 2. Seeing and stopping them | completed (#451) | Content-free `subagents_changed` frame, `?current=1` and `?after=` reads, the dock, the read-only view, the clickable tool line, and the header count. No line added to `app.py` or `api.py`. Behavior test 12/12. One review cycle with no fix pass. |
++| 3. Sub-agents left running | completed (#452) | The hold as the single turn-end decision point, the background set, claim-and-release delivery, the wake scheduler, check-ins, the 20-turn cap, the wake line, the Background badge and list text. Evals re-baselined on seven scenarios. Behavior test 9/9. One HAT look-and-feel fix. |
++| 4. Alignment *(optional)* | not flown | Operator's call; inputs dropped. |
++
++**Patterns across flights:**
++- **Flight 2 went smoothest.** It had the narrowest risk (UI on a fixed event shape). Flight 1's forward notes were acted on at its design, and its leg 3 design review changed seven things before code.
++- **Flights 1 and 3 carried the lifecycle risk** (cancel, pause, resume, turn end). Both drew the heavy review load:
++  - Flight 1 split three legs at leg design.
++  - Flight 3 needed two Architect cycles, the first with nine high findings.
++  - Every high finding in both was about how a turn or run ends.
++- **The forward-notes chain worked.** Each flight debrief's recommendations were picked up by the next flight's design and closed or deliberately deferred: sibling surfaces, the record's shape, the compare-and-set delivered mark, and "the chat's runs" redefined.
++
++## What Went Well
++- **Design reviews caught the expensive mistakes before code.** Across the mission:
++  - leg 4's four cancel holes (Flight 1);
++  - matching by handle, not by tool-call id, and `_turn_runs` (Flight 2);
++  - the hold's nine high findings (Flight 3).
++
++  The flight-end reviews found little after these.
++- **The engine stayed outside the frozen loop.** One approved change to `agent/core.py` (a tool's own time limit). Everything else came in through factory hooks and new modules: `the_one/subagents/`, `_subagents_wiring.py`, `_subagents_wake.py` and `subagents_api.py`, all under 800 lines.
++- **Contracts that make races harmless:**
++  - first ending wins;
+diff --git a/missions/41-sub-agents/mission.md b/missions/41-sub-agents/mission.md
+index c7d1f54b..c25a57d3 100644
+--- a/missions/41-sub-agents/mission.md
++++ b/missions/41-sub-agents/mission.md
+@@ -1,6 +1,6 @@
+ # Mission: Sub-agents
+ 
+-**Status**: active
++**Status**: completed
+ 
+ ## Outcome
+ 
+@@ -138,27 +138,27 @@ and the Architect's review of this draft; each flight design re-verifies them.
+ 
+ ## Success Criteria
+ 
+-- [ ] **An agent can hand a task to a sub-agent and use what comes back.**
++- [x] **An agent can hand a task to a sub-agent and use what comes back.**
+   - The agent writes the sub-agent's task and instructions itself, in the turn.
+   - The sub-agent starts with only what the agent gave it: none of the chat's earlier
+     messages are in its context.
+   - Its report comes back to the agent whole enough to act on, and the agent's own
+     context holds the report, not the sub-agent's working steps.
+-- [ ] **Several sub-agents run side by side, up to the limit.**
++- [x] **Several sub-agents run side by side, up to the limit.**
+   - Three sub-agents started together finish in less time than the three would take
+     one after another.
+   - No more than the limit run at once in one chat; the rest wait and start as others
+     end.
+   - The limit is 5 unless the operator changes it for that agent. It counts per chat:
+     two busy chats of one agent each have their own.
+-- [ ] **A sub-agent can run on any provider and model set up in the app.**
++- [x] **A sub-agent can run on any provider and model set up in the app.**
+   - The agent can choose a different provider and model for each sub-agent, including
+     ones other than its own.
+   - The operator can see which model each sub-agent ran on.
+   - A choice that cannot work ends that sub-agent with a plain reason the agent can act
+     on, and the turn carries on: before it starts when that can be known (the model is
+     gone, or is known not to use tools), otherwise at its first failure.
+-- [ ] **A sub-agent never has more reach than its parent.**
++- [x] **A sub-agent never has more reach than its parent.**
+   - It can use the tools, secrets, connections and knowledge the parent can, and no
+     others.
+   - It cannot start sub-agents, write the parent's notes, create or change its routines,
+@@ -166,7 +166,7 @@ and the Architect's review of this draft; each flight design re-verifies them.
+   - An agent without the setting cannot start one by any route, and neither the agent
+     nor GleepGlorp can turn the setting on or raise the limit.
+   - *(Checked against the threat model, which is updated in the same flight.)*
+-- [ ] **The agent can leave sub-agents running and be woken when they return.**
++- [x] **The agent can leave sub-agents running and be woken when they return.**
+   - The agent may finish its reply while sub-agents it left in the background are still
+     working; the composer is free.
+   - When one returns, the agent starts a turn on its own, reads the result and carries
+@@ -176,32 +176,32 @@ and the Architect's review of this draft; each flight design re-verifies them.
+   - The self-started turn is marked in the transcript as started by a returning
+     sub-agent, and its reply marks the chat unread as any reply does.
+   - *(Behavior-test-backed: a background sub-agent returns after the reply.)*
+-- [ ] **The operator can see every sub-agent while it runs.**
++- [x] **The operator can see every sub-agent while it runs.**
+   - While any sub-agent of a chat is running, the chat shows each one's name, model,
+     state, what it is doing and how long it has run.
+   - The Chats list shows the chat as working for as long as the agent or any of its
+     sub-agents is running.
+   - A window opened or reloaded mid-run shows the same.
+-- [ ] **The operator can read a sub-agent's whole work, then and later.**
++- [x] **The operator can read a sub-agent's whole work, then and later.**
+   - Opening a sub-agent shows its task, its steps, its report and the tokens it used,
+     read-only, with a way back to the chat.
+   - It follows a running sub-agent live.
+   - It is still readable after a reload, a server restart and an app restart, for as
+     long as the chat exists, and is gone when the chat is deleted or cleared.
+-- [ ] **The operator can stop one sub-agent or all of them.**
++- [x] **The operator can stop one sub-agent or all of them.**
+   - Stop ends the turn and every sub-agent it is waiting for.
+   - Each running or waiting sub-agent has its own stop; the agent is told that one was
+     stopped and carries on with the rest.
+   - Background sub-agents can be stopped after the reply without starting a turn.
+   - *(Behavior-test-backed: one of several is stopped mid-run.)*
+-- [ ] **Every ending is told plainly, and work done is kept.**
++- [x] **Every ending is told plainly, and work done is kept.**
+   - Done, stopped by the operator, stopped by the agent, stopped with the turn, ended
+     with an error, needs a sign-in, reached its step limit and ran out of room each read
+     as such, to the operator and to the agent.
+   - A sub-agent that did not finish keeps the work it did.
+   - A server restart ends running sub-agents; afterwards the chat says so and shows
+     none as running.
+-- [ ] **It is off until the operator turns it on, per agent.**
++- [x] **It is off until the operator turns it on, per agent.**
+   - After upgrading, no existing agent can start sub-agents, and a new agent cannot
+     either.
+   - The operator turns it on with a switch, and sets the limit, in a Sub-agents section
+@@ -209,7 +209,7 @@ and the Architect's review of this draft; each flight design re-verifies them.
+     tools.
+   - There is no app-wide switch and no app-wide default for the limit, and sub-agents
+     do not appear among the built-in tools, in Settings or on the agent's Tools tab.
+-- [ ] **Every new surface passes the project's existing gates**: keyboard and screen
++- [x] **Every new surface passes the project's existing gates**: keyboard and screen
+   reader use, the contrast gates in both themes, and the smallest supported window with
+   no sideways scroll.
+ 
+@@ -359,3 +359,5 @@ Still open:
+   Its own cluster of decisions: a turn that no message starts.
+ - [ ] Flight 4 *(optional)*: **Alignment.** A hands-on session with the operator across
+   the three flights' surfaces, making adjustments that benefit from real-time judgment.
++  *Not flown (operator, 2026-12-21): skipped, and its inputs dropped; see the
++  [mission debrief](mission-debrief.md).*

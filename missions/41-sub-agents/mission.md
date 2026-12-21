@@ -1,6 +1,6 @@
 # Mission: Sub-agents
 
-**Status**: active
+**Status**: completed
 
 ## Outcome
 
@@ -138,27 +138,27 @@ and the Architect's review of this draft; each flight design re-verifies them.
 
 ## Success Criteria
 
-- [ ] **An agent can hand a task to a sub-agent and use what comes back.**
+- [x] **An agent can hand a task to a sub-agent and use what comes back.**
   - The agent writes the sub-agent's task and instructions itself, in the turn.
   - The sub-agent starts with only what the agent gave it: none of the chat's earlier
     messages are in its context.
   - Its report comes back to the agent whole enough to act on, and the agent's own
     context holds the report, not the sub-agent's working steps.
-- [ ] **Several sub-agents run side by side, up to the limit.**
+- [x] **Several sub-agents run side by side, up to the limit.**
   - Three sub-agents started together finish in less time than the three would take
     one after another.
   - No more than the limit run at once in one chat; the rest wait and start as others
     end.
   - The limit is 5 unless the operator changes it for that agent. It counts per chat:
     two busy chats of one agent each have their own.
-- [ ] **A sub-agent can run on any provider and model set up in the app.**
+- [x] **A sub-agent can run on any provider and model set up in the app.**
   - The agent can choose a different provider and model for each sub-agent, including
     ones other than its own.
   - The operator can see which model each sub-agent ran on.
   - A choice that cannot work ends that sub-agent with a plain reason the agent can act
     on, and the turn carries on: before it starts when that can be known (the model is
     gone, or is known not to use tools), otherwise at its first failure.
-- [ ] **A sub-agent never has more reach than its parent.**
+- [x] **A sub-agent never has more reach than its parent.**
   - It can use the tools, secrets, connections and knowledge the parent can, and no
     others.
   - It cannot start sub-agents, write the parent's notes, create or change its routines,
@@ -166,7 +166,7 @@ and the Architect's review of this draft; each flight design re-verifies them.
   - An agent without the setting cannot start one by any route, and neither the agent
     nor GleepGlorp can turn the setting on or raise the limit.
   - *(Checked against the threat model, which is updated in the same flight.)*
-- [ ] **The agent can leave sub-agents running and be woken when they return.**
+- [x] **The agent can leave sub-agents running and be woken when they return.**
   - The agent may finish its reply while sub-agents it left in the background are still
     working; the composer is free.
   - When one returns, the agent starts a turn on its own, reads the result and carries
@@ -176,32 +176,32 @@ and the Architect's review of this draft; each flight design re-verifies them.
   - The self-started turn is marked in the transcript as started by a returning
     sub-agent, and its reply marks the chat unread as any reply does.
   - *(Behavior-test-backed: a background sub-agent returns after the reply.)*
-- [ ] **The operator can see every sub-agent while it runs.**
+- [x] **The operator can see every sub-agent while it runs.**
   - While any sub-agent of a chat is running, the chat shows each one's name, model,
     state, what it is doing and how long it has run.
   - The Chats list shows the chat as working for as long as the agent or any of its
     sub-agents is running.
   - A window opened or reloaded mid-run shows the same.
-- [ ] **The operator can read a sub-agent's whole work, then and later.**
+- [x] **The operator can read a sub-agent's whole work, then and later.**
   - Opening a sub-agent shows its task, its steps, its report and the tokens it used,
     read-only, with a way back to the chat.
   - It follows a running sub-agent live.
   - It is still readable after a reload, a server restart and an app restart, for as
     long as the chat exists, and is gone when the chat is deleted or cleared.
-- [ ] **The operator can stop one sub-agent or all of them.**
+- [x] **The operator can stop one sub-agent or all of them.**
   - Stop ends the turn and every sub-agent it is waiting for.
   - Each running or waiting sub-agent has its own stop; the agent is told that one was
     stopped and carries on with the rest.
   - Background sub-agents can be stopped after the reply without starting a turn.
   - *(Behavior-test-backed: one of several is stopped mid-run.)*
-- [ ] **Every ending is told plainly, and work done is kept.**
+- [x] **Every ending is told plainly, and work done is kept.**
   - Done, stopped by the operator, stopped by the agent, stopped with the turn, ended
     with an error, needs a sign-in, reached its step limit and ran out of room each read
     as such, to the operator and to the agent.
   - A sub-agent that did not finish keeps the work it did.
   - A server restart ends running sub-agents; afterwards the chat says so and shows
     none as running.
-- [ ] **It is off until the operator turns it on, per agent.**
+- [x] **It is off until the operator turns it on, per agent.**
   - After upgrading, no existing agent can start sub-agents, and a new agent cannot
     either.
   - The operator turns it on with a switch, and sets the limit, in a Sub-agents section
@@ -209,7 +209,7 @@ and the Architect's review of this draft; each flight design re-verifies them.
     tools.
   - There is no app-wide switch and no app-wide default for the limit, and sub-agents
     do not appear among the built-in tools, in Settings or on the agent's Tools tab.
-- [ ] **Every new surface passes the project's existing gates**: keyboard and screen
+- [x] **Every new surface passes the project's existing gates**: keyboard and screen
   reader use, the contrast gates in both themes, and the smallest supported window with
   no sideways scroll.
 
@@ -359,3 +359,5 @@ Still open:
   Its own cluster of decisions: a turn that no message starts.
 - [ ] Flight 4 *(optional)*: **Alignment.** A hands-on session with the operator across
   the three flights' surfaces, making adjustments that benefit from real-time judgment.
+  *Not flown (operator, 2026-12-21): skipped, and its inputs dropped; see the
+  [mission debrief](mission-debrief.md).*
