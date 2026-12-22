@@ -14,7 +14,6 @@ This project stores Flight Control artifacts as markdown files in the repository
 │           └── {NN}-{flight-slug}/
 │               ├── flight.md
 │               ├── flight-log.md
-│               ├── flight-briefing.md
 │               ├── flight-debrief.md
 │               └── legs/
 │                   └── {NN}-{leg-slug}.md
@@ -22,7 +21,6 @@ This project stores Flight Control artifacts as markdown files in the repository
 │   └── {NN}-{sortie-slug}/                 ← standalone flight, no parent mission
 │       ├── flight.md
 │       ├── flight-log.md
-│       ├── flight-briefing.md
 │       ├── flight-debrief.md
 │       └── legs/
 │           └── {NN}-{leg-slug}.md
@@ -152,14 +150,6 @@ mutability, cardinality) — verified against the working tree at `{sha}`:
 ### Prerequisites
 - [ ] {What must be true before execution}
 
-### Pre-Flight Checklist
-- [ ] All open questions resolved
-- [ ] Design decisions documented
-- [ ] Citation Audit complete — every code-asserting design decision verified
-- [ ] Prerequisites verified
-- [ ] Validation approach defined
-- [ ] Legs defined
-
 ---
 
 ## In-Flight
@@ -167,35 +157,17 @@ mutability, cardinality) — verified against the working tree at `{sha}`:
 ### Technical Approach
 How the objective will be achieved.
 
-### Checkpoints
-- [ ] {Milestone 1}
-- [ ] {Milestone 2}
-
-### Adaptation Criteria
-
-**Divert if**:
-- {Condition requiring re-planning}
-
-**Acceptable variations**:
-- {Minor changes that don't require diversion}
-
 ### Legs
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses. This list will evolve based on discoveries during implementation.
 
 - [ ] `{leg-slug}` - {Brief description}
 - [ ] `{leg-slug}` - {Brief description}
-- [ ] `uat-and-alignment` *(optional)* - Guided UAT session with iterative fixes
+- [ ] `hat-and-alignment` *(optional)* - Guided HAT (human acceptance test) session with iterative fixes
 
 ---
 
 ## Post-Flight
-
-### Completion Checklist
-- [ ] All legs completed
-- [ ] Code merged
-- [ ] Tests passing
-- [ ] Documentation updated
 
 ### Verification
 How to confirm the flight achieved its objective.
@@ -223,43 +195,14 @@ How to confirm the flight achieved its objective.
 Single sentence: what this leg accomplishes.
 
 ## Context
-- Relevant design decisions from the flight
-- How this fits into the broader technical approach
-- Key learnings from prior legs (from flight log)
-
-## Inputs
-What exists before this leg runs:
-- Files that must exist
-- State that must be true
-
-## Outputs
-What exists after this leg completes:
-- Files created or modified
-- State changes
+Only what the implementing agent cannot get from the code: the flight design decisions that apply, learnings from prior legs, and any state that must already exist.
 
 ## Acceptance Criteria
-- [ ] Criterion 1 (specific, observable)
-- [ ] Criterion 2
-- [ ] Criterion 3
-
-## Verification Steps
-How to confirm each criterion is met:
-- {Command or manual check for criterion 1}
-- {Command or manual check for criterion 2}
+- [ ] {Specific, observable criterion} — verify: `{command or check}`
+- [ ] {Criterion} — verify: `{command or check}`
 
 ## Implementation Guidance
-
-1. **{First step}**
-   - Details about what to do
-
-2. **{Second step}**
-   - Details
-
-## Edge Cases
-- **{Edge case 1}**: How to handle
-
-## Files Affected
-- `path/to/file.ext` - {What changes}
+Non-obvious constraints, edge cases, and code citations. Leave routine steps to the implementer.
 
 ## Citation Audit
 
@@ -288,7 +231,7 @@ Completion steps — status transitions, flight-log update, checking off in the 
 | Updated | Until status changes to `in-flight` |
 | Managed by | `/mission-control:sortie` (planning), then the flight skills |
 
-A sortie is a **flight with no parent mission**: one self-contained outcome with one cluster of design decisions, fitting one flight. Its directory holds the same files as a flight's — flight log, briefing, debrief, and `legs/` — in the same formats. The sortie artifact uses the Flight format above, with the mission link and contributing criteria replaced by a short **charter** that carries what the mission would have: outcome, why now, success criteria, constraints. Wherever the flight briefing or flight debrief format refers to the mission, the charter stands in.
+A sortie is a **flight with no parent mission**: one self-contained outcome with one cluster of design decisions, fitting one flight. Its directory holds the same files as a flight's — flight log, debrief, and `legs/` — in the same formats. The sortie artifact uses the Flight format above, with the mission link and contributing criteria replaced by a short **charter** that carries what the mission would have: outcome, why now, success criteria, constraints. Wherever the flight debrief format refers to the mission, the charter stands in.
 
 **Format:**
 
@@ -312,6 +255,12 @@ What prompted this work.
 ### Constraints
 Non-negotiable boundaries, if any.
 
+---
+
+## Pre-Flight
+{Continues exactly as the Flight format: Objective, Open Questions, Design Decisions,
+Prerequisites, In-Flight, Post-Flight.}
+```
 
 ---
 
@@ -322,7 +271,7 @@ Non-negotiable boundaries, if any.
 | Location | `squawks/{id}-{slug}.md` |
 | Created | When a small defect or routine servicing item is logged |
 | Updated | At completion, defer, or escalate time |
-| Managed by | `/squawk` |
+| Managed by | `/mission-control:squawk` |
 
 A squawk stands **beside** the mission → flight → leg hierarchy, not inside it: no parent, no debrief. It covers work too small to warrant a mission — a single defect or a single routine update, with no design decisions, a bounded blast radius, and a clear way to verify. Anything failing those conditions is escalated to a flight or mission rather than grown in place.
 
@@ -356,15 +305,13 @@ How the fix was confirmed — the command run, the test added, the observation m
 *(written at completion)*
 **Reviewer**: {reviewer agent or human}
 **Verdict**: confirmed
-**Commit**: {sha or ref}
 
 ## Disposition
 *(only for deferred or escalated squawks)*
 **Deferred**: {reason} — revisit when {trigger}
 **Escalated**: {which qualification criterion it failed and what was found} →
-[{Flight or Mission Title}]({path})
+[{Sortie, Flight, or Mission Title}]({path})
 ```
-
 
 ---
 
@@ -449,102 +396,31 @@ fixed upstream.
 
 **Flight**: [{Flight Title}](flight.md)
 
-## Summary
-Brief overview of execution status and key outcomes.
-
----
-
 ## Leg Progress
 
 ### {Leg Name}
-**Status**: completed | landed | in-flight | aborted
+**Status**: landed | completed | in-flight | aborted
 **Started**: {timestamp}
 **Completed**: {timestamp}
-
-#### Changes Made
-- {Summary of what was implemented}
-
-#### Notes
-{Observations during execution}
+**Changed**: {one or two lines}
+**Files**: {every file touched; needed to undo one leg, since legs share one uncommitted tree}
+**Verified**: {how the acceptance criteria were confirmed}
 
 ---
+
+*Add the sections below only when there is something to record.*
 
 ## Decisions
-Runtime decisions not in original plan.
-
-### {Decision Title}
-**Context**: Why needed
-**Decision**: What was chosen
-**Impact**: Effect on flight or future legs
-
----
+{Runtime decision not in the plan, why it was needed, and its effect on later legs}
 
 ## Deviations
-Departures from planned approach.
-
-### {Deviation Title}
-**Planned**: What the flight specified
-**Actual**: What was done instead
-**Reason**: Why the deviation was necessary
-
----
+{What the flight specified, what was done instead, and why}
 
 ## Anomalies
-Unexpected issues encountered.
+{What happened, severity (blocking | degraded | cosmetic), and how it was handled or "unresolved"}
 
-### {Anomaly Title}
-**Observed**: What happened
-**Severity**: blocking | degraded | cosmetic
-**Resolution**: How handled or "unresolved"
-
----
-
-## Session Notes
-Chronological notes from work sessions.
-```
-
----
-
-### Flight Briefing
-
-| Property | Value |
-|----------|-------|
-| Location | `missions/{mission}/flights/{flight}/flight-briefing.md` |
-| Created | Before flight execution begins |
-| Purpose | Pre-flight summary for crew alignment |
-
-**Format:**
-
-```markdown
-# Flight Briefing: {Flight Title}
-
-**Date**: {briefing date}
-**Flight**: [{Flight Title}](flight.md)
-**Status**: Flight is ready for execution
-
-## Mission Context
-{Brief reminder of mission outcome and how this flight contributes}
-
-## Objective
-{What this flight will accomplish}
-
-## Key Decisions
-{Summary of critical design decisions crew should know}
-
-## Risks and Mitigations
-| Risk | Mitigation |
-|------|------------|
-| {risk} | {mitigation} |
-
-## Legs Overview
-1. `{leg-slug}` - {description} - {estimated complexity}
-2. `{leg-slug}` - {description} - {estimated complexity}
-
-## Environment Requirements
-{Any special setup needed before starting}
-
-## Success Criteria
-{How we'll know the flight succeeded}
+## Flight Director Notes
+{Orchestration decisions and their rationale}
 ```
 
 ---
@@ -569,51 +445,20 @@ Chronological notes from work sessions.
 **Legs Completed**: {X of Y}
 **Plugin version**: {installed mission-control version}
 
-## Outcome Assessment
+## Outcome
+{Was the objective met, and which mission or charter criteria did it advance? Met / not met per criterion.}
 
-### Objectives Achieved
-{What the flight accomplished}
-
-### Mission Criteria Advanced
-{Which success criteria this flight contributed to}
-
-## What Went Well
-{Specific things that worked effectively}
-
-## What Could Be Improved
-
-### Process
-- {Recommendations for flight execution}
-
-### Technical
-- {Code quality, architecture, debt}
-
-### Documentation
-- {Gaps identified}
-
-## Deviations and Lessons Learned
-
-| Deviation | Reason | Standardize? |
-|-----------|--------|--------------|
-| {what changed} | {why} | {yes/no} |
-
-## Key Learnings
-{Insights for future flights}
+## Findings
+{What worked, what did not, notable deviations, technical debt, and test-suite metrics. State each finding once, with its cause.}
 
 ## Methodology Observations
 {Where Flight Control itself got in the way. Per observation: what the methodology did,
-what was expected instead, what it cost, and which skill and phase. Recorded, not judged —
-one flight cannot tell a defect from a bad afternoon. A later /mission-control:service-report
-sweep reads these across missions, and a vague entry is invisible to it.}
-
-## Recommendations
-1. {Most impactful recommendation}
-2. {Second recommendation}
-3. {Third recommendation}
+what was expected instead, what it cost, and which skill and phase. Recorded, not judged.
+A later /mission-control:service-report sweep reads these across missions, and a vague
+entry is invisible to it. Omit if none.}
 
 ## Action Items
-- [ ] {Immediate actions}
-- [ ] {Near-term improvements}
+- [ ] {Concrete follow-up, most important first; squawk id if logged}
 ```
 
 ---
@@ -646,21 +491,10 @@ sweep reads these across missions, and a vague entry is invisible to it.}
 | {criterion} | {met/not met} | {notes} |
 
 ### Overall Outcome
-{Did we achieve what we set out to do?}
+{Did we achieve what we set out to do, and was it still the right goal?}
 
-## Flight Summary
-| Flight | Status | Key Outcome |
-|--------|--------|-------------|
-| {flight} | {landed/aborted} | {outcome} |
-
-## What Went Well
-{Effective patterns and successes}
-
-## What Could Be Improved
-{Process, planning, execution improvements}
-
-## Lessons Learned
-{Insights to carry forward}
+## Findings
+{Patterns across flights: what worked, what did not, and what to carry forward. State each once and cite the flight; do not re-summarize the flight debriefs.}
 
 ## Methodology Feedback
 {Improvements to Flight Control process itself. Per finding: what happened, what it
@@ -669,7 +503,6 @@ flights it occurred in, and its destination — local fix, local lesson, or meth
 observation. Observations are recorded here, not reported; a later
 /mission-control:service-report sweep reads them across missions. Note that findings
 here restate flight-debrief observations — the sweep counts the occurrence once.}
-
 
 ## Action Items
 - [ ] {Follow-up work}
@@ -740,10 +573,10 @@ here restate flight-debrief observations — the sweep counts the occurrence onc
 | Property | Value |
 |----------|-------|
 | Location | `tests/behavior/{slug}.md` |
-| Created | Inline during planning conversations (flight, leg, mission, debrief, maintenance). See `.claude/skills/behavior-test/AUTHORING.md` on the mission-control side. |
+| Created | Inline during planning conversations (flight, leg, mission, debrief, maintenance). See the authoring guide (`AUTHORING.md`) shipped with the mission-control plugin's behavior-test skill. |
 | Updated | When the spec drifts from observed system behavior |
 | Purpose | Re-runnable, AI-driven, multi-step acceptance test against real UI / API / shell / filesystem |
-| Run via | `/behavior-test {slug}` |
+| Run via | `/mission-control:behavior-test {slug}` |
 
 The run skill executes tests using the **Witnessed** verification pattern — every action is judged by an independent Validator agent. The pattern guarantees that the agent that did the work is never the same agent that decides whether the work was correct.
 
@@ -756,7 +589,7 @@ The run skill executes tests using the **Witnessed** verification pattern — ev
 **Status**: draft | active | archived
 **Created**: {YYYY-MM-DD}
 **Last Run**: {YYYY-MM-DD-HH-MM-SS | never}
-**Cache:** *(optional; omit for default cache-cold behavior. Set to `warm` only when the spec needs cache-warm state, e.g. testing SPA session-restore from `localStorage`. See AUTHORING.md "Cache mode" for the rationale.)*
+**Cache:** *(optional; default `cold`. Set to `warm` to skip cache-defeat — see AUTHORING.md "Cache mode".)*
 
 ## Intent
 One paragraph: what this test verifies and why this paradigm fits (vs unit/integration tests).
@@ -803,7 +636,7 @@ Parametrized re-runs with different inputs.
 | Property | Value |
 |----------|-------|
 | Location | `tests/behavior/{slug}/runs/{YYYY-MM-DD-HH-MM-SS}.md` |
-| Created | At the end of each `/behavior-test {slug}` invocation |
+| Created | At the end of each `/mission-control:behavior-test {slug}` invocation |
 | Purpose | Per-run record: verdict, per-step results, Executor + Validator trace, evidence references |
 
 **Format:**
@@ -811,44 +644,28 @@ Parametrized re-runs with different inputs.
 ```markdown
 # Behavior Test Run: {slug} — {timestamp}
 
-**Spec**: [tests/behavior/{slug}.md](../{slug}.md)
+**Spec**: [{slug}.md](../{slug}.md)
 **Status**: pass | fail | partial | aborted
 **Started**: {iso8601}
 **Completed**: {iso8601}
-**Duration**: {hh:mm:ss}
-**Executor**: {sub-agent id}
-**Validator**: {sub-agent id}
+**Evidence (ephemeral, not committed)**: `/tmp/behavior-tests/{project-slug}/{slug}/{ts}/`
 
 ## Summary
-{n_pass} / {n_total} steps passed. {n_fail} failed; {n_inconclusive} inconclusive.
+{n_pass} / {n_total} checkpoints passed. {n_fail} failed; {n_inconclusive} inconclusive.
 
-## Step Results
+## Checkpoint Results
 
-### Step {N} — {PASS | FAIL | INCONCLUSIVE | SKIPPED}
-- **Actions taken**: {executor's report of what was performed}
-- **Raw state**: {one-line summary or excerpt}
-- **Expected**: {verbatim from spec}
-- **Verdict**: {pass/fail/inconclusive} — {validator's reasoning}
-- **Evidence**: [{relative path}](./{ts}/{filename})
-- **Validator notes**: {optional}
-- **Operator decision**: {continued | halted | rerun-step} (only when step failed)
+### Checkpoint {N} — {PASS | FAIL | INCONCLUSIVE | SKIPPED}
+- **Observed**: {actions taken and raw state, in a line or two}
+- **Verdict**: {validator's reasoning against the Expected Result}
+- **Evidence**: `step-N-screenshot.png`
+- **Operator decision**: {continued | halted | rerun-checkpoint} (only when the checkpoint failed)
 
 ## Orchestrator Notes
-{Decisions made during the run: model preferences, specialized validators spawned, operator interventions.}
-
-## Closing Summaries
-
-### Executor closing
-{Executor's freeform closing summary — anomalies, environment hiccups.}
-
-### Validator closing
-{Validator's freeform closing summary — spec-quality observations, patterns of failure.}
-
-## Operator Notes
-{Post-run reflections.}
+{Execution mode, cache mode, re-spawns, and operator interventions.}
 ```
 
-**Evidence directory** `tests/behavior/{slug}/runs/{ts}/` — gitignored. Holds screenshots, snapshot dumps, response bodies, file captures referenced by the run log.
+**Evidence directory**: `/tmp/behavior-tests/{project-slug}/{slug}/{ts}/` — outside the project tree, never committed. Holds screenshots, snapshot dumps, response bodies, file captures referenced by the run log. Skipping commit is deliberate: evidence routinely captures operator-visible UI (member lists, real-name peers, profile chrome) and would be repo bloat. Re-derive by re-running the spec.
 
 ---
 
@@ -869,7 +686,6 @@ States are tracked in the frontmatter or status field of each artifact:
 
 - **Immutability**: Never modify legs once `in-flight`; create new ones instead
 - **Append-only logs**: Flight logs are append-only during execution
-- **Flight briefings**: Created before execution, not modified after
 - **Debriefs**: Created after completion, may be updated with follow-up notes
 - **Mission as briefing**: The mission.md document serves as both definition and briefing (no separate mission-briefing.md)
 

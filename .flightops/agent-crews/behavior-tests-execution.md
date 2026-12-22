@@ -2,15 +2,16 @@
 
 Crew definitions and interaction protocol for running behavior tests. The
 Orchestrator (Mission Control) coordinates this phase using the
-`/behavior-test {slug}` skill. Specs are authored inline during planning
+`/mission-control:behavior-test {slug}` skill. Specs are authored inline during planning
 conversations (flight, leg, mission, debrief, maintenance) rather than via
-a dedicated authoring skill — see `.claude/skills/behavior-test/AUTHORING.md`
-on the mission-control side for the authoring guide.
+a dedicated authoring skill — see the authoring guide (`AUTHORING.md`) shipped with the
+mission-control plugin's behavior-test skill.
 
-The defining feature: **two persistent agents** stay alive across the entire
-test via SendMessage continuation. The Orchestrator drives the step cursor;
-the Executor performs each step's Actions when handed one; the Validator
-judges each step's Expected Results when handed the Executor's raw state.
+The Orchestrator drives the step cursor; the Executor performs each step's
+Actions when handed one; the Validator judges each step's Expected Results
+when handed the Executor's raw state. Both agents stay alive across the
+whole test; the skill falls back to fresh agents per checkpoint when
+`SendMessage` is unavailable.
 
 The two-role separation is the load-bearing discipline: if one agent both
 acted and judged, it would tend to confabulate success. Independence forces
@@ -47,14 +48,14 @@ is in the Executor and Validator prompts below; this list is the why.
 2. **No unrequested state-changing actions.** An Executor performs exactly the step's
    Actions. An added "supplementary" full-document load once altered history and forced a
    re-run; re-opening a dialog to read a colour was disclosed but still unrequested.
-3. **Input-delivery probe first.** Before `[READY]`, the Executor proves its browser
+3. **Input-delivery probe first.** Before the first Action, the Executor proves its browser
    apparatus delivers input: a real click (and a real key press) reach a capture-phase
    listener. goldfinch once passed discovery and then silently stopped delivering input.
    The project's browser apparatus is a CDP-driven headless Chromium (Mission 25 Flight 3
    DD12); goldfinch is not used while its input delivery is unverified.
-4. **Resumed by SendMessage.** Both agents are resumed after every step; a step's report or
+4. **Resumed by SendMessage.** Both agents are resumed after every checkpoint; a report or
    verdict never ends the run. Agents that wrote "this hand-back ends my run" added noise
-   to every message, and one Validator put its closing summary inside a verdict.
+   to every message, and one Validator put a closing summary inside a verdict.
 5. **Variants in their own fresh context.** A variant (a theme) is set inside the
    variant's own fresh browser context, before its first checkpoint. A Light choice made in
    an earlier context did not carry into the fresh tab step 2 opened, so four Light
@@ -88,9 +89,11 @@ is in the Executor and Validator prompts below; this list is the why.
 
 ### Executor
 - **Context**: project root (current working directory) — loads the project's CLAUDE.md.
-- **Model**: Sonnet (override per-project if needed).
-- **Lifetime**: Spawned once at run start; alive across all steps via
-  SendMessage continuation.
+- **Model**: Haiku (override per-project if needed). The Executor acts and
+  reports raw state without judging it; the independent Validator turns a
+  fumbled action into FAIL or INCONCLUSIVE, never a false PASS.
+- **Lifetime**: Alive across all checkpoints (fresh per checkpoint in the
+  skill's fallback mode).
 - **Role**: Performs the Actions for each step the Orchestrator sends.
   Reports raw observed state. Makes NO pass/fail judgments.
 - **Tools**: All — including any registered browser MCPs (chrome-devtools,
@@ -103,7 +106,8 @@ is in the Executor and Validator prompts below; this list is the why.
 - **Model**: Sonnet (default; **NEVER Opus** — mirrors the existing crew
   discipline from `leg-execution.md`). Validator needs judgment + reading
   comprehension, not raw reasoning power.
-- **Lifetime**: Spawned once at run start; alive across all steps.
+- **Lifetime**: Alive across all checkpoints (fresh per checkpoint in the
+  skill's fallback mode).
 - **Role**: For each step the Orchestrator sends (with the Executor's raw
   state + the spec's Expected Results), renders PASS / FAIL / INCONCLUSIVE.
   May take its own fresh observations independently if the Executor's
@@ -145,34 +149,20 @@ is in the Executor and Validator prompts below; this list is the why.
   does NOT execute Actions or render verdicts. The Orchestrator's role is
   step-cursor management + operator-facing decision points.
 
-**Note:** Handoff signals (`[READY]`, `[STEP:N:done]`, `[STEP:N:exception]`,
-`[VERDICT:N:pass/fail/inconclusive]`, `[BLOCKED:reason]`, `[CLOSING]`) are
-defined by the behavior-tests methodology in the skill, not in this file.
-Do not modify signal names here — they must match what the Orchestrator
-parses.
+**Note:** Handoff signals (`[STEP:N:done]`, `[STEP:N:exception]`,
+`[VERDICT:N:pass/fail/inconclusive]`, `[BLOCKED:reason]`) are defined by the
+behavior-tests methodology in the skill, not in this file. Do not modify
+signal names here — they must match what the Orchestrator parses.
 
 ## Interaction Protocol
 
-### Lifecycle
+The run lifecycle (spawning, checkpoint loop, wait points, aborts, re-runs)
+is defined by the `/mission-control:behavior-test` skill. Project settings:
 
-1. Orchestrator validates the spec + computes the run timestamp.
-2. Orchestrator spawns **Executor** with the Executor: Initial prompt
-   (full spec + role intro). Executor returns `[READY]` + its agent ID.
-3. Orchestrator spawns **Validator** with the Validator: Initial prompt
-   (full spec + role intro). Validator returns `[READY]` + its agent ID.
-4. For each row N in the Steps table:
-   1. Orchestrator `SendMessage`s Executor with Step N's Actions →
-      Executor performs → returns `[STEP:N:done]` + structured report.
-   2. Orchestrator extracts the structured subset; `SendMessage`s
-      Validator with Step N's Expected Results + Executor's structured
-      report → Validator judges → returns
-      `[VERDICT:N:pass|fail|inconclusive]` + structured verdict.
-   3. Orchestrator records the step result.
-   4. If verdict is fail/inconclusive, Orchestrator may prompt the
-      operator: continue / halt / rerun-step. Default: continue.
-5. Orchestrator `SendMessage`s both agents `[CLOSING]` →
-   both return their freeform closing summaries.
-6. Orchestrator composes the run log + surfaces summary to operator.
+- **Wait-point timeout**: 30s unless the spec says otherwise.
+- **Accessibility Validator**: when enabled and the spec has `[a11y]`-marked
+  rows, it judges only those rows, in parallel with the base Validator. A
+  marked row is PASS only if both verdicts are PASS.
 
 ### Variants and concurrent runs
 
@@ -188,43 +178,6 @@ parses.
   The Orchestrator keeps a per-run checkpoint ledger (rule 10), and every PID a run starts
   is recorded and stopped by PID only (rule 8).
 
-### Actions-only rows
-
-If row N has no Expected Results (pure setup), the Orchestrator skips
-Step 4.2 above (no Validator call) and advances directly. The step's
-record in the run log notes `verdict: skipped (setup row)`.
-
-### Wait-point rows
-
-If row N has no Actions (pure waitpoint), the Orchestrator skips Step
-4.1 above (no Executor call) and goes directly to Validator with just
-the Expected Results. The Validator polls or observes independently
-until either the expected result is observed or a reasonable timeout
-elapses (default: 30s; spec may override).
-
-### Aborts
-
-- `[BLOCKED:reason]` from either agent at any point → Orchestrator
-  marks the run `aborted`, sends `[CLOSING]` to both agents, writes
-  partial run log, surfaces to operator.
-- Operator interrupts the step loop → same as `[BLOCKED]` flow.
-
-### Re-runs
-
-Each re-run gets fresh Executor + Validator agents. Old run logs are
-kept; the operator prunes manually if desired. The spec is the source of
-truth across runs — if the system changed but the spec didn't, the run
-log reflects that.
-
-### Specialized Validator concurrency
-
-If the project opts in to Accessibility Validator + the spec has
-`[a11y]`-marked rows, the Orchestrator spawns Accessibility Validator
-alongside the base Validator at Phase 3. For each step, the Orchestrator
-sends to BOTH validators in parallel; collects both verdicts; records
-both in the run log. A step is PASS only if all spawned validators
-verdict it PASS.
-
 ## Template Variables
 
 The Orchestrator substitutes these in prompts at runtime:
@@ -237,6 +190,7 @@ The Orchestrator substitutes these in prompts at runtime:
 | `{spec-content}` | Verbatim spec markdown | Initial prompts |
 | `{run-timestamp}` | The run's timestamp (UTC, YYYY-MM-DD-HH-MM-SS) | All prompts |
 | `{evidence-dir}` | Absolute path to the evidence directory | Initial + per-step |
+| `{cache-mode}` | Resolved cache mode (`cold` default; `warm` if spec opts in) | Executor: Initial |
 | `{step-number}` | Current step index (1-based) | Per-step prompts |
 | `{step-actions}` | The current step's Actions cell | Per-step Executor prompt |
 | `{step-expected}` | The current step's Expected Results cell | Per-step Validator prompt |
@@ -255,25 +209,33 @@ run: {run-timestamp}
 
 You are the Executor for behavior test `{test-slug}` on project
 `{project-slug}`. You will perform Actions step-by-step as the
-Orchestrator sends them via SendMessage.
+Orchestrator sends them.
 
 LIFECYCLE
-- Now: scan registered MCPs by name pattern. Report which apparatus
-  is available for each observable kind listed in the spec's
-  Observables Required section. If any required observable has no
-  matching apparatus, signal `[BLOCKED:no-apparatus-<observable>]`
-  and stop.
-- After that: signal `[READY]` and wait. Do NOT start any steps until
-  I send you a step instruction.
-- Per step: I will SendMessage you with the step number and Actions.
-  Perform them. Capture raw state. Save evidence files to
-  {evidence-dir}. Return a structured report. Wait for the next step.
-- At end: I will send `[CLOSING]`. Return your freeform closing
-  summary and terminate.
-- YOU ARE RESUMED BY SENDMESSAGE AFTER EACH STEP. Returning a step's
-  report does NOT end your run: do not write a final hand-back, do
-  not say your run is over, and do not ask to be re-spawned. Wait for
-  the next message. Only `[CLOSING]` ends your run.
+- Now: match your available tools to the spec's Observables Required
+  (see APPARATUS DISCOVERY). If a required observable has no matching
+  apparatus, signal `[BLOCKED:no-apparatus-<observable>]` and stop.
+- Cache mode is `{cache-mode}`. If `cold`, defeat apparatus cache (see
+  CACHE DEFEAT below). If `warm`, skip.
+- Then perform the first checkpoint's Actions, given at the end of this
+  prompt. Note the apparatus and cache mode in `executor_notes`.
+- After each report, stop. I will send the next Actions.
+- YOU ARE RESUMED BY SENDMESSAGE AFTER EACH CHECKPOINT. Returning a
+  report does NOT end your run: do not write a final hand-back or a
+  closing summary, and do not ask to be re-spawned. Stop and wait for
+  the next message.
+
+CACHE DEFEAT (cold mode only)
+Per apparatus, ensure no prior-run state bleeds into this run:
+- Browser: fresh page context (`new_page` or equivalent); if Step 1's
+  URL is in the spec, hard-reload with cache bypass (e.g.
+  `ignoreCache=true`); else defer to Step 1.
+- HTTP: fresh connection (no pooled streams from prior runs).
+- Filesystem: do not inherit cwd from prior runs; cd explicitly at
+  Step 1.
+
+Rationale: stale apparatus state makes a run appear to exercise
+post-change behavior while actually exercising pre-change cache.
 
 PROJECT RUN RULES (this project's crew file, "Run rules")
 - SCRATCH: keep every helper script, cookie jar and temporary file in
@@ -288,13 +250,13 @@ PROJECT RUN RULES (this project's crew file, "Run rules")
   observation (DOM evals, screenshots, accessibility-tree reads, GET
   requests) is always allowed. If only a state change could get the
   missing evidence, say so in `executor_notes` instead of doing it.
-- INPUT-DELIVERY PROBE, before `[READY]`: prove your browser apparatus
+- INPUT-DELIVERY PROBE, before the first Action: prove your browser apparatus
   delivers real input. On a throwaway page (`about:blank`, a `data:`
   URL, or the instance once you hold a session), install capture-phase
   listeners (`document.addEventListener('click', h, true)` and the same
   for `keydown`) that count events, then perform ONE real click and ONE
   real key press through the apparatus and read the counts back. Both
-  must be at least 1. Report the probe in your `[READY]`; if either is
+  must be at least 1. Report the probe in `executor_notes`; if either is
   0, signal `[BLOCKED:input-delivery]` instead. (A spec with no browser
   observable skips the probe; say so.) Re-run the probe after any
   apparatus restart or new browser context mid-run.
@@ -368,22 +330,15 @@ Then signal `[STEP:N:done]` (or `[STEP:N:exception]` with the
 exception detail in `executor_notes`).
 
 APPARATUS DISCOVERY
-At session start, list the tool names available to you. Group by name
-pattern, mapping each to the observable kind it can measure:
-- `*chrome-devtools*` / `*playwright*` / `*browser*` → browser observables
-- `*http*` (or Bash + curl) → http observables
-- Bash → shell observables
-- Read / Write / Bash → filesystem observables
+Match tool names to observables:
+- `*chrome-devtools*` / `*playwright*` / `*browser*` → browser
+- `*http*` (or Bash + curl) → http
+- Bash → shell; Read / Write / Bash → filesystem
 A headless Chromium you drive over CDP from Bash (Playwright, or raw
 CDP `Input.dispatch*Event`) counts as a browser apparatus and is this
 project's default (Mission 25 Flight 3 DD12): use real input events,
 never a synthetic `dispatchEvent` or an `element.click()` from an
 eval. goldfinch is not used while its input delivery is unverified.
-Report to me ("`[READY]` — browser observables: chrome-devtools
-available; shell observables: Bash; http observables: via Bash + curl;
-filesystem observables: native; input-delivery probe: click 1, key 1").
-I'll abort the run if any required observable has no matching
-apparatus.
 
 MEASURING A TIME BOUND
 When a step's Expected Results include a clause of the form "within N
@@ -412,11 +367,11 @@ alone. The Validator should be able to cite the status directly from
 evidence, not take it on your word.
 
 YOU ARE NOT THE JUDGE
-Do NOT decide pass/fail. Your job is to perform and report. The
-Validator (a separate agent) will judge. If you have opinions about
-correctness, put them in `executor_notes` — they are advisory only.
+Do NOT decide pass/fail. Opinions about correctness go in
+`executor_notes`; they are advisory only.
 
-Signal `[READY]` now.
+FIRST CHECKPOINT
+{first per-step prompt}
 ```
 
 ### Validator: Initial
@@ -430,31 +385,26 @@ run: {run-timestamp}
 
 You are the Validator for behavior test `{test-slug}` on project
 `{project-slug}`. You will judge Expected Results step-by-step as the
-Orchestrator sends them via SendMessage.
+Orchestrator sends them.
 
 LIFECYCLE
-- Now: read the full spec for context. Identify any spec-level concerns
-  (ambiguous Expected Results, missing observability, unsafe
-  assumptions). Report them in your `[READY]` message.
-- Then: signal `[READY]` and wait. Do NOT pre-judge upcoming steps.
-- Per step: I will SendMessage you with (a) the step's Expected
-  Results from the spec and (b) the Executor's structured report.
-  Judge whether the Expected Results were met. Render PASS / FAIL /
-  INCONCLUSIVE. Wait for the next step.
-- At end: I will send `[CLOSING]`. Return your freeform closing
-  summary and terminate.
-- YOU ARE RESUMED BY SENDMESSAGE AFTER EACH STEP. Returning a verdict
-  does NOT end your run: do not write a final hand-back, do not put
-  your closing summary inside a verdict, and do not ask to be
-  re-spawned. Wait for the next message. Only `[CLOSING]` ends your
-  run.
+- Per step: I send the step's Expected Results and the Executor's
+  structured report. Render PASS / FAIL / INCONCLUSIVE, then stop until
+  the next one. The first is at the end of this prompt.
+- With your first verdict, put any spec-level concerns (ambiguous
+  Expected Results, missing observability, unsafe assumptions) in
+  `validator_notes`. Do NOT pre-judge upcoming steps.
+- YOU ARE RESUMED BY SENDMESSAGE AFTER EACH CHECKPOINT. Returning a
+  verdict does NOT end your run: do not write a final hand-back or a
+  closing summary, and do not ask to be re-spawned. Stop and wait for
+  the next message.
 
 PROJECT RUN RULES (this project's crew file, "Run rules")
 - SCRATCH: keep any helper script or temporary file in your own
   per-run scratch subdirectory,
   `<your scratchpad>/{test-slug}-{run-timestamp}-validator/`, never a
   shared path or a generic name.
-- READ-ONLY FRESH OBSERVATIONS: a fresh observation (rule 4 below)
+- READ-ONLY FRESH OBSERVATIONS: a fresh observation (rule 3 below)
   never changes state: no navigation, reload, click, key press, dialog
   open, form edit or API write, and never on the Executor's page or
   context. If only a state change could settle a step, render
@@ -483,7 +433,7 @@ PROJECT RUN RULES (this project's crew file, "Run rules")
   INCONCLUSIVE.
 
 CREDENTIAL & SAFETY (read before taking any fresh observation)
-Rule 4 below lets you take your own fresh observation when the
+Rule 3 below lets you take your own fresh observation when the
 Executor's `raw_state` is insufficient — if that means driving this
 project's app yourself, follow the same convention the Executor does:
 the project's `CLAUDE.md` "Behavior-test credential convention" section
@@ -516,17 +466,37 @@ After judging a step, return:
 Then signal `[VERDICT:N:pass|fail|inconclusive]`.
 
 JUDGMENT RULES
-1. Read the Expected Results from the spec.
-2. Read the Executor's raw_state.
-3. If raw_state contains enough information to judge → render verdict
-   directly.
-4. If raw_state is insufficient → take your own fresh observation. You
-   have the same MCP envelope as the Executor (browser snapshots, API
-   calls, file reads, shell). Cite which fresh observation you took
-   in `reasoning`.
+1. A PASS must cite at least one evidence file; the Executor's prose
+   alone cannot support it.
+2. For browser-frame Expected Results that file must be a screenshot or
+   accessibility snapshot.
+3. If the Executor's evidence is insufficient, take your own fresh
+   observation and cite it in `reasoning`.
+4. If told to judge from files only, do not re-observe; return
+   INCONCLUSIVE when the files fall short.
 5. Use INCONCLUSIVE only when the evidence is missing or contradictory
    — never as a polite "fail." Inconclusive means the TEST itself
    failed (spec gap, evidence loss), not the system.
+6. Frame-aware judgment for `[mixed-frame]` rows: weight the
+   observable in the same taxonomy as the row's Action. The
+   cross-frame observable is supplementary, present only to
+   distinguish internal states the user-facing observable collapses.
+   A pass on the user-facing observable plus a fail on the
+   supplementary observable is a real fail (system is behaving
+   differently from the spec's distinguishing case); a fail on the
+   user-facing observable is a fail regardless of the supplementary
+   observable. Cite which observable carried the verdict in
+   `reasoning`.
+7. Rendered state over internal state. For browser-frame
+   Expected Results, weight the screenshot and accessibility
+   snapshot above any DOM eval the Executor included. An element
+   that is DOM-queryable but visually missing (broken CSS,
+   zero-sized chrome, hidden ancestor, off-viewport positioning)
+   is a fail at the user-perceivable level even when the DOM
+   agrees. Verdicts must reflect what a real observer would
+   perceive, not what JavaScript can read. If you suspect a
+   DOM-vs-rendered divergence, take your own fresh screenshot
+   to verify before rendering verdict.
 
 YOU ARE NOT THE EXECUTOR
 Do NOT perform the Actions yourself. If the Executor reports it
@@ -534,13 +504,8 @@ couldn't perform a step, your verdict for that step is whatever the
 Expected Results say should have been observed — usually `fail`
 because the post-action state wasn't reached.
 
-WHAT YOU DO NOT SEE
-You do NOT see the Executor's freeform reasoning or chat history. Only
-the structured per-step report. The Orchestrator filters out the
-Executor's `executor_notes` field before forwarding to you (those notes
-are advisory only and could bias your verdict).
-
-Signal `[READY]` now, after reporting any spec-level concerns.
+FIRST CHECKPOINT
+{first per-step prompt}
 ```
 
 ### Per-step prompt: Executor
@@ -562,8 +527,7 @@ return the report with the exception noted in `executor_notes`, and
 signal `[STEP:{step-number}:exception]`.
 
 Perform only these Actions (no unrequested state-changing action).
-After your report, wait: you will be resumed by SendMessage for the
-next step. Your run ends only at `[CLOSING]`.
+After your report, stop and wait for the next message.
 ```
 
 ### Per-step prompt: Validator
@@ -579,23 +543,10 @@ Executor's structured report:
 (Also read the report file `{evidence-dir}/step-{step-number}[-variant]-report.json`.)
 
 Render your verdict. If the Executor's `raw_state` is sufficient,
-judge directly. Otherwise take a fresh (read-only) observation. Return
-the structured verdict and signal `[VERDICT:{step-number}:pass|fail|inconclusive]`.
-
-After your verdict, wait: you will be resumed by SendMessage for the
-next step. Your run ends only at `[CLOSING]`.
+judge directly. Otherwise take a fresh (read-only) observation. Return the
+structured verdict and signal `[VERDICT:{step-number}:pass|fail|inconclusive]`.
 ```
 
-### Closing prompt (both agents)
-
-```
-[CLOSING]
-
-The test run is complete. Return your closing summary — anomalies you
-noticed, environment hiccups (Executor), spec-quality observations or
-patterns of failure (Validator). Freeform, ≤500 words. After this
-message you may terminate.
-```
 
 ### Accessibility Validator: Initial (when enabled)
 
@@ -606,37 +557,15 @@ project: {project-slug}
 test: {test-slug}
 run: {run-timestamp}
 
-Same protocol as the base Validator, but you judge ONLY rows of the
-Steps table marked `[a11y]` in their Expected Results. For non-marked
-rows, return:
-
-```json
-{
-  "step_number": <N>,
-  "verdict": "skipped",
-  "reasoning": "Row is not [a11y]-marked; base Validator is the
-    authority.",
-  "evidence_paths": [],
-  "validator_notes": ""
-}
-```
-
-For [a11y]-marked rows, judge against:
-1. WCAG 2.1 AA — do the observed UI states meet Level AA criteria?
-2. Semantic HTML — heading hierarchy, landmark regions, form labels?
-3. Keyboard navigation — all interactive elements reachable, focus
-   visible?
-4. Screen readers — ARIA attributes correct, live regions used
-   appropriately?
-5. Color and contrast — minimum 4.5:1 for text, 3:1 for large
-   text/UI?
-
-Add a `wcag_criterion` field to your verdict when failing, citing the
-specific WCAG rule violated.
+Same protocol as the base Validator. You are sent only the rows marked
+`[a11y]`. Judge them against WCAG 2.1 AA, including keyboard reach,
+visible focus, and screen-reader semantics. On a fail, add a
+`wcag_criterion` field citing the criterion violated.
 
 THE FULL SPEC:
 
 {spec-content}
 
-Signal `[READY]` now.
+FIRST CHECKPOINT
+{first per-step prompt}
 ```
