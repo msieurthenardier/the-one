@@ -11,7 +11,7 @@ The Flight Director (Mission Control) orchestrates this phase using the
 - **Model**: Sonnet
 - **Role**: Implements code changes. Also performs design reviews against real
   codebase to validate leg specs before implementation.
-- **Actions**: implement, fix-review-issues, run-gate, commit, review-leg-design
+- **Actions**: implement, fix-review-issues, run-gate, review-leg-design
 
 ### Reviewer
 - **Context**: project root (current working directory)
@@ -21,7 +21,7 @@ The Flight Director (Mission Control) orchestrates this phase using the
   log (or squawk sign-off).
 - **Role**: Reviews code changes for quality, correctness, and criteria compliance.
   Has NO knowledge of Developer's reasoning — only sees resulting changes.
-- **Actions**: code review
+- **Actions**: review
 
 ### Accessibility Reviewer (required for UI flights)
 - **Context**: project root (current working directory)
@@ -37,38 +37,43 @@ The Flight Director (Mission Control) orchestrates this phase using the
 
 ## Separation Rules
 
-- Developer and Reviewer load the target project's CLAUDE.md and conventions
+- Developer and Reviewer load the project's CLAUDE.md and conventions
 - Reviewer has NO knowledge of Developer's reasoning — only resulting changes
-- Each agent instance gets fresh context (no carryover between legs)
+- A Developer may carry over between legs; a Reviewer never sees a Developer's messages
 
 **Note:** Handoff signals (`[HANDOFF:review-needed]`, `[HANDOFF:confirmed]`, `[BLOCKED:reason]`, `[LAND:leg]`) are defined by the Flight Control methodology in the agentic-workflow skill, not in this file. Do not modify signal names here — they must match what the Flight Director expects.
 
 ## Interaction Protocol
 
-### Design Review
-1. Flight Director spawns **Developer** for design review
-2. Developer reviews leg against codebase, provides structured assessment
-3. Flight Director incorporates feedback
-4. Max 2 review cycles — escalate to human if unresolved
+### Design Review (high-risk legs)
+The implementing Developer checks the leg against the codebase and returns its
+findings before editing. The Flight Director fixes the leg, then continues it.
+Max 2 rounds, then escalate to human.
 
 ### Implementation
-1. Flight Director spawns **Developer** to implement
-2. Developer implements to acceptance criteria, marks the leg `landed`, updates flight log
-3. Developer signals [LAND:leg]; the Flight Director proceeds to the next leg
+The Developer implements, marks the leg `landed`, updates the flight log, and
+signals [LAND:leg].
 
 ### Code Review (once per flight)
 1. After the last autonomous leg lands, Flight Director spawns **Reviewer** to
    evaluate all uncommitted changes from every leg
 2. If any leg (or HAT feature) involves UI changes, spawn the **Accessibility
    Reviewer** in parallel with the Reviewer
-3. If issues: Flight Director spawns new **Developer** to fix
-4. Loop until all reviewers signal [HANDOFF:confirmed] — max 3 cycles
+3. Fixes go to the flight's last Developer, and the same reviewers re-check them,
+   until all signal [HANDOFF:confirmed] — max 3 cycles
 
 ### Commit (once per flight)
-1. Flight Director spawns **Developer** to commit the whole flight
-2. Developer commits code + artifacts in one commit, reports the commit ref
+The Flight Director commits code + artifacts in one commit, following the Git Conventions
+in `.flightops/ARTIFACTS.md`. Before staging anything, it recomputes the tree fingerprint
+(the command in "Gate tiers" item 3) and compares it with the one recorded after the last
+gate's run. Do it before staging because `git add` of an untracked file moves it from the
+untracked list into the diff and changes the value. If they differ, do not commit: spawn a
+Developer with the "Developer: Run Gate" prompt.
 
 ### Gate tiers (M39; squawk 0478; sortie 31)
+This section narrows the agentic-workflow skill for this project: where the skill has the
+Flight Director run the full suite, or a Developer run only covering tests before landing,
+these rules apply instead.
 1. A Developer runs every gate; the Flight Director starts no gate and no test run, and reads the
    result. A leg, a fix pass (review fix, HAT fix, post-gate change) and a squawk close on the
    standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, run by the Developer who made
@@ -143,9 +148,7 @@ The Flight Director substitutes these variables in prompts at runtime:
 | `{flight-number}` | Current flight number | All prompts |
 | `{leg-number}` | Current leg number | review-leg-design, implement |
 | `{leg-artifact-path}` | Path to the leg artifact file | review-leg-design |
-| `{working-directory}` | Resolved working directory for the agent (project root for branch strategy, worktree path for worktree strategy) | All prompts |
 | `{reviewer-issues}` | Full text of reviewer feedback (dynamic) | fix-review-issues |
-| `{gate-fingerprint}` | The tree fingerprint recorded after the last gate's run (the value from the Developer's report) | commit |
 
 The "Developer: Run Gate" prompt has no variable of its own and no signal of its own: the
 gate kind (`make gate` or `make gate-release`) and the query come in the spawn prompt. A gate
@@ -174,29 +177,15 @@ encounter them. This is what surfaces a criterion or step that a later one
 silently superseded but whose stale text is still sitting upstream: it reads
 fine in isolation and is invisible to a review that jumps straight to rationale.
 
-Evaluate:
-1. Acceptance criteria — specific, verifiable, complete?
-2. Implementation guidance — complete and correctly ordered?
-3. Edge cases — missing scenarios?
-4. Codebase state — account for working tree, existing tooling, uncommitted changes?
-5. File/line references — accurate against current codebase?
-6. Dependencies — prerequisite legs completed? Outputs available?
-7. Enumerating tests — if the leg adds to a page or list that other tests enumerate (headings,
-   sections, block counts, title lists), does its verification name those test files (search
-   the tests for the page's existing headings and test ids)? (squawk 0518)
+Check that the criteria can be met and verified, that references and prerequisites
+are accurate, and that no case or existing consumer is missed.
 
-Provide structured output:
+Enumerating tests — if the leg adds to a page or list that other tests enumerate (headings,
+sections, block counts, title lists), does its verification name those test files (search
+the tests for the page's existing headings and test ids)? (squawk 0518)
 
-**Overall assessment**: approve | approve with changes | needs rework
-
-**Issues** (ranked by severity):
-- [high/medium/low] Description — recommended fix
-
-**Suggestions** (non-blocking):
-- Description
-
-**Questions** (for the designer):
-- Question
+Report only problems, each with severity (high/medium/low) and a fix. High means the
+leg would produce wrong or unverifiable work as written.
 ```
 
 ### Developer: Implement
@@ -278,9 +267,9 @@ file that had to be rebuilt is reported with a diff against HEAD
 new test whether it was falsified (yes or no).
 
 If a test hangs, isolate and fix it — do not paper over with `xfail` or skips
-unless the leg artifact explicitly authorizes that. Update flight log with
-outcomes. Propagate changes to artifacts (flight, mission, leg), CLAUDE.md,
-README, and other project documentation as needed.
+unless the leg artifact explicitly authorizes that. Update CLAUDE.md,
+README, and other project docs the change affects. Record outcomes, deviations, how you
+verified each criterion, and every file you touched in the flight log.
 
 Before the leg's gate, write one plain-language query that says what the leg changed and
 what could break (for example, "the chat composer's send button and its disabled state; a
@@ -296,8 +285,8 @@ Record the tree fingerprint (the command in "Gate tiers" item 3) before the gate
 after it; they must be equal (if not, say what changed) and both go in the flight log
 entry and the report.
 
-When done, update leg status to landed and report what you implemented and how you
-verified it. Do not commit. Signal [LAND:leg].
+When done, update leg status to landed. Do not commit. Reply with the gate result, the
+fingerprints and what the next leg needs to know, then signal [LAND:leg].
 ```
 
 ### Reviewer: Review
@@ -313,8 +302,8 @@ Review all changes on the flight branch relative to its base — they span every
 implemented in this flight. Evaluate against:
 1. Acceptance criteria — are all criteria of every landed leg met?
 2. Code quality — style, clarity, maintainability
-3. Correctness — edge cases, error handling, security
-4. Tests — coverage, meaningful assertions, no regressions. If the diff touches
+3. Correctness — edge cases, error handling, security, post-quantum cryptography
+4. Tests — coverage without redundancy, meaningful assertions, no regressions. If the diff touches
    `the_one/interfaces/web/static/`, confirm the static JS/CSS guards
    (`tests/test_ui_guards.py`, `tests/test_token_definitions.py`,
    `tests/test_design_tokens_a11y.py`) were run and pass (squawk 0106).
@@ -462,25 +451,4 @@ unit tier's pass and skip counts, the `PARALLEL_RESULT` line, the exit code, the
 the run, the `git status --short` taken at gate time, the tree fingerprint before and after
 the run, and the selection of the newest `.doodlebug/results/` record. If the gate passed,
 end in the report alone: no signal. If it failed or could not run, signal [BLOCKED:reason] with what you found.
-```
-
-### Developer: Commit
-
-```
-role: developer
-phase: flight-commit
-project: {project-slug}
-flight: {flight-number}
-action: commit
-
-Review has passed for the whole flight. Before staging anything, recompute the tree
-fingerprint (the command in "Gate tiers" item 3) and compare it with the gate-time
-fingerprint {gate-fingerprint}. Do it before staging because `git add`
-of an untracked file moves it from the untracked list into the diff and changes the value.
-If they differ, do not commit: signal [BLOCKED:nothing-changed-check] with both values (the
-Flight Director then spawns "Developer: Run Gate").
-
-If they match, commit all uncommitted changes (code + artifacts) in a single commit,
-following the Git Conventions in .flightops/ARTIFACTS.md. Include the artifact updates the
-Flight Director listed when spawning you. Report the commit ref.
 ```
