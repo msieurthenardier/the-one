@@ -33,7 +33,8 @@ MAX_STORED_IMAGES = 50  # per chat (operator, 2026-12-15)
 _ALLOWED_MEDIA_TYPES = frozenset(
     {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
 )
-_ALLOWED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
+# A tuple: Image.open(formats=...) takes only a list or a tuple, and only these readers run.
+_ALLOWED_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
 _FLATTEN_MODES = frozenset({"RGBA", "LA", "PA"})
 _PLAIN_MODES = frozenset({"RGB", "L"})
 
@@ -81,12 +82,13 @@ def _open(raw_bytes: bytes):  # noqa: ANN202 (a PIL image; Pillow is imported la
     from PIL import Image
 
     try:
-        img = Image.open(io.BytesIO(raw_bytes))
+        # formats= keeps every other Pillow reader away from this untrusted data.
+        img = Image.open(io.BytesIO(raw_bytes), formats=_ALLOWED_FORMATS)
     except Exception as exc:  # unidentified, truncated header, Pillow's bomb error
         if type(exc).__name__ == "DecompressionBombError":
             raise Refusal("it is far too large to decode") from None
         raise Refusal("it is not a PNG, JPEG, WebP or GIF image") from None
-    if img.format not in _ALLOWED_FORMATS:
+    if img.format not in _ALLOWED_FORMATS:  # the JPEG reader can answer "MPO"
         raise Refusal("only PNG, JPEG, WebP and GIF images are supported")
     if img.width * img.height > MAX_PIXELS:
         raise Refusal(f"it is larger than {MAX_PIXELS // 1_000_000} megapixels")

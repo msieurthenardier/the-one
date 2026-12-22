@@ -1,0 +1,491 @@
+diff --git a/the_one/tool_images.py b/the_one/tool_images.py
+index e7dd4c6f..23e4c2c9 100644
+--- a/the_one/tool_images.py
++++ b/the_one/tool_images.py
+@@ -1,264 +1,266 @@
+ """Images a tool returns: decode, bound, downscale, re-encode, and name each one (sortie 29).
+ 
+ The agent loop hands a ``ToolOutput`` (text with one marker per image, plus the raw images)
+ to ``build_tool_result``, which prepares every image off the event loop and returns the
+ ``ToolResult`` the model sees: text with an id-carrying placeholder line in each marker's
+ place, and the prepared ``ToolImage``s. Only raster bytes this module produced ever leave it.
+ 
+ Pillow is imported inside the functions that need it, never at module top.
+ """
+ 
+ from __future__ import annotations
+ 
+ import asyncio
+ import base64
+ import binascii
+ import io
+ import re
+ import secrets
+ from dataclasses import dataclass
+ 
+ from the_one.llm.base import Message, ToolImage, ToolResult
+ from the_one.tools.base import MARKER_CLOSE, MARKER_OPEN, RawImage, StoredImage
+ 
+ # Bounds (DD3). Tune with a recorded reason; the chat cap is the operator's, not tunable.
+ MAX_DECODED_BYTES = 20 * 1024 * 1024
+ MAX_PIXELS = 40_000_000  # below Pillow's own decompression-bomb warning (about 89 MP)
+ MAX_LONG_EDGE = 1568
+ MAX_AREA = 1_150_000  # about 1.15 megapixels (a 16:9 screenshot lands near 1430x805)
+ PNG_BYTE_LIMIT = 1_000_000  # a larger PNG is re-encoded as JPEG
+ JPEG_QUALITY = 85
+ MAX_STORED_IMAGES = 50  # per chat (operator, 2026-12-15)
+ 
+ _ALLOWED_MEDIA_TYPES = frozenset(
+     {"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"}
+ )
+-_ALLOWED_FORMATS = frozenset({"PNG", "JPEG", "WEBP", "GIF"})
++# A tuple: Image.open(formats=...) takes only a list or a tuple, and only these readers run.
++_ALLOWED_FORMATS = ("PNG", "JPEG", "WEBP", "GIF")
+ _FLATTEN_MODES = frozenset({"RGBA", "LA", "PA"})
+ _PLAIN_MODES = frozenset({"RGB", "L"})
+ 
+ _MARKER_RE = re.compile(f"{MARKER_OPEN}IMG(\\d+){MARKER_CLOSE}")
+ # What is left of a marker the governor cut in two: any prefix of it, or a lone close.
+ _STRAY_MARKER_RE = re.compile(f"{MARKER_OPEN}(?:I(?:M(?:G\\d*)?)?)?{MARKER_CLOSE}?|{MARKER_CLOSE}")
+ 
+ _FORMAT_LABELS = {"image/png": "PNG", "image/jpeg": "JPEG"}
+ # Tool-result text, not platform prompt text (sortie 29 DD12): how the agent shows a stored image.
+ SHOW_INSTRUCTION = (
+     "To show it to the user, put a fenced code block with the info word image "
+     "and this id in your reply."
+ )
+ LOOK_AGAIN = "To look at it again in a later turn, call view_chat_image with this id."
+ 
+ 
+ @dataclass
+ class Prepared:
+     data: str  # base64
+     media_type: str
+     width: int
+     height: int
+ 
+ 
+ _SHORT_LIMIT = 40
+ _UNSAFE_RE = re.compile(f"[\\x00-\\x1f\\x7f{MARKER_OPEN}{MARKER_CLOSE}]")
+ 
+ 
+ def short_text(value: object, limit: int = _SHORT_LIMIT) -> str:
+     """A server-supplied string made safe to echo to the model: control and marker
+     characters stripped, cut at ``limit`` characters with an ellipsis."""
+     text = _UNSAFE_RE.sub("", str(value or ""))
+     return text if len(text) <= limit else text[:limit] + "…"
+ 
+ 
+ class Refusal(Exception):  # noqa: N818 (a refusal, not an error)
+     """One image can't be shown; ``str(exc)`` says why in plain words."""
+ 
+ 
+ def image_id() -> str:
+     return "img_" + secrets.token_hex(8)
+ 
+ 
+ def _open(raw_bytes: bytes):  # noqa: ANN202 (a PIL image; Pillow is imported lazily)
+     from PIL import Image
+ 
+     try:
+-        img = Image.open(io.BytesIO(raw_bytes))
++        # formats= keeps every other Pillow reader away from this untrusted data.
++        img = Image.open(io.BytesIO(raw_bytes), formats=_ALLOWED_FORMATS)
+     except Exception as exc:  # unidentified, truncated header, Pillow's bomb error
+         if type(exc).__name__ == "DecompressionBombError":
+             raise Refusal("it is far too large to decode") from None
+         raise Refusal("it is not a PNG, JPEG, WebP or GIF image") from None
+-    if img.format not in _ALLOWED_FORMATS:
++    if img.format not in _ALLOWED_FORMATS:  # the JPEG reader can answer "MPO"
+         raise Refusal("only PNG, JPEG, WebP and GIF images are supported")
+     if img.width * img.height > MAX_PIXELS:
+         raise Refusal(f"it is larger than {MAX_PIXELS // 1_000_000} megapixels")
+     return img
+ 
+ 
+ def _scaled_size(width: int, height: int) -> tuple[int, int]:
+     scale = min(1.0, MAX_LONG_EDGE / max(width, height), (MAX_AREA / (width * height)) ** 0.5)
+     return max(1, int(width * scale)), max(1, int(height * scale))
+ 
+ 
+ def _flatten(img):  # noqa: ANN001, ANN202
+     """RGB copy with any transparency composited onto white (never black)."""
+     from PIL import Image
+ 
+     rgba = img.convert("RGBA")
+     out = Image.new("RGB", rgba.size, (255, 255, 255))
+     out.paste(rgba, mask=rgba.getchannel("A"))
+     return out
+ 
+ 
+ def _encode(img, fmt: str, **options) -> bytes:  # noqa: ANN001
+     buf = io.BytesIO()
+     img.save(buf, format=fmt, **options)
+     return buf.getvalue()
+ 
+ 
+ def prepare(raw: RawImage) -> Prepared:
+     """Decode, bound, downscale and re-encode one image, or raise ``Refusal``.
+ 
+     Synchronous and CPU-bound: ``build_tool_result`` runs it in a thread. Never raises
+     anything but ``Refusal``.
+     """
+     try:
+         return _prepare(raw)
+     except Refusal:
+         raise
+     except Exception:
+         raise Refusal("it could not be decoded or resized") from None
+ 
+ 
+ def _prepare(raw: RawImage) -> Prepared:
+     from PIL import Image
+ 
+     declared = (raw.media_type or "").split(";")[0].strip().lower()
+     if declared not in _ALLOWED_MEDIA_TYPES:
+         shown = short_text(declared) or "unknown"
+         raise Refusal(f"its type {shown!r} is not a PNG, JPEG, WebP or GIF image")
+     if len(raw.data) * 3 // 4 > MAX_DECODED_BYTES + 3:
+         raise Refusal("it is larger than 20 MB")
+     try:
+         raw_bytes = base64.b64decode(raw.data, validate=False)
+     except (binascii.Error, ValueError):
+         raise Refusal("its data is not valid base64") from None
+     if len(raw_bytes) > MAX_DECODED_BYTES:
+         raise Refusal("it is larger than 20 MB")
+     img = _open(raw_bytes)
+     img.load()  # GIF: the first frame
+     if img.mode == "P":
+         img = img.convert("RGBA" if "transparency" in img.info else "RGB")
+     elif img.mode == "1":
+         img = img.convert("L")
+     elif img.mode == "CMYK":
+         img = img.convert("RGB")
+     if img.mode not in _PLAIN_MODES | _FLATTEN_MODES:
+         raise Refusal(f"its color mode {img.mode!r} is not supported")
+     size = _scaled_size(img.width, img.height)
+     if size != img.size:
+         img = img.resize(size, Image.Resampling.LANCZOS)
+     png = _encode(img, "PNG", optimize=True)
+     if len(png) <= PNG_BYTE_LIMIT:
+         out, media_type = png, "image/png"
+     else:
+         flat = _flatten(img) if img.mode in _FLATTEN_MODES else img.convert("RGB")
+         out, media_type = _encode(flat, "JPEG", quality=JPEG_QUALITY, optimize=True), "image/jpeg"
+     return Prepared(base64.b64encode(out).decode("ascii"), media_type, img.width, img.height)
+ 
+ 
+ def placeholder_line(image: ToolImage, again: bool = False) -> str:
+     """The model-facing line for a prepared image: id, size, format and (for a stored image)
+     how to show it and look at it again. A cap-excluded image is not stored, so it can never
+     be shown or looked at again: only the "won't be kept" clause. ``again`` is a shown-again
+     image (``view_chat_image``): it says so and omits the look-again hint."""
+     label = _FORMAT_LABELS.get(image.media_type, image.media_type)
+     line = f"[image {image.id}, {image.width}×{image.height} {label}"
+     if not image.stored:
+         return line + "; this chat's image limit is reached, so it won't be kept]"
+     if again:
+         return line + f", shown again. {SHOW_INSTRUCTION}]"
+     return line + f". {SHOW_INSTRUCTION} {LOOK_AGAIN}]"
+ 
+ 
+ def refusal_line(reason: str) -> str:
+     return f"[image could not be shown: {reason}]"
+ 
+ 
+ def stored_count(history: list[Message]) -> int:
+     """Distinct stored image ids: a shown-again image counts once."""
+     return len(
+         {
+             im.id
+             for m in history
+             if m.tool_result is not None
+             for im in m.tool_result.images
+             if im.stored
+         }
+     )
+ 
+ 
+ def _join(match: re.Match[str], line: str) -> str:
+     """The line, on its own line when it sits against other text."""
+     text, start, end = match.string, match.start(), match.end()
+     before = "\n" if start and text[start - 1] != "\n" else ""
+     after = "\n" if end < len(text) and text[end] != "\n" else ""
+     return f"{before}{line}{after}"
+ 
+ 
+ async def build_tool_result(
+     tool_call_id: str, text: str, raw_images: list[RawImage], history: list[Message]
+ ) -> ToolResult:
+     """The ``ToolResult`` for a ``ToolOutput`` whose ``text`` has already been masked and
+     governed (DD4). Every image keeps a line: a marker the governor cut gets its line
+     appended. A failing image gets a refusal line and no ``ToolImage``; the call never fails.
+     """
+     held = stored_count(history)
+     lines: list[str] = []
+     images: list[ToolImage] = []
+     for raw in raw_images:
+         if isinstance(raw, StoredImage):
+             # Shown again (view_chat_image): already prepared and stored; no re-decode, no new id,
+             # no cap count, and persisted so a save never inserts it a second time.
+             shown = ToolImage(
+                 id=raw.id,
+                 media_type=raw.media_type,
+                 width=raw.width,
+                 height=raw.height,
+                 stored=True,
+                 data=raw.data,
+                 persisted=True,
+             )
+             images.append(shown)
+             lines.append(placeholder_line(shown, again=True))
+             continue
+         try:
+             prepared = await asyncio.to_thread(prepare, raw)
+         except Refusal as exc:
+             lines.append(refusal_line(str(exc)))
+             continue
+         stored = held < MAX_STORED_IMAGES
+         held += stored
+         image = ToolImage(
+             id=image_id(),
+             media_type=prepared.media_type,
+             width=prepared.width,
+             height=prepared.height,
+             stored=stored,
+             data=prepared.data,
+         )
+         images.append(image)
+         lines.append(placeholder_line(image))
+     used: set[int] = set()
+ 
+     def replace(match: re.Match[str]) -> str:
+         i = int(match.group(1))
+         if i >= len(lines) or i in used:
+             return ""
+         used.add(i)
+         return _join(match, lines[i])
+ 
+     text = _MARKER_RE.sub(replace, text)
+     text = _STRAY_MARKER_RE.sub("", text)
+     missing = [line for i, line in enumerate(lines) if i not in used]
+     if missing:
+         text = "\n".join(([text] if text else []) + missing)
+     return ToolResult(tool_call_id=tool_call_id, content=text, images=images)
+diff --git a/tests/test_tool_images.py b/tests/test_tool_images.py
+index f877c2c7..3f42f77f 100644
+--- a/tests/test_tool_images.py
++++ b/tests/test_tool_images.py
+@@ -86,103 +86,138 @@ def test_a_large_noisy_png_becomes_a_jpeg() -> None:
+ 
+ 
+ def test_a_noisy_rgba_image_becomes_a_jpeg_with_white_not_black_where_transparent() -> None:
+     img = _noise((1100, 900), "RGBA")
+     clear = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
+     img.paste(clear, (0, 0))
+     out = prepare(_raw(img))
+     assert out.media_type == "image/jpeg"
+     r, g, b = _decode(out).convert("RGB").getpixel((50, 50))
+     assert min(r, g, b) >= 245
+ 
+ 
+ def test_a_16_bit_image_is_refused_not_a_crash() -> None:
+     img = Image.new("I;16", (40, 40))
+     with pytest.raises(Refusal, match="color mode"):
+         prepare(_raw(img))
+ 
+ 
+ def test_a_gif_yields_its_first_frame() -> None:
+     first = Image.new("RGB", (60, 40), (255, 0, 0))
+     second = Image.new("RGB", (60, 40), (0, 0, 255))
+     buf = io.BytesIO()
+     first.save(buf, format="GIF", save_all=True, append_images=[second], duration=100)
+     out = prepare(RawImage("image/gif", base64.b64encode(buf.getvalue()).decode()))
+     r, g, b = _decode(out).convert("RGB").getpixel((5, 5))
+     assert r > 200 and b < 60
+ 
+ 
+ def test_an_svg_and_an_unknown_type_are_refused_naming_why() -> None:
+     svg = base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").decode()
+     with pytest.raises(Refusal, match="PNG, JPEG, WebP or GIF"):
+         prepare(RawImage("image/svg+xml", svg))
+     bmp = _raw(Image.new("RGB", (8, 8)), "image/bmp", "BMP")
+     with pytest.raises(Refusal, match="PNG, JPEG, WebP or GIF"):
+         prepare(bmp)
+     # An allowed label over data that is not an image.
+     with pytest.raises(Refusal):
+         prepare(RawImage("image/png", base64.b64encode(b"not an image").decode()))
+ 
+ 
+ def test_a_huge_or_hostile_declared_type_yields_a_short_clean_refusal() -> None:
+     hostile = "image/" + "x" * 5_000_000 + "IMG0\n"
+     with pytest.raises(Refusal) as info:
+         prepare(RawImage(hostile, "QUJD"))
+     line = str(info.value)
+     assert len(line) < 200
+     assert "" not in line and "" not in line and "\n" not in line
+     assert "…" in line
+ 
+ 
+-def test_a_mislabelled_unsupported_format_is_refused_by_what_it_is() -> None:
+-    with pytest.raises(Refusal, match="only PNG"):
+-        prepare(_raw(Image.new("RGB", (8, 8)), "image/png", "BMP"))
++@pytest.mark.parametrize("fmt", ["BMP", "TIFF"])
++def test_a_mislabelled_unsupported_format_is_refused_without_its_reader_running(
++    fmt: str, monkeypatch
++) -> None:
++    raw = _raw(Image.new("RGB", (8, 8)), "image/png", fmt)
++    Image.init()  # register every reader, then record any disallowed one that runs
++    ran: list[str] = []
++    for name, (factory, accept) in list(Image.OPEN.items()):
++        if name in ("PNG", "JPEG", "WEBP", "GIF"):
++            continue
++
++        def recording(fp, filename, name=name, factory=factory):
++            ran.append(name)
++            return factory(fp, filename)
++
++        monkeypatch.setitem(Image.OPEN, name, (recording, accept))
++    with pytest.raises(Refusal) as info:
++        prepare(raw)
++    assert ran == []
++    assert str(info.value) == "it is not a PNG, JPEG, WebP or GIF image"
++    Image.open(io.BytesIO(base64.b64decode(raw.data)))  # unrestricted: the recorder works
++    assert ran[-1] == fmt  # it tries others on the way
++
++
++@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "GIF"])
++def test_each_allowed_format_opens(fmt: str) -> None:
++    out = prepare(_raw(Image.new("RGB", (24, 16), "red"), f"image/{fmt.lower()}", fmt))
++    assert (out.width, out.height) == (24, 16)
++
++
++def test_a_multi_picture_jpeg_is_refused() -> None:
++    # The allowed JPEG reader answers "MPO" for it, so the format check still decides.
++    buf = io.BytesIO()
++    second = Image.new("RGB", (8, 8), "blue")
++    Image.new("RGB", (8, 8), "red").save(buf, format="MPO", save_all=True, append_images=[second])
++    data = base64.b64encode(buf.getvalue()).decode("ascii")
++    with pytest.raises(Refusal, match="only PNG, JPEG, WebP and GIF images are supported"):
++        prepare(RawImage("image/jpeg", data))
+ 
+ 
+ def test_a_payload_over_20_mb_is_refused() -> None:
+     with pytest.raises(Refusal, match="20 MB"):
+         prepare(RawImage("image/png", "A" * 28_500_000))
+ 
+ 
+ def _png_claiming(width: int, height: int) -> str:
+     """A PNG header that claims a size, with no pixel data at all."""
+ 
+     def chunk(kind: bytes, body: bytes) -> bytes:
+         return (
+             struct.pack(">I", len(body))
+             + kind
+             + body
+             + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+         )
+ 
+     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+     raw = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+     return base64.b64encode(raw).decode()
+ 
+ 
+ def test_a_header_claiming_too_many_pixels_is_refused_before_loading() -> None:
+     before = Image.MAX_IMAGE_PIXELS
+     with pytest.raises(Refusal, match="megapixels"):
+         prepare(RawImage("image/png", _png_claiming(7000, 7000)))  # 49 MP, no pixel data
+     assert Image.MAX_IMAGE_PIXELS == before
+ 
+ 
+ def test_pillows_own_decompression_bomb_error_refuses_just_that_image() -> None:
+     with pytest.raises(Refusal, match="far too large"):
+         prepare(RawImage("image/png", _png_claiming(30000, 30000)))  # about 900 MP
+ 
+ 
+ def test_the_pixel_limit_and_warning_filters_are_never_touched() -> None:
+     import warnings
+ 
+     before = (Image.MAX_IMAGE_PIXELS, list(warnings.filters))
+     prepare(_raw(Image.new("RGB", (50, 50))))
+     assert (Image.MAX_IMAGE_PIXELS, list(warnings.filters)) == before
+ 
+ 
+ async def test_the_pillow_work_runs_off_the_event_loop() -> None:
+     seen: list[bool] = []
+     real = tool_images.prepare
+ 
+     def spy(raw: RawImage):
+         import threading
+ 
+diff --git a/SECURITY-MODEL.md b/SECURITY-MODEL.md
+index ffce96ef..532603ef 100644
+--- a/SECURITY-MODEL.md
++++ b/SECURITY-MODEL.md
+@@ -1218,7 +1218,7 @@ with the unsandboxed Windows posture.
+ 
+ An image an MCP tool returns (a browser screenshot, say) is untrusted input that the app decodes, stores and serves back to the operator's browser. The controls, by stage:
+ 
+-- **Untrusted decoding.** `the_one/tool_images.py::prepare` accepts only PNG, JPEG, WebP and GIF (first frame), refusing anything else (SVG included) with a plain sentence. The decoded byte size is bounded (20 MB) and the pixel count is checked from the header before pixels are decoded (a decompression-bomb refusal); the work runs in `asyncio.to_thread`, so a large image does not stall the loop. The image is downscaled (long edge 1568 px, about 1.15 megapixels) and **re-encoded** (PNG, or JPEG when the PNG is large), so only raster bytes the app itself produced are ever stored or served: a polyglot file, metadata, an embedded script or a hostile container never reaches a browser.
++- **Untrusted decoding.** `the_one/tool_images.py::prepare` accepts only PNG, JPEG, WebP and GIF (first frame), refusing anything else (SVG included) with a plain sentence. Only those four Pillow readers are tried (`Image.open(formats=...)`), so no other format's reader is tried on a tool's data; the JPEG reader still parses its own EXIF and multi-picture segments. The decoded byte size is bounded (20 MB) and the pixel count is checked from the header before pixels are decoded (a decompression-bomb refusal); the work runs in `asyncio.to_thread`, so a large image does not stall the loop. The image is downscaled (long edge 1568 px, about 1.15 megapixels) and **re-encoded** (PNG, or JPEG when the PNG is large), so only raster bytes the app itself produced are ever stored or served: a polyglot file, metadata, an embedded script or a hostile container never reaches a browser.
+ - **Decode memory.** The pixel cap (about 40 megapixels from the header) bounds a decode, not its cost: a 40 MP image decoded as RGBA plus a LANCZOS resize can hold about 300 MB in its thread, and parallel tool calls multiply that. The cap is accepted as is. A server-declared media type is echoed to the model only as a short cleaned slice (40 characters, control and marker characters removed), so an untrusted server cannot push bulk text past the output governor through a refusal line.
+ - **The route** (`GET /api/chat/sessions/{session_id}/images/{image_id}`, `chat_read_api.py`). Behind the credential gate like every route (the transcript's `<img>` rides the `SameSite=Strict` session cookie; a tool uses the bearer). It returns the stored bytes with the stored media type and four headers (`IMAGE_HEADERS`, the convention for the next byte-serving route): `Cache-Control: no-store` (a deleted image must not survive in the browser cache), `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` and `Cross-Origin-Resource-Policy: same-origin`. The image id must match `img_` plus 16 lowercase hex digits; the SQL scopes the read by `session_id`, so another chat's image is not found. Every miss (an unknown image, another chat's, a malformed id) is the same fixed 404 that echoes no id. The page's own policy (`GET /` sends only the frame policy) has no `img-src`, so the card's `<img>` loads from the same origin.
+ - **Images as planted content.** A screenshot can carry text that reads as an instruction (a web page the agent was sent to, an on-screen message), and a vision model may follow it. The posture is the same as for planted text (sortie 11, "Tool exposure and planted content"): the controls that bound the harm are not in the image path. A note or routine written after non-operator content is flagged "Check this", and routine writes can be held for approval. A tool result from an image-returning tool is non-operator content for that flag as for any other tool result. Nothing reads an image to detect an instruction.
+diff --git a/squawks/0540-tool-images-opened-with-every-pillow-reader.md b/squawks/0540-tool-images-opened-with-every-pillow-reader.md
+new file mode 100644
+index 00000000..f7519fa1
+--- /dev/null
++++ b/squawks/0540-tool-images-opened-with-every-pillow-reader.md
+@@ -0,0 +1,52 @@
++# Squawk 0540: Tool images are opened with every Pillow format reader
++
++**Status**: in-progress
++**Type**: defect
++**Severity**: routine
++**Reported**: 2026-12-21
++**Completed**: —
++
++## Report
++An image returned by a tool is untrusted. `the_one/tool_images.py` accepts only PNG, JPEG, WebP and GIF, but it checks the format after `Image.open` has already identified the file. A file labelled `image/png` that is really a TIFF or BMP is therefore parsed by that format's reader before it is refused. The refusal itself works; the gap is that a bug in any of Pillow's other readers can be reached from a tool result.
++
++Reproduce: pass `prepare()` BMP data with the media type `image/png`. It is refused with "only PNG, JPEG, WebP and GIF images are supported", which means the BMP reader ran.
++
++Found while checking the `pillow 13.0.0` advisory (CVE-2026-137940). That advisory is in `ImageMath`, which the app does not use, and this squawk does not clear it from `pip-audit`.
++
++## Evidence
++- `the_one/tool_images.py:_open` — `img = Image.open(io.BytesIO(raw_bytes))` has no `formats=`; the `_ALLOWED_FORMATS` check comes after it.
++- Pillow 13.0.0 in the project venv registers 43 readers after `Image.init()`. With `formats=("PNG", "JPEG", "WEBP", "GIF")`, BMP and TIFF data raise `UnidentifiedImageError`, and the four allowed formats still open.
++- It is the only `Image.open` in the app on untrusted data; the other (`the_one/interfaces/desktop/tray.py`) loads the bundled icon.
++- Suggested fix: pass `formats=` built from `_ALLOWED_FORMATS`. Disallowed formats then take the existing "it is not a PNG, JPEG, WebP or GIF image" refusal, so `tests/test_tool_images.py::test_a_mislabelled_unsupported_format_is_refused_by_what_it_is` (matches "only PNG") needs its wording updated.
++
++## Corrective Action
++`_open` now passes `formats=_ALLOWED_FORMATS` to `Image.open`, so only the PNG, JPEG, WebP and GIF readers try tool-image data. `_ALLOWED_FORMATS` became a tuple (`formats=` rejects a frozenset) and stays the one source of truth.
++
++The later `img.format not in _ALLOWED_FORMATS` check is kept: it is still reachable. The JPEG reader returns format `MPO` for a multi-picture JPEG (confirmed on Pillow 13.0.0 with `formats=` set), which was refused before and is still refused with the same sentence.
++
++Accepted formats are unchanged. A mislabelled unsupported file (BMP, TIFF and the like) is now refused with "it is not a PNG, JPEG, WebP or GIF image" instead of "only PNG, JPEG, WebP and GIF images are supported".
++
++Files:
++- `the_one/tool_images.py`: `_ALLOWED_FORMATS`, `_open`.
++- `tests/test_tool_images.py`: the mislabelled-format test now records every other reader and asserts none runs (BMP and TIFF); new tests that each allowed format opens and that a multi-picture JPEG is refused.
++- `SECURITY-MODEL.md` "Tool images": one sentence saying only those four readers are tried.
++
++## Verification
++- `tests/test_tool_images.py`, `test_tool_images_types.py`, `test_image_providers.py`, `test_image_wire.py`: 149 passed (run before the last assertion reorder; `test_tool_images.py` re-run after it: 34 passed).
++- `ruff check` and `ruff format --check`: clean.
++- Falsification: with `formats=` removed, both mislabelled-format cases fail on the reader record (`['BMP'] == []`; `['IM', 'IMT', 'IPTC', 'TIFF'] == []`). Restored.
++- Standard gate (exit 0): unit 14740 passed, 17 skipped; browser 100 passed, 0 failed (`PARALLEL_RESULT rc=0 total=102s lanes=3 engines=chromium failed=-`).
++- Tree fingerprint before and after the gate: `8339e2bc26de26cc3ad7ffac176fba5c3827dc8ebfc698482be0582808cb83c9` (equal).
++- Query: "Tool-result images are now opened by Pillow with only the PNG, JPEG, WebP and GIF readers, so what could break is an MCP tool screenshot or image in a chat transcript being refused, not stored, or not shown."
++
++```
++standard gate: capped: 100 item(s) of at most 100 (floor 27, edited 0, ranked 73)
++standard gate: left out: ranked 212 file(s) not reached of 266
++standard gate: engines: chromium
++standard gate: query: Tool-result images are now opened by Pillow with only the PNG, JPEG, WebP and GIF readers, so what could break is an MCP tool screenshot or image in a chat transcript being refused, not stored, or not shown.
++standard gate: ranked: doodlebug 0.5.0 (fused), 266 files ranked, 0 without vectors
++standard gate: ran 100 browser test item(s) (floor 27, edited 0, ranked 73); nothing more to run
++```
++
++## Sign-Off
++*(written at completion)*
