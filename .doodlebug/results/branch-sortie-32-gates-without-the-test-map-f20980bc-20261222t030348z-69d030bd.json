@@ -1,0 +1,100 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "sortie/32-gates-without-the-test-map"
+  },
+  "run": {
+    "id": "20261222t030348z-69d030bd",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "d88e62c032c37ef2e9713d03664920241ff1cd74",
+  "tree": "94f70bbe0f194ea4f252472586eda5c18e4ff7d2",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-22T03:03:48Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "b5ebb7f86bb4f4009f644bef29ebf0bdbf8a601d49341bcfc840929523374fb8",
+      "counts": {
+        "cases": 15354,
+        "passed": 15312,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 42,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 570,
+        "hash": "919c5beb19d3b8836cd9bce89ca733cab762d48a68d4ad0d4547d480e5eb8093",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 570,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "129855e36fccaddb4209aa486ebe871bee29336c",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "129855e36fccaddb4209aa486ebe871bee29336c",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/gate/__init__.py",
+      "scripts/gate/__main__.py",
+      "scripts/gate/paths.py",
+      "scripts/gate/render.py",
+      "scripts/gate/rule.py",
+      "scripts/gate/stage.py",
+      "scripts/standard_gate.sh",
+      "scripts/test_history/record.py",
+      "tests/test_gate_isolation.py",
+      "tests/test_gate_select.py",
+      "tests/test_gate_stage.py",
+      "tests/test_python_module_size.py",
+      "tests/test_run_tests_capped.py",
+      "tests/test_standard_gate.py",
+      "tests/test_test_history_record.py",
+      "sorties/32-gates-without-the-test-map/flight-log.md",
+      "sorties/32-gates-without-the-test-map/legs/01-gate-picks-without-the-map.md",
+      "sorties/32-gates-without-the-test-map/flight.md"
+    ],
+    "total": 18,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

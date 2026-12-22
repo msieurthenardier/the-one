@@ -10,9 +10,8 @@ No threads: ``_credential_registry`` is a plain dict, an autouse fixture swaps
 thread: ``take`` waits for the oldest spare (zero at depth 2 in the probe), registers its
 credential, and starts a replacement with ``Popen``, which takes milliseconds.
 
-``THE_ONE_TEST_APP_POOL=<depth>``: unset is 2, ``0`` turns the pool off. It is also off
-whenever ``THE_ONE_TEST_MAP_RAW`` is set (the recorder keys a server's data by the test current
-at spawn). Only ``app_clean`` and ``app_with_data_dir`` use it; every other spawn is direct.
+``THE_ONE_TEST_APP_POOL=<depth>``: unset is 2, ``0`` turns the pool off. Only ``app_clean`` and
+``app_with_data_dir`` use it; every other spawn is direct.
 
 A spare's environment is the one in place when it was spawned: ``tests/browser`` makes no
 ``os.environ`` write after ``pytest_configure`` (``tests/test_browser_env_writes.py`` pins it).
@@ -31,7 +30,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from browser import _test_map_recording as recording
 from browser._app_spawn import AppHandle, _spawn_app, start_app, wait_app
 from browser._credential_registry import register as _register_credential
 from browser._credential_registry import unregister as _unregister_credential
@@ -60,12 +58,9 @@ def parse_depth(value: str | None) -> int:
 
 
 def depth_from_env(env: Mapping[str, str] | None = None) -> int:
-    """The configured depth: parsed from ``THE_ONE_TEST_APP_POOL``, 0 when recording is on."""
+    """The configured depth, parsed from ``THE_ONE_TEST_APP_POOL``."""
     env = os.environ if env is None else env
-    depth = parse_depth(env.get(ENV))
-    if env.get(recording.RAW_ENV):
-        return 0
-    return depth
+    return parse_depth(env.get(ENV))
 
 
 class Pool:
@@ -191,7 +186,6 @@ class Pool:
 
     def _kill(self, proc: subprocess.Popen) -> None:
         self.kills += 1
-        recording.note_killed()
         proc.kill()
         try:
             proc.wait(timeout=5)

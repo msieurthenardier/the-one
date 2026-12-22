@@ -117,7 +117,8 @@ OUTCOMES = frozenset({"failed", "error"})
 
 
 def store_dir(*, repo: Path = REPO) -> Path:
-    """The history directory: ``THE_ONE_TEST_HISTORY_DIR``, else beside the test-map store."""
+    """The history directory: ``THE_ONE_TEST_HISTORY_DIR``, else ``the-one-test-history`` inside
+    the git common dir."""
     override = os.environ.get(ENV_DIR)
     if override:
         return Path(override)

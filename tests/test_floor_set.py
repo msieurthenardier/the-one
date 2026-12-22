@@ -17,8 +17,8 @@ from pathlib import Path
 
 from browser import _floor
 
-from scripts.test_map import testfiles
-from scripts.test_map.testfiles import floor_marks
+from scripts.gate import testfiles
+from scripts.gate.testfiles import floor_marks
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "run-tests.sh"

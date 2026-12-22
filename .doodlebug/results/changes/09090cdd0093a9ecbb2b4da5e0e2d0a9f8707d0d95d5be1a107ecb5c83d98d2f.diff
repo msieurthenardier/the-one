@@ -1,0 +1,1606 @@
+diff --git a/scripts/gate/__init__.py b/scripts/gate/__init__.py
+new file mode 100644
+index 00000000..8bc96e70
+--- /dev/null
++++ b/scripts/gate/__init__.py
+@@ -0,0 +1,6 @@
++"""The standard gate's browser-test selection (sortie 32): floor, then edited, then ranked.
++
++``python -m scripts.gate select`` picks at most 100 browser test items for ``make gate`` with no
++test map and no per-test store; ``python -m scripts.gate floor`` is the fallback. Modules here
++import nothing at package level, so ``python -m scripts.gate floor`` loads no history code.
++"""
+diff --git a/scripts/gate/__main__.py b/scripts/gate/__main__.py
+new file mode 100644
+index 00000000..a2032d62
+--- /dev/null
++++ b/scripts/gate/__main__.py
+@@ -0,0 +1,80 @@
++"""``python -m scripts.gate``: the gate's selector (sortie 32).
++
++- ``select --cap N --output F [--json] [--explain] [--query=Q] [--range A..B]``: write the capped
++  selection to F and print the lines (or, with ``--json``, the JSON ``scripts/standard_gate.sh``
++  reads: ``picks``, ``counts``, ``count``, ``engines``, ``picker``, ``lines``, ``error``). Exit 0
++  on success; on any failure it prints JSON with ``error`` set (nothing else on stdout) and exits
++  1, so the gate takes the floor fallback. A usage error exits 2.
++- ``floor --output F``: the floor alone as a capped file (the crash fallback). It imports nothing
++  from ``scripts.test_history`` and not the rule or stage, so a broken history package cannot
++  break it.
++"""
++
++from __future__ import annotations
++
++import argparse
++import sys
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parent.parent.parent
++
++
++def cmd_select(args: argparse.Namespace) -> int:
++    import json
++
++    if args.cap < 1:
++        print("gate: --cap must be at least 1", file=sys.stderr)
++        return 2
++    try:
++        from scripts.gate import render, stage
++
++        out = stage.run(REPO, cap=args.cap, query=args.query, range_spec=args.range)
++        text = render.capped_text(out)
++        body = render.as_json(out, args.explain)
++        if args.output:
++            Path(args.output).write_text(text, encoding="utf-8")
++    except Exception as exc:  # the gate runs the floor fallback on a non-zero exit
++        from scripts.gate.render import error_json
++
++        message = f"{type(exc).__name__}: {exc}"
++        print(f"gate: the selection failed: {message}", file=sys.stderr)
++        print(error_json(message))
++        return 1
++    if args.json:
++        print(body)
++    else:
++        print("\n".join(json.loads(body)["lines"]))
++    return 0
++
++
++def cmd_floor(args: argparse.Namespace) -> int:
++    from scripts.test_map import floor
++
++    text = floor.capped_text(REPO)
++    if args.output:
++        Path(args.output).write_text(text, encoding="utf-8")
++    else:
++        print(text, end="")
++    return 0
++
++
++def main(argv: list[str] | None = None) -> int:
++    parser = argparse.ArgumentParser(prog="python -m scripts.gate")
++    sub = parser.add_subparsers(dest="cmd", required=True)
++    sel = sub.add_parser("select", help="pick the gate's browser tests for the change")
++    sel.add_argument("--cap", type=int, default=100)
++    sel.add_argument("--output", help="write the capped selection file here")
++    sel.add_argument("--json", action="store_true", help="print the selection as JSON")
++    sel.add_argument("--explain", action="store_true", help="add one line per pick")
++    sel.add_argument("--query", help="what the change is about (written --query=TEXT)")
++    sel.add_argument("--range", help="A..B: diff two commits instead of the working tree")
++    sel.set_defaults(func=cmd_select)
++    flr = sub.add_parser("floor", help="write the floor alone (the gate's crash fallback)")
++    flr.add_argument("--output", help="write the capped file here instead of stdout")
++    flr.set_defaults(func=cmd_floor)
++    args = parser.parse_args(argv)
++    return args.func(args)
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/scripts/gate/paths.py b/scripts/gate/paths.py
+new file mode 100644
+index 00000000..f6482dbf
+--- /dev/null
++++ b/scripts/gate/paths.py
+@@ -0,0 +1,74 @@
++"""The gate's path triggers and engines (sortie 32 DD2, DD3, DD6).
++
++Pure functions of changed paths. Imports only ``scripts.test_map.rules`` (never anything from
++``scripts.test_history``), so the floor fallback can load it with history unimportable.
++
++- ``floor_trigger(path)``: the path can change what the app does or how the harness runs it, so
++  the floor (every area and security entry) runs.
++- ``browser_relevant(path)``: the path can change a browser test's outcome (the floor trigger,
++  the browser tests, the shared test helpers and fixtures), so a ranking may add tests.
++"""
++
++from __future__ import annotations
++
++from scripts.test_map import rules
++
++BOTH_ENGINES = ("chromium", "webkit")
++
++# Interim (leg 1): the map's harness plus the gate's own package and the floor helper. Leg 2
++# moves the harness list out of ``scripts.test_map``.
++HARNESS = (*rules.HARNESS, "scripts/gate/**", "tests/browser/_floor.py")
++OFFLINE_TOOLS = rules.OFFLINE_TOOLS
++
++# the_one/ files that are documentation, not behavior
++_APP_DOCS = ("the_one/agents.md", "the_one/**/README.md")
++_APP = "the_one/**"
++
++_BROWSER_RELEVANT_EXTRA = (
++    "tests/browser/**",
++    "tests/_*.py",
++    "tests/conftest.py",
++    "tests/fixtures/**",
++)
++
++
++def _any(patterns: tuple[str, ...], path: str) -> bool:
++    return any(rules.glob_match(g, path) for g in patterns)
++
++
++def floor_trigger(path: str) -> bool:
++    """True when *path* makes the gate run the floor."""
++    if rules.glob_match(_APP, path):
++        return not _any(_APP_DOCS, path)
++    if _any(OFFLINE_TOOLS, path):
++        return False
++    return _any(HARNESS, path) or _any(rules.ENGINE_HARNESS, path)
++
++
++def browser_relevant(path: str) -> bool:
++    """True when *path* can change a browser test's outcome (ranked may run)."""
++    return floor_trigger(path) or _any(_BROWSER_RELEVANT_EXTRA, path)
++
++
++def floor_runs(paths: list[str]) -> bool:
++    return any(floor_trigger(p) for p in paths)
++
++
++def ranked_runs(paths: list[str]) -> bool:
++    return any(browser_relevant(p) for p in paths)
++
++
++def gate_engines(
++    changed: list[str] | None, not_computable: str = ""
++) -> tuple[list[str] | None, str]:
++    """``(engines, why)`` for a change: both engines (with the reason) when the change was not
++    computable (*not_computable* is its reason) or a changed path is in the engine harness;
++    ``(None, "")`` otherwise, meaning the caller's ``THE_ONE_TEST_ENGINES`` (Chromium from the
++    Makefile)."""
++    if not_computable:
++        return list(BOTH_ENGINES), f"change not computable: {not_computable}"
++    hits = [p for p in changed or [] if rules.engine_harness_match(p)]
++    if hits:
++        shown = ", ".join(hits[:3]) + (f" (+{len(hits) - 3} more)" if len(hits) > 3 else "")
++        return list(BOTH_ENGINES), f"engine harness changed: {shown}"
++    return None, ""
+diff --git a/scripts/gate/render.py b/scripts/gate/render.py
+new file mode 100644
+index 00000000..4a6d1580
+--- /dev/null
++++ b/scripts/gate/render.py
+@@ -0,0 +1,122 @@
++"""The gate's output (sortie 32 DD5, DD12): the capped file, the lines and the JSON.
++
++The capped file (UTF-8; ``run-tests.sh --parallel N --select FILE`` reads it; its first line is
++``# capped``)::
++
++    # capped
++    # engines: chromium            (the gate engines, a comma list)
++    # cap: <N>
++    # query: <the sanitized query, or empty>
++    # candidates: floor=N edited=N ranked=N   (items each step could have taken)
++    # child 1
++    <item id>                      (one per line, verbatim: brackets and spaces included)
++    # child 2
++    ...
++    # child 3
++
++Pure: it formats a ``scripts.gate.stage.Outcome`` and imports nothing from the stage.
++"""
++
++from __future__ import annotations
++
++import json
++from typing import TYPE_CHECKING
++
++from scripts.gate.rule import EDITED_MAX, STEPS
++
++if TYPE_CHECKING:
++    from scripts.gate.stage import Outcome
++
++
++def capped_text(out: Outcome) -> str:
++    cand = out.result.candidates
++    lines = [
++        "# capped",
++        f"# engines: {','.join(out.engines)}",
++        f"# cap: {out.cap}",
++        f"# query: {out.query}",
++        f"# candidates: floor={cand['floor']} edited={cand['edited']} ranked={cand['ranked']}",
++    ]
++    for n, group in enumerate(out.children):
++        lines.append(f"# child {n + 1}")
++        lines.extend(group)
++    return "\n".join(lines) + "\n"
++
++
++def left_out_line(out: Outcome) -> str | None:
++    parts: list[str] = []
++    edited = len(out.result.edited_left_out)
++    if edited:
++        parts.append(f"edited {edited} function(s) over the {EDITED_MAX} limit")
++    missed = len(out.result.ranked_not_reached)
++    if missed:
++        parts.append(f"ranked {missed} file(s) not reached of {out.ranked_files}")
++    return "left out: " + ", ".join(parts) if parts else None
++
++
++def lines(out: Outcome, explain: bool = False) -> list[str]:
++    """The selection lines the shell prints after ``standard gate: ``."""
++    counts = out.result.counts
++    result = [f"warning: {w}" for w in out.warnings]
++    result.append(
++        f"capped: {len(out.result.picks)} item(s) of at most {out.cap} "
++        f"(floor {counts['floor']}, edited {counts['edited']}, ranked {counts['ranked']})"
++    )
++    if (left := left_out_line(out)) is not None:
++        result.append(left)
++    joined = ",".join(out.engines)
++    result.append(
++        f"engines: {joined} ({out.engines_why})" if out.engines_why else f"engines: {joined}"
++    )
++    if out.query:
++        result.append(f"query: {out.query}")
++    result.append(f"ranked: {out.ranked_line}")
++    if explain:
++        result.extend(f"{p.step} {p.reason} {p.item}" for p in out.result.picks)
++    return result
++
++
++def as_json(out: Outcome, explain: bool = False, error: str | None = None) -> str:
++    return json.dumps(
++        {
++            "cap": out.cap,
++            "engines": out.engines,
++            "query": out.query,
++            "picker": out.picker,
++            "counts": {s: out.result.counts[s] for s in STEPS},
++            "candidates": {s: out.result.candidates[s] for s in STEPS},
++            "count": len(out.result.picks),
++            "picks": [
++                {"item": p.item, "step": p.step, "reason": p.reason} for p in out.result.picks
++            ],
++            "children": [
++                {"items": g, "est_seconds": out.child_seconds[n]}
++                for n, g in enumerate(out.children)
++            ],
++            "warnings": out.warnings,
++            "lines": lines(out, explain),
++            "error": error,
++        },
++        indent=2,
++    )
++
++
++def error_json(message: str) -> str:
++    """The JSON of a failed selection: ``error`` set, nothing picked."""
++    return json.dumps(
++        {
++            "cap": 0,
++            "engines": [],
++            "query": "",
++            "picker": {},
++            "counts": dict.fromkeys(STEPS, 0),
++            "candidates": dict.fromkeys(STEPS, 0),
++            "count": 0,
++            "picks": [],
++            "children": [],
++            "warnings": [],
++            "lines": [],
++            "error": message,
++        },
++        indent=2,
++    )
+diff --git a/scripts/gate/rule.py b/scripts/gate/rule.py
+new file mode 100644
+index 00000000..dca45a43
+--- /dev/null
++++ b/scripts/gate/rule.py
+@@ -0,0 +1,186 @@
++"""The gate's pick rule (sortie 32 DD1, DD4, DD5): floor, then edited, then ranked. Pure.
++
++No I/O and no import from ``scripts.test_history``. The stage resolves everything to catalog
++items under the gate engines and hands it to ``pick``:
++
++1. **floor**: when ``run_floors``, every floor group (kind, name, items) in the order given.
++2. **edited**: the functions a changed test file edits, in diff order, each adding its
++   ``testfiles.floor_items(items, None)`` (the first item under each gate engine), while the
++   step's items stay at or under ``EDITED_MAX``.
++3. **ranked**, over doodlebug's files in its order, never visiting a file it did not rank:
++   - the quota pass: a file takes a position (and its allowance of *functions*, 8, 6, 4, 3, 2, 2,
++     then 1; halved under both engines, where a function costs two items) at its first visit, only
++     if it has an unpicked function; a function that does not fit costs nothing; a file that runs
++     out of functions before its allowance passes the rest to the next file that takes a position;
++   - the fill pass: the files again in rank order, their remaining functions in the same order,
++     without quota, until the cap is full or the functions run out.
++
++Inside a file the order is the passage function, then the sum of the function's items' recorded
++seconds (shortest first), then id. Nothing is picked twice; a group whose items do not all fit the
++slots left is skipped (said once in ``warnings``) and the next tried.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass, field
++
++from scripts.test_map import testfiles
++
++CAP = 100
++EDITED_MAX = 20  # items
++QUERY_QUOTA = (8, 6, 4, 3, 2, 2)
++QUERY_QUOTA_BOTH = (4, 3, 2, 2, 1, 1)
++QUERY_QUOTA_TAIL = 1
++BOTH_ENGINES = ("chromium", "webkit")
++
++STEP_FLOOR, STEP_EDITED, STEP_RANKED = "floor", "edited", "ranked"
++STEPS = (STEP_FLOOR, STEP_EDITED, STEP_RANKED)
++
++
++def file_of(node: str) -> str:
++    return node.split("::", 1)[0]
++
++
++@dataclass
++class Pick:
++    item: str
++    step: str
++    reason: str
++
++
++@dataclass
++class RuleInput:
++    functions: dict[str, list[str]]  # function id -> its items under the gate engines
++    engines: tuple[str, ...] = ("chromium",)
++    floors: list[tuple[str, str, list[str]]] = field(default_factory=list)  # kind, name, items
++    run_floors: bool = False
++    edited: list[str] = field(default_factory=list)  # function ids, diff order
++    ranked_files: list[str] = field(default_factory=list)  # doodlebug's order
++    passage: dict[str, str] = field(default_factory=dict)  # file -> its passage function
++    seconds: dict[str, float] = field(default_factory=dict)  # item -> recorded seconds
++    default_seconds: float = 1.0
++    cap: int = CAP
++
++
++@dataclass
++class RuleResult:
++    picks: list[Pick] = field(default_factory=list)
++    counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(STEPS, 0))
++    # candidate counts, in items: what each step could have taken
++    candidates: dict[str, int] = field(default_factory=lambda: dict.fromkeys(STEPS, 0))
++    edited_left_out: list[str] = field(default_factory=list)  # functions over the limit
++    ranked_not_reached: list[str] = field(default_factory=list)  # files that gave nothing
++    warnings: list[str] = field(default_factory=list)
++
++    @property
++    def items(self) -> list[str]:
++        return [p.item for p in self.picks]
++
++
++def quota_at(position: int, engines: tuple[str, ...]) -> int:
++    """The functions the file at 1-based *position* may give; never 0."""
++    head = QUERY_QUOTA_BOTH if len(engines) == 2 else QUERY_QUOTA
++    value = head[position - 1] if position <= len(head) else QUERY_QUOTA_TAIL
++    return max(1, value)
++
++
++class _Filler:
++    OK, DUP, CAPPED, LIMIT = "ok", "dup", "cap", "limit"
++
++    def __init__(self, cap: int, result: RuleResult) -> None:
++        self.cap, self.result = cap, result
++        self.seen: set[str] = set()
++        self._warned: set[str] = set()
++
++    @property
++    def full(self) -> bool:
++        return len(self.result.picks) >= self.cap
++
++    def add(self, step: str, reason: str, items: list[str], limit: int | None = None) -> str:
++        """Pick the not-yet-picked *items* together, or none: ``DUP`` when none is new,
++        ``CAPPED`` when they do not all fit the slots left (said in a warning, once),
++        ``LIMIT`` when the step would pass its *limit* of items."""
++        new = [i for i in dict.fromkeys(items) if i not in self.seen]
++        if not new:
++            return self.DUP
++        left = self.cap - len(self.result.picks)
++        if len(new) > left:
++            text = f"cap: skipped {len(new)} item(s) of {step} ({reason}): {left} slot(s) left"
++            if text not in self._warned:
++                self._warned.add(text)
++                self.result.warnings.append(text)
++            return self.CAPPED
++        if limit is not None and self.result.counts[step] + len(new) > limit:
++            return self.LIMIT
++        for item in new:
++            self.result.picks.append(Pick(item, step, reason))
++            self.seen.add(item)
++        self.result.counts[step] += len(new)
++        return self.OK
++
++    def unpicked(self, items: list[str]) -> bool:
++        return not any(i in self.seen for i in items)
++
++
++def _floor_step(inp: RuleInput, fill: _Filler) -> None:
++    for kind, name, items in inp.floors:
++        fill.add(STEP_FLOOR, f"floor:{kind}:{name}", items)
++        fill.result.candidates[STEP_FLOOR] += len(dict.fromkeys(items))
++
++
++def _edited_step(inp: RuleInput, fill: _Filler) -> None:
++    result = fill.result
++    for function in dict.fromkeys(inp.edited):
++        items = inp.functions.get(function)
++        if not items:
++            continue
++        rep = testfiles.floor_items(items, None)
++        result.candidates[STEP_EDITED] += len(rep)
++        if fill.full or not fill.unpicked(items):
++            continue
++        status = fill.add(STEP_EDITED, f"edited:{file_of(function)}", rep, limit=EDITED_MAX)
++        if status == fill.LIMIT:
++            result.edited_left_out.append(function)
++
++
++class _Ranked:
++    """The ranked step's state: queues by file, positions, allowances and the carry."""
++
++    def __init__(self, inp: RuleInput, fill: _Filler) -> None:
++        self.inp, self.fill = inp, fill
++        by_file: dict[str, list[str]] = {}
++        for function in inp.functions:
++            by_file.setdefault(file_of(function), []).append(function)
++        self.files: list[str] = []
++        self.queues: dict[str, list[str]] = {}
++        for path in dict.fromkeys(inp.ranked_files):  # never an unranked file
++            if path in by_file:
++                self.files.append(path)
++                self.queues[path] = sorted(by_file[path], key=lambda f: self._key(path, f))
++        self.rank = {p: n for n, p in enumerate(self.files, start=1)}
++        self.next = 0
++        self.visited: list[str] = []
++        self.allow: dict[str, int] = {}
++        self.carry = 0
++
++    def _key(self, path: str, function: str) -> tuple:
++        inp = self.inp
++        rep = testfiles.floor_items(inp.functions[function], None)
++        seconds = sum(inp.seconds.get(i, inp.default_seconds) for i in rep)
++        return (function != inp.passage.get(path), seconds, function)
++
++    def label(self, path: str) -> str:
++        return str(self.rank[path])
++
++    def _left(self, path: str) -> bool:
++        return any(self.fill.unpicked(self.inp.functions[f]) for f in self.queues[path])
++
++    def _spend(self, path: str, allowance: int | None) -> None:
++        inp, fill, gave = self.inp, self.fill, 0
++        for function in self.queues[path]:
++            if fill.full or (allowance is not None and gave >= allowance):
++                break
++            items = inp.functions[function]
++            if not fill.unpicked(items):
++                continue
++            rep = testfiles.floor_items(items, None)
+diff --git a/scripts/gate/stage.py b/scripts/gate/stage.py
+new file mode 100644
+index 00000000..e8a889c3
+--- /dev/null
++++ b/scripts/gate/stage.py
+@@ -0,0 +1,182 @@
++"""The gate's I/O stage (sortie 32 DD1 to DD6, DD9, DD12): the change, the catalog, doodlebug.
++
++``run`` computes the change, decides the triggers (``scripts.gate.paths``), and, when something
++can change a browser test's outcome, syncs the test catalog, resolves the floor, the edited
++functions and doodlebug's ranking into catalog items, hands them to the pure rule
++(``scripts.gate.rule``) and splits the picks into three children. It reads no test map and no
++per-test store. A catalog or git failure raises; ``scripts.gate.__main__`` turns that into an
++``error`` and a non-zero exit, so the gate takes the floor fallback.
++
++Helpers copied from the retired cap stage (``scripts.test_history.cap``): ``_test_spans``,
++``edited_functions``, ``_floors``, ``_passage_functions``, ``split_children``,
++``sanitize_query``, ``collected_count_warning``.
++"""
++
++from __future__ import annotations
++
++import ast
++import os
++import statistics
++from dataclasses import dataclass, field
++from pathlib import Path
++from typing import Any
++
++from scripts.gate import paths, rule
++from scripts.test_history import catalog, common, picker, record
++from scripts.test_map import diff, testfiles
++from scripts.test_map import rules as map_rules
++
++CAP = rule.CAP
++CHILDREN = 3
++HISTORY_OFF_WARNING = (
++    "THE_ONE_TEST_HISTORY=0: the cap stage works in memory (the catalog is rebuilt, not kept)"
++)
++NO_CHANGE = "no browser-relevant change"
++_BROWSER_TEST = "tests/browser/test_*.py"
++
++
++@dataclass
++class Outcome:
++    """What ``run`` decided, for ``scripts.gate.render``."""
++
++    cap: int = CAP
++    query: str = ""
++    engines: list[str] = field(default_factory=lambda: ["chromium"])
++    engines_why: str = ""
++    result: rule.RuleResult = field(default_factory=rule.RuleResult)
++    children: list[list[str]] = field(default_factory=lambda: [[] for _ in range(CHILDREN)])
++    child_seconds: list[float] = field(default_factory=lambda: [0.0] * CHILDREN)
++    picker: dict = field(default_factory=dict)
++    ranked_line: str = ""
++    ranked_files: int = 0  # files doodlebug ranked that have collected functions
++    warnings: list[str] = field(default_factory=list)
++
++
++def sanitize_query(query: str | None) -> str:
++    """CR, LF and tabs become spaces, then stripped and cut to ``record.QUERY_MAX``."""
++    text = (query or "").replace("\r", " ").replace("\n", " ").replace("\t", " ")
++    return text.strip()[: record.QUERY_MAX]
++
++
++def collected_count_warning(result: catalog.SyncResult) -> str | None:
++    """The warning for a collect that found fewer browser items than the catalog it replaced;
++    None on a first catalog, an unchanged or higher count, or when no collect ran."""
++    before, after = result.items_before, result.items_after
++    if before is None or after is None or after >= before:
++        return None
++    return (
++        f"collected browser items fell from {before} to {after} since the last catalog: "
++        "tests may be skipped or deselected"
++    )
++
++
++def engines_for(changed: list[str], not_computable: str) -> tuple[list[str], str]:
++    """The gate engines and, for both, why: the path rules' answer when it asks for both, else
++    the caller's ``THE_ONE_TEST_ENGINES`` (unset or unusable: both), in canonical order."""
++    asked, why = paths.gate_engines(changed, not_computable)
++    raw = asked
++    if not raw:
++        env = os.environ.get("THE_ONE_TEST_ENGINES")
++        raw = [p.strip() for p in env.split(",")] if env is not None else list(paths.BOTH_ENGINES)
++    picked = [e for e in paths.BOTH_ENGINES if e in raw]
++    return picked or list(paths.BOTH_ENGINES), why if asked else ""
++
++
++def split_children(
++    items: list[str], seconds: dict[str, float], default: float, n: int = CHILDREN
++) -> tuple[list[list[str]], list[float]]:
++    """Group *items* by file, place file groups longest-first onto the lightest of *n* children;
++    each file stays in one child, ties break by path."""
++    by_file: dict[str, list[str]] = {}
++    for item in items:
++        by_file.setdefault(rule.file_of(item), []).append(item)
++    weight = {p: sum(seconds.get(i, default) for i in its) for p, its in by_file.items()}
++    groups: list[list[str]] = [[] for _ in range(n)]
++    loads = [0.0] * n
++    for path in sorted(by_file, key=lambda p: (-weight[p], p)):
++        k = loads.index(min(loads))
++        groups[k].extend(by_file[path])
++        loads[k] += weight[path]
++    return groups, [round(x, 1) for x in loads]
++
++
++def _read(repo: Path, path: str) -> str:
++    try:
++        return (repo / path).read_text(encoding="utf-8")
++    except OSError:
++        return ""
++
++
++def _test_spans(src: str) -> list[tuple[str, int, int]]:
++    """``(id tail, first line, last line)`` of every test function, decorators included."""
++    try:
++        tree = ast.parse(src)
++    except SyntaxError:
++        return []
++    out: list[tuple[str, int, int]] = []
++
++    def add(node: Any, tail: str) -> None:
++        first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
++        out.append((tail, first, node.end_lineno or node.lineno))
++
++    for node in tree.body:
++        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
++            if node.name.startswith("test"):
++                add(node, node.name)
++        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
++            for n in node.body:
++                if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name.startswith(
++                    "test"
++                ):
++                    add(n, f"{node.name}::{n.name}")
++    return out
++
++
++def edited_functions(repo: Path, change: diff.Change, picked: list[str]) -> list[str]:
++    """The test functions the changed browser test files in *picked* edit: a hunk's new-side
++    range (a pure deletion counts as the point ``new_start``) inside a function's span; every
++    function of a new file; nothing from a deleted file."""
++    sources = testfiles.Sources(repo, change.new_rev)
++    wanted = set(picked)
++    out: list[str] = []
++    for fc in change.files:
++        if (
++            fc.path not in wanted
++            or not map_rules.glob_match(_BROWSER_TEST, fc.path)
++            or fc.status == "D"
++        ):
++            continue
++        spans = _test_spans(sources.read(fc.path))
++        if fc.status == "A":
++            out.extend(f"{fc.path}::{tail}" for tail, _a, _b in spans)
++            continue
++        for hunk in diff.file_hunks(repo, change, fc.path):
++            lo = hunk.new_start
++            hi = lo + max(hunk.new_count, 1) - 1
++            for tail, first, last in spans:
++                if first <= hi and lo <= last and f"{fc.path}::{tail}" not in out:
++                    out.append(f"{fc.path}::{tail}")
++    return out
++
++
++def _floors(
++    repo: Path, records: list[dict], functions: dict[str, list[str]], warnings: list[str]
++) -> list[tuple[str, str, list[str]]]:
++    """The floor's groups in ``AREAS`` then ``SECURITY`` order: one per mark, its items under
++    the gate engines (its ``cases``, else the first under each engine)."""
++    entries = testfiles.floor_entries(_read(repo, testfiles.FLOOR_ENTRIES_PATH))
++    order = {(k, n): i for k, names in entries.items() for i, n in enumerate(names)}
++    kinds = list(entries)
++    found: list[tuple[tuple, str, str, list[str]]] = []
++    files = sorted({r["file"] for r in records if "floor" in (r.get("marks") or [])})
++    for path in files:
++        for mark in testfiles.floor_marks(path, _read(repo, path)):
++            if mark.error:
++                warnings.append(f"{mark.id}: {mark.error}")
++                continue
++            if mark.id not in functions:
++                continue  # not collected under the gate engines
++            items = testfiles.floor_items(functions[mark.id], mark.cases)
++            key = (
++                kinds.index(mark.kind) if mark.kind in kinds else len(kinds),
++                order.get((mark.kind, mark.name), len(order)),
+diff --git a/scripts/standard_gate.sh b/scripts/standard_gate.sh
+index 4479d928..5842d027 100755
+--- a/scripts/standard_gate.sh
++++ b/scripts/standard_gate.sh
+@@ -1,19 +1,17 @@
+ #!/usr/bin/env bash
+-# The browser half of the standard gate (`make gate`; M39 F1 L6, capped by M40 F3 L4): ask the
+-# selector for a capped selection (at most 100 items: the floor, the change's own edited tests,
+-# the code the change touches, and 30 slots reserved for the query), say what it picked and what
+-# it left out, then run only those, 3 children at a time.
++# The browser half of the standard gate (`make gate`; M39 F1 L6, capped by M40 F3 L4, picked
++# without the test map by sortie 32): ask the selector (`python -m scripts.gate select`) for a
++# capped selection (at most 100 items: the floor when the change touches app or harness code, the
++# change's own edited tests, then doodlebug's ranking for the query), print the selector's lines,
++# then run only those, 3 children at a time.
+ #
+-# Fails safe: when `select --cap` exits non-zero or its JSON cannot be read, the gate runs the
+-# floor alone (`python -m scripts.test_map floor`, both engines, one case each), never the full
+-# suite and never an empty file read as "nothing to run", and it exits non-zero (the runner's
+-# code, otherwise 1): what ran does not gate the change. A FULL change (a harness or dependency
+-# edit, an unmapped path, no usable map) closes on the capped set: the last line says what ran
+-# and asks for nothing more (the full suite runs only at the release gate, `make gate-release`).
+-# The line is chosen by the JSON's `full_kind` (never by the reason's words): `harness`,
+-# `unmapped`, `change` and `map` end on a FULL line; `error` (the selector's own failure) runs the
+-# capped set it gave and ends on the selector-failure line. A FULL change that selects no
+-# browser test exits 1 without calling the runner (the floor is missing).
++# Fails safe: when `select` exits non-zero, its JSON cannot be read or its `error` is set, the
++# gate runs the floor alone (`python -m scripts.gate floor`, both engines, one case each), never
++# the full suite and never an empty file read as "nothing to run", and it exits non-zero (the
++# runner's code, otherwise 1): what ran does not gate the change. A selection of no browser tests
++# (a change that reaches no browser test) exits 0 without calling the runner. The last line after
++# a run says what ran and asks for nothing more (the full suite runs only at the release gate,
++# `make gate-release`).
+ #
+ # Engines: the capped file's `# engines:` line wins over the environment, so the gate exports
+ # THE_ONE_TEST_ENGINES equal to the selection's engines (the cap stage reads the same variable
+@@ -40,62 +38,57 @@ if [[ -n "${QUERY:-}" ]]; then
+   select_args+=("--query=$QUERY")
+ fi
+ # shellcheck disable=SC2086  # GATE_SELECT_ARGS is a word list on purpose
+-"$PYTHON" -m scripts.test_map select "${select_args[@]}" ${GATE_SELECT_ARGS:-} >"$json"
++"$PYTHON" -m scripts.gate select "${select_args[@]}" ${GATE_SELECT_ARGS:-} >"$json"
+ rc=$?
+ fail_reason=""
+ [[ $rc -ne 0 ]] && fail_reason="exit $rc"
+ 
+-# One block reads the JSON: it prints the gate's lines and writes the values the shell needs
+-# (item count, engines, FULL flag, kind and reason) to files; the shell never evals them.
++# One block reads the JSON: it prints the selector's lines and writes the values the shell needs
++# (item count, engines, per-step counts, the reason nothing was picked) to files; the shell never
++# evals them. An `error` in the JSON writes `reason` and exits 3; any other unreadable shape
++# (a missing key, bad JSON) exits 1.
+ if [[ $rc -eq 0 ]]; then
+   "$PYTHON" -c '
+ import json, sys
+ d = json.load(open(sys.argv[1]))
+ work = sys.argv[2]
+-picks, counts = d["picks"], d["counts"]
+-engines = d["engines"]
+-for w in d.get("warnings", []):
+-    print(f"standard gate: warning: {w}")
+-kinds = ("floor", "edited", "change", "in-file", "query", "score")
+-parts = ", ".join(f"{s} {counts.get(s, 0)}" for s in kinds)
+-cap, query, joined = d["cap"], d.get("query"), ",".join(engines)
+-print(f"standard gate: capped: {len(picks)} item(s) of at most {cap} ({parts})")
+-left_out = d.get("left_out")
+-if left_out:
+-    print(f"standard gate: {left_out}")
+-if len(engines) > 1:
+-    why = (d.get("selection") or {}).get("engines_reason") or "the selection asked for both"
+-    print(f"standard gate: engines: {joined} ({why})")
+-else:
+-    print(f"standard gate: engines: {joined}")
+-if query:
+-    print(f"standard gate: query: {query}")
+-picker = d.get("picker")
+-if isinstance(picker, dict):  # an older or stubbed selector has none: no line, no failure
+-    pv, pm, pr = picker.get("version"), picker.get("mode"), picker.get("reason")
+-    pn, pw = picker.get("ranked", 0), picker.get("without_vectors", 0)
+-    if picker.get("name") == "doodlebug":
+-        print(f"standard gate: picker: doodlebug {pv} ({pm}), {pn} files ranked, {pw} without vectors")
+-    else:
+-        print(f"standard gate: picker: none ({pr})")
+-for name, value in (
+-    ("count", str(len(picks))),
+-    ("engines", joined),
+-    ("full", "1" if d["full"] else "0"),
+-    ("full_reason", d.get("full_reason") or ""),
+-    # a FULL JSON with no kind (an older selector, a stub) is worded like a harness change
+-    ("full_kind", (d.get("full_kind") or "harness") if d["full"] else ""),
+-):
++
++
++def put(name, value):
+     with open(work + "/" + name, "w", encoding="utf-8") as fh:
+         fh.write(value)
+-' "$json" "$work" || fail_reason="selection JSON unreadable"
++
++
++if d.get("error"):
++    put("reason", "selector error: " + str(d["error"]))
++    sys.exit(3)
++counts, engines, lines = d["counts"], d["engines"], d["lines"]
++count = d["count"]
++for line in lines:
++    print(f"standard gate: {line}")
++why = "no reason given"
++for line in lines:
++    if line.startswith("ranked: none (") and line.endswith(")"):
++        why = line[len("ranked: none ("):-1]
++put("count", str(count))
++put("engines", ",".join(engines))
++put("why", why)
++fl, ed, rk = counts["floor"], counts["edited"], counts["ranked"]
++put("steps", f"floor {fl}, edited {ed}, ranked {rk}")
++' "$json" "$work"
++  prc=$?
++  if [[ $prc -eq 3 ]]; then
++    fail_reason="$(<"$work/reason")"
++  elif [[ $prc -ne 0 ]]; then
++    fail_reason="selection JSON unreadable"
++  fi
+ fi
+ 
+-# The selector failed (a crash, or JSON that cannot be read): the floor alone, and a non-zero
+-# exit whatever ran (the runner's code, otherwise 1).
++# The selector failed (a crash, JSON that cannot be read, or an `error`): the floor alone, and a
++# non-zero exit whatever ran (the runner's code, otherwise 1).
+ if [[ -n "$fail_reason" ]]; then
+   echo "standard gate: the selector failed ($fail_reason); running the floor alone"
+-  "$PYTHON" -m scripts.test_map floor --output "$sel"
++  "$PYTHON" -m scripts.gate floor --output "$sel"
+   frc=$?
+   if [[ $frc -ne 0 ]]; then
+     echo "standard gate: the floor fallback failed (exit $frc)"
+diff --git a/scripts/test_history/record.py b/scripts/test_history/record.py
+index 63036d74..7d15de8d 100644
+--- a/scripts/test_history/record.py
++++ b/scripts/test_history/record.py
+@@ -131,7 +131,7 @@ def read_capped(path: Path) -> dict[str, Any]:
+     return out
+ 
+ 
+-_CANDIDATE_KEYS = ("change", "in-file", "edited")
++_CANDIDATE_KEYS = ("floor", "edited", "ranked")
+ 
+ 
+ def _candidates(text: str) -> dict[str, int]:
+diff --git a/tests/test_gate_isolation.py b/tests/test_gate_isolation.py
+new file mode 100644
+index 00000000..6fb55931
+--- /dev/null
++++ b/tests/test_gate_isolation.py
+@@ -0,0 +1,70 @@
++"""The gate package's import rules (sortie 32 AC10), read from the source, never imported.
++
++(b) the package marker, the entry point's module top level and the triggers module import nothing
++from ``scripts.test_history`` and not the rule or stage modules (the floor fallback must run with
++history unimportable; ``select`` imports the stage inside its function).
++"""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++GATE = Path(__file__).resolve().parent.parent / "scripts" / "gate"
++FORBIDDEN_TOP = ("scripts.test_history", "scripts.gate.rule", "scripts.gate.stage")
++
++
++def top_level_imports(path: Path) -> list[str]:
++    """Every module a top-level import (not inside a function) names, fully qualified."""
++    if not path.is_file():
++        return []
++    names: list[str] = []
++    for node in ast.parse(path.read_text(encoding="utf-8")).body:
++        for sub in (
++            ast.walk(node) if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else []
++        ):
++            if isinstance(sub, ast.Import):
++                names += [a.name for a in sub.names]
++            elif isinstance(sub, ast.ImportFrom):
++                base = sub.module or ""
++                if sub.level:  # relative: resolve against scripts.gate
++                    base = f"scripts.gate.{base}" if base else "scripts.gate"
++                names.append(base)
++                names += [f"{base}.{a.name}" for a in sub.names]
++    return names
++
++
++def bad(names: list[str]) -> list[str]:
++    return [n for n in names if n.startswith(FORBIDDEN_TOP)]
++
++
++def test_package_marker_imports_nothing_from_history_rule_or_stage() -> None:
++    assert (GATE / "__init__.py").is_file()
++    assert bad(top_level_imports(GATE / "__init__.py")) == []
++
++
++def test_entry_point_top_level_imports_nothing_from_history_rule_or_stage() -> None:
++    assert (GATE / "__main__.py").is_file()
++    assert top_level_imports(GATE / "__main__.py"), "expected the argparse imports"
++    assert bad(top_level_imports(GATE / "__main__.py")) == []
++
++
++def test_triggers_module_imports_nothing_from_history() -> None:
++    names = top_level_imports(GATE / "paths.py")
++    assert names, "paths.py should import scripts.test_map.rules"
++    assert [n for n in names if n.startswith("scripts.test_history")] == []
++    assert bad(names) == []
++
++
++def test_the_checker_sees_a_bad_import(tmp_path: Path) -> None:
++    f = tmp_path / "m.py"
++    f.write_text(
++        "from scripts.test_history import cap\nimport scripts.gate.stage\n"
++        "def f():\n    import scripts.test_history.picker\n",
++        encoding="utf-8",
++    )
++    assert bad(top_level_imports(f)) == [
++        "scripts.test_history",
++        "scripts.test_history.cap",
++        "scripts.gate.stage",
++    ]
+diff --git a/tests/test_gate_select.py b/tests/test_gate_select.py
+new file mode 100644
+index 00000000..dfa8296e
+--- /dev/null
++++ b/tests/test_gate_select.py
+@@ -0,0 +1,216 @@
++"""The standard gate's selection (sortie 32): the triggers, the engines and the pick rule.
++
++Pure unit tests, no git and no browser: ``scripts/gate/paths.py`` (path triggers, engines) and
++``scripts/gate/rule.py`` (floor, then edited, then ranked).
++"""
++
++from __future__ import annotations
++
++import pytest
++
++from scripts.gate import paths, rule
++
++BOTH = ("chromium", "webkit")
++
++
++def fn(n: int, file: str = "a", engines: tuple[str, ...] = ("chromium",)) -> tuple[str, list[str]]:
++    function = f"tests/browser/test_{file}.py::test_{n:02d}"
++    return function, [f"{function}[{e}]" for e in engines]
++
++
++def build(files: dict[str, int], engines: tuple[str, ...] = ("chromium",)) -> dict[str, list[str]]:
++    out: dict[str, list[str]] = {}
++    for file, count in files.items():
++        for n in range(count):
++            function, items = fn(n, file, engines)
++            out[function] = items
++    return out
++
++
++def path(file: str) -> str:
++    return f"tests/browser/test_{file}.py"
++
++
++def run(functions, **kw) -> rule.RuleResult:
++    return rule.pick(rule.RuleInput(functions=functions, **kw))
++
++
++def taken(result: rule.RuleResult, step: str) -> list[str]:
++    return [p.item for p in result.picks if p.step == step]
++
++
++def names(result: rule.RuleResult, step: str) -> list[str]:
++    return [i.split("::")[1].split("[")[0] for i in taken(result, step)]
++
++
++# ---- AC3: the floor trigger ------------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    "changed",
++    [
++        "the_one/agent/loop.py",
++        "the_one/interfaces/web/static/js/app.js",
++        "the_one/interfaces/web/static/css/base.css",
++        "the_one/gleepglorp/guide/x.md",
++        "tests/browser/conftest.py",
++        "tests/browser/_floor.py",
++        "scripts/run-tests.sh",
++        "scripts/gate/rule.py",
++        "scripts/test_history/record.py",
++        "doodlebug.toml",
++        "pyproject.toml",
++        "uv.lock",
++    ],
++)
++def test_floor_trigger_fires(changed: str) -> None:
++    assert paths.floor_trigger(changed)
++    assert paths.floor_runs(["docs/x.md", changed])
++
++
++@pytest.mark.parametrize(
++    "changed",
++    [
++        "the_one/agents.md",
++        "the_one/connectors/README.md",
++        "the_one/README.md",
++        "CLAUDE.md",
++        "missions/01/mission.md",
++        "evals/run.py",
++        "tests/test_x.py",
++        "tests/browser/test_x.py",
++        "scripts/test_history/catalog_cli.py",
++        "scripts/test_history/replay.py",
++    ],
++)
++def test_floor_trigger_does_not_fire(changed: str) -> None:
++    assert not paths.floor_trigger(changed)
++    assert not paths.floor_runs([changed])
++
++
++def test_floor_runs_over_no_paths_is_false() -> None:
++    assert not paths.floor_runs([])
++
++
++# ---- AC4: the ranked trigger -----------------------------------------------------------------
++
++
++@pytest.mark.parametrize(
++    "changed",
++    [
++        "tests/browser/_nav.py",
++        "tests/_credential_helpers.py",
++        "tests/conftest.py",
++        "tests/fixtures/charts/x.json",
++        "tests/browser/test_x.py",
++        "the_one/agent/loop.py",
++        "scripts/gate/paths.py",
++    ],
++)
++def test_browser_relevant_ranks(changed: str) -> None:
++    assert paths.browser_relevant(changed)
++    assert paths.ranked_runs(["docs/x.md", changed])
++
++
++@pytest.mark.parametrize(
++    "changed",
++    [
++        "tests/test_x.py",
++        "docs/x.md",
++        "squawks/x.md",
++        ".doodlebug/results/x.json",
++        "the_one/agents.md",
++    ],
++)
++def test_not_browser_relevant_does_not_rank(changed: str) -> None:
++    assert not paths.browser_relevant(changed)
++    assert not paths.ranked_runs([changed])
++
++
++def test_floor_trigger_implies_browser_relevant() -> None:
++    for p in ("the_one/x.py", "pyproject.toml", "scripts/run-tests.sh"):
++        assert paths.floor_trigger(p) and paths.browser_relevant(p)
++
++
++# ---- engines (DD6) ---------------------------------------------------------------------------
++
++
++def test_engines_default_to_none_for_an_ordinary_change() -> None:
++    assert paths.gate_engines(["the_one/x.py", "tests/browser/test_a.py"]) == (None, "")
++
++
++def test_engine_harness_path_asks_for_both_engines() -> None:
++    engines, why = paths.gate_engines(["the_one/x.py", "tests/browser/_ui_engines.py"])
++    assert engines == list(BOTH)
++    assert why == "engine harness changed: tests/browser/_ui_engines.py"
++
++
++def test_engine_reason_lists_three_and_counts_the_rest() -> None:
++    changed = ["Makefile", "pyproject.toml", "uv.lock", "scripts/run-tests.sh"]
++    _engines, why = paths.gate_engines(changed)
++    assert why == "engine harness changed: Makefile, pyproject.toml, uv.lock (+1 more)"
++
++
++def test_change_not_computable_asks_for_both_engines() -> None:
++    engines, why = paths.gate_engines(None, "bad range")
++    assert engines == list(BOTH) and why == "change not computable: bad range"
++
++
++# ---- AC2: the rule ---------------------------------------------------------------------------
++
++
++def test_the_three_steps_in_order_and_reasons() -> None:
++    functions = build({"a": 3, "b": 3, "c": 3})
++    floor_items = [fn(0, "c")[1][0]]
++    result = run(
++        functions,
++        run_floors=True,
++        floors=[("area", "chats", floor_items)],
++        edited=[fn(1, "a")[0]],
++        ranked_files=[path("b")],
++    )
++    steps = [p.step for p in result.picks]
++    assert steps == sorted(steps, key=rule.STEPS.index)
++    assert result.picks[0].reason == "floor:area:chats"
++    assert result.picks[1].reason == f"edited:{path('a')}"
++    assert {p.reason for p in result.picks[2:]} == {"ranked:1"}
++    assert result.counts == {"floor": 1, "edited": 1, "ranked": 3}
++    assert result.candidates == {"floor": 1, "edited": 1, "ranked": 3}
++
++
++def test_floor_groups_keep_their_order_and_security_reason() -> None:
++    functions = build({"a": 2})
++    a, b = fn(0)[1], fn(1)[1]
++    result = run(functions, run_floors=True, floors=[("area", "x", a), ("security", "y", b)])
++    assert [p.reason for p in result.picks] == ["floor:area:x", "floor:security:y"]
++
++
++def test_floor_does_not_run_without_the_trigger() -> None:
++    result = run(build({"a": 2}), run_floors=False, floors=[("area", "x", fn(0)[1])])
++    assert result.picks == [] and result.candidates["floor"] == 0
++
++
++def test_nothing_is_picked_twice() -> None:
++    functions = build({"a": 3})
++    same = fn(0)[1]
++    result = run(
++        functions,
++        run_floors=True,
++        floors=[("area", "x", same)],
++        edited=[fn(0)[0], fn(1)[0]],
++        ranked_files=[path("a")],
++    )
++    assert len(result.items) == len(set(result.items)) == 3
++    assert [p.step for p in result.picks] == ["floor", "edited", "ranked"]
++
++
++def test_edited_limit_is_in_items_not_functions() -> None:
++    functions = build({"a": 30})
++    edited = [fn(n)[0] for n in range(30)]
++    result = run(functions, edited=edited)
++    assert result.counts["edited"] == rule.EDITED_MAX == 20
++    assert result.candidates["edited"] == 30
++    assert result.edited_left_out == edited[20:]
++
++
++def test_edited_limit_counts_both_engine_items() -> None:
+diff --git a/tests/test_gate_stage.py b/tests/test_gate_stage.py
+new file mode 100644
+index 00000000..fa383d4a
+--- /dev/null
++++ b/tests/test_gate_stage.py
+@@ -0,0 +1,182 @@
++"""The gate's stage, renderer and entry point (sortie 32 leg 1 pass B).
++
++The stage runs against a fake catalog, a fake doodlebug and a fake change in a scratch repo: no
++git, no collect, no browser. ``tests/test_gate_select.py`` covers the pure rule and the triggers.
++"""
++
++from __future__ import annotations
++
++import ast
++import json
++import subprocess
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from scripts.gate import __main__ as gate_main
++from scripts.gate import render, stage
++from scripts.test_history import catalog, picker
++from scripts.test_map import diff, floor
++
++REPO = Path(__file__).resolve().parent.parent
++GATE = REPO / "scripts" / "gate"
++
++SRC = "def test_one():\n    pass\n\n\ndef test_two():\n    pass\n"  # one: 1-2, two: 5-6
++A, B, C = (f"tests/browser/test_{n}.py" for n in "abc")
++
++
++def _record(function: str, *, marks: tuple[str, ...] = ()) -> dict:
++    path = function.split("::", 1)[0]
++    return {
++        "test": function,
++        "file": path,
++        "collected": True,
++        "lane": "shared",
++        "marks": list(marks),
++        "items": [f"{function}[chromium]", f"{function}[webkit]"],
++    }
++
++
++@pytest.fixture
++def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
++    """``stage.run`` against five fake functions in three files; ``w.change`` is the change,
++    ``w.answer`` doodlebug's answer; ``w.calls`` records what the fakes were asked."""
++    (tmp_path / "tests" / "browser").mkdir(parents=True)
++    for path in (A, B, C):
++        (tmp_path / path).write_text(SRC, encoding="utf-8")
++    functions = [f"{p}::{n}" for p in (A, B, C) for n in ("test_one", "test_two")]
++    floor_fn = f"{C}::test_one"
++    records = [_record(f, marks=("floor",) if f == floor_fn else ()) for f in functions]
++    w = SimpleNamespace(
++        repo=tmp_path,
++        floor_fn=floor_fn,
++        functions=functions,
++        calls=[],
++        hunks={},
++        result=catalog.SyncResult(catalog.Catalog({}, {r["test"]: r for r in records})),
++        answer=picker.Ranking(version="0.5.0", mode="fused", paths=(B, A, C)),
++        change=diff.Change(
++            base="b" * 40,
++            new_rev=None,
++            files=[diff.FileChange("the_one/x.py", "M"), diff.FileChange(A, "M")],
++        ),
++    )
++    w.hunks[A] = [diff.Hunk(5, 2, 5, 2)]  # test_two
++
++    def rank_files(repo, query, rev, files):
++        w.calls.append(("rank", query, rev, set(files)))
++        if not w.answer.ok:
++            return w.answer
++        kept = tuple(p for p in w.answer.paths if p in files)
++        return picker.Ranking(
++            version=w.answer.version,
++            mode=w.answer.mode,
++            paths=kept,
++            without_vectors=w.answer.without_vectors,
++        )
++
++    def sync(repo, directory=None):
++        w.calls.append(("sync",))
++        return w.result
++
++    monkeypatch.setattr(stage.picker, "rank_files", rank_files)
++    monkeypatch.setattr(stage.catalog, "sync", sync)
++    monkeypatch.setattr(stage.diff, "compute_change", lambda repo, spec: w.change)
++    monkeypatch.setattr(stage.diff, "file_hunks", lambda repo, c, p: w.hunks.get(p, []))
++    monkeypatch.setattr(stage.record, "read_durations", lambda directory=None: {})
++    monkeypatch.setattr(stage, "_read", lambda repo, path: "")
++    monkeypatch.setattr(
++        stage.testfiles,
++        "floor_marks",
++        lambda path, src: [
++            SimpleNamespace(id=floor_fn, kind="area", name="chats", cases=None, error=None)
++        ],
++    )
++    monkeypatch.setenv("THE_ONE_TEST_HISTORY", "1")
++    monkeypatch.setenv("THE_ONE_TEST_ENGINES", "chromium")
++    return w
++
++
++def go(w, query: str | None = "the query", **kw):
++    return stage.run(w.repo, cap=100, query=query, **kw)
++
++
++# ---- AC1: the capped file and the JSON -------------------------------------------------------
++
++
++def test_the_selection_is_floor_then_edited_then_ranked(world) -> None:
++    out = go(world)
++    picks = [(p.step, p.reason, p.item) for p in out.result.picks]
++    assert picks[0] == ("floor", "floor:area:chats", f"{C}::test_one[chromium]")
++    assert picks[1] == ("edited", f"edited:{A}", f"{A}::test_two[chromium]")
++    ranked = [p for p in picks if p[0] == "ranked"]
++    assert [r[1] for r in ranked] == ["ranked:1", "ranked:1", "ranked:2", "ranked:3"]
++    assert ranked[0][2].startswith(B)  # doodlebug's best file first
++    assert out.engines == ["chromium"] and out.engines_why == ""
++    assert out.result.counts == {"floor": 1, "edited": 1, "ranked": 4}
++    seen = {p[2] for p in picks}
++    assert len(seen) == len(picks) == 6  # nothing picked twice
++
++
++def test_the_capped_file_has_the_header_and_three_children(world) -> None:
++    out = go(world)
++    text = render.capped_text(out)
++    head = text.splitlines()[:5]
++    assert head == [
++        "# capped",
++        "# engines: chromium",
++        "# cap: 100",
++        "# query: the query",
++        "# candidates: floor=1 edited=1 ranked=6",
++    ]
++    assert [ln for ln in text.splitlines() if ln.startswith("# child")] == [
++        "# child 1",
++        "# child 2",
++        "# child 3",
++    ]
++    listed = [ln for ln in text.splitlines() if not ln.startswith("#")]
++    assert sorted(listed) == sorted(out.result.items)
++    by_file = {}
++    for n, group in enumerate(out.children):
++        for item in group:
++            by_file.setdefault(item.split("::")[0], set()).add(n)
++    assert all(len(v) == 1 for v in by_file.values())  # a file stays in one child
++
++
++def test_the_json_keys_and_the_lines(world) -> None:
++    out = go(world)
++    data = json.loads(render.as_json(out))
++    assert data["error"] is None and data["count"] == len(data["picks"]) == 6
++    assert data["counts"] == {"floor": 1, "edited": 1, "ranked": 4}
++    assert data["engines"] == ["chromium"]
++    assert set(data["picks"][0]) == {"item", "step", "reason"}
++    assert set(data["picker"]) >= {"name", "version", "mode", "ranked", "without_vectors", "reason"}
++    assert data["lines"] == [
++        "capped: 6 item(s) of at most 100 (floor 1, edited 1, ranked 4)",
++        "engines: chromium",
++        "query: the query",
++        "ranked: doodlebug 0.5.0 (fused), 3 files ranked, 0 without vectors",
++    ]
++    explain = json.loads(render.as_json(out, explain=True))["lines"]
++    assert explain[4:] == [f"{p.step} {p.reason} {p.item}" for p in out.result.picks]
++
++
++def test_left_out_lines_name_only_the_nonzero_parts(world) -> None:
++    out = go(world)
++    assert render.left_out_line(out) is None
++    out.result.edited_left_out = ["f"]
++    out.result.ranked_not_reached = ["p", "q"]
++    assert render.left_out_line(out) == (
++        "left out: edited 1 function(s) over the 20 limit, ranked 2 file(s) not reached of 3"
++    )
++    out.result.edited_left_out = []
++    assert render.left_out_line(out) == "left out: ranked 2 file(s) not reached of 3"
++
++
++def test_a_deleted_browser_test_gives_no_edited_picks(world) -> None:
++    world.change.files = [diff.FileChange("the_one/x.py", "M"), diff.FileChange(A, "D")]
++    assert go(world, query=None).result.counts["edited"] == 0
++
++
+diff --git a/tests/test_python_module_size.py b/tests/test_python_module_size.py
+index 99b3fb95..71f12f4b 100644
+--- a/tests/test_python_module_size.py
++++ b/tests/test_python_module_size.py
+@@ -89,6 +89,7 @@ def _harness_sizes() -> dict[str, int]:
+     """The test-usage-map harness (M39 F1): no allowance entries, ever."""
+     paths = [*sorted((REPO / "scripts" / "test_map").glob("*.py"))]
+     paths += sorted((REPO / "scripts" / "test_history").glob("*.py"))  # M40 F1
++    paths += sorted((REPO / "scripts" / "gate").glob("*.py"))  # sortie 32
+     paths.append(REPO / "tests" / "browser" / "_test_map_recording.py")
+     paths.append(REPO / "tests" / "browser" / "_app_spawn.py")  # M39 F3 L2
+     paths.append(REPO / "tests" / "browser" / "_app_pool.py")
+diff --git a/tests/test_run_tests_capped.py b/tests/test_run_tests_capped.py
+index 992f5350..38dfac43 100644
+--- a/tests/test_run_tests_capped.py
++++ b/tests/test_run_tests_capped.py
+@@ -34,7 +34,7 @@ SPACED = "tests/browser/test_x.py::test_y[after-5 times-want1]"
+ BARE = "tests/browser/test_flow_chat.py::test_chat_send_receives_mock_response"
+ 
+ 
+-CANDIDATES = "# candidates: change=2244 in-file=10 edited=98 area=7/13"
++CANDIDATES = "# candidates: floor=27 edited=98 ranked=2244"
+ 
+ 
+ def _capped(
+@@ -234,13 +234,7 @@ def test_read_capped_reads_the_query_the_items_and_the_candidates_only(tmp_path:
+     assert got == {
+         "query": "q" * 500,
+         "items": [A, SPACED],
+-        "candidates": {
+-            "change": 2244,
+-            "in-file": 10,
+-            "edited": 98,
+-            "area": 7,
+-            "area_total": 13,
+-        },
++        "candidates": {"floor": 27, "edited": 98, "ranked": 2244},
+     }
+     assert record.read_capped(tmp_path / "missing") == {}
+ 
+@@ -248,9 +242,9 @@ def test_read_capped_reads_the_query_the_items_and_the_candidates_only(tmp_path:
+ @pytest.mark.parametrize(
+     "line, want",
+     [
+-        ("# candidates: change=5 bogus=3 edited=x in-file=-1 noequals area=7", {"change": 5}),
+-        ("# candidates: area=7/x area=a/13 area=7/ change=1.5 edited=2", {"edited": 2}),
+-        ("# candidates: area=-7/13 change=٣ in-file=4", {"in-file": 4}),
++        ("# candidates: floor=5 bogus=3 edited=x ranked=-1 noequals area=7", {"floor": 5}),
++        ("# candidates: area=7/x area=a/13 area=7/ floor=1.5 edited=2", {"edited": 2}),
++        ("# candidates: area=-7/13 floor=٣ ranked=4", {"ranked": 4}),
+         ("# candidates:", None),
+         ("# candidates: junk only", None),
+         (None, None),
+@@ -274,13 +268,7 @@ def test_fingerprint_writes_query_items_and_candidates_into_run_json_only_when_c
+     record.fingerprint(REPO, out, run_out=run_out, mode="capped", engines=["chromium"], capped=f)
+     run = json.loads(run_out.read_text())
+     assert run["query"] == "chat composer" and run["items"] == [A, B, SPACED, BARE]
+-    assert run["candidates"] == {
+-        "change": 2244,
+-        "in-file": 10,
+-        "edited": 98,
+-        "area": 7,
+-        "area_total": 13,
+-    }
++    assert run["candidates"] == {"floor": 27, "edited": 98, "ranked": 2244}
+     record.fingerprint(REPO, out, run_out=run_out, mode="select", engines=["chromium"])
+     run = json.loads(run_out.read_text())
+     assert "query" not in run and "items" not in run and "candidates" not in run
+@@ -313,13 +301,7 @@ def test_a_capped_run_records_its_candidates_in_the_store(tmp_path: Path) -> Non
+     proc, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
+     assert proc.returncode == 0, proc.stdout + proc.stderr
+     (run,) = _store(store_dir, "run")  # read back from the store, not run.json
+-    assert run["candidates"] == {
+-        "change": 2244,
+-        "in-file": 10,
+-        "edited": 98,
+-        "area": 7,
+-        "area_total": 13,
+-    }
++    assert run["candidates"] == {"floor": 27, "edited": 98, "ranked": 2244}
+     # a capped file without the line (the floor fallback, an old file) has no key
+     sel2 = _capped(tmp_path / "s2", query="q", body=["# child 1", A])
+     _, _o, store2 = _history_run(tmp_path / "b", "--parallel", "3", "--select", str(sel2))
+diff --git a/tests/test_standard_gate.py b/tests/test_standard_gate.py
+index 1b9c12cc..175dad3e 100644
+--- a/tests/test_standard_gate.py
++++ b/tests/test_standard_gate.py
+@@ -1,10 +1,12 @@
+-"""The standard gate's browser half runs a capped set and fails safe (M39 F1 L6; M40 F3 L4).
+-
+-`scripts/standard_gate.sh` asks the selector for a capped selection (`select --cap 100`), prints
+-what it picked, then calls the runner. A selector crash runs the floor alone, never the full
+-browser suite and never an empty file read as "nothing selected". A stub python stands in for the
+-selector (it branches on `select`, `floor` and `-c`) and a stub runner records its arguments.
+-`make gate QUERY='...'` is tested through real `make` on a scratch copy of the Makefile.
++"""The standard gate's browser half runs a capped set and fails safe (M39 F1 L6; sortie 32).
++
++`scripts/standard_gate.sh` asks the selector for a capped selection (`python -m scripts.gate
++select --cap 100 --json`), prints the JSON's `lines` after `standard gate: `, then calls the
++runner. A selector failure (a non-zero exit, JSON that cannot be read, or `error` set) runs the
++floor alone, never the full browser suite and never an empty file read as "nothing selected". A
++stub python stands in for the selector (it branches on `select`, `floor` and `-c`) and a stub
++runner records its arguments. `make gate QUERY='...'` is tested through real `make` on a scratch
++copy of the Makefile.
+ """
+ 
+ from __future__ import annotations
+@@ -19,18 +21,39 @@ from pathlib import Path
+ REPO = Path(__file__).resolve().parent.parent
+ SCRIPT = REPO / "scripts" / "standard_gate.sh"
+ 
+-COUNTS = {"floor": 30, "change": 5, "in-file": 0, "query": 0, "score": 0}
++COUNTS = {"floor": 30, "edited": 5, "ranked": 0}
++LINES = [
++    "capped: 35 item(s) of at most 100 (floor 30, edited 5, ranked 0)",
++    "engines: chromium",
++    "ranked: none (no query)",
++]
+ CAPPED = {
+-    "selection": {"engines_reason": ""},
+     "cap": 100,
+     "engines": ["chromium"],
+     "query": "",
+-    "full": False,
+-    "full_reason": "",
++    "picker": {},
+     "counts": COUNTS,
+-    "warnings": [],
+-    "picks": [{"item": f"tests/browser/test_a.py::test_{n}", "step": "floor"} for n in range(35)],
++    "candidates": COUNTS,
++    "count": 35,
++    "picks": [
++        {"item": f"tests/browser/test_a.py::test_{n}", "step": "floor", "reason": "r"}
++        for n in range(35)
++    ],
+     "children": [],
++    "warnings": [],
++    "lines": LINES,
++    "error": None,
++}
++NOTHING = {
++    **CAPPED,
++    "counts": dict.fromkeys(COUNTS, 0),
++    "count": 0,
++    "picks": [],
++    "lines": [
++        "capped: 0 item(s) of at most 100 (floor 0, edited 0, ranked 0)",
++        "engines: chromium",
++        "ranked: none (no browser-relevant change)",
++    ],
+ }
+ 
+ 
+@@ -47,16 +70,18 @@ def _stubs(
+     select_exit: int = 0,
+     floor_exit: int = 0,
+     runner_exit: int = 0,
++    raw: str | None = None,
+ ) -> dict[str, str]:
+     """Write the stub python and runner under *tmp_path*; return the env that wires them in.
+ 
+     The stub python logs the ``select`` and ``floor`` argv NUL-separated (``select-argv.bin``,
+-    ``floor-argv.bin``), writes ``--output`` files and prints the payload for ``select``; ``-c``
+-    runs the real interpreter. The runner records its argv, ``THE_ONE_TEST_ENGINES`` and
+-    ``THE_ONE_FLOOR_CASES`` (``unset`` when absent), and exits as told."""
++    ``floor-argv.bin``), writes ``--output`` files and prints the payload for ``select`` (or the
++    *raw* text, to model JSON that cannot be read); ``-c`` runs the real interpreter. The runner
++    records its argv, ``THE_ONE_TEST_ENGINES`` and ``THE_ONE_FLOOR_CASES`` (``unset`` when
++    absent), and exits as told."""
+     tmp_path.mkdir(parents=True, exist_ok=True)
+     payload_file = tmp_path / "payload.json"
+-    payload_file.write_text(json.dumps(payload or {}), encoding="utf-8")
++    payload_file.write_text(raw if raw is not None else json.dumps(payload or {}), encoding="utf-8")
+     fake_python = _exe(
+         tmp_path / "fakepython",
+         f"""#!/usr/bin/env bash
+@@ -107,6 +132,7 @@ def _run(
+     runner_exit: int = 0,
+     query: str | None = None,
+     engines_env: str | None = None,
++    raw: str | None = None,
+ ):
+     env = {
+         **_clean_env(),
+@@ -116,6 +142,7 @@ def _run(
+             select_exit=select_exit,
+             floor_exit=floor_exit,
+             runner_exit=runner_exit,
++            raw=raw,
+         ),
+     }
+     if query is not None:
+@@ -151,6 +178,14 @@ def _no_gate_full(done) -> None:
+     """No line of any gate output names the retired target or asks for another gate."""
+     assert "gate-full" not in done.stdout + done.stderr
+     assert "before merge" not in done.stdout
++    assert "FULL" not in done.stdout
++
++
++def test_the_script_has_no_full_branch_and_calls_the_new_selector() -> None:
++    text = SCRIPT.read_text(encoding="utf-8")
++    for retired in ("FULL", "full_kind", "full_reason", "test_map"):
++        assert retired not in text, retired
++    assert "-m scripts.gate select" in text and "-m scripts.gate floor" in text
+ 
+ 
+ def test_a_selector_crash_with_a_passing_floor_exits_1_and_ends_on_the_selector_failed_line(
+@@ -181,16 +216,16 @@ def test_a_crash_with_a_failing_floor_run_returns_the_runners_code(tmp_path: Pat
+ def test_a_selection_json_the_gate_cannot_read_runs_the_floor_alone_and_fails_with_that_reason(
+     tmp_path: Path,
+ ) -> None:
+-    done = _run(tmp_path, {"picks": []})  # no "counts", "cap" or "engines"
+-    assert (
+-        "standard gate: the selector failed (selection JSON unreadable); running the floor alone"
+-        in done.stdout
+-    )
+-    assert _runner(tmp_path, "cases") == "1"
+-    assert done.returncode == 1  # the floor passed
+-    assert done.stdout.strip().splitlines()[-1] == FAILED_END.format(
+-        reason="selection JSON unreadable"
+-    )
+-    _no_gate_full(done)
++    reason = "selection JSON unreadable"
++    for n, kwargs in enumerate(({"payload": {"picks": []}}, {"raw": "not json {"})):
++        where = tmp_path / str(n)
++        done = _run(where, **kwargs)  # no "counts", "lines" or "engines"; or not JSON at all
++        assert f"standard gate: the selector failed ({reason}); running the floor alone" in (
++            done.stdout
++        )
++        assert _runner(where, "cases") == "1" and _runner(where, "env") == "chromium,webkit"
++        assert done.returncode == 1  # the floor passed
++        assert done.stdout.strip().splitlines()[-1] == FAILED_END.format(reason=reason)
++        _no_gate_full(done)
+     failing = _run(tmp_path / "failing", {"picks": []}, runner_exit=6)
+     assert failing.returncode == 6  # the runner's own code
+diff --git a/tests/test_test_history_record.py b/tests/test_test_history_record.py
+index 74082229..7c1675f1 100644
+--- a/tests/test_test_history_record.py
++++ b/tests/test_test_history_record.py
+@@ -455,3 +455,27 @@ def test_a_dirty_resolutions_fixing_commit_is_the_next_commit_on_its_branch(env)
+         is None
+     )
+     reflog.clear_cache()
++
++
++# -- the gate's candidates line (sortie 32): floor, edited, ranked ----------------------------
++
++
++def test_the_gate_candidates_line_parses_into_floor_edited_ranked(tmp_path):
++    f = tmp_path / "sel.txt"
++    f.write_text(
++        "# capped\n# query: q\n# candidates: floor=27 edited=3 ranked=4145\n# child 1\nt::a\n",
++        encoding="utf-8",
++    )
++    got = record.read_capped(f)
++    assert got["candidates"] == {"floor": 27, "edited": 3, "ranked": 4145}
++    assert got["items"] == ["t::a"]
++
++
++def test_an_old_candidates_line_keeps_only_the_tokens_still_known(tmp_path):
++    f = tmp_path / "sel.txt"
++    f.write_text(
++        "# capped\n# candidates: change=5 in-file=2 edited=9 area=7/13\n# child 1\n",
++        encoding="utf-8",
++    )
++    # the old keys are unknown tokens now and are skipped (old stored records are not rewritten)
++    assert record.read_capped(f)["candidates"] == {"edited": 9, "area": 7, "area_total": 13}
+diff --git a/sorties/32-gates-without-the-test-map/flight-log.md b/sorties/32-gates-without-the-test-map/flight-log.md
+new file mode 100644
+index 00000000..a1d6c91a
+--- /dev/null
++++ b/sorties/32-gates-without-the-test-map/flight-log.md
+@@ -0,0 +1,4 @@
++# Flight Log: Gates without the test map
++
++**Flight**: [Gates without the test map](flight.md)
++
+diff --git a/sorties/32-gates-without-the-test-map/legs/02-retire-the-map.md b/sorties/32-gates-without-the-test-map/legs/02-retire-the-map.md
+new file mode 100644
+index 00000000..0817ba17
+--- /dev/null
++++ b/sorties/32-gates-without-the-test-map/legs/02-retire-the-map.md
+@@ -0,0 +1,3 @@
++# Leg: retire-the-map
++
++**Status**: in-flight

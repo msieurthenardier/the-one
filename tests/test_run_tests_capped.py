@@ -25,8 +25,8 @@ from _runner_helpers import (
     _store,
 )
 
+from scripts.gate import shell_lanes
 from scripts.test_history import record
-from scripts.test_map import shell_lanes
 
 A = "tests/browser/test_flow_picker.py::test_a[chromium]"
 B = "tests/browser/test_flow_picker.py::test_a[webkit]"
@@ -34,7 +34,7 @@ SPACED = "tests/browser/test_x.py::test_y[after-5 times-want1]"
 BARE = "tests/browser/test_flow_chat.py::test_chat_send_receives_mock_response"
 
 
-CANDIDATES = "# candidates: change=2244 in-file=10 edited=98 area=7/13"
+CANDIDATES = "# candidates: floor=27 edited=98 ranked=2244"
 
 
 def _capped(
@@ -103,7 +103,7 @@ def test_a_capped_file_schedules_its_children_and_plan_lists_them(tmp_path: Path
     args, env = kids["capped-1"]
     assert args[:4] == ["-m", "pytest", "-m", "browser"]
     assert "no:cacheprovider" in args and "--tb=short" in args
-    assert env["select"] == "unset"  # a capped child never reads the selection file
+    assert "select" not in env  # the child's environment has no selection variable
     for banned in ("--parallel", "--plan", "--lane", "--select"):
         assert all(banned not in a for args, _e in kids.values() for a in args)
 
@@ -204,14 +204,13 @@ def test_the_capped_code_is_outside_every_lane_only_region() -> None:
     assert not inside, f"capped lines inside a lane-only region: {inside}"
 
 
-def test_a_non_capped_selection_still_schedules_lanes_and_the_smoke_child(tmp_path: Path) -> None:
+def test_a_non_capped_selection_is_refused_not_scheduled(tmp_path: Path) -> None:
     rail = "tests/browser/test_flow_chats_list_rail.py"
     node = "tests/browser/test_flow_picker.py::test_skip_link_first_tab"
     sel = _selection(tmp_path / "s", rail, node)
     proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert set(_children(out)) == {"chats-list", "selected-smoke"}
-    assert not re.search(r"capped-\d", proc.stdout)
+    assert proc.returncode == 2 and "not a capped file" in proc.stderr
+    assert _children(out) == {}
 
 
 # --- The run record (D4, D6) ---------------------------------------------------------------
@@ -234,13 +233,7 @@ def test_read_capped_reads_the_query_the_items_and_the_candidates_only(tmp_path:
     assert got == {
         "query": "q" * 500,
         "items": [A, SPACED],
-        "candidates": {
-            "change": 2244,
-            "in-file": 10,
-            "edited": 98,
-            "area": 7,
-            "area_total": 13,
-        },
+        "candidates": {"floor": 27, "edited": 98, "ranked": 2244},
     }
     assert record.read_capped(tmp_path / "missing") == {}
 
@@ -248,9 +241,9 @@ def test_read_capped_reads_the_query_the_items_and_the_candidates_only(tmp_path:
 @pytest.mark.parametrize(
     "line, want",
     [
-        ("# candidates: change=5 bogus=3 edited=x in-file=-1 noequals area=7", {"change": 5}),
-        ("# candidates: area=7/x area=a/13 area=7/ change=1.5 edited=2", {"edited": 2}),
-        ("# candidates: area=-7/13 change=٣ in-file=4", {"in-file": 4}),
+        ("# candidates: floor=5 bogus=3 edited=x ranked=-1 noequals area=7", {"floor": 5}),
+        ("# candidates: area=7/x area=a/13 area=7/ floor=1.5 edited=2", {"edited": 2}),
+        ("# candidates: area=-7/13 floor=٣ ranked=4", {"ranked": 4}),
         ("# candidates:", None),
         ("# candidates: junk only", None),
         (None, None),
@@ -274,13 +267,7 @@ def test_fingerprint_writes_query_items_and_candidates_into_run_json_only_when_c
     record.fingerprint(REPO, out, run_out=run_out, mode="capped", engines=["chromium"], capped=f)
     run = json.loads(run_out.read_text())
     assert run["query"] == "chat composer" and run["items"] == [A, B, SPACED, BARE]
-    assert run["candidates"] == {
-        "change": 2244,
-        "in-file": 10,
-        "edited": 98,
-        "area": 7,
-        "area_total": 13,
-    }
+    assert run["candidates"] == {"floor": 27, "edited": 98, "ranked": 2244}
     record.fingerprint(REPO, out, run_out=run_out, mode="select", engines=["chromium"])
     run = json.loads(run_out.read_text())
     assert "query" not in run and "items" not in run and "candidates" not in run
@@ -313,13 +300,7 @@ def test_a_capped_run_records_its_candidates_in_the_store(tmp_path: Path) -> Non
     proc, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (run,) = _store(store_dir, "run")  # read back from the store, not run.json
-    assert run["candidates"] == {
-        "change": 2244,
-        "in-file": 10,
-        "edited": 98,
-        "area": 7,
-        "area_total": 13,
-    }
+    assert run["candidates"] == {"floor": 27, "edited": 98, "ranked": 2244}
     # a capped file without the line (the floor fallback, an old file) has no key
     sel2 = _capped(tmp_path / "s2", query="q", body=["# child 1", A])
     _, _o, store2 = _history_run(tmp_path / "b", "--parallel", "3", "--select", str(sel2))
@@ -340,10 +321,9 @@ def test_a_capped_failure_carries_its_child_as_the_lane(tmp_path: Path) -> None:
 
 @_HISTORY_TIMEOUT
 def test_a_run_without_capped_stores_neither_query_nor_items(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", "tests/browser/test_flow_chats_list_rail.py")
-    _, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
+    _, _out, store_dir = _history_run(tmp_path / "a", "--parallel", "3")
     (run,) = _store(store_dir, "run")
-    assert run["mode"] == "select" and "query" not in run and "items" not in run
+    assert run["mode"] == "full" and "query" not in run and "items" not in run
     assert "candidates" not in run
 
 

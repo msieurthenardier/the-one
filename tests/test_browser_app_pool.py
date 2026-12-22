@@ -1,8 +1,7 @@
 """The browser suite's warm app pool (M39 F3 L2). No browser, no server: fake start/wait/Popen.
 
 Pins the pool's independence (no server or data dir handed out twice), its demand rules, its
-fallbacks, the dying list, the off switches, the moved spawn names and the off-path source the
-test-map's spawner finder reads.
+fallbacks, the dying list, the off switches, the moved spawn names and the server command.
 """
 
 from __future__ import annotations
@@ -12,16 +11,13 @@ import inspect
 import re
 import signal
 import subprocess
-import textwrap
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from browser import _app_pool as pool_mod
 from browser import _app_spawn
-from browser import _test_map_recording as recording
-
-from scripts.test_map import spawners
 
 REPO = Path(__file__).resolve().parent.parent
 BROWSER = REPO / "tests" / "browser"
@@ -348,8 +344,6 @@ def test_release_unregisters_and_terminates_without_waiting(h: Harness) -> None:
 def test_the_dying_list_kills_after_ten_seconds_with_an_injected_clock(
     h: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    noted: list[int] = []
-    monkeypatch.setattr(recording, "note_killed", lambda: noted.append(1))
     stubborn = FakeProc(ignore_term=True)
     h.next_proc = stubborn
     pool = h.make(depth=1, demand=2)
@@ -363,7 +357,7 @@ def test_the_dying_list_kills_after_ten_seconds_with_an_injected_clock(
     assert not stubborn.killed
     h.now = 10.1
     pool.reap()
-    assert stubborn.killed and pool.kills == 1 and noted == [1] and pool.dying == []
+    assert stubborn.killed and pool.kills == 1 and pool.dying == []
 
 
 def test_a_polite_exit_is_forgotten_not_killed(h: Harness) -> None:
@@ -405,11 +399,9 @@ def test_depth_parsing() -> None:
             pool_mod.parse_depth(bad)
 
 
-def test_the_pool_is_off_when_the_test_map_recording_is_on() -> None:
+def test_the_pool_depth_comes_from_the_env() -> None:
     assert pool_mod.depth_from_env({}) == 2
     assert pool_mod.depth_from_env({pool_mod.ENV: "3"}) == 3
-    assert pool_mod.depth_from_env({recording.RAW_ENV: "/somewhere"}) == 0
-    assert pool_mod.depth_from_env({recording.RAW_ENV: "/somewhere", pool_mod.ENV: "3"}) == 0
     assert pool_mod.depth_from_env({pool_mod.ENV: "0"}) == 0
 
 
@@ -464,41 +456,26 @@ def test_spawn_app_keeps_its_signature() -> None:
     assert [p.kind.name for p in sig.parameters.values()][2:] == ["KEYWORD_ONLY"] * 4
 
 
-def _fixture_src(name: str) -> str:
-    src = (BROWSER / "conftest.py").read_text(encoding="utf-8")
-    start = src.index(f"def {name}(")
-    return src[start : src.index("\n@pytest.fixture", start)]
+def test_server_command_is_the_uvicorn_line() -> None:
+    assert _app_spawn.server_command(51234) == [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "the_one.interfaces.web.app:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "51234",
+        "--log-level",
+        "warning",
+    ]
 
 
-@pytest.mark.parametrize("name", ["app_clean", "app_with_data_dir"])
-def test_the_pooled_fixtures_keep_the_literal_off_path(name: str) -> None:
-    """``scripts/test_map/spawners.py`` finds spawners by a literal ``_spawn_app`` call."""
-    src = _fixture_src(name)
-    assert "_spawn_app(tmp_path)" in src
-    assert "_teardown_proc(" in src
-    assert "app_pool.take(" in src and "app_pool.release(" in src
-
-
-def test_the_spawner_finder_still_includes_a_file_that_uses_only_app_clean(tmp_path: Path) -> None:
-    base = tmp_path / "tests" / "browser"
-    base.mkdir(parents=True)
-    conftest = _fixture_src("app_clean")
-    (base / "conftest.py").write_text(
-        "import pytest\nfrom browser._app_spawn import _spawn_app, _teardown_proc\n"
-        "from browser import _app_pool as app_pool\n"
-        f"@pytest.fixture\n{conftest}\n"
-    )
-    (base / "test_only_clean.py").write_text(textwrap.dedent("def test_a(app_clean): ...\n"))
-    (base / "test_none.py").write_text("def test_b(page): ...\n")
-    inside, excluded = spawners.derive(tmp_path)
-    assert inside == ["tests/browser/test_only_clean.py"]
-    assert "tests/browser/test_none.py" in excluded
-
-
-def test_the_real_spawner_finder_includes_files_through_the_pooled_conftest() -> None:
-    inside, _excluded = spawners.derive(REPO)
-    assert "tests/browser/test_flow_gleepglorp_fill.py" in inside
-    assert len(inside) > 100
+def test_spawn_app_launches_the_server_command_directly() -> None:
+    src = (BROWSER / "_app_spawn.py").read_text(encoding="utf-8")
+    assert "subprocess.Popen(\n        server_command(port)," in src
+    for name in ("conftest.py", "_app_spawn.py", "_app_pool.py"):
+        assert "import coverage" not in (BROWSER / name).read_text(encoding="utf-8")
 
 
 def test_no_threads_in_the_pool_module() -> None:

@@ -72,17 +72,21 @@ The Flight Director (Mission Control) orchestrates this phase using the
 1. A Developer runs every gate; the Flight Director starts no gate and no test run, and reads the
    result. A leg, a fix pass (review fix, HAT fix, post-gate change) and a squawk close on the
    standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, run by the Developer who made
-   the change: the unit tier in full, then at most 100 browser tests (the floors, the change's
-   own edited tests, the code the change touches, and 30 slots reserved for the query, ranked
-   by doodlebug). It never runs the full suite by itself. On a FULL change (harness paths, an
-   unmapped path, no map) it runs the capped set and its last line says what ran and asks for
-   nothing more; copy that line like the others. A `the selector failed` line means the gate
-   did not pass (it exits non-zero): fix the selector and run the gate again. The query is one
-   plain sentence the author writes first: what the leg or fix changed and what could break.
-   The query has reserved slots, so a specific query decides real picks: name the pages,
-   controls and behaviours the change touches.
+   the change: the unit tier in full, then at most 100 browser tests, picked in this order: the
+   floor (only when an app or harness path changed), the tests the change edits (at most 20
+   items), then doodlebug's ranking for the query (when the change is browser-relevant and a
+   query is given). With no query, no doodlebug or a doodlebug failure it runs the floor and
+   the edited tests only, and the `ranked:` line says why; with no browser-relevant change it
+   runs no browser tests and says so. It never runs the full suite by itself, and there is no
+   test map and no FULL change. Its last line says what ran and asks for nothing more
+   (`ran N browser test item(s) (floor F, edited E, ranked R); nothing more to run`); copy it
+   like the others. A `the selector failed` line means the gate did not pass (it exits
+   non-zero): fix the selector and run the gate again. The query is one plain sentence the
+   author writes first: what the leg or fix changed and what could break. The ranked step
+   fills the slots the floor and the edited tests leave, so a specific query decides real
+   picks: name the pages, controls and behaviours the change touches.
 2. A HAT leg's inline fixes close on the standard gate. The flight log records the gate's query
-   and every `standard gate:` line (`capped:`, `left out:`, `engines:`, `query:`, `picker:`
+   and every `standard gate:` line (`capped:`, `left out:`, `engines:`, `query:`, `ranked:`
    and the last line).
 3. The last leg's gate, and the last fix pass's, carries a flight-level sentence that the Flight
    Director writes into the spawn prompt from the flight's legs, because the query orders every
@@ -103,7 +107,8 @@ The Flight Director (Mission Control) orchestrates this phase using the
    release tag only, and for a lane budget reading on a quiet host; a Developer spawned for it
    runs it, with the same prompt. A mission's last flight closes on the standard gate like any
    flight. `make gate-full` is a stub that points here. The standard gate runs both engines by
-   itself when the selector names the engine harness or a dependency change (M39 F4).
+   itself when an engine-harness path changed (a dependency file included) or the change cannot
+   be computed (M39 F4).
 
 ### Outward steps (workflow dispatch, tag push, release)
 Project rule (squawk 0268). This is project configuration, not a plugin file; if
@@ -281,10 +286,11 @@ Before the leg's gate, write one plain-language query that says what the leg cha
 what could break (for example, "the chat composer's send button and its disabled state; a
 reply no longer appearing in the transcript"). Run `THE_ONE_TEST_NETNS=1 make gate
 QUERY='...'` with the query in single quotes (the gate runs at most 100 browser tests: the
-floors, the change's own edited tests, the code the change touches, and 30 slots reserved
-for the query). Copy the query and every `standard gate:` line (the last line included) into
-your flight log entry. On a FULL change the last line says what ran and asks for nothing
-more. A `the selector failed` line means the gate did not pass: report it.
+floor when an app or harness path changed, the change's own edited tests, then doodlebug's
+ranking for the query). Copy the query and every `standard gate:` line (`capped:`, `left
+out:`, `engines:`, `query:`, `ranked:` and the last line) into your flight log entry. The
+last line says what ran and asks for nothing more. A `the selector failed` line means the
+gate did not pass: report it.
 
 Record the tree fingerprint (the command in "Gate tiers" item 3) before the gate run and
 after it; they must be equal (if not, say what changed) and both go in the flight log
@@ -409,10 +415,10 @@ the provider delete response and the stale `{"status": "ok"}` pin reached the ga
 Before signalling, write one plain-language query that says what the fix changed and
 what could break, and run `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (the standard
 gate, the query in single quotes; `make test-unit` plus a hand-picked lane is for quick
-iteration only). Copy the query and every `standard gate:` line (the last line included)
-into your flight log entry and report them with the result; on a FULL change the last line
-says what ran and asks for nothing more, and a `the selector failed` line means the gate
-did not pass. Record the tree fingerprint (the command in "Gate tiers" item 3) before the
+iteration only). Copy the query and every `standard gate:` line (`capped:`, `left out:`,
+`engines:`, `query:`, `ranked:` and the last line) into your flight log entry and report
+them with the result; the last line says what ran and asks for nothing more, and a `the
+selector failed` line means the gate did not pass. Record the tree fingerprint (the command in "Gate tiers" item 3) before the
 run and after it: they must be equal (if not, say what changed); report both. This applies
 to every fix pass: review fixes, HAT fixes and post-gate changes (Mission 31: in Flights 4,
 5 and 6 an untested late change failed the next gate). Signal
@@ -450,7 +456,8 @@ A gate that fails, or a `the selector failed` line, does not pass: re-run each f
 in isolation (gate-flake triage), report both results, and never act on a failing gate by
 editing code. Report; do not fix.
 
-Report: the query, every `standard gate:` line (copied exactly, the last line included), the
+Report: the query, every `standard gate:` line (copied exactly: `capped:`, `left out:`,
+`engines:`, `query:`, `ranked:` and the last line; or `no browser tests selected (...)`), the
 unit tier's pass and skip counts, the `PARALLEL_RESULT` line, the exit code, the load before
 the run, the `git status --short` taken at gate time, the tree fingerprint before and after
 the run, and the selection of the newest `.doodlebug/results/` record. If the gate passed,

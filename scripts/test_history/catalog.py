@@ -29,7 +29,6 @@ from scripts.test_history import (
     report,
     store,
 )
-from scripts.test_map import diff
 
 SCHEMA = 1
 TESTS_DIR = "tests/browser"
@@ -56,7 +55,7 @@ class SyncResult:
     wrote: bool = False
     aliases: list[dict[str, Any]] = field(default_factory=list)
     collect_error: str | None = None  # why this sync's collect failed, when it ran and failed
-    # Collected browser items before and after a collect that ran (the cap stage warns when the
+    # Collected browser items before and after a collect that ran (the gate stage warns when the
     # count falls); None before when there was no previous catalog, None after when none ran.
     items_before: int | None = None
     items_after: int | None = None
@@ -258,7 +257,7 @@ def _version_guard(repo: Path, cat: Catalog, notes: list[str]) -> Catalog | None
 def _bootstrap(repo: Path, worktree: str, notes: list[str]) -> Catalog | None:
     """A previous catalog built from the merge-base with main (HEAD when there is none), AST only,
     so the first sync can match the renames made since the branch forked."""
-    ref = diff.main_ref(repo)
+    ref = common.main_ref(repo)
     base = (common.git(repo, "merge-base", "HEAD", ref) if ref else None) or common.git(
         repo, "rev-parse", "HEAD"
     )

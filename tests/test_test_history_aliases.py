@@ -1,6 +1,6 @@
 """History follows a test through its aliases (M40 F2 Leg 3, DD5), on synthetic data and scratch
 repos: the pure alias functions, ``classify`` with earlier names, ``record.resolve_passes`` and the
-recorder's catalog sync, ``report.build``, ``cases.build`` and the durations fallback."""
+recorder's catalog sync, ``report.build`` and the durations fallback."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 from scripts.test_history import (
     aliases,
     bodies,
-    cases,
     catalog,
     classify,
     common,
@@ -32,7 +31,6 @@ from tests._history_fixtures import (
     git,
     junit,
     make_repo,
-    usage,
 )
 from tests._history_fixtures import run as do_run
 
@@ -230,30 +228,6 @@ def test_canonicalize_with_no_aliases_or_universe_returns_the_input_itself():
 # -- classify with earlier names -------------------------------------------------------------
 
 
-def test_exercised_prefers_own_then_predecessor_per_test_then_file_maps():
-    use = classify.Usage(
-        per_test={"a.py::old": frozenset({"p"}), "a.py::older": frozenset({"q"})},
-        by_file={"a.py": frozenset({"fa"}), "b.py": frozenset({"fb"})},
-    )
-    assert use.exercised("a.py::new[c]") == {"fa"}  # today's behaviour, no earlier
-    assert use.exercised("a.py::new[c]", ["a.py::old", "a.py::older"]) == {"p"}
-    assert use.exercised("a.py::old[c]", ["a.py::older"]) == {"p"}  # own entry first
-    assert use.exercised("c.py::new", ["a.py::older"]) == {"q"}
-    assert use.exercised("c.py::new", ["b.py::gone"]) == {"fb"}  # a predecessor's file map
-    assert use.exercised("c.py::new", ["d.py::gone"]) is None
-    assert use.exercised("c.py::new") is None
-
-
-def test_classify_changes_uses_earlier_names_but_the_nodes_own_test_file():
-    use = classify.Usage(per_test={"a.py::old": frozenset({"the_one/m.py"})})
-    changed = {"the_one/m.py", "tests/browser/b.py"}
-    plain = classify.classify_changes(use, "tests/browser/b.py::new[c]", changed)
-    assert plain.cls == "unknown"
-    verdict = classify.classify_changes(use, "tests/browser/b.py::new[c]", changed, ["a.py::old"])
-    assert verdict.exercised_changed == ("the_one/m.py",)
-    assert verdict.tests_changed is True and verdict.cls == "change"  # a fix across a rename
-
-
 def test_is_authoring_takes_the_earliest_first_commit_each_in_its_own_file(tmp_path):
     repo = make_repo(tmp_path)
     git(repo, "mv", TEST_FILE, "tests/browser/test_moved.py")
@@ -285,14 +259,13 @@ def _seed(env, cases_=FAIL):
     return store.read_all(store_dir)
 
 
-def _resolve(repo, recs, passed, universe=None, index=None, use=None):
+def _resolve(repo, recs, passed, universe=None, index=None):
     return record.resolve_passes(
         repo,
         records=recs,
         passed=set(passed),
         run={"started": T2},
         fp=record.take_fingerprint(repo),
-        usage=use or usage(),
         origin="lane",
         ts=T3,
         universe=universe,
@@ -306,7 +279,7 @@ def test_a_pass_under_the_new_id_closes_the_old_ids_failure_with_the_old_ids_cla
     out = _resolve(repo, recs, [NEW_NODE], {NEW}, idx(al(BASE, NEW)))
     (res,) = out
     assert res["node"] == NODE and res["passed_as"] == NEW_NODE
-    assert res["class"] == "catch" and res["exercised_changed"] == [CODE_FILE]
+    assert res["class"] == "unknown" and res["exercised_changed"] == []
     assert res["failure"] == recs[0]["id"]
     assert _resolve(repo, recs, [NEW_NODE]) == []  # no aliases: nothing closes (today)
 
@@ -340,18 +313,17 @@ def test_passed_as_is_the_sorted_first_passing_item_with_that_canonical_node(env
     assert [r["passed_as"] for r in out] == [f"{other}[chromium]"]  # test_w sorts before test_x2
 
 
-def test_the_classification_uses_the_earlier_names_usage(env):
+def test_the_authoring_check_uses_the_earlier_names_first_commit(env):
     repo, tmp, store_dir = env
+    # test_x2 is never committed, but test_x (its earlier name) was, in 2020
     (repo / TEST_FILE).write_text("def test_x():\n    pass\n\n\ndef test_x2():\n    pass\n")
-    commit(repo, "x2", date="2020-06-01T00:00:00Z")  # committed, so the failure is not authoring
     do_run(repo, tmp, store_dir, T1, [(TEST_FILE, "test_x2[chromium]", "failed")], rc=1)
     (repo / CODE_FILE).write_text("X = 2\n")
     recs = store.read_all(store_dir)
-    only_old = classify.Usage(per_test={BASE: frozenset({CODE_FILE})})
-    plain = _resolve(repo, recs, [NEW_NODE], {NEW}, idx(), only_old)
-    followed = _resolve(repo, recs, [NEW_NODE], {NEW}, idx(al(BASE, NEW)), only_old)
-    assert plain[0]["class"] == "unknown"
-    assert followed[0]["class"] == "catch" and "passed_as" not in followed[0]
+    plain = _resolve(repo, recs, [NEW_NODE], {NEW}, idx())
+    followed = _resolve(repo, recs, [NEW_NODE], {NEW}, idx(al(BASE, NEW)))
+    assert plain[0]["class"] == "authoring"  # no first commit of its own: before it existed
+    assert followed[0]["class"] == "unknown" and "passed_as" not in followed[0]
 
 
 def test_a_written_passed_as_survives_a_later_alias(env):
@@ -405,12 +377,11 @@ def test_a_rename_followed_by_a_lane_run_keeps_the_history(env, monkeypatch):
     assert (alias["old"], alias["new"]) == (BASE, NEW)
     (res,) = [r for r in store.read_all(store_dir) if r["kind"] == "resolution"]
     assert res["node"] == NODE and res["passed_as"] == NEW_NODE
-    # a renamed test's file changed, so the class is `change` (DD5's stated limit)
-    assert res["class"] == "change" and res["tests_changed"] is True
-    assert res["exercised_changed"] == [CODE_FILE]
-    data = report.build(repo, store_dir, universe=[NEW_NODE], usage=usage(), use_git_history=False)
+    assert res["class"] == "unknown" and res["tests_changed"] is True
+    assert res["exercised_changed"] == []
+    data = report.build(repo, store_dir, universe=[NEW_NODE])
     (row,) = [r for r in data["tests"] if r["test"] == NEW]
-    assert row["changes"] == 1 and row["last_failure"]["node"] == NEW_NODE
+    assert row["failures"] == 1 and row["open"] == 0 and row["last_failure"]["ts"]
     assert not data["retired"]
 
 
@@ -439,7 +410,6 @@ def test_failures_and_the_run_are_appended_before_the_sync_runs(env, monkeypatch
         mode="lane",
         engines=["chromium"],
         directory=store_dir,
-        usage=usage(),
     )
     assert seen == [["failure", "run"]]  # both were down before the sync was called
     assert summary["failures"] == 1
@@ -471,7 +441,7 @@ def test_a_sync_that_raises_still_writes_failures_resolutions_and_the_run(env, m
     kinds = [r["kind"] for r in store.read_all(store_dir)]
     assert kinds.count("failure") == 2 and kinds.count("run") == 2
     (res,) = [r for r in store.read_all(store_dir) if r["kind"] == "resolution"]
-    assert res["node"] == NODE and res["class"] == "catch"  # identity: today's behaviour
+    assert res["node"] == NODE and res["class"] == "unknown"  # identity: today's behaviour
     err = capsys.readouterr().err
     assert err.count("catalog sync skipped") == 1
 
@@ -522,8 +492,7 @@ def res(fid: str, node: str, cls: str, ts: str) -> dict:
 
 
 def build(repo, d, universe, **kw):
-    kw.setdefault("use_git_history", False)
-    return report.build(repo, d, universe=universe, usage=kw.pop("usage", classify.Usage()), **kw)
+    return report.build(repo, d, universe=universe, **kw)
 
 
 def write(d: Path, *recs: dict) -> None:
@@ -546,8 +515,8 @@ def test_a_renamed_tests_history_lands_on_its_current_id_and_it_is_not_retired(e
     universe = [CUR + "[chromium]"]
     data = build(repo, d, universe)
     (row,) = data["tests"]
-    assert row["test"] == CUR and (row["catches"], row["open"], row["score"]) == (1, 1, 1)
-    assert row["last_failure"]["node"] == CUR + "[chromium]"
+    assert row["test"] == CUR and (row["failures"], row["open"]) == (2, 1)
+    assert row["last_failure"]["ts"] == "2026-12-02T00:00:00Z"
     assert data["retired"] == [] and data["totals"]["retired_with_history"] == 0
     plain = build(repo, d, universe, aliases=[])  # the same store, aliases from it: same result
     assert plain["tests"] == data["tests"]
@@ -586,8 +555,8 @@ def test_a_copy_keeps_both_histories_separate(env):
     )
     data = build(repo, d, [OLD, CUR])
     by = {r["test"]: r for r in data["tests"]}
-    assert (by[OLD]["catches"], by[OLD]["flakes"]) == (1, 0)
-    assert (by[CUR]["catches"], by[CUR]["flakes"]) == (0, 1)
+    assert (by[OLD]["failures"], by[OLD]["open"]) == (1, 0)
+    assert (by[CUR]["failures"], by[CUR]["open"]) == (1, 0)
 
 
 def test_in_memory_aliases_are_deduplicated_against_the_stores(env):
@@ -598,33 +567,6 @@ def test_in_memory_aliases_are_deduplicated_against_the_stores(env):
     assert data["tests"][0]["test"] == CUR and data["tests"][0]["open"] == 1
     in_memory_only = build(repo, d / "nowhere", [CUR], aliases=[one])
     assert in_memory_only["tests"][0]["open"] == 0
-
-
-def test_full_runs_restart_at_a_rename_because_first_def_is_keyed_by_the_current_name():
-    run = {
-        "mode": "full",
-        "engines": ["chromium"],
-        "ts": "2026-12-01T00:00:00Z",
-        "started": "s",
-        "worktree": W,
-        "lanes": {"chats": {"status": "ok"}},
-    }
-    born_later = {(classify.file_of(CUR), classify.function_name(CUR)): 2_000_000_000}
-    counts = report._full_runs(
-        [run], {}, {CUR: [CUR + "[chromium]"]}, {classify.file_of(CUR): "chats"}, born_later
-    )
-    assert counts == {CUR: 0}
-
-
-def test_churn_falls_back_to_the_predecessors_usage(env):
-    repo, _, d = env
-    (repo / CODE_FILE).write_text("X = 3\n")
-    commit(repo, "touch code")
-    write(d, al(BASE, NEW))
-    only_old = classify.Usage(per_test={BASE: frozenset({CODE_FILE})})
-    with_alias = report.build(repo, d, universe=[NEW_NODE], usage=only_old)
-    without = report.build(repo, d / "x", universe=[NEW_NODE], usage=only_old)
-    assert with_alias["tests"][0]["churn"] >= 1 and without["tests"][0]["churn"] == 0
 
 
 def test_no_aliases_leaves_the_report_unchanged(env):
@@ -650,7 +592,6 @@ def test_run_report_takes_its_universe_from_the_catalog_sync_and_a_failed_collec
 ):
     repo, tmp, d = env
     monkeypatch.delenv("THE_ONE_TEST_HISTORY", raising=False)
-    monkeypatch.setattr(common, "usage_for", lambda r: classify.Usage())
     monkeypatch.setattr(catalog, "COLLECT", Collect(repo))
     write(d, fail("a1", BASE + "[chromium]", "2026-12-01T00:00:00Z"))
     data = json.loads(report.run_report(repo, d, since_days=None, as_json=True))
@@ -671,26 +612,6 @@ def test_a_catalog_universe_with_no_collected_function_is_no_universe(env, monke
     monkeypatch.setattr(catalog, "COLLECT", lambda r, timeout=300: (["x::y"], set(), None))
     items, note, found = report.catalog_universe(repo, d)
     assert items is None and note == "catalog has no collected tests" and found == []
-
-
-def test_cases_keep_the_historical_node_and_show_the_current_one(env):
-    repo, _, d = env
-    start = git(repo, "rev-parse", "HEAD")
-    (repo / CODE_FILE).write_text("X = 9\n")
-    fix = commit(repo, "Fix")
-    node = OLD + "[chromium]"
-    write(
-        d,
-        {**fail("c1", node, "2026-12-01T00:00:00Z"), "commit": start},
-        {**res("c1", node, "catch", "2026-12-01T01:00:00Z"), "fixing_commit": fix},
-        al(OLD, CUR),
-    )
-    (plain,) = cases.build(repo, d)
-    assert plain["node"] == node and "current" not in plain
-    (case,) = cases.build(repo, d, universe=[CUR + "[chromium]"])
-    assert case["node"] == node and case["current"] == CUR + "[chromium]"
-    assert f"(now {CUR}[chromium])" in cases.render([case])
-    assert cases.build(repo, d / "none", universe=[CUR]) == []
 
 
 # -- durations -------------------------------------------------------------------------------

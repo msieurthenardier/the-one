@@ -58,7 +58,6 @@ import httpx
 import pytest
 from browser import _app_pool as app_pool
 from browser import _floor as floor
-from browser import _test_map_recording as recording
 from browser._app_spawn import (  # noqa: F401 - re-exported for the test files
     OLLAMA_LIBRARY_TEST_CATALOG,
     AppHandle,
@@ -123,7 +122,6 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     if config.getoption("--snapshot-update"):
         os.environ["_PYTEST_SNAPSHOT_UPDATE"] = "1"
-    recording.configure(config)
     app_pool.validate(config)
 
 
@@ -142,12 +140,7 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     app_pool.configure(session)
 
 
-def pytest_runtest_logstart(nodeid: str, location: tuple) -> None:
-    recording.on_test_start(nodeid)
-
-
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    recording.finish()
     app_pool.finish()
 
 

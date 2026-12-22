@@ -83,7 +83,7 @@ class Rig:
         self.python = _exe(tmp_path / "fake-python", FAKE_PYTEST)
 
     def env(self, **extra: str) -> dict[str, str]:
-        drop = ("RUN_TESTS_SELECT_FILE", "RUN_TESTS_PARENT_PID", "THE_ONE_TEST_MAP_RAW")
+        drop = ("RUN_TESTS_PARENT_PID",)
         drop += ("THE_ONE_FLOOR_CASES", "DOODLEBUG_TIMEOUT", "DOODLEBUG_RUN_LABEL", "CI")
         base = {k: v for k, v in _clean_env().items() if k not in drop}
         return {
@@ -227,16 +227,12 @@ def _a_routing_file(rig: Rig) -> str:
     return proc.stdout.splitlines()[0]
 
 
-def test_a_selection_of_whole_files_is_complete_and_one_with_nodes_is_not(rig: Rig) -> None:
+def test_a_capped_selection_is_never_complete(rig: Rig) -> None:
     f = _a_routing_file(rig)
-    sel = rig.root / "files.txt"
-    sel.write_text(f"{f}\n")
+    sel = rig.root / "capped.txt"
+    sel.write_text(f"# capped\n# engines: chromium,webkit\n# child 1\n{f}::test_a\n")
     assert rig.run("--parallel", "3", "--select", str(sel)).returncode == 0
-    assert "--complete" in _record(rig)
-    rig.log.unlink()
-    sel.write_text(f"{f}\n{f}::test_a\n")
-    assert rig.run("--parallel", "3", "--select", str(sel)).returncode == 0
-    assert "selected-smoke.xml" in _begin(rig) and "--complete" not in _record(rig)
+    assert "capped-1.xml" in _begin(rig) and "--complete" not in _record(rig)
 
 
 @pytest.mark.parametrize(
@@ -304,7 +300,6 @@ def test_a_child_with_a_parent_pid_makes_no_call(rig: Rig) -> None:
     ("args", "env"),
     [
         (["tests/test_x.py"], {"DOODLEBUG_RECORD": "0"}),
-        (["tests/test_x.py"], {"THE_ONE_TEST_MAP_RAW": "1"}),
         (["tests/test_x.py"], {"FAKE_DBUG_VERSION_LINE": "doodlebug 0.1.1"}),
         (["tests/test_x.py"], {"FAKE_DBUG_VERSION_LINE": "garbage"}),
         (["--collect-only", "-q"], {}),
@@ -567,7 +562,7 @@ def test_an_aborted_parallel_run_records_nothing_and_leaves_nothing(rig: Rig) ->
 
 
 def test_the_hook_helpers_sit_outside_the_lane_definition_region() -> None:
-    from scripts.test_map import shell_lanes
+    from scripts.gate import shell_lanes
 
     text = SCRIPT.read_text()
     ranges = shell_lanes.regions(text)

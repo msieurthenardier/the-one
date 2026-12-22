@@ -17,7 +17,6 @@ from tests._history_fixtures import (
     git,
     junit,
     make_repo,
-    usage,
 )
 from tests._history_fixtures import run as do_run
 
@@ -153,7 +152,6 @@ def test_lane_status_is_derived_from_the_raw_rc_and_the_xml(env, rc, xml, status
         mode="lane",
         engines=["chromium"],
         directory=store_dir,
-        usage=usage(),
     )
     (run,) = records(store_dir, "run")
     assert run["lanes"]["chats"] == {"rc": rc, "status": status}
@@ -169,7 +167,6 @@ def test_a_lane_with_no_junit_is_infra_and_records_no_failures(env):
         mode="full",
         engines=["chromium"],
         directory=store_dir,
-        usage=usage(),
     )
     assert summary["failures"] == 0
     assert classify.infra_lane(items=0, errored=0, has_junit=False)
@@ -192,55 +189,45 @@ def test_a_lane_where_every_item_errors_is_closed_as_infra(env):
 # -- resolving episodes (DD3) ----------------------------------------------------------------
 
 
-def test_a_code_change_between_a_failure_and_a_pass_is_a_catch(env):
+def test_a_code_change_between_a_failure_and_a_pass_resolves_as_unknown(env):
     repo, tmp, store_dir = env
     do_run(repo, tmp, store_dir, T1, FAIL, rc=1)
     (repo / CODE_FILE).write_text("X = 2\n")  # the fix, still uncommitted
     do_run(repo, tmp, store_dir, T2, PASS, tag="r2")
     (res,) = records(store_dir, "resolution")
     fail = records(store_dir, "failure")[0]
-    assert res["failure"] == fail["id"] and res["class"] == "catch"
-    assert res["fix_paths"] == [CODE_FILE] and res["exercised_changed"] == [CODE_FILE]
+    assert res["failure"] == fail["id"] and res["class"] == "unknown"
+    assert res["fix_paths"] == [CODE_FILE] and res["exercised_changed"] == []
     assert res["dirty"] is True and res["origin"] == "lane" and res["tests_changed"] is False
     assert res["fixing_commit"] == git(repo, "rev-parse", "HEAD")  # HEAD at the pass
 
 
-def test_a_committed_fix_is_also_a_catch(env):
+def test_a_committed_fix_resolves_as_unknown_with_its_commit(env):
     repo, tmp, store_dir = env
     do_run(repo, tmp, store_dir, T1, FAIL, rc=1)
     (repo / CODE_FILE).write_text("X = 2\n")
     fix = commit(repo, "fix")
     do_run(repo, tmp, store_dir, T2, PASS, tag="r2")
     (res,) = records(store_dir, "resolution")
-    assert res["class"] == "catch" and res["fixing_commit"] == fix and res["dirty"] is False
+    assert res["class"] == "unknown" and res["fixing_commit"] == fix and res["dirty"] is False
 
 
-def test_nothing_changed_is_a_flake(env):
+def test_nothing_changed_resolves_as_unknown_with_no_fix_paths(env):
     repo, tmp, store_dir = env
     do_run(repo, tmp, store_dir, T1, FAIL, rc=1)
     do_run(repo, tmp, store_dir, T2, PASS, tag="r2")
     (res,) = records(store_dir, "resolution")
-    assert res["class"] == "flake" and res["fix_paths"] == []
+    assert res["class"] == "unknown" and res["fix_paths"] == []
+    assert res["exercised_changed"] == [] and res["tests_changed"] is False
 
 
-def test_a_changed_test_alone_is_a_test_fix_and_both_is_a_change(env):
+def test_a_changed_test_file_is_recorded_as_tests_changed(env):
     repo, tmp, store_dir = env
     do_run(repo, tmp, store_dir, T1, FAIL, rc=1)
     (repo / TEST_FILE).write_text("def test_x():\n    assert True\n\n\ndef test_y():\n    pass\n")
     do_run(repo, tmp, store_dir, T2, PASS, tag="r2")
-    assert records(store_dir, "resolution")[0]["class"] == "test-fix"
-    do_run(repo, tmp, store_dir, T3, FAIL, rc=1, tag="r3")
-    (repo / CODE_FILE).write_text("X = 3\n")
-    (repo / TEST_FILE).write_text("def test_x():\n    assert 1\n\n\ndef test_y():\n    pass\n")
-    do_run(repo, tmp, store_dir, T4, PASS, tag="r4")
-    assert records(store_dir, "resolution")[-1]["class"] == "change"
-
-
-def test_a_test_with_no_usage_is_unknown(env):
-    repo, tmp, store_dir = env
-    do_run(repo, tmp, store_dir, T1, FAIL, rc=1, use=usage(code=False))
-    do_run(repo, tmp, store_dir, T2, PASS, tag="r2", use=usage(code=False))
-    assert records(store_dir, "resolution")[0]["class"] == "unknown"
+    res = records(store_dir, "resolution")[0]
+    assert res["class"] == "unknown" and res["tests_changed"] is True
 
 
 def test_a_failure_before_the_function_was_committed_is_authoring(env):
@@ -254,7 +241,7 @@ def test_a_failure_before_the_function_was_committed_is_authoring(env):
     assert records(store_dir, "resolution")[0]["class"] == "authoring"
 
 
-def test_one_pass_closes_every_earlier_failure_and_classifies_on_the_earliest(env):
+def test_one_pass_closes_every_earlier_failure_with_the_earliest_failures_delta(env):
     repo, tmp, store_dir = env
     do_run(repo, tmp, store_dir, T1, FAIL, rc=1)
     (repo / CODE_FILE).write_text("X = 2\n")  # changes after the first failure
@@ -263,7 +250,8 @@ def test_one_pass_closes_every_earlier_failure_and_classifies_on_the_earliest(en
     fails = records(store_dir, "failure")
     res = records(store_dir, "resolution")
     assert {r["failure"] for r in res} == {f["id"] for f in fails} and len(res) == 2
-    assert {r["class"] for r in res} == {"catch"}  # the earliest failure's delta decides
+    assert {r["class"] for r in res} == {"unknown"}
+    assert {tuple(r["fix_paths"]) for r in res} == {(CODE_FILE,)}  # the earliest delta decides
 
 
 def test_a_pass_resolves_only_failures_from_runs_that_started_earlier(env):
@@ -377,31 +365,20 @@ def test_an_unparsable_junit_leaves_the_old_durations(env):
         mode="lane",
         engines=["chromium"],
         directory=store_dir,
-        usage=usage(),
     )
     assert (store_dir / record.DURATIONS_NAME).read_text() == old
 
 
-def test_seed_durations_seeds_once_from_the_baseline(env):
-    from scripts.test_map import baseline
-
-    repo, tmp, store_dir = env
-    path = tmp / "repo" / ".git" / "the-one-test-map" / "baseline-f1.json"
-    baseline.write_baseline(
-        path,
-        tmp,
-        [
-            {"id": NODE, "file": TEST_FILE, "lane": "chats", "seconds": 2.0},
-            {"id": NODE, "file": TEST_FILE, "lane": "chats", "seconds": 0.5},
-            {"id": "tests/browser/test_b.py::test_q", "file": "x", "lane": "chats", "seconds": 1},
-        ],
+def test_the_recorder_holds_its_own_node_id_helpers_and_no_usage_or_seed(tmp_path):
+    assert record.classname_parts("tests.browser.test_a.TestK", Path("/nowhere")) is None
+    repo = make_repo(tmp_path)
+    assert record.classname_parts("tests.browser.test_a.TestK", repo) == (TEST_FILE, ["TestK"])
+    assert record.node_id("tests.browser.test_a.TestK", "test_x[chromium]", repo) == (
+        f"{TEST_FILE}::TestK::test_x[chromium]",
+        TEST_FILE,
     )
-    assert record.seed_durations(repo, store_dir) == 2
-    assert json.loads((store_dir / record.DURATIONS_NAME).read_text())[NODE] == 2.5
-    assert record.seed_durations(repo, store_dir) == -1  # once
-    (store_dir / record.DURATIONS_NAME).write_text("{}")
-    assert record.seed_durations(repo, store_dir) == -1
-    assert record.seed_durations(repo, store_dir, force=True) == 2
+    assert record.node_id("tests.browser.test_gone", "test_x", repo) is None
+    assert not hasattr(record, "seed_durations")
 
 
 # -- a --parallel lane dir -------------------------------------------------------------------
@@ -427,7 +404,6 @@ def test_record_parallel_reads_only_the_lanes_in_run_json_and_writes_the_raw_rcs
         lane_dir,
         {"chats": 1, "layout": 0, "selected-smoke": 0},
         store_directory=store_dir,
-        usage=usage(),
     )
     run_json = json.loads((lane_dir / "run.json").read_text())
     assert run_json["lane_rc"] == {"chats": 1, "layout": 0, "selected-smoke": 0}
@@ -455,3 +431,27 @@ def test_a_dirty_resolutions_fixing_commit_is_the_next_commit_on_its_branch(env)
         is None
     )
     reflog.clear_cache()
+
+
+# -- the gate's candidates line (sortie 32): floor, edited, ranked ----------------------------
+
+
+def test_the_gate_candidates_line_parses_into_floor_edited_ranked(tmp_path):
+    f = tmp_path / "sel.txt"
+    f.write_text(
+        "# capped\n# query: q\n# candidates: floor=27 edited=3 ranked=4145\n# child 1\nt::a\n",
+        encoding="utf-8",
+    )
+    got = record.read_capped(f)
+    assert got["candidates"] == {"floor": 27, "edited": 3, "ranked": 4145}
+    assert got["items"] == ["t::a"]
+
+
+def test_an_old_candidates_line_keeps_only_the_tokens_still_known(tmp_path):
+    f = tmp_path / "sel.txt"
+    f.write_text(
+        "# capped\n# candidates: change=5 in-file=2 edited=9 area=7/13\n# child 1\n",
+        encoding="utf-8",
+    )
+    # the old keys are unknown tokens now and are skipped (old stored records are not rewritten)
+    assert record.read_capped(f)["candidates"] == {"edited": 9, "area": 7, "area_total": 13}

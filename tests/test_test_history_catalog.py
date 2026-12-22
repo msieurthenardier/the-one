@@ -554,8 +554,6 @@ def test_the_unknown_id_exits_2(repo, fake, hist):
 
 
 def test_summary_sync_and_show_render(repo, fake, hist, monkeypatch):
-    monkeypatch.setattr(report, "first_def_times", lambda r: {})
-    monkeypatch.setattr(report, "churn_index", lambda r, days=90: {})
     code, text = catalog_cli.run(repo, hist, "sync", None, force=True)
     assert code == 0 and "collect ran" in text
     code, text = catalog_cli.run(repo, hist, "summary", None, force=False)
@@ -567,12 +565,10 @@ def test_summary_sync_and_show_render(repo, fake, hist, monkeypatch):
     (hist / "durations.json").write_text(
         json.dumps({f"{ident}[chromium]": 1.5, f"{ident}[webkit]": 2.0})
     )
-    usage = report.classify.Usage.load(Path("/nonexistent-a"), Path("/nonexistent-b"))
-    monkeypatch.setattr(common, "usage_for", lambda r: usage)
     code, text = catalog_cli.run(repo, hist, "show", ident, force=False)
     assert code == 0
     assert "seconds: chromium 1.5s, webkit 2.0s" in text
-    assert "report: score 0, catches 0, flakes 0, full runs passed 0" in text
+    assert "report: failures 0, open 0" in text
     assert "lane: None" in text
 
 
@@ -602,7 +598,8 @@ def test_every_command_in_the_usage_text_is_in_the_agents_md_section():
     text = (root / "the_one" / "agents.md").read_text(encoding="utf-8")
     section = text.split("## Test catalog (M40 F2)", 1)[1].split("\n## ", 1)[0]
     names = re.findall(r"^([a-z][a-z-]+)\s", cli.__doc__, flags=re.M)
-    assert {"catalog", "report", "replay", "survey"} <= set(names)
+    assert set(names) >= {"catalog", "report"}
+    assert not {"replay", "survey", "cases", "import-squawks", "seed-durations"} & set(names)
     assert not {"search", "search-check"} & set(names)  # removed in sortie 31
     for name in names:
         assert name in section, name

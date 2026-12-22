@@ -105,14 +105,10 @@ usage: run-tests.sh [--lane LANE [--list]] [--parallel N [--plan]] [pytest args.
                       longest budget first; per-lane logs and junit files go to
                       \$TEST_LANE_DIR (default: a fresh mktemp -d)
   --plan              with --parallel: print the schedule and exit
-  --select FILE       with --parallel: run only the selection in FILE (the output of
-                      \`python -m scripts.test_map select\`): the lanes holding a selected
-                      file, each restricted to those files, then one selected-smoke child
-                      for the node ids. A FULL line runs everything; no entries runs nothing.
-                      Budget warnings are skipped (the lanes are partial).
-                      A file whose first line is \`# capped\` (\`select --cap\`, \`test_map
-                      floor\`) is run as up to three capped-N children of explicit item ids
-                      under the engines its \`# engines:\` line names.
+  --select FILE       with --parallel: run the capped file FILE (the output of
+                      \`python -m scripts.gate select\`; its first line is \`# capped\`) as up
+                      to three capped-N children of explicit item ids under the engines its
+                      \`# engines:\` line names. Any other file exits 2.
   --help              this text
 
 Lane budgets (seconds of wall time in a --parallel 3 run; over budget warns):
@@ -132,12 +128,12 @@ Chromium alone. Anything else (set but empty, an empty element, another name) ex
 Lane budgets are both-engine readings (make gate-release); a Chromium-only run is faster.
 Failure history (M40 F1): a top-level --parallel or --lane run records its failures, what later
 fixed them and a run summary in <git common dir>/the-one-test-history/ (never changes the exit
-code). THE_ONE_TEST_HISTORY=0 turns it off (as does THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY_DIR
+code). THE_ONE_TEST_HISTORY=0 turns it off; THE_ONE_TEST_HISTORY_DIR
 redirects the store. Report: python -m scripts.test_history report.
 doodlebug records: every top-level run (plain pytest, --lane, --parallel) writes a results record
 into .doodlebug/results/ with doodlebug 0.2.0 or later (dbug begin before pytest, dbug record
---state after; commit that directory with your work). DOODLEBUG_RECORD=0 turns it off (as does
-THE_ONE_TEST_MAP_RAW); THE_ONE_TEST_HISTORY=0 does not. DOODLEBUG_RUN_LABEL says who ran it (for
+--state after; commit that directory with your work). DOODLEBUG_RECORD=0 turns it off;
+THE_ONE_TEST_HISTORY=0 does not. DOODLEBUG_RUN_LABEL says who ran it (for
 example agent:developer), DBUG names the executable and DOODLEBUG_TIMEOUT bounds each dbug call
 (seconds, default 30; a hung dbug costs at most twice that). It never changes the exit code.
 THE_ONE_GATE_KIND (standard or release) marks the record as a gate's: the record then carries
@@ -493,15 +489,13 @@ webkit_lane() {
 # --- Failure history recording (M40 F1 L2) ---
 # A top-level --parallel or --lane run appends its failures and a run summary to the local
 # failure store (python -m scripts.test_history; <git common dir>/the-one-test-history/).
-# Off with THE_ONE_TEST_HISTORY=0, and always off for the test-map recorders
-# (THE_ONE_TEST_MAP_RAW set). THE_ONE_TEST_HISTORY_DIR redirects the store. The recorder never
-# changes this script's exit code: every hook is guarded and runs from the repo root under a
-# time limit with all output on stderr. These helpers sit outside the lane-definition region
-# that scripts/test_map/shell_lanes.py scans.
+# Off with THE_ONE_TEST_HISTORY=0. THE_ONE_TEST_HISTORY_DIR redirects the store. The recorder
+# never changes this script's exit code: every hook is guarded and runs from the repo root under
+# a time limit with all output on stderr. These helpers sit outside the lane-definition region
+# that scripts/gate/shell_lanes.py scans.
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 history_on() {
   if [[ "${THE_ONE_TEST_HISTORY:-1}" == "0" ]]; then return 1; fi
-  if [[ -n "${THE_ONE_TEST_MAP_RAW:-}" ]]; then return 1; fi
   return 0
 }
 # history_py <args...>: run the recorder from the repo root; never fails, never writes stdout.
@@ -516,12 +510,12 @@ history_py() {
 # --- doodlebug results records (flight DD9) ---
 # Every top-level run (plain pytest, one --lane, or --parallel) captures the tested state with
 # `dbug begin` before pytest and writes a results record with `dbug record --state` after it, into
-# <repo>/.doodlebug/results/ (commit it with your work). Off with DOODLEBUG_RECORD=0 (and for the
-# test-map recorders, THE_ONE_TEST_MAP_RAW); independent of THE_ONE_TEST_HISTORY. DBUG names the
+# <repo>/.doodlebug/results/ (commit it with your work). Off with DOODLEBUG_RECORD=0; independent
+# of THE_ONE_TEST_HISTORY. DBUG names the
 # executable (tests), DOODLEBUG_TIMEOUT bounds each call (default 30 s), DOODLEBUG_RUN_LABEL says
 # who ran it. Like the history hook it never changes the exit code or stdout (all dbug output goes
 # to stderr). A hung dbug costs at most twice the timeout (begin, record). These helpers sit
-# outside the lane-definition region that scripts/test_map/shell_lanes.py scans.
+# outside the lane-definition region that scripts/gate/shell_lanes.py scans.
 dbug_tmp=""          # this run's scratch directory (state file, and the junit path if we add one)
 dbug_active=0        # 1 once a begin is due/done for this run
 dbug_ok_val=""       # memoized dbug_ok: "", 1 or 0
@@ -529,7 +523,6 @@ run_junit=""         # the single --junitxml path of a plain or lane run (absolu
 run_junit_done=0
 dbug_on() {
   if [[ "${DOODLEBUG_RECORD:-1}" == "0" ]]; then return 1; fi
-  if [[ -n "${THE_ONE_TEST_MAP_RAW:-}" ]]; then return 1; fi
   return 0
 }
 # dbug_ok: dbug is on PATH and is 0.2.0 or later. Lazy and memoized; --version is bounded.
@@ -666,31 +659,6 @@ dbug_log_whole() {
   [[ -n "$last" && "$last" != *deselected* ]]
 }
 
-# Selection file (M39 F1 L2 format): one entry per line, a test file path, a node id
-# (path::name) or a single `FULL <reason>` line; `#` comments and blank lines are ignored.
-# Fills sel_full (0/1), sel_files (assoc: path -> 1) and sel_nodes (array).
-sel_full=0
-declare -A sel_files=()
-sel_nodes=()
-parse_selection() {
-  local line
-  sel_full=0
-  sel_files=()
-  sel_nodes=()
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    line="${line#"${line%%[![:space:]]*}"}"
-    line="${line%"${line##*[![:space:]]}"}"
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    if [[ "$line" == FULL || "$line" == "FULL "* ]]; then
-      sel_full=1
-    elif [[ "$line" == *::* ]]; then
-      sel_nodes+=("$line")
-    else
-      sel_files["$line"]=1
-    fi
-  done < "$1"
-}
-
 # Capped selection file (M40 F3 DD11): the first non-blank line is `# capped`, then `# engines:`
 # (a comma list), `# query:`, optionally `# floor-cases`, and `# child 1..3` groups of item ids,
 # one per line, verbatim. Any other `#` line is a comment. Fills cap_engines, cap_floor and the
@@ -757,27 +725,13 @@ parse_capped() {
   fi
 }
 
-# Restrict the global lane_files to the selection's whole-file entries.
-intersect_selection() {
-  local kept=() f
-  for f in "${lane_files[@]}"; do
-    if [[ -n "${sel_files[$f]:-}" ]]; then kept+=("$f"); fi
-  done
-  lane_files=("${kept[@]}")
-}
-
 # ---------------------------------------------------------------------------
 # Parallel mode
 # ---------------------------------------------------------------------------
 if [[ -n "$parallel" ]]; then
   mapfile -t sched < <(schedule_lanes)
 
-  # Selection mode (M39 F1 L3, DD3/DD5): keep the lanes holding a selected file, restricted to
-  # those files, plus one selected-smoke child for the node ids. A FULL selection falls through
-  # to the normal full run.
-  sel_active=0
-  declare -A sel_count=()
-  smoke_webkit=0
+  # A --select file is a capped file (the gate's output); any other file is refused below.
   capped=0
   if [[ -n "$select_file" ]] && is_capped_file "$select_file"; then
     # Capped mode (M40 F3 DD11): the file's items run as up to three capped-N children. Its
@@ -809,45 +763,8 @@ if [[ -n "$parallel" ]]; then
       exit 0
     fi
   elif [[ -n "$select_file" ]]; then
-    parse_selection "$select_file"
-    if [[ "$sel_full" -eq 1 ]]; then
-      echo "run-tests.sh: selection is FULL ($(grep -m1 -E '^FULL( |$)' "$select_file")): running every lane"
-    else
-      sel_active=1
-      declare -A owner=()
-      declare -A claimed=()
-      kept_sched=()
-      for l in "${sched[@]}"; do
-        resolve_lane "$l" || true
-        for f in "${lane_files[@]}"; do owner["$f"]="$l"; done
-        intersect_selection
-        sel_count[$l]="${#lane_files[@]}"
-        for f in "${lane_files[@]}"; do claimed["$f"]=1; done
-        if [[ "${#lane_files[@]}" -gt 0 ]]; then kept_sched+=("$l"); fi
-      done
-      for f in "${!sel_files[@]}"; do
-        if [[ -z "${claimed[$f]:-}" ]]; then
-          echo "run-tests.sh: warning: selected file '$f' is in no canonical lane; ignored" >&2
-        fi
-      done
-      kept_nodes=()
-      for nid in "${sel_nodes[@]}"; do
-        nf="${nid%%::*}"
-        if [[ -z "${owner[$nf]:-}" ]]; then
-          echo "run-tests.sh: warning: selected node '$nid' is in no canonical lane; ignored" >&2
-          continue
-        fi
-        kept_nodes+=("$nid")
-        if webkit_lane "${owner[$nf]}" && [[ "$engines_webkit" -eq 1 ]]; then smoke_webkit=1; fi
-      done
-      sel_nodes=("${kept_nodes[@]}")
-      sched=("${kept_sched[@]}")
-      if [[ ${#sel_nodes[@]} -gt 0 ]]; then sched+=(selected-smoke); fi
-      if [[ ${#sched[@]} -eq 0 ]]; then
-        echo "run-tests.sh: no browser tests selected"
-        exit 0
-      fi
-    fi
+    echo "run-tests.sh: --select file '$select_file' is not a capped file (its first line must be '# capped')" >&2
+    exit 2
   fi
 
   if [[ "$plan" -eq 1 ]]; then
@@ -866,28 +783,15 @@ if [[ -n "$parallel" ]]; then
       done
       exit 0
     fi
-    if [[ "$sel_active" -eq 1 ]]; then
-      echo "run-tests.sh: parallel plan (selection) — up to $parallel lane(s) at a time, longest budget first, selected-smoke last"
-    else
-      echo "run-tests.sh: parallel plan — up to $parallel lane(s) at a time, longest budget first"
-    fi
+    echo "run-tests.sh: parallel plan — up to $parallel lane(s) at a time, longest budget first"
     echo "  effective TEST_TIMEOUT=${TEST_TIMEOUT}s"
     echo "  engines: ${engines_list}"
     n=1
     for l in "${sched[@]}"; do
       wk=""
-      if [[ "$l" == selected-smoke ]]; then
-        if [[ "$smoke_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
-        printf '  %d. %-10s nodes=%d%s\n' "$n" "$l" "${#sel_nodes[@]}" "$wk"
-      else
-        if webkit_lane "$l" && [[ "$engines_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
-        if [[ "$sel_active" -eq 1 ]]; then
-          printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${sel_count[$l]}" "$wk"
-        else
-          resolve_lane "$l" || true
-          printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${#lane_files[@]}" "$wk"
-        fi
-      fi
+      if webkit_lane "$l" && [[ "$engines_webkit" -eq 1 ]]; then wk=" webkit=required"; fi
+      resolve_lane "$l" || true
+      printf '  %d. %-10s budget=%ss files=%d%s\n' "$n" "$l" "${BUDGET[$l]}" "${#lane_files[@]}" "$wk"
       n=$((n + 1))
     done
     exit 0
@@ -912,7 +816,6 @@ if [[ -n "$parallel" ]]; then
     rm -f "${lane_dir:?}/fingerprint.json" "${lane_dir:?}/run.json" || true
     hist_mode=full
     hist_capped=()
-    if [[ "$sel_active" -eq 1 ]]; then hist_mode=select; fi
     # A capped run hands the file's path (never its text) to the recorder, which reads the query
     # and the items from it.
     if [[ "$capped" -eq 1 ]]; then hist_mode=capped; hist_capped=(--capped "$select_file"); fi
@@ -1017,10 +920,9 @@ if [[ -n "$parallel" ]]; then
     # missing-junit rule with an old file.
     rm -f "${lane_dir:?}/${l}.xml" "${lane_dir:?}/${l}.log" \
           "${lane_dir:?}/${l}.pgids" "${lane_dir:?}/${l}.pgids.parent-died"
-    # Child environment (env keeps the pid: it execs setsid). A lane child gets the selection
-    # file through RUN_TESTS_SELECT_FILE (its argv stays `--lane <lane> ...`); the contracts
-    # lanes and layout get THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (DD8),
-    # and only when WebKit is among the engines (M39 F4 DD1).
+    # Child environment (env keeps the pid: it execs setsid). The contracts lanes and layout
+    # get THE_ONE_REQUIRE_WEBKIT=1 unless the caller already set it (DD8), and only when WebKit
+    # is among the engines (M39 F4 DD1).
     local envs=(RUN_TESTS_PARENT_PID="$$" RUN_TESTS_PGID_FILE="$lane_dir/$l.pgids")
     local cmd=() want_webkit=0
     if [[ "$l" == capped-* ]]; then
@@ -1029,21 +931,12 @@ if [[ -n "$parallel" ]]; then
       # filter when the file is the floor fallback's.
       local -n group="cap_items_${l#capped-}"
       cmd=(-m browser "${group[@]}" -p no:cacheprovider "${pytest_args[@]}")
-      envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}" THE_ONE_TEST_ENGINES="$cap_engines")
+      envs+=(THE_ONE_TEST_ENGINES="$cap_engines")
       if [[ "$engines_webkit" -eq 1 ]]; then want_webkit=1; fi
       if [[ "$cap_floor" -eq 1 ]]; then envs+=(THE_ONE_FLOOR_CASES=1); fi
-    elif [[ "$l" == selected-smoke ]]; then
-      cmd=(-m browser "${sel_nodes[@]}" -p no:cacheprovider "${pytest_args[@]}")
-      want_webkit="$smoke_webkit"
-      envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
     else
       cmd=(--lane "$l" -p no:cacheprovider "${pytest_args[@]}")
       if webkit_lane "$l" && [[ "$engines_webkit" -eq 1 ]]; then want_webkit=1; fi
-      if [[ "$sel_active" -eq 1 ]]; then
-        envs+=(RUN_TESTS_SELECT_FILE="$select_file")
-      else
-        envs=(-u RUN_TESTS_SELECT_FILE "${envs[@]}")
-      fi
     fi
     if [[ "$want_webkit" -eq 1 && -z ${THE_ONE_REQUIRE_WEBKIT+x} ]]; then
       envs+=(THE_ONE_REQUIRE_WEBKIT=1)
@@ -1107,8 +1000,8 @@ if [[ -n "$parallel" ]]; then
       if [[ "$final" -eq 0 ]]; then final="$rc"; fi
     fi
     over=""
-    if [[ "$l" == selected-smoke || "$l" == capped-* || "$sel_active" -eq 1 ]]; then
-      # Partial lanes (and the smoke and capped children) have no budget: no over-budget warning.
+    if [[ "$l" == capped-* ]]; then
+      # A capped child has no budget: no over-budget warning.
       printf '  %-10s rc=%-3s wall=%4ss%s\n' "$l" "$rc" "${lane_wall[$l]}" "$note"
       continue
     fi
@@ -1136,7 +1029,7 @@ if [[ -n "$parallel" ]]; then
   # 0 or 1 and its log's last summary line without "deselected").
   if [[ "$dbug_active" -eq 1 ]]; then
     dbug_complete=1
-    if [[ "$capped" -ne 0 || ${#sel_nodes[@]} -gt 0 || "$engines_list" != "chromium,webkit" ]]; then
+    if [[ "$capped" -ne 0 || "$engines_list" != "chromium,webkit" ]]; then
       dbug_complete=0
     fi
     if ! dbug_args_whole; then dbug_complete=0; fi
@@ -1169,23 +1062,6 @@ if [[ -n "$lane" ]]; then
   if [[ "$list" -eq 1 ]]; then
     printf '%s\n' "${lane_files[@]}"
     exit 0
-  fi
-
-  # A --parallel --select parent hands its selection to the lane child here (the child's argv
-  # stays `--lane <lane>`); a direct `--lane` run never sees it unless the var is exported.
-  if [[ -n "${RUN_TESTS_SELECT_FILE:-}" ]]; then
-    if [[ ! -r "$RUN_TESTS_SELECT_FILE" ]]; then
-      echo "run-tests.sh: RUN_TESTS_SELECT_FILE '$RUN_TESTS_SELECT_FILE' is unreadable" >&2
-      exit 2
-    fi
-    parse_selection "$RUN_TESTS_SELECT_FILE"
-    if [[ "$sel_full" -eq 0 ]]; then
-      intersect_selection
-      if [[ ${#lane_files[@]} -eq 0 ]]; then
-        echo "run-tests.sh: lane '$lane' has no selected files in $RUN_TESTS_SELECT_FILE" >&2
-        exit 2
-      fi
-    fi
   fi
 
   echo "run-tests.sh: lane '$lane' — ${#lane_files[@]} browser test file(s)" >&2
@@ -1328,8 +1204,8 @@ if [[ "$dbug_active" -eq 1 && "$timed_out" -eq 0 ]]; then
   dbug_engines="-"
   if [[ -n "$lane" ]]; then
     dbug_engines="$engines_list"
-    if [[ ("$rc" -eq 0 || "$rc" -eq 1) && "$engines_list" == "chromium,webkit" \
-      && ${#sel_nodes[@]} -eq 0 ]] && dbug_args_whole; then
+    if [[ ("$rc" -eq 0 || "$rc" -eq 1) && "$engines_list" == "chromium,webkit" ]] \
+      && dbug_args_whole; then
       dbug_complete=1
     fi
   fi

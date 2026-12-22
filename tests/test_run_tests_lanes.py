@@ -452,13 +452,10 @@ def test_parallel_exit_codes(tmp_path: Path) -> None:
     assert "junit xml missing or empty" in proc.stdout
 
 
-# --- Selection mode and per-lane WebKit (M39 F1 L3) -------------------------------
-# `--select FILE` runs a selection (the selector's file format); a lane child learns it through
-# RUN_TESTS_SELECT_FILE, its argv stays `--lane <lane> ...`.
+# --- --select and per-lane WebKit (M39 F1 L3; sortie 32) --------------------------
+# `--select FILE` runs a capped file only (tests/test_run_tests_capped.py); any other file exits 2.
 
 RAIL = "tests/browser/test_flow_chats_list_rail.py"  # chats-list
-NOTICE = "tests/browser/test_ui_notice_contract.py"  # contracts-chat
-BADGE = "tests/browser/test_flow_narrow_rail_badge.py"  # layout
 PICKER = "tests/browser/test_flow_picker.py"  # shared
 WEBKIT_LANES = {
     "contracts-overlay",
@@ -489,31 +486,6 @@ def _plan_rows(stdout: str) -> dict[str, str]:
     return {m.group(1): m.group(2) for m in re.finditer(r"^\s+\d+\.\s+(\S+)\s+(.*)$", stdout, re.M)}
 
 
-def test_plan_select_lists_only_selected_lanes_counts_and_smoke_nodes(tmp_path: Path) -> None:
-    sel = _selection(
-        tmp_path,
-        "# base: abc",
-        RAIL,
-        NOTICE,
-        f"{BADGE}::test_x",
-        f"{PICKER}::test_skip_link_first_tab",
-    )
-    proc = _list("--parallel", "3", "--plan", "--select", str(sel))
-    assert proc.returncode == 0, proc.stderr
-    rows = _plan_rows(proc.stdout)
-    assert list(rows) == ["chats-list", "contracts-chat", "selected-smoke"]
-    assert "files=1" in rows["chats-list"] and "webkit" not in rows["chats-list"]
-    assert "files=1" in rows["contracts-chat"] and "webkit=required" in rows["contracts-chat"]
-    assert "nodes=2" in rows["selected-smoke"] and "webkit=required" in rows["selected-smoke"]
-
-
-def test_plan_select_smoke_only_needs_webkit_only_for_webkit_lane_nodes(tmp_path: Path) -> None:
-    sel = _selection(tmp_path, f"{PICKER}::test_skip_link_first_tab")
-    rows = _plan_rows(_list("--parallel", "3", "--plan", "--select", str(sel)).stdout)
-    assert list(rows) == ["selected-smoke"]
-    assert "nodes=1" in rows["selected-smoke"] and "webkit" not in rows["selected-smoke"]
-
-
 def test_plan_marks_webkit_required_on_exactly_the_contracts_lanes_and_layout() -> None:
     proc = _list("--parallel", "3", "--plan")
     assert proc.returncode == 0, proc.stderr
@@ -523,83 +495,26 @@ def test_plan_marks_webkit_required_on_exactly_the_contracts_lanes_and_layout() 
     assert len(rows) == len(LANES)
 
 
-def test_plan_select_full_and_empty(tmp_path: Path) -> None:
-    full = _selection(tmp_path / "full", "# c", "FULL harness or build file changed: Makefile")
-    proc = _list("--parallel", "3", "--plan", "--select", str(full))
-    assert proc.returncode == 0, proc.stderr
-    assert sorted(_plan_rows(proc.stdout)) == sorted(LANES)
-
-    empty = _selection(tmp_path / "empty", "# base: abc", "# warning: nothing")
-    proc = _list("--parallel", "3", "--plan", "--select", str(empty))
-    assert proc.returncode == 0
-    assert "no browser tests selected" in proc.stdout
-    assert _plan_rows(proc.stdout) == {}
-
-
-def test_select_run_starts_only_selected_lanes_then_smoke_without_budget_warnings(
-    tmp_path: Path,
-) -> None:
-    sel = _selection(tmp_path / "s", RAIL, NOTICE, f"{PICKER}::test_skip_link_first_tab")
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [RAIL],
+        [f"{PICKER}::test_skip_link_first_tab"],
+        ["FULL a rule fired"],
+        ["# base: abc"],
+    ],
+    ids=["file", "node", "full", "empty"],
+)
+def test_select_refuses_a_file_that_is_not_capped(tmp_path: Path, lines: list[str]) -> None:
+    """Sortie 32: the old selection format is gone; only a capped file is run. A refused file
+    must neither plan nor start a lane (never fall through to a full run)."""
+    sel = _selection(tmp_path / "s", *lines)
+    proc = _list("--parallel", "3", "--plan", "--select", str(sel))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "not a capped file" in proc.stderr and _plan_rows(proc.stdout) == {}
     proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "PARALLEL_RESULT rc=0" in proc.stdout and "lanes=3" in proc.stdout
-    assert "OVER BUDGET" not in proc.stdout and "budget=" not in proc.stdout.split("summary")[1]
-    started = re.findall(r"started (\S+) ", proc.stdout)
-    assert started[-1] == "selected-smoke"
-    assert sorted(started[:-1]) == ["chats-list", "contracts-chat"]
-    kids = _children(out)
-    assert set(kids) == {"chats-list", "contracts-chat", "selected-smoke"}
-    lane_args, lane_env = kids["chats-list"]
-    assert [a for a in lane_args if a.startswith("tests/")] == [RAIL]
-    assert lane_env["select"] == str(sel) and lane_env["webkit"] == "unset"
-    assert kids["contracts-chat"][1]["webkit"] == "1"
-    smoke_args, smoke_env = kids["selected-smoke"]
-    assert smoke_args[:4] == ["-m", "pytest", "-m", "browser"]
-    assert f"{PICKER}::test_skip_link_first_tab" in smoke_args
-    assert "no:cacheprovider" in smoke_args and "--tb=short" in smoke_args
-    assert any(a.startswith("--junitxml=") and a.endswith("selected-smoke.xml") for a in smoke_args)
-    assert smoke_env["select"] == "unset" and smoke_env["webkit"] == "unset"
-    for banned in ("--parallel", "--plan", "--lane", "--select"):
-        assert all(banned not in a for _, (args, _e) in kids.items() for a in args)
-
-
-def test_select_run_gives_the_smoke_child_webkit_for_a_layout_node(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", f"{BADGE}::test_x")
-    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    kids = _children(out)
-    assert set(kids) == {"selected-smoke"}
-    assert kids["selected-smoke"][1]["webkit"] == "1"
-
-
-def test_select_run_with_a_failing_lane_fails_the_run(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", RAIL, f"{PICKER}::test_skip_link_first_tab")
-    proc, _ = _run_parallel(tmp_path / "r", "--select", str(sel), FAKE_RC="1")
-    assert proc.returncode == 1
-    assert "failed=chats-list,selected-smoke" in proc.stdout
-
-
-def test_select_full_and_empty_runs(tmp_path: Path) -> None:
-    full = _selection(tmp_path / "f", "FULL a rule fired")
-    proc, out = _run_parallel(tmp_path / "fr", "--select", str(full))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    kids = _children(out)
-    assert set(kids) == set(LANES)  # exactly the normal full run, no selected-smoke
-    assert all(env["select"] == "unset" for _, env in kids.values())
-
-    empty = _selection(tmp_path / "e", "# base: abc")
-    proc, out = _run_parallel(tmp_path / "er", "--select", str(empty))
-    assert proc.returncode == 0
-    assert "no browser tests selected" in proc.stdout
+    assert proc.returncode == 2 and "not a capped file" in proc.stderr
     assert list(out.glob("args.*")) == []
-
-
-def test_select_unknown_files_are_warned_and_ignored(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", "tests/browser/test_visual_snapshots.py", RAIL)
-    proc, out = _run_parallel(tmp_path / "r", "--select", str(sel))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "test_visual_snapshots.py' is in no canonical lane" in proc.stderr
-    assert set(_children(out)) == {"chats-list"}
 
 
 def test_webkit_is_required_per_lane_in_every_parallel_run_and_a_callers_value_wins(
@@ -680,13 +595,6 @@ def test_a_chromium_only_plan_has_no_webkit_marks_and_names_the_engine(tmp_path:
     assert "webkit=required" not in proc.stdout
     assert "engines: chromium\n" in proc.stdout
     assert len(_plan_rows(proc.stdout)) == len(LANES)
-    # The selection's smoke row drops its mark too (a layout node would otherwise ask for it).
-    sel = _selection(tmp_path / "x", f"{BADGE}::test_x")
-    proc = _list("--parallel", "3", "--plan", "--select", str(sel), THE_ONE_TEST_ENGINES="chromium")
-    assert proc.returncode == 0 and "webkit" not in proc.stdout.replace("engines: chromium", "")
-    # With both engines the same selection keeps the mark.
-    proc = _list("--parallel", "3", "--plan", "--select", str(sel))
-    assert "webkit=required" in proc.stdout
 
 
 def test_both_engines_plan_is_unchanged_when_the_variable_is_stripped() -> None:
@@ -719,32 +627,6 @@ def test_a_chromium_only_parallel_run_gives_children_no_require_webkit(tmp_path:
     # A failing run keeps `failed=` last, so ci/tasks/browser.yml's sed still extracts it.
     proc, _ = _run_parallel(tmp_path / "f", FAKE_RC="1")
     assert re.search(r"engines=chromium,webkit failed=\S+\s*$", proc.stdout)
-
-
-def test_a_lane_child_reads_the_selection_only_through_the_env_var(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", RAIL)
-    for name, env, want in (
-        ("plain", {}, None),
-        ("selected", {"RUN_TESTS_SELECT_FILE": str(sel)}, [RAIL]),
-    ):
-        tmp = tmp_path / name
-        tmp.mkdir()
-        fake = tmp / "fake-python"
-        fake.write_text(FAKE_PYTHON)
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-        (tmp / "out").mkdir()
-        proc = subprocess.run(
-            ["bash", str(SCRIPT), "--lane", "chats-list"],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=_clean_env(PYTHON=str(fake), FAKE_OUT=str(tmp / "out"), TEST_TIMEOUT="60", **env),
-        )
-        assert proc.returncode == 0, proc.stderr
-        (args_file,) = (tmp / "out").glob("args.*")
-        files = [a for a in args_file.read_text().splitlines() if a.startswith("tests/")]
-        assert files == (want or sorted(_lane_files("chats-list")))
 
 
 # --- CI browser task (M26 F1 L5) ------------------------------------------------
@@ -861,21 +743,8 @@ def test_plain_pytest_list_and_unknown_lane_never_record(tmp_path: Path) -> None
 
 
 @_HISTORY_TIMEOUT
-def test_a_lane_run_with_an_exported_selection_records_as_mode_lane(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", f"{RAIL}")
-    proc, out, store_dir = _history_run(
-        tmp_path / "r", "--lane", "chats-list", RUN_TESTS_SELECT_FILE=str(sel)
-    )
-    assert proc.returncode == 0, proc.stderr
-    (run,) = _store(store_dir, "run")
-    assert run["mode"] == "lane" and run["origin"] == "lane"
-
-
-@pytest.mark.parametrize(
-    "env", [{"THE_ONE_TEST_HISTORY": "0"}, {"THE_ONE_TEST_MAP_RAW": "1"}], ids=["off", "map-raw"]
-)
-@_HISTORY_TIMEOUT
-def test_the_opt_outs_skip_the_recorder_before_python_is_called(tmp_path: Path, env) -> None:
+def test_the_opt_out_skips_the_recorder_before_python_is_called(tmp_path: Path) -> None:
+    env = {"THE_ONE_TEST_HISTORY": "0"}
     proc, out, store_dir = _history_run(tmp_path / "lane", "--lane", "chats-list", **env)
     assert proc.returncode == 0 and _calls(out) == [] and not store_dir.exists()
     proc, out, store_dir = _history_run(tmp_path / "par", "--parallel", "3", **env)
@@ -931,23 +800,6 @@ def test_a_killed_lane_in_a_finished_summary_is_recorded_killed(tmp_path: Path) 
     (run,) = _store(store_dir, "run")
     assert all(v == {"rc": 137, "status": "killed"} for v in run["lanes"].values())
     assert run["mode"] == "full"
-
-
-@_HISTORY_TIMEOUT
-def test_a_select_run_is_mode_select_and_a_full_selection_is_mode_full(tmp_path: Path) -> None:
-    sel = _selection(tmp_path / "s", RAIL)
-    _, _, store_dir = _history_run(tmp_path / "a", "--parallel", "3", "--select", str(sel))
-    (run,) = _store(store_dir, "run")
-    assert run["mode"] == "select" and set(run["lanes"]) == {"chats-list"}
-    node_sel = _selection(tmp_path / "n", RAIL, f"{PICKER}::test_skip_link_first_tab")
-    _, _, store_dir = _history_run(tmp_path / "c", "--parallel", "3", "--select", str(node_sel))
-    (run,) = _store(store_dir, "run")  # the smoke child is a lane like any other
-    assert set(run["lanes"]) == {"chats-list", "selected-smoke"}
-    assert run["lanes"]["selected-smoke"]["status"] == "ok"
-    full = _selection(tmp_path / "f", "FULL because a test says so")
-    _, _, store_dir = _history_run(tmp_path / "b", "--parallel", "3", "--select", str(full))
-    (run,) = _store(store_dir, "run")
-    assert run["mode"] == "full" and set(run["lanes"]) == set(LANES)
 
 
 @_HISTORY_TIMEOUT
@@ -1033,7 +885,7 @@ def test_the_recorder_gets_absolute_paths_because_it_runs_from_the_repo_root() -
 
 
 def test_the_history_hooks_sit_outside_the_lane_definition_region() -> None:
-    from scripts.test_map import shell_lanes
+    from scripts.gate import shell_lanes
 
     text = _script_text()
     ranges = shell_lanes.regions(text)

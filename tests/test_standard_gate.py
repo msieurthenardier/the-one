@@ -1,10 +1,12 @@
-"""The standard gate's browser half runs a capped set and fails safe (M39 F1 L6; M40 F3 L4).
+"""The standard gate's browser half runs a capped set and fails safe (M39 F1 L6; sortie 32).
 
-`scripts/standard_gate.sh` asks the selector for a capped selection (`select --cap 100`), prints
-what it picked, then calls the runner. A selector crash runs the floor alone, never the full
-browser suite and never an empty file read as "nothing selected". A stub python stands in for the
-selector (it branches on `select`, `floor` and `-c`) and a stub runner records its arguments.
-`make gate QUERY='...'` is tested through real `make` on a scratch copy of the Makefile.
+`scripts/standard_gate.sh` asks the selector for a capped selection (`python -m scripts.gate
+select --cap 100 --json`), prints the JSON's `lines` after `standard gate: `, then calls the
+runner. A selector failure (a non-zero exit, JSON that cannot be read, or `error` set) runs the
+floor alone, never the full browser suite and never an empty file read as "nothing selected". A
+stub python stands in for the selector (it branches on `select`, `floor` and `-c`) and a stub
+runner records its arguments. `make gate QUERY='...'` is tested through real `make` on a scratch
+copy of the Makefile.
 """
 
 from __future__ import annotations
@@ -16,21 +18,44 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "standard_gate.sh"
 
-COUNTS = {"floor": 30, "change": 5, "in-file": 0, "query": 0, "score": 0}
+COUNTS = {"floor": 30, "edited": 5, "ranked": 0}
+LINES = [
+    "capped: 35 item(s) of at most 100 (floor 30, edited 5, ranked 0)",
+    "engines: chromium",
+    "ranked: none (no query)",
+]
 CAPPED = {
-    "selection": {"engines_reason": ""},
     "cap": 100,
     "engines": ["chromium"],
     "query": "",
-    "full": False,
-    "full_reason": "",
+    "picker": {},
     "counts": COUNTS,
-    "warnings": [],
-    "picks": [{"item": f"tests/browser/test_a.py::test_{n}", "step": "floor"} for n in range(35)],
+    "candidates": COUNTS,
+    "count": 35,
+    "picks": [
+        {"item": f"tests/browser/test_a.py::test_{n}", "step": "floor", "reason": "r"}
+        for n in range(35)
+    ],
     "children": [],
+    "warnings": [],
+    "lines": LINES,
+    "error": None,
+}
+NOTHING = {
+    **CAPPED,
+    "counts": dict.fromkeys(COUNTS, 0),
+    "count": 0,
+    "picks": [],
+    "lines": [
+        "capped: 0 item(s) of at most 100 (floor 0, edited 0, ranked 0)",
+        "engines: chromium",
+        "ranked: none (no browser-relevant change)",
+    ],
 }
 
 
@@ -47,16 +72,18 @@ def _stubs(
     select_exit: int = 0,
     floor_exit: int = 0,
     runner_exit: int = 0,
+    raw: str | None = None,
 ) -> dict[str, str]:
     """Write the stub python and runner under *tmp_path*; return the env that wires them in.
 
     The stub python logs the ``select`` and ``floor`` argv NUL-separated (``select-argv.bin``,
-    ``floor-argv.bin``), writes ``--output`` files and prints the payload for ``select``; ``-c``
-    runs the real interpreter. The runner records its argv, ``THE_ONE_TEST_ENGINES`` and
-    ``THE_ONE_FLOOR_CASES`` (``unset`` when absent), and exits as told."""
+    ``floor-argv.bin``), writes ``--output`` files and prints the payload for ``select`` (or the
+    *raw* text, to model JSON that cannot be read); ``-c`` runs the real interpreter. The runner
+    records its argv, ``THE_ONE_TEST_ENGINES`` and ``THE_ONE_FLOOR_CASES`` (``unset`` when
+    absent), and exits as told."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     payload_file = tmp_path / "payload.json"
-    payload_file.write_text(json.dumps(payload or {}), encoding="utf-8")
+    payload_file.write_text(raw if raw is not None else json.dumps(payload or {}), encoding="utf-8")
     fake_python = _exe(
         tmp_path / "fakepython",
         f"""#!/usr/bin/env bash
@@ -107,6 +134,7 @@ def _run(
     runner_exit: int = 0,
     query: str | None = None,
     engines_env: str | None = None,
+    raw: str | None = None,
 ):
     env = {
         **_clean_env(),
@@ -116,6 +144,7 @@ def _run(
             select_exit=select_exit,
             floor_exit=floor_exit,
             runner_exit=runner_exit,
+            raw=raw,
         ),
     }
     if query is not None:
@@ -151,6 +180,14 @@ def _no_gate_full(done) -> None:
     """No line of any gate output names the retired target or asks for another gate."""
     assert "gate-full" not in done.stdout + done.stderr
     assert "before merge" not in done.stdout
+    assert "FULL" not in done.stdout
+
+
+def test_the_script_has_no_full_branch_and_calls_the_new_selector() -> None:
+    text = SCRIPT.read_text(encoding="utf-8")
+    for retired in ("FULL", "full_kind", "full_reason", "test_map"):
+        assert retired not in text, retired
+    assert "-m scripts.gate select" in text and "-m scripts.gate floor" in text
 
 
 def test_a_selector_crash_with_a_passing_floor_exits_1_and_ends_on_the_selector_failed_line(
@@ -181,22 +218,37 @@ def test_a_crash_with_a_failing_floor_run_returns_the_runners_code(tmp_path: Pat
 def test_a_selection_json_the_gate_cannot_read_runs_the_floor_alone_and_fails_with_that_reason(
     tmp_path: Path,
 ) -> None:
-    done = _run(tmp_path, {"picks": []})  # no "counts", "cap" or "engines"
-    assert (
-        "standard gate: the selector failed (selection JSON unreadable); running the floor alone"
-        in done.stdout
-    )
-    assert _runner(tmp_path, "cases") == "1"
-    assert done.returncode == 1  # the floor passed
-    assert done.stdout.strip().splitlines()[-1] == FAILED_END.format(
-        reason="selection JSON unreadable"
-    )
-    _no_gate_full(done)
+    reason = "selection JSON unreadable"
+    for n, kwargs in enumerate(({"payload": {"picks": []}}, {"raw": "not json {"})):
+        where = tmp_path / str(n)
+        done = _run(where, **kwargs)  # no "counts", "lines" or "engines"; or not JSON at all
+        assert f"standard gate: the selector failed ({reason}); running the floor alone" in (
+            done.stdout
+        )
+        assert _runner(where, "cases") == "1" and _runner(where, "env") == "chromium,webkit"
+        assert done.returncode == 1  # the floor passed
+        assert done.stdout.strip().splitlines()[-1] == FAILED_END.format(reason=reason)
+        _no_gate_full(done)
     failing = _run(tmp_path / "failing", {"picks": []}, runner_exit=6)
     assert failing.returncode == 6  # the runner's own code
-    assert failing.stdout.strip().splitlines()[-1] == FAILED_END.format(
-        reason="selection JSON unreadable"
-    )
+    assert failing.stdout.strip().splitlines()[-1] == FAILED_END.format(reason=reason)
+
+
+def test_a_selection_with_error_set_runs_the_floor_alone_and_names_the_error(
+    tmp_path: Path,
+) -> None:
+    reason = "selector error: RuntimeError: kaput"
+    payload = {**CAPPED, "error": "RuntimeError: kaput"}  # the capped fields are not trusted
+    done = _run(tmp_path, payload, engines_env="chromium")
+    assert done.returncode == 1  # the floor passed, but it does not gate the change
+    assert f"standard gate: the selector failed ({reason}); running the floor alone" in done.stdout
+    assert done.stdout.strip().splitlines()[-1] == FAILED_END.format(reason=reason)
+    assert "standard gate: capped:" not in done.stdout  # its lines are not printed
+    assert _runner(tmp_path, "cases") == "1" and _runner(tmp_path, "env") == "chromium,webkit"
+    _no_gate_full(done)
+    failing = _run(tmp_path / "failing", payload, runner_exit=5)
+    assert failing.returncode == 5  # the runner's own code
+    assert failing.stdout.strip().splitlines()[-1] == FAILED_END.format(reason=reason)
 
 
 def test_the_floor_fallback_failing_fails_the_gate_and_calls_no_runner(tmp_path: Path) -> None:
@@ -204,6 +256,28 @@ def test_the_floor_fallback_failing_fails_the_gate_and_calls_no_runner(tmp_path:
     assert done.returncode == 4
     assert "standard gate: the floor fallback failed (exit 4)" in done.stdout
     assert not (tmp_path / "runner-args.txt").exists()
+
+
+def test_a_run_prints_the_selectors_lines_then_the_runner_then_the_ran_line(
+    tmp_path: Path,
+) -> None:
+    done = _run(tmp_path, CAPPED, runner_exit=5)
+    assert done.returncode == 5  # the runner's own code
+    lines = done.stdout.splitlines()
+    for entry in LINES:
+        assert f"standard gate: {entry}" in lines
+    assert lines[:3] == [f"standard gate: {entry}" for entry in LINES]
+    assert lines[-1] == (
+        "standard gate: ran 35 browser test item(s) (floor 30, edited 5, ranked 0); "
+        "nothing more to run"
+    )
+    assert lines.index("runner output") == len(lines) - 2
+    _no_gate_full(done)
+    assert "the selector failed" not in done.stdout
+    assert _runner(tmp_path, "kind") == "standard"
+    assert _runner(tmp_path, "cases") == "unset"  # the capped set, not the floor alone
+    ok = _run(tmp_path / "ok", CAPPED)
+    assert ok.returncode == 0 and ok.stdout.splitlines()[-1].endswith("nothing more to run")
 
 
 def test_the_selector_is_asked_for_the_cap_and_the_file_goes_to_the_runner(
@@ -216,84 +290,64 @@ def test_the_selector_is_asked_for_the_cap_and_the_file_goes_to_the_runner(
     assert not [a for a in argv if a.startswith("--query")]  # no query, no argument
     args = _args(tmp_path)
     assert "--select" in args and args[args.index("--select") + 1].endswith("selection.txt")
+    assert args[:2] == ["--parallel", "3"] and "--cap" not in args
 
 
-def test_the_per_step_line_names_edited_second_and_prints_the_engines_and_the_query(
-    tmp_path: Path,
-) -> None:
-    payload = {**CAPPED, "query": "the chat composer", "warnings": ["map is stale"]}
-    done = _run(tmp_path, payload, query="the chat composer")
-    # COUNTS is the older JSON form (no "edited" key): it prints "edited 0"
-    assert (
-        "standard gate: capped: 35 item(s) of at most 100 "
-        "(floor 30, edited 0, change 5, in-file 0, query 0, score 0)" in done.stdout
-    )
-    assert "standard gate: warning: map is stale" in done.stdout
-    assert "standard gate: engines: chromium\n" in done.stdout
-    assert "standard gate: query: the chat composer" in done.stdout
-    assert "FULL" not in done.stdout
-
-
-def test_the_per_step_line_carries_the_edited_count_of_the_new_json_form(tmp_path: Path) -> None:
-    counts = {"floor": 26, "edited": 7, "change": 30, "in-file": 0, "query": 30, "score": 0}
-    done = _run(tmp_path, {**CAPPED, "counts": counts})
-    assert "(floor 26, edited 7, change 30, in-file 0, query 30, score 0)" in done.stdout
-
-
-def test_no_query_prints_no_query_line(tmp_path: Path) -> None:
-    done = _run(tmp_path, CAPPED)
-    assert "standard gate: query:" not in done.stdout
-
-
-RANKED = {
-    "name": "doodlebug",
-    "version": "0.2.0",
-    "mode": "fused",
-    "ranked": 260,
-    "without_vectors": 3,
-    "reason": "",
-    "quota": [8, 6, 4],
-}
-
-
-def test_the_picker_line_follows_the_query_line_when_doodlebug_ranked(tmp_path: Path) -> None:
-    payload = {**CAPPED, "query": "the chat composer", "picker": RANKED}
-    done = _run(tmp_path, payload, query="the chat composer")
+def test_every_line_is_printed_with_the_prefix_in_the_selectors_order(tmp_path: Path) -> None:
+    entries = [
+        "warning: history is off",
+        "capped: 35 item(s) of at most 100 (floor 30, edited 5, ranked 0)",
+        "left out: ranked 3 file(s) not reached of 40",
+        "engines: chromium,webkit (engine harness changed: tests/browser/_ui_engines.py)",
+        "query: the chat composer",
+        "ranked: doodlebug 0.4.0 (fused), 40 files",
+    ]
+    payload = {**CAPPED, "engines": ["chromium", "webkit"], "lines": entries}
+    done = _run(tmp_path, payload, query="the chat composer", engines_env="chromium")
     lines = done.stdout.splitlines()
-    at = lines.index("standard gate: query: the chat composer")
-    assert lines[at + 1] == (
-        "standard gate: picker: doodlebug 0.2.0 (fused), 260 files ranked, 3 without vectors"
+    assert lines[: len(entries)] == [f"standard gate: {e}" for e in entries]
+    assert _runner(tmp_path, "env") == "chromium,webkit"  # the JSON wins over the caller
+    _run(tmp_path / "b", CAPPED, engines_env="chromium,webkit")
+    assert _runner(tmp_path / "b", "env") == "chromium"
+
+
+def test_the_ran_line_carries_the_step_counts_of_the_selection(tmp_path: Path) -> None:
+    counts = {"floor": 26, "edited": 7, "ranked": 30}
+    done = _run(tmp_path, {**CAPPED, "counts": counts, "count": 63})
+    assert done.stdout.splitlines()[-1] == (
+        "standard gate: ran 63 browser test item(s) (floor 26, edited 7, ranked 30); "
+        "nothing more to run"
     )
 
 
-def test_the_picker_line_says_none_and_why_when_doodlebug_did_not_rank(tmp_path: Path) -> None:
-    picker = {**RANKED, "name": "none", "version": "", "mode": "", "ranked": 0, "quota": []}
-    payload = {**CAPPED, "query": "q", "picker": {**picker, "reason": "dbug not found"}}
-    done = _run(tmp_path, payload, query="q")
-    lines = done.stdout.splitlines()
-    assert lines[lines.index("standard gate: query: q") + 1] == (
-        "standard gate: picker: none (dbug not found)"
-    )
+def test_nothing_selected_says_why_calls_no_runner_and_exits_zero(tmp_path: Path) -> None:
+    done = _run(tmp_path, NOTHING)
     assert done.returncode == 0
-
-
-def test_the_picker_line_stands_where_the_query_line_would_be_with_no_query(
-    tmp_path: Path,
-) -> None:
-    picker = {**RANKED, "name": "none", "ranked": 0, "reason": "no query"}
-    done = _run(tmp_path, {**CAPPED, "picker": picker})
     lines = done.stdout.splitlines()
-    assert "standard gate: query:" not in done.stdout
-    at = next(n for n, ln in enumerate(lines) if ln.startswith("standard gate: engines:"))
-    assert lines[at + 1] == "standard gate: picker: none (no query)"
+    assert lines[-1] == "standard gate: no browser tests selected (no browser-relevant change)"
+    assert "standard gate: ranked: none (no browser-relevant change)" in lines
+    assert not (tmp_path / "runner-args.txt").exists()
+    assert "ran 0" not in done.stdout
+    _no_gate_full(done)
 
 
-def test_a_selection_json_without_a_picker_prints_no_picker_line_and_still_runs(
+def test_nothing_selected_after_a_query_gives_the_rankers_reason(tmp_path: Path) -> None:
+    payload = {**NOTHING, "lines": [*NOTHING["lines"][:2], "ranked: none (dbug not found)"]}
+    done = _run(tmp_path, payload, query="q")
+    assert done.returncode == 0
+    assert (
+        done.stdout.splitlines()[-1] == "standard gate: no browser tests selected (dbug not found)"
+    )
+    assert not (tmp_path / "runner-args.txt").exists()
+
+
+def test_nothing_selected_with_no_ranked_line_still_says_so_and_exits_zero(
     tmp_path: Path,
 ) -> None:
-    done = _run(tmp_path, CAPPED)
-    assert done.returncode == 0 and "picker:" not in done.stdout
-    assert _runner(tmp_path, "cases") == "unset"  # the capped path, not the floor fallback
+    done = _run(tmp_path, {**NOTHING, "lines": ["capped: 0 item(s) of at most 100"]})
+    assert done.returncode == 0
+    assert done.stdout.splitlines()[-1].startswith("standard gate: no browser tests selected (")
+    assert not (tmp_path / "runner-args.txt").exists()
 
 
 def test_the_runner_is_told_the_kind_on_the_capped_path_and_the_floor_alone_path(
@@ -304,156 +358,6 @@ def test_the_runner_is_told_the_kind_on_the_capped_path_and_the_floor_alone_path
     _run(tmp_path / "floor", select_exit=3)
     assert _runner(tmp_path / "floor", "kind") == "standard"
     assert _runner(tmp_path / "floor", "cases") == "1"
-
-
-def test_the_exported_engines_equal_the_selections(tmp_path: Path) -> None:
-    payload = {
-        **CAPPED,
-        "engines": ["chromium", "webkit"],
-        "selection": {"engines_reason": "engine harness changed: tests/browser/_ui_engines.py"},
-    }
-    done = _run(tmp_path, payload, engines_env="chromium")
-    assert (
-        "standard gate: engines: chromium,webkit (engine harness changed: "
-        "tests/browser/_ui_engines.py)" in done.stdout
-    )
-    assert _runner(tmp_path, "env") == "chromium,webkit"
-    _run(tmp_path / "b", CAPPED, engines_env="chromium,webkit")  # the JSON wins over the caller
-    assert _runner(tmp_path / "b", "env") == "chromium"
-
-
-def _full(kind: str | None, reason: str, **over) -> dict:
-    """A capped JSON of a FULL change; ``kind`` None leaves `full_kind` out (an older selector)."""
-    payload = {**CAPPED, "full": True, "full_reason": reason, **over}
-    if kind is not None:
-        payload["full_kind"] = kind
-    return payload
-
-
-TAIL = "; the full suite next runs at the release gate"
-
-
-def test_a_full_change_of_each_kind_says_what_runs_before_and_what_ran_last_and_keeps_the_code(
-    tmp_path: Path,
-) -> None:
-    for kind, tail in (("harness", TAIL), ("unmapped", TAIL), ("change", TAIL), ("map", "")):
-        for engines in (["chromium"], ["chromium", "webkit"]):
-            where = tmp_path / f"{kind}-{len(engines)}"
-            joined = ",".join(engines)
-            payload = _full(kind, f"because {kind}", engines=engines)
-            done = _run(where, payload, runner_exit=5)
-            assert done.returncode == 5, (kind, done.stdout)  # the runner's own exit code
-            before = (
-                f"standard gate: FULL change (because {kind}): running the capped set in {joined}"
-            )
-            after = (
-                f"standard gate: FULL change (because {kind}): ran the capped set in {joined}{tail}"
-            )
-            lines = done.stdout.splitlines()
-            assert lines[-1] == after
-            assert lines.index(before) < lines.index("runner output") < lines.index(after)
-            assert _runner(where, "env") == joined
-            _no_gate_full(done)
-            assert "the selector failed" not in done.stdout
-    # and the same change with a runner that passes exits zero, its line last
-    done = _run(tmp_path / "pass", _full("harness", "harness: scripts/run-tests.sh"))
-    assert done.returncode == 0
-    assert done.stdout.splitlines()[-1] == (
-        "standard gate: FULL change (harness: scripts/run-tests.sh): ran the capped set in "
-        "chromium" + TAIL
-    )
-
-
-def test_the_full_line_follows_the_kind_never_the_words_of_the_reason(tmp_path: Path) -> None:
-    # a `map` reason that sounds like a harness change, and the reverse
-    done = _run(tmp_path, _full("map", "harness or build file changed: Makefile"))
-    assert done.stdout.splitlines()[-1].endswith("ran the capped set in chromium")
-    done = _run(tmp_path / "b", _full("harness", "no usage map at x (make test-map builds one)"))
-    assert done.stdout.splitlines()[-1].endswith("ran the capped set in chromium" + TAIL)
-
-
-def test_a_full_json_with_no_kind_is_worded_like_a_harness_change_and_does_not_fail(
-    tmp_path: Path,
-) -> None:
-    for n, payload in enumerate((_full(None, "old"), _full(None, "old", full_kind=None))):
-        done = _run(tmp_path / str(n), payload)
-        assert done.returncode == 0
-        assert done.stdout.splitlines()[-1] == (
-            "standard gate: FULL change (old): ran the capped set in chromium" + TAIL
-        )
-        assert "the selector failed" not in done.stdout
-
-
-def test_a_selector_error_runs_the_capped_set_given_and_never_passes(tmp_path: Path) -> None:
-    reason = "selector error: RuntimeError: kaput"
-    done = _run(tmp_path, _full("error", reason))
-    assert done.returncode == 1  # the runner passed, but what ran does not gate the change
-    lines = done.stdout.splitlines()
-    assert lines[-1] == FAILED_END.format(reason=reason)
-    before = f"standard gate: the selector failed ({reason}): running the capped set it gave"
-    assert lines.index(before) < lines.index("runner output")
-    assert _runner(tmp_path, "cases") == "unset"  # the capped set given, not the floor alone
-    assert "--cap" not in _args(tmp_path) and "--select" in _args(tmp_path)
-    _no_gate_full(done)
-    failing = _run(tmp_path / "failing", _full("error", reason), runner_exit=5)
-    assert failing.returncode == 5  # the runner's own code
-    assert failing.stdout.splitlines()[-1] == FAILED_END.format(reason=reason)
-
-
-def test_a_selector_error_with_zero_picks_exits_1_and_calls_no_runner(tmp_path: Path) -> None:
-    reason = "selector error: RuntimeError: kaput"
-    payload = _full("error", reason, picks=[], counts=dict.fromkeys(COUNTS, 0))
-    done = _run(tmp_path, payload)
-    assert done.returncode == 1
-    assert done.stdout.splitlines()[-1] == FAILED_END.format(reason=reason)
-    assert not (tmp_path / "runner-args.txt").exists()
-    _no_gate_full(done)
-
-
-LEFT_OUT = "left out: change 2,170 of 2,244, query short: 12 of reserve 30"
-
-
-def test_left_out_prints_right_after_capped_and_the_full_line_stays_last(tmp_path: Path) -> None:
-    payload = _full("harness", "harness: scripts/run-tests.sh", query="q", left_out=LEFT_OUT)
-    done = _run(tmp_path, payload, query="q")
-    lines = done.stdout.splitlines()
-    at = next(n for n, ln in enumerate(lines) if ln.startswith("standard gate: capped:"))
-    assert lines[at + 1] == f"standard gate: {LEFT_OUT}"
-    assert lines[at + 2].startswith("standard gate: engines:")
-    assert (
-        lines[-1].startswith("standard gate: FULL change (") and "ran the capped set" in lines[-1]
-    )
-    assert lines.index(f"standard gate: {LEFT_OUT}") < lines.index("runner output")
-
-
-def test_no_left_out_line_when_the_json_has_none(tmp_path: Path) -> None:
-    for payload in (CAPPED, {**CAPPED, "left_out": None}):
-        assert "left out:" not in _run(tmp_path, payload).stdout
-
-
-def test_zero_picks_calls_no_runner_and_exits_zero(tmp_path: Path) -> None:
-    payload = {**CAPPED, "picks": [], "counts": dict.fromkeys(COUNTS, 0)}
-    done = _run(tmp_path, payload)
-    assert done.returncode == 0
-    assert "standard gate: no browser tests selected" in done.stdout
-    assert not (tmp_path / "runner-args.txt").exists()
-
-
-def test_zero_picks_on_a_full_change_exits_1_calls_no_runner_and_says_the_floor_is_missing(
-    tmp_path: Path,
-) -> None:
-    for kind in ("harness", "unmapped", "change", "map"):
-        where = tmp_path / kind
-        payload = _full(kind, f"because {kind}", picks=[], counts=dict.fromkeys(COUNTS, 0))
-        done = _run(where, payload)
-        assert done.returncode == 1
-        assert done.stdout.splitlines()[-1] == (
-            f"standard gate: FULL change (because {kind}): it selected no browser tests, so "
-            "nothing ran and the floor is missing"
-        )
-        assert "ran the capped set" not in done.stdout
-        assert not (where / "runner-args.txt").exists()
-        _no_gate_full(done)
 
 
 QUERIES = [
@@ -538,6 +442,9 @@ def test_gate_help_text_describes_the_capped_gate() -> None:
     line = next(ln for ln in text.splitlines() if ln.startswith("gate: ##"))
     assert "at most 100 browser tests" in line and "QUERY=" in line
     assert "gate-full" not in line and "closes every leg, flight, sortie and squawk" in line
+    assert "doodlebug's ranking" in line and "edited tests" in line and "the floor" in line
+    for gone in ("FULL", "30 slots", "the code it touches", "test map"):
+        assert gone not in line, gone
     release = next(ln for ln in text.splitlines() if ln.startswith("gate-release: ##"))
     assert "before a release tag" in release
 
@@ -573,6 +480,26 @@ def test_the_release_gate_runs_every_browser_lane_in_both_engines_and_passes_the
     kinded = [ln for ln in out.splitlines() if "THE_ONE_GATE_KIND" in ln]
     assert len(kinded) == 1 and "test-browser" in kinded[0], kinded
     assert "THE_ONE_GATE_KIND=release" in kinded[0] and "test-unit" not in kinded[0]
+
+
+@pytest.mark.parametrize("target", ["test-map", "test-map-per-test"])
+def test_make_test_map_targets_are_stubs_that_start_nothing(target: str) -> None:
+    """Sortie 32: the map is retired. Run for real (a `make -n` would not run the recipe)."""
+    done = subprocess.run(
+        ["make", target],
+        cwd=REPO,
+        env=_clean_env(),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert "test-map is retired (sortie 32)" in done.stdout
+    assert "pytest" not in done.stdout + done.stderr and "playwright" not in done.stdout.lower()
+    text = (REPO / "Makefile").read_text(encoding="utf-8")
+    assert f".PHONY: {target}" in text and "TEST_MAP_DURATIONS" not in text
+    assert "scripts.test_map" not in text
 
 
 def test_make_gate_full_is_a_stub_that_points_at_the_release_gate_and_starts_nothing() -> None:

@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-import sys
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
-from scripts.test_history import catalog, common, freshness, record, report
+from scripts.test_history import aliases, catalog, common, record, report, store
 
 MAX_LINES = 20
 
 
-def render_summary(result: catalog.SyncResult, fresh: freshness.Result | None = None) -> str:
+def alias_index(directory: Path | None, found: Iterable[dict[str, Any]] = ()) -> aliases.Index:
+    """The alias index over the history store's aliases and the *found* ones of a sync."""
+    return aliases.build_index([*aliases.store_aliases(store.read_all(directory)), *found])
+
+
+def render_summary(result: catalog.SyncResult) -> str:
     cat = result.catalog
     recs = list(cat.records.values())
     collected = [r for r in recs if r["collected"]]
@@ -37,33 +43,10 @@ def render_summary(result: catalog.SyncResult, fresh: freshness.Result | None = 
     if len(minted) > MAX_LINES:
         lines.append(f"  ... and {len(minted) - MAX_LINES} more")
     lines.append(f"tombstones held: {len(cat.header.get('tombstones') or [])}")
-    lines += freshness_lines(fresh)
     if cat.header.get("collect_pending"):
         lines.append("collect pending: the next collecting sync will collect")
     lines += [f"note: {n}" for n in result.notes]
     return "\n".join(lines) + "\n"
-
-
-annotate = freshness.annotate  # canonical import: freshness (convenience re-export)
-
-
-def freshness_lines(res: freshness.Result | None) -> list[str]:
-    if res is None:
-        return []
-    counts = ", ".join(f"{s} {res.counts.get(s, 0)}" for s in freshness.STATUSES)
-    lines = [f"code: {counts}"]
-    if res.store_commit:
-        lines.append(
-            f"per-test store: {res.store_commit[:8]}, {res.behind} commit(s) behind the base; "
-            f"{len(res.added)} app file(s) added since; "
-            f"{len(res.harness_changed)} harness file(s) changed"
-        )
-    stale = sorted(i for i, s in res.statuses.items() if s == "stale")
-    lines += [f"  stale: {i}" for i in stale[:MAX_LINES]]
-    if len(stale) > MAX_LINES:
-        lines.append(f"  ... and {len(stale) - MAX_LINES} more")
-    lines += [f"note: {n}" for n in res.notes]
-    return lines
 
 
 def render_show(rec: dict, seconds: dict[str, float], row: dict | None) -> str:
@@ -73,10 +56,7 @@ def render_show(rec: dict, seconds: dict[str, float], row: dict | None) -> str:
     if row is None:
         lines.append("report: no row (not collected)")
     else:
-        lines.append(
-            f"report: score {row['score']}, catches {row['catches']}, flakes {row['flakes']}, "
-            f"full runs passed {row['full_runs']}"
-        )
+        lines.append(f"report: failures {row['failures']}, open {row['open']}")
     return "\n".join(lines) + "\n"
 
 
@@ -89,15 +69,12 @@ def run(
     result = catalog.sync(repo, directory, force_collect=force and action == "sync")
     if action == "sync":
         return 0, "".join(f"note: {n}\n" for n in result.notes) + result.cost_line() + "\n"
-    fresh = annotate(repo, result, directory)
-    if fresh is not None and fresh.warning:
-        print(fresh.warning, file=sys.stderr)
     if action == "summary":
-        return 0, render_summary(result, fresh)
+        return 0, render_summary(result)
     rec = result.catalog.records.get(ident or "")
     if rec is None:
         return 2, f"unknown test id: {ident}\n"
-    index = freshness.alias_index(directory, result.aliases)
+    index = alias_index(directory, result.aliases)
     live = {r["test"] for r in result.catalog.records.values() if r["collected"]}
     seconds = catalog.durations_by_engine(rec, record.read_durations(directory), index, live)
     data = report.build(

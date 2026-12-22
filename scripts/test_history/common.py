@@ -1,4 +1,4 @@
-"""Small shared helpers: timestamps, engines, the repo's state, the usage stores."""
+"""Small shared helpers: timestamps, engines, the repo's state."""
 
 from __future__ import annotations
 
@@ -8,8 +8,6 @@ import re
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
-
-from scripts.test_history import classify
 
 KEEP_PREFIXES = ("the_one/", "tests/", "scripts/", "evals/")
 CATALOG_DIRNAME = "catalog"
@@ -110,12 +108,24 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def usage_for(repo: Path) -> classify.Usage:
-    """The per-test and file-level usage stores of Mission 39, loaded once."""
-    from scripts.test_map import store as map_store
+def _ref_exists(repo: Path, ref: str) -> bool:
+    return git(repo, "rev-parse", "--verify", "-q", ref) not in (None, "")
 
-    common = common_dir(repo)
-    return classify.Usage.load(map_store.per_test_path(common), map_store.map_path(common))
+
+def main_ref(repo: Path) -> str | None:
+    """The newer of ``main`` and ``origin/main`` (origin when main is its ancestor)."""
+    has_local = _ref_exists(repo, "refs/heads/main")
+    has_origin = _ref_exists(repo, "refs/remotes/origin/main")
+    if has_origin and has_local:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", "main", "origin/main"],
+            capture_output=True,
+            check=False,
+        )
+        return "origin/main" if done.returncode == 0 else "main"
+    if has_origin:
+        return "origin/main"
+    return "main" if has_local else None
 
 
 def repo_state(repo: Path) -> dict:

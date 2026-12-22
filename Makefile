@@ -233,9 +233,6 @@ UNIT_TEST_TIMEOUT ?= 120
 # it on the command line with both. A caller's own `THE_ONE_TEST_ENGINES` in the shell beats this
 # default (and `make gate` still runs both engines when the selector asks).
 THE_ONE_TEST_ENGINES ?= chromium
-# A pool-on, Chromium-only --parallel junit directory for `make test-map` to take per-file
-# durations from (M39 F4 DD7); empty records the map's own timings.
-TEST_MAP_DURATIONS ?=
 
 test-unit: ## Run unit tests only host-native, in parallel (UNIT_WORKERS=0 for serial; excludes browser, live, pixel, requires_bwrap)
 	# Keep this -m in sync with pyproject.toml addopts' default-deselect set.
@@ -252,14 +249,12 @@ test-browser: ## Run all browser lanes 3 at a time, Chromium only unless THE_ONE
 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) bash scripts/run-tests.sh --parallel 3 --tb=short
 
 .PHONY: test-map
-test-map: ## Record which code each browser test file runs into the local test map, Chromium only (refuses a changed the_one/; about an hour; TEST_MAP_DURATIONS=<junit dir> for per-file durations)
-	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) $(PY) -m scripts.test_map record $(if $(TEST_MAP_DURATIONS),--durations-from $(TEST_MAP_DURATIONS))
+test-map: ## Retired (sortie 32): the test map is gone; prints that and exits 2 without running anything
+	@echo "test-map is retired (sortie 32)"; exit 2
 
 .PHONY: test-map-per-test
-test-map-per-test: ## Record per-test usage of every test that can spawn a server into per-test.json.gz, Chromium only (refuses a changed the_one/; about an hour; the map itself is untouched)
-	@$(MAKE) --no-print-directory _ensure-playwright
-	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) $(PY) -m scripts.test_map record --per-test
+test-map-per-test: ## Retired (sortie 32): the test map is gone; prints that and exits 2 without running anything
+	@echo "test-map is retired (sortie 32)"; exit 2
 
 .PHONY: gate
 GATE_SELECT_ARGS ?=
@@ -267,7 +262,7 @@ GATE_SELECT_ARGS ?=
 # export, so the raw text is copied to GATE_QUERY and the recipe sets QUERY from it inline.
 GATE_QUERY := $(value QUERY)
 export GATE_QUERY
-gate: ## Standard gate, closes every leg, flight, sortie and squawk; Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (floors, the change's edited tests, the code it touches, 30 slots reserved for the query); QUERY='...' describes the change; a FULL change closes on this capped set too
+gate: ## Standard gate, closes every leg, flight, sortie and squawk; Chromium only unless the selector asks for both: unit tests in full, then at most 100 browser tests (the floor when app or harness code changed, the change's edited tests, doodlebug's ranking for the query); QUERY='...' describes the change; with no query or no doodlebug only the floor and the edited tests run
 	$(MAKE) test-unit
 	@$(MAKE) --no-print-directory _ensure-playwright
 	PYTHON=$(PY) THE_ONE_TEST_ENGINES=$(THE_ONE_TEST_ENGINES) GATE_SELECT_ARGS="$(GATE_SELECT_ARGS)" QUERY="$$GATE_QUERY" bash scripts/standard_gate.sh
