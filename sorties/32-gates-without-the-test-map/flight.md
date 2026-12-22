@@ -1,6 +1,6 @@
 # Sortie: Gates without the test map
 
-**Status**: planning
+**Status**: in-flight
 
 ## Charter
 
@@ -66,8 +66,8 @@ Give the standard gate a selection that needs no test map: for a browser-relevan
 
 **DD4. Map-free path picks are not kept (recorded trade-off).** Today's rule table also picks by path without the map: the CSS rules give the `contracts-*` and `layout` lanes, `index.html` gives `routing` and `layout`, embeddings data gives `knowledge`, the model catalog gives `providers`, `widget-frame.js` gives the widget lanes, and `importers`, `refs`, `fixture-refs` and `script-refs` give the files that import or name a changed helper. These go: the operator's rule is floor, edited, ranked, and a query that names the change lets doodlebug find those files. `shell_lanes` stays only as the guard the `run-tests.sh` tests use (DD10). CLAUDE.md's "a lane-definition-only edit of `scripts/run-tests.sh` is not a FULL change" goes with FULL. Also lost: `script-refs` (browser tests that name a `scripts/*.py`, such as `scripts/webkitgtk_probe.py`); a change to such a script alone is neither floor-triggering nor browser-relevant, so the ranked step does not run for it and the release gate is its browser check.
 
-**DD5. No query, or no doodlebug: floor and edited only.** When `QUERY` is empty, `dbug` is not installed, or doodlebug errors or times out, the ranked step adds nothing; the gate still runs and passes on what it ran. Today's `picker:` line becomes a `ranked:` line, one of exactly:
-- `ranked: doodlebug <version>, <mode>, <K> files ranked` (it ran; `<mode>` is doodlebug's `query.mode`, e.g. `fused`)
+**DD5. No query, or no doodlebug: floor and edited only.** When `QUERY` is empty, `dbug` is not installed, or doodlebug errors or times out, the ranked step adds nothing; the gate still runs and passes on what it ran. Today's `picker:` line becomes a `ranked:` line, one of exactly (wording settled at leg 1's design review; leg 1 AC6 is authoritative):
+- `ranked: doodlebug <version> (<mode>), <K> files ranked, <W> without vectors` (it ran; `<mode>` is doodlebug's `query.mode`, e.g. `fused`)
 - `ranked: none (no query)`
 - `ranked: none (no browser-relevant change)`
 - `ranked: none (doodlebug not installed)` (the picker's `dbug not found`)
@@ -105,13 +105,13 @@ A selection with no items runs the unit tier only and prints `standard gate: no 
 
 **DD11. Verification.** Each leg ends on `make gate` with a `QUERY`, run by a Developer. At the end of leg 2 a Developer runs `THE_ONE_TEST_NETNS=1 TEST_TIMEOUT=3600 make test-browser PYTHON=.venv/bin/python` (every lane, Chromium; it writes a doodlebug record to the worktree's `.doodlebug/results/`, committed with the leg, and a history run record to the shared store in the git common dir), because leg 2 edits the browser conftest, `_app_spawn.py` and `_app_pool.py`, which every browser test goes through; the conftest is an engine-harness path, so leg 2's standard gate already runs its floor in both engines. `make gate-release` stays a pre-release gate (squawk 0259). No HAT: no user-facing surface; the gate's new lines are given verbatim in DD5 and DD12 and appear in the PR.
 
-**DD12. The gate's output.**
-- `capped:` keeps its shape with per-step counts: `capped: N items (floor F, edited E, ranked R); engines <list> (<why>)`.
-- `left out:` now means what the steps could have taken and did not: edited functions over `EDITED_MAX`, and ranked files doodlebug listed that the cap did not reach: `left out: edited X, ranked files Y (of Z ranked)`.
-- The step name is `ranked` (today `query`, reason prefix `query:`); each pick's reason reads `floor:<entry>`, `edited:<file>` or `ranked:<rank>`.
+**DD12. The gate's output.** (Exact wording settled at leg 1's design review; leg 1 AC1, AC6, AC12 and step 5 are authoritative where they differ from the sketches below.)
+- `capped:` keeps its shape with per-step counts: `capped: N item(s) of at most 100 (floor F, edited E, ranked R)`; the `engines:` and `query:` lines stay separate, as today.
+- `left out:` now means what the steps could have taken and did not: edited functions over `EDITED_MAX`, and ranked files doodlebug listed that the cap did not reach.
+- The step name is `ranked` (today `query`, reason prefix `query:`); each pick's reason reads `floor:<kind>:<name>`, `edited:<file>` or `ranked:<rank>`.
 - The capped file's `# candidates:` line carries `floor=`, `edited=`, `ranked=`. `record._candidates` keeps only `_CANDIDATE_KEYS` (`record.py:134`, today `("change", "in-file", "edited")`), so leg 1 changes that tuple to `("floor", "edited", "ranked")` (old records keep their old keys) and adds a test.
 - **Python prints the gate's selection lines** (`capped:`, `left out:`, `ranked:`, `engines:` and any warnings), as one text block in the JSON (`lines`). `standard_gate.sh` prints that block and reads only `count`, `engines` and, on the failure path, `error`. Every other key it reads today (`full`, `full_kind`, `step2*`, `fallback_*`, `added`, `reserve`, `left_out`, `warnings`, `cap`, `query`, `selection.engines_reason`, `picker`) goes from the shell, and `standard_gate.sh` drops its FULL branches. The JSON may keep structured fields for tests, but the shell does not parse them.
-- The last line: `standard gate: ran N browser tests (floor F, edited E, ranked R); nothing more to run`. The selector-failure path is unchanged: floor alone, both engines, non-zero exit.
+- The last line: `standard gate: ran N browser test item(s) (floor F, edited E, ranked R); nothing more to run`. The selector-failure path is unchanged: floor alone, both engines, non-zero exit.
 - The doodlebug record still carries `THE_ONE_GATE_KIND=standard`, the cap and the query.
 
 ### Citation Audit

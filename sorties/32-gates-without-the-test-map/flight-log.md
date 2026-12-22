@@ -30,7 +30,31 @@ Charter agreed 2026-12-21 (operator: "yes, create sortie 32"). Status `planning`
   - Smaller items: the `report` kept list; the missed recorder call site (`test_browser_app_pool.py:352`); the crew-doc items; DD5's exact `ranked:` lines; `TEST_TIMEOUT=3600` and the run records; recording-test setup (unset `THE_ONE_TEST_HISTORY=0`, commit the function first).
   - Suggestions taken: no collect for a change that isn't browser-relevant; `_harness_sizes` covers `scripts/gate/` from leg 1; DD4 notes the loss of `script-refs`.
 - **doodlebug serves the worktree** (Flight Director, read-only `dbug status`): 0.5.0, 267 tests, all with keyword entries and vectors.
+- **Spec approved, 2026-12-21** (operator: "apporve"). Status `planning` -> `ready`.
 - **Re-check of the sortie gate after design:** one cluster of decisions, two legs (leg 2 in two named passes), no second cluster surfaced. It stays a sortie.
+
+- **Execution started, 2026-12-21.** Status `ready` -> `in-flight`. Phase file loaded: `.flightops/agent-crews/leg-execution.md` (Crew, Interaction Protocol, Prompts present, each prompt fenced). Developer Sonnet; Reviewer Haiku unless the diff touches a security-sensitive surface (this sortie's is test tooling and docs only), decided again at review. All crew work in the worktree `/home/cprch/projects/the-one-sortie-32`; none touches the main checkout or its venv.
+- **Leg 1 (`gate-picks-without-the-map`) design.** `legs/01-gate-picks-without-the-map.md`.
+  - **Risk tier: high.** It replaces the selector every gate runs (a shared interface: `standard_gate.sh` and its JSON, the capped file the runner reads, the run record's candidate keys). A Developer design review follows.
+  - Flight Director refinements under the spec: the `engines:` line stays separate from `capped:` (DD12 sketched one line; two keep the crew docs' line list valid); the `query:` line stays; `picker:` becomes `ranked:` (DD5); `--explain` is one line per pick; the leg's manual check uses the docs-only range `318d4825..2994ed1e`.
+
+- **Leg 1 design review, cycle 1 (Developer, Sonnet): approve with changes.** Everything was folded in by the Flight Director without a second cycle. The changes are the reviewer's own answers or Flight Director calls under the approved spec; none needed the operator.
+  - Two high issues, both about units:
+    - The quota counts **functions**, as today's `Ledger._spend` does; the halved both-engines sequence assumes that.
+    - The edited limit is 20 **items**, as today's `_Filler.add(limit=...)` has it, and each function's items are `floor_items(items, None)`.
+  - Medium:
+    - Ranked gets a carry to the next file and a fill pass, so it can reach 100 when doodlebug ranks few files.
+    - The output wording is settled. The leg's wording wins and DD5 and DD12 are updated to point to it.
+    - `# candidates:` values are candidate counts, as today. The test is additive over the old-key fixtures.
+    - The leg runs in three Developer passes (A: triggers and rule; B: stage, render, entry point, candidate keys; C: the shell, the gate test, the size guard, the unit tier and the gate).
+  - Low:
+    - The collected-count and history-off warnings are kept; the freshness warning goes.
+    - `sanitize_query` is copied.
+    - A malformed `--range` takes the error path.
+    - AC16 and AC17 use plain `make test-unit` and `make gate`: the Makefile's `PY` picks the worktree venv.
+    - Precedence: "no browser-relevant change" wins over "no query".
+  - Confirmed by the reviewer with real read-only imports: `catalog`, `picker`, `common`, `classify` and `record` load no `cap*` module (they do load the map store modules, as the leg says). `scripts.test_map.floor.capped_text` is deterministic. Only `tests/test_standard_gate.py` breaks when the shell switches. No unit test pins the CLAUDE.md or agents.md gate wording.
+- **Leg 1 marked `ready`.** Pass A's Developer (Sonnet) spawned.
 
 ## Leg Progress
 
