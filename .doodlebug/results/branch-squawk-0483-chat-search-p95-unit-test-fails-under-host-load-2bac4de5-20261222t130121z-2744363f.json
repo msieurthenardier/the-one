@@ -1,0 +1,85 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "squawk/0483-chat-search-p95-unit-test-fails-under-host-load"
+  },
+  "run": {
+    "id": "20261222t130121z-2744363f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "3a29a66e678bd7c91c387d936ab8f9bf80c0c4c9",
+  "tree": "b94c22e21044fe27f1c4f56067a17b4bb3d288d4",
+  "target": "main",
+  "target_source": "config",
+  "base": "3a29a66e678bd7c91c387d936ab8f9bf80c0c4c9",
+  "created": "2026-12-22T13:01:21Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "a6e9ac43dca69e3de0dab9202b8f94e38531373d9ecae0376d774d03738e095f",
+      "counts": {
+        "cases": 14750,
+        "passed": 14733,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 556,
+        "hash": "c5dcbf5ee6dd075ebd5304e6ae10e6ebdeb10122af3b9a018f538f559567ede3",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 556,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "510a4c942c5a9a7647298aad48cf472ef6d0189b",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "510a4c942c5a9a7647298aad48cf472ef6d0189b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/test_chat_search_api.py",
+      "tests/test_chat_search_backfill.py",
+      "squawks/0483-chat-search-p95-unit-test-fails-under-host-load.md"
+    ],
+    "total": 3,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

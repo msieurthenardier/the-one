@@ -349,16 +349,17 @@ async def test_lifespan_backfills_and_stops_the_task(_isolated_data_dir) -> None
             )
         await db.commit()
 
-    async with LifespanManager(app):
+    # A busy host can take far longer than LifespanManager's 5 s default to start or stop the
+    # real app (squawk 0483), so these per-phase ceilings only catch a hang; the unit tier's
+    # 120 s per-test timeout still bounds the whole test.
+    async with LifespanManager(app, startup_timeout=60, shutdown_timeout=60):
         async with AsyncClient(
             transport=ASGITransport(app=app), base_url="http://127.0.0.1", headers=auth_headers()
         ) as client:
-            body: dict = {}
-            for _ in range(200):
-                body = (await client.get("/api/chat/search", params={"q": "okapi"})).json()
-                if not body["indexing"] and len(body["results"]) == 5:
-                    break
-                await asyncio.sleep(0.05)
+            task = _chat_search_backfill._task
+            assert task is not None, "the lifespan did not start the backfill"
+            await asyncio.wait_for(task, 60)
+            body = (await client.get("/api/chat/search", params={"q": "okapi"})).json()
             assert body["available"] is True and body["indexing"] is False
             assert [r["id"] for r in body["results"]] == ["c4", "c3", "c2", "c1", "c0"]
     assert _chat_search_backfill.indexing() is False

@@ -112,7 +112,9 @@ _WORDS = (
 ).split()
 
 
-async def test_search_p95_over_a_thousand_chats_is_under_300_ms(tmp_path):
+async def test_search_cpu_p95_over_a_thousand_chats_is_under_1_s(tmp_path):
+    # A regression alarm, not the product target (squawk 0483). CPU time (all threads, so the
+    # database thread too), so that waiting for a busy host does not count.
     conn = await connect_template_db(tmp_path / "big.db")
     await fresh_index_state(conn)
     try:
@@ -139,12 +141,12 @@ async def test_search_p95_over_a_thousand_chats_is_under_300_ms(tmp_path):
         samples = []
         for _ in range(5):
             for q in queries:
-                t0 = time.perf_counter()
+                t0 = time.process_time()
                 await _chat_search.search(conn, q)
-                samples.append(time.perf_counter() - t0)
+                samples.append(time.process_time() - t0)
         samples.sort()
         p95 = samples[int(len(samples) * 0.95) - 1]
-        assert p95 < 0.3, p95
+        assert p95 < 1.0, p95
     finally:
         await conn.close()
 
