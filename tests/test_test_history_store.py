@@ -222,7 +222,7 @@ def test_the_directory_override_wins(tmp_path, monkeypatch):
     assert (tmp_path / "scratch" / store.FAILURES_NAME).exists()
 
 
-def test_the_default_directory_is_beside_the_test_map_store(monkeypatch):
+def test_the_default_directory_is_inside_the_git_common_dir(monkeypatch):
     monkeypatch.delenv(store.ENV_DIR, raising=False)
     path = store.store_dir()
     assert path.name == store.STORE_DIRNAME and path.parent.is_dir()

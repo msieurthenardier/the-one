@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import Any
 
 from scripts.test_history import aliases, changes, classify, common, reflog, store
-from scripts.test_map.baseline import node_id
 
 DURATIONS_NAME = "durations.json"
 KILLED_RCS = (137, 143)
@@ -131,7 +130,7 @@ def read_capped(path: Path) -> dict[str, Any]:
     return out
 
 
-_CANDIDATE_KEYS = ("change", "in-file", "edited")
+_CANDIDATE_KEYS = ("floor", "edited", "ranked")
 
 
 def _candidates(text: str) -> dict[str, int]:
@@ -177,6 +176,25 @@ class LaneResult:
     @property
     def errored(self) -> int:
         return sum(1 for o in self.outcomes.values() if o == "error")
+
+
+def classname_parts(classname: str, repo: Path) -> tuple[str, list[str]] | None:
+    """``(test file path, class segments)`` of a junit classname (``a.b.test_x.TestC``)."""
+    parts = classname.split(".")
+    for i in range(len(parts), 0, -1):
+        candidate = "/".join(parts[:i]) + ".py"
+        if (repo / candidate).is_file():
+            return candidate, parts[i:]
+    return None
+
+
+def node_id(classname: str, name: str, repo: Path) -> tuple[str, str] | None:
+    """``(node id, test file path)`` of a junit testcase, or ``None`` for an unknown module."""
+    found = classname_parts(classname, repo)
+    if found is None:
+        return None
+    path, classes = found
+    return "::".join([path, *classes, name]), path
 
 
 def read_junit(lane: str, path: Path | None, repo: Path) -> LaneResult:
@@ -245,24 +263,6 @@ def update_durations(new: dict[str, float], directory: Path | None = None) -> No
     write_json_atomic(durations_path(directory), merged)
 
 
-def seed_durations(repo: Path, directory: Path | None = None, *, force: bool = False) -> int:
-    """Seed ``durations.json`` once from Mission 39's ``baseline-f1.json``; returns the count
-    seeded, or ``-1`` when the file exists (and *force* is off) or there is no baseline."""
-    from scripts.test_map import baseline
-    from scripts.test_map import store as map_store
-
-    if durations_path(directory).exists() and not force:
-        return -1
-    path = map_store.baseline_path(common.common_dir(repo))
-    if not path.is_file():
-        return -1
-    seconds = {
-        n: round(s, 3) for n, s in baseline.seconds_by_id(baseline.read_baseline(path)).items()
-    }
-    update_durations(seconds, directory)
-    return len(seconds)
-
-
 # -- resolving episodes (DD3) ----------------------------------------------------------------
 
 
@@ -277,7 +277,6 @@ def resolve_passes(
     passed: set[str],
     run: dict[str, Any],
     fp: dict[str, Any],
-    usage: classify.Usage | None,
     origin: str,
     ts: str,
     universe: set[str] | frozenset[str] | None = None,
@@ -339,17 +338,12 @@ def resolve_passes(
             except Exception:  # an unreachable commit: the delta is unknown
                 delta_cache[key] = None
         delta = delta_cache[key]
-        if usage is None:  # loaded only when a pass closes a failure
-            usage = common.usage_for(repo)
         earlier = aliases.predecessors(classify.base_of(node), universe, index) if follow else []
-        verdict = classify.classify_changes(usage, node, delta or set(), earlier)
         failed_at = common.epoch(first.get("ts")) or 0
-        if delta is None:
-            cls = "unknown"
-        elif classify.is_authoring(repo, node, failed_at, earlier):
+        if delta is not None and classify.is_authoring(repo, node, failed_at, earlier):
             cls = "authoring"
         else:
-            cls = verdict.cls
+            cls = "unknown"  # no map to say whether the change touched what the test runs
         fix_paths = sorted(p for p in (delta or ()) if p.startswith(common.KEEP_PREFIXES))
         for failure in open_failures:
             extra = {"passed_as": passed_as} if passed_as else {}
@@ -367,8 +361,8 @@ def resolve_passes(
                     "origin": origin,
                     "worktree": fp["worktree"],
                     "branch": fp.get("branch"),
-                    "exercised_changed": list(verdict.exercised_changed),
-                    "tests_changed": verdict.tests_changed,
+                    "exercised_changed": [],
+                    "tests_changed": classify.tests_changed(classify.file_of(node), delta or set()),
                 }
             )
     return out
@@ -409,7 +403,6 @@ def record(
     engines: list[str],
     origin: str | None = None,
     directory: Path | None = None,
-    usage: classify.Usage | None = None,
     query: str | None = None,
     items: list[str] | None = None,
     candidates: dict[str, int] | None = None,
@@ -485,7 +478,6 @@ def record(
         passed=passed,
         run=run,
         fp=fp,
-        usage=usage,
         origin=origin,
         ts=ts,
         universe=universe,
@@ -551,7 +543,6 @@ def record_parallel(
     *,
     origin: str = "gate",
     store_directory: Path | None = None,
-    usage: classify.Usage | None = None,
 ) -> dict[str, Any]:
     """Record a ``--parallel`` run from its lane dir: ``run.json``, ``fingerprint.json`` and one
     ``<lane>.xml`` per scheduled lane. *rcs* are the raw lane rcs and are written into
@@ -568,7 +559,6 @@ def record_parallel(
         engines=run["engines"],
         origin=origin,
         directory=store_directory,
-        usage=usage,
         query=run.get("query"),
         items=run.get("items"),
         candidates=run.get("candidates"),

@@ -20,12 +20,12 @@ import os
 import signal
 import socket
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from browser import _test_map_recording as recording
 from browser._app_ready import app_ready_timeout
 from browser._credential_registry import register as _register_credential
 
@@ -47,6 +47,22 @@ OLLAMA_LIBRARY_TEST_CATALOG = {
         {"name": "shaky:7b", "size": None, "status": "unknown"},
     ]
 }
+
+
+def server_command(port: int) -> list[str]:
+    """The test server's command line. Pinned by a unit test."""
+    return [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "the_one.interfaces.web.app:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--log-level",
+        "warning",
+    ]
 
 
 def _free_port() -> int:
@@ -184,10 +200,8 @@ def start_app(
 
     # Use python -m uvicorn so the app is importable via the editable install
     # without depending on the `the-one` console script.
-    # Usage recording (M39 F1 L1): a no-op unless THE_ONE_TEST_MAP_RAW is set.
-    cmd, env = recording.wrap_server(recording.server_command(port), env)
     proc = subprocess.Popen(
-        cmd,
+        server_command(port),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -273,6 +287,5 @@ def _teardown_proc(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        recording.note_killed()
         proc.kill()
         proc.wait()

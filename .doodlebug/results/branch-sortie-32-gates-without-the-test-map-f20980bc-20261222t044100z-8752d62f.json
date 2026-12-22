@@ -1,0 +1,178 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "sortie/32-gates-without-the-test-map"
+  },
+  "run": {
+    "id": "20261222t044100z-8752d62f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium"
+    ]
+  },
+  "commit": "1ed30f553de080927f341c90b8cb0e9239f24801",
+  "tree": "8d42b68da2251886e2730641e6b4ee58575111c0",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-22T04:41:00Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "d0f44f4685951cc2900963b9687331265a385e1c62a8abd591743728a441bbf6",
+      "counts": {
+        "cases": 4145,
+        "passed": 4143,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 1,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 266,
+        "hash": "1f3c83e56be33dd17e844679d931688cececfab8232996e04a3e55d1726322c5",
+        "ids": [],
+        "skipped": [],
+        "truncated": 266,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "ed70ac926699266682edf9b6eb4ea29b01454068",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chats_subagent_tool_line.py",
+      "class": "tests.browser.test_flow_chats_subagent_tool_line",
+      "case": "test_a_handle_the_map_lacks_reads_the_list_once_more_then_says_it_is_gone",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 0.089,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "ed70ac926699266682edf9b6eb4ea29b01454068",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 119,
+    "against": "base",
+    "fingerprint": "ed70ac926699266682edf9b6eb4ea29b01454068",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "scripts/gate/__init__.py",
+      "scripts/gate/__main__.py",
+      "scripts/gate/diff.py",
+      "scripts/gate/floor.py",
+      "scripts/gate/harness.py",
+      "scripts/gate/paths.py",
+      "scripts/gate/picker.py",
+      "scripts/gate/render.py",
+      "scripts/gate/rule.py",
+      "scripts/gate/shell_lanes.py",
+      "scripts/gate/stage.py",
+      "scripts/gate/testfiles.py",
+      "scripts/run-tests.sh",
+      "scripts/standard_gate.sh",
+      "scripts/test_history/__init__.py",
+      "scripts/test_history/__main__.py",
+      "scripts/test_history/cap.py",
+      "scripts/test_history/cap_quota.py",
+      "scripts/test_history/cap_render.py",
+      "scripts/test_history/cap_rule.py",
+      "scripts/test_history/cap_types.py",
+      "scripts/test_history/cases.py",
+      "scripts/test_history/catalog.py",
+      "scripts/test_history/catalog_cli.py",
+      "scripts/test_history/classify.py",
+      "scripts/test_history/code_match.py",
+      "scripts/test_history/common.py",
+      "scripts/test_history/freshness.py",
+      "scripts/test_history/picker.py",
+      "scripts/test_history/record.py",
+      "scripts/test_history/replay.py",
+      "scripts/test_history/replay_render.py",
+      "scripts/test_history/report.py",
+      "scripts/test_history/squawks.py",
+      "scripts/test_history/store.py"
+    ],
+    "total": 119,
+    "unlisted": 84,
+    "withheld": 1
+  }
+}

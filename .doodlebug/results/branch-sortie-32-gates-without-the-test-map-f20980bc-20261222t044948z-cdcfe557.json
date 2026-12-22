@@ -1,0 +1,130 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "sortie/32-gates-without-the-test-map"
+  },
+  "run": {
+    "id": "20261222t044948z-cdcfe557",
+    "url": null,
+    "label": "runner",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "1ed30f553de080927f341c90b8cb0e9239f24801",
+  "tree": "8d42b68da2251886e2730641e6b4ee58575111c0",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-22T04:49:48Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "2845591e1735734ee5b11d97a94ed7e21a67d77449234c462fff2fbe7c4474dc",
+      "counts": {
+        "cases": 226,
+        "passed": 226,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 24,
+        "hash": "244f626342c35f3fee47c5fd5ed78a9993beb1f539565001930a62b3a90ab2fb",
+        "ids": [
+          "tests/browser/test_chats_helper.py",
+          "tests/browser/test_flow_chat.py",
+          "tests/browser/test_flow_chat_build_failed.py",
+          "tests/browser/test_flow_chat_composer_library.py",
+          "tests/browser/test_flow_chat_cut_off.py",
+          "tests/browser/test_flow_chat_drawer.py",
+          "tests/browser/test_flow_chat_drawer_notices.py",
+          "tests/browser/test_flow_chat_instance_factory.py",
+          "tests/browser/test_flow_chat_list.py",
+          "tests/browser/test_flow_chat_live_updates.py",
+          "tests/browser/test_flow_chat_no_page_context.py",
+          "tests/browser/test_flow_chat_pane.py",
+          "tests/browser/test_flow_chat_picker.py",
+          "tests/browser/test_flow_chat_row_status.py",
+          "tests/browser/test_flow_chat_session_state.py",
+          "tests/browser/test_flow_chat_start_flow.py",
+          "tests/browser/test_flow_chat_start_reconnect.py",
+          "tests/browser/test_flow_chats_subagent_tool_line.py",
+          "tests/browser/test_flow_chats_subagent_view.py",
+          "tests/browser/test_flow_chats_subagents.py",
+          "tests/browser/test_flow_chats_subagents_background.py",
+          "tests/browser/test_flow_chats_subagents_dock.py",
+          "tests/browser/test_flow_chats_subagents_wake_frames.py",
+          "tests/browser/test_flow_new_chat.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": true,
+        "partial": []
+      },
+      "fingerprint": "ed70ac926699266682edf9b6eb4ea29b01454068",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "ed70ac926699266682edf9b6eb4ea29b01454068",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/gate/__init__.py",
+      "scripts/gate/__main__.py",
+      "scripts/gate/diff.py",
+      "scripts/gate/floor.py",
+      "scripts/gate/harness.py",
+      "scripts/gate/paths.py",
+      "scripts/gate/picker.py",
+      "scripts/gate/render.py",
+      "scripts/gate/rule.py",
+      "scripts/gate/shell_lanes.py",
+      "scripts/gate/stage.py",
+      "scripts/gate/testfiles.py",
+      "scripts/run-tests.sh",
+      "scripts/standard_gate.sh",
+      "scripts/test_history/__init__.py",
+      "scripts/test_history/__main__.py",
+      "scripts/test_history/cap.py",
+      "scripts/test_history/cap_quota.py",
+      "scripts/test_history/cap_render.py",
+      "scripts/test_history/cap_rule.py",
+      "scripts/test_history/cap_types.py",
+      "scripts/test_history/cases.py",
+      "scripts/test_history/catalog.py",
+      "scripts/test_history/catalog_cli.py",
+      "scripts/test_history/classify.py",
+      "scripts/test_history/code_match.py",
+      "scripts/test_history/common.py",
+      "scripts/test_history/freshness.py",
+      "scripts/test_history/picker.py",
+      "scripts/test_history/record.py",
+      "scripts/test_history/replay.py",
+      "scripts/test_history/replay_render.py",
+      "scripts/test_history/report.py",
+      "scripts/test_history/squawks.py",
+      "scripts/test_history/store.py"
+    ],
+    "total": 119,
+    "unlisted": 84,
+    "withheld": 1
+  }
+}

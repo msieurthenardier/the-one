@@ -1,4 +1,4 @@
-"""The gate's doodlebug call (sortie 31 DD1, DD4): ``scripts/test_history/picker.py``.
+"""The gate's doodlebug call (sortie 31 DD1, DD4): ``scripts/gate/picker.py``.
 
 A fake ``dbug`` (a Python script named by ``DBUG``, the pattern of ``test_run_tests_doodlebug.py``)
 records its arguments and environment and prints a canned answer. Nothing here starts the real
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.test_history import picker
+from scripts.gate import picker
 
 pytestmark = pytest.mark.timeout(60)
 

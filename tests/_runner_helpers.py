@@ -43,8 +43,8 @@ FAKE_PYTHON = """#!/usr/bin/env bash
 # Stands in for `python -m pytest`: records argv, writes the junit file, exits $FAKE_RC.
 out="${FAKE_OUT:?}"
 printf '%s\\n' "$@" > "$out/args.$$"
-printf 'lane=%s\\nselect=%s\\nwebkit=%s\\nengines=%s\\nfloor=%s\\n' \\
-  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" "${RUN_TESTS_SELECT_FILE-unset}" \\
+printf 'lane=%s\\nwebkit=%s\\nengines=%s\\nfloor=%s\\n' \\
+  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" \\
   "${THE_ONE_REQUIRE_WEBKIT-unset}" "${THE_ONE_TEST_ENGINES-unset}" \\
   "${THE_ONE_FLOOR_CASES-unset}" > "$out/env.$$"
 for a in "$@"; do
@@ -69,7 +69,7 @@ def _run_parallel(
     out = tmp_path / "out"
     out.mkdir()
     lane_dir = tmp_path / "lanes"
-    base = {k: v for k, v in _clean_env().items() if k != "RUN_TESTS_SELECT_FILE"}
+    base = _clean_env()
     full_env = {
         **base,
         "PYTHON": str(fake),
@@ -120,8 +120,8 @@ if [[ "${1:-}" == "-m" && "${2:-}" == "scripts.test_history" ]]; then
   exec "${REAL_PYTHON:?}" "$@"
 fi
 printf '%s\n' "$@" > "$out/args.$$"
-printf 'lane=%s\nselect=%s\nwebkit=%s\nengines=%s\nfloor=%s\n' \
-  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" "${RUN_TESTS_SELECT_FILE-unset}" \
+printf 'lane=%s\nwebkit=%s\nengines=%s\nfloor=%s\n' \
+  "$(basename "${RUN_TESTS_PGID_FILE:-none}" .pgids)" \
   "${THE_ONE_REQUIRE_WEBKIT-unset}" "${THE_ONE_TEST_ENGINES-unset}" \
   "${THE_ONE_FLOOR_CASES-unset}" > "$out/env.$$"
 prev=""; junit=""
@@ -155,7 +155,7 @@ def _history_env(tmp_path: Path, xml: str = PASS_XML, **env: str) -> dict[str, s
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     (tmp_path / "out").mkdir(exist_ok=True)
     (tmp_path / "junit.xml").write_text(xml)
-    base = {k: v for k, v in _clean_env().items() if k != "RUN_TESTS_SELECT_FILE"}
+    base = _clean_env()
     return {
         **base,
         "PYTHON": str(fake),

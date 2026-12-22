@@ -9,7 +9,7 @@ entry, at most 40 items under both engines).
 ``cases`` names parametrize cases without the engine prefix; the default is the first case under
 each engine. With ``THE_ONE_FLOOR_CASES=1`` (the crash fallback and the guard) the collection
 hook in ``conftest.py`` keeps only those items of a floor-marked function. The selection logic
-is ``scripts.test_map.testfiles.floor_items``, shared with the cap stage.
+is ``scripts.gate.testfiles.floor_items``, shared with the gate's pick rule.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from scripts.test_map import testfiles
+from scripts.gate import testfiles
 
 AREAS: tuple[str, ...] = (
     "chats",  # a message sent and a reply shown

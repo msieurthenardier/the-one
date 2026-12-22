@@ -1,6 +1,6 @@
 # Sortie: Gates without the test map
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 

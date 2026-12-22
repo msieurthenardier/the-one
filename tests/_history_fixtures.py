@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from scripts.test_history import classify, record
+from scripts.test_history import record
 
 TEST_FILE = "tests/browser/test_a.py"
 CODE_FILE = "the_one/mod.py"
@@ -79,13 +79,6 @@ def fingerprint(repo: Path, out: Path, started: str) -> Path:
     return out
 
 
-def usage(code: bool = True) -> classify.Usage:
-    """T exercises ``the_one/mod.py`` (or nothing known when *code* is False)."""
-    if not code:
-        return classify.Usage()
-    return classify.Usage(per_test={BASE: frozenset({CODE_FILE})})
-
-
 def run(
     repo: Path,
     tmp: Path,
@@ -96,7 +89,6 @@ def run(
     rc: int = 0,
     lane: str = "chats",
     mode: str = "lane",
-    use: classify.Usage | None = None,
     tag: str = "r",
 ) -> dict:
     """Fingerprint the repo now, write a junit, and record a one-lane run."""
@@ -109,5 +101,4 @@ def run(
         mode=mode,
         engines=["chromium"],
         directory=store_dir,
-        usage=use if use is not None else usage(),
     )
