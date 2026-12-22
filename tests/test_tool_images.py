@@ -133,9 +133,44 @@ def test_a_huge_or_hostile_declared_type_yields_a_short_clean_refusal() -> None:
     assert "…" in line
 
 
-def test_a_mislabelled_unsupported_format_is_refused_by_what_it_is() -> None:
-    with pytest.raises(Refusal, match="only PNG"):
-        prepare(_raw(Image.new("RGB", (8, 8)), "image/png", "BMP"))
+@pytest.mark.parametrize("fmt", ["BMP", "TIFF"])
+def test_a_mislabelled_unsupported_format_is_refused_without_its_reader_running(
+    fmt: str, monkeypatch
+) -> None:
+    raw = _raw(Image.new("RGB", (8, 8)), "image/png", fmt)
+    Image.init()  # register every reader, then record any disallowed one that runs
+    ran: list[str] = []
+    for name, (factory, accept) in list(Image.OPEN.items()):
+        if name in ("PNG", "JPEG", "WEBP", "GIF"):
+            continue
+
+        def recording(fp, filename, name=name, factory=factory):
+            ran.append(name)
+            return factory(fp, filename)
+
+        monkeypatch.setitem(Image.OPEN, name, (recording, accept))
+    with pytest.raises(Refusal) as info:
+        prepare(raw)
+    assert ran == []
+    assert str(info.value) == "it is not a PNG, JPEG, WebP or GIF image"
+    Image.open(io.BytesIO(base64.b64decode(raw.data)))  # unrestricted: the recorder works
+    assert ran[-1] == fmt  # it tries others on the way
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "GIF"])
+def test_each_allowed_format_opens(fmt: str) -> None:
+    out = prepare(_raw(Image.new("RGB", (24, 16), "red"), f"image/{fmt.lower()}", fmt))
+    assert (out.width, out.height) == (24, 16)
+
+
+def test_a_multi_picture_jpeg_is_refused() -> None:
+    # The allowed JPEG reader answers "MPO" for it, so the format check still decides.
+    buf = io.BytesIO()
+    second = Image.new("RGB", (8, 8), "blue")
+    Image.new("RGB", (8, 8), "red").save(buf, format="MPO", save_all=True, append_images=[second])
+    data = base64.b64encode(buf.getvalue()).decode("ascii")
+    with pytest.raises(Refusal, match="only PNG, JPEG, WebP and GIF images are supported"):
+        prepare(RawImage("image/jpeg", data))
 
 
 def test_a_payload_over_20_mb_is_refused() -> None:
