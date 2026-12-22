@@ -1,0 +1,88 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "squawk/0535-provider-delete-box-waits-for-the-click"
+  },
+  "run": {
+    "id": "20261221t232624z-8e731ed9",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "tree": "75799cd9e6aa450c00b6d1f69d6c45d19d8ec0c1",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-21T23:26:24Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "5f2997246a0d2ea85f142d42d18462e82e856f2bfffa818d5301bde6a883ec7f",
+      "counts": {
+        "cases": 15253,
+        "passed": 15236,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 567,
+        "hash": "0ea1ec9441ecb9a19487dc37fd8d3fe715596ae77b766ccc4060a7f21d6f696e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 567,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "8b44b3e8fe68692539c8c206ae43d728cafdc629",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "8b44b3e8fe68692539c8c206ae43d728cafdc629",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/static/js/areas/studio/provider-delete.js",
+      "tests/browser/test_flow_provider_editor.py",
+      "tests/browser/test_flow_provider_library.py",
+      "docs/ui-testid-registry.md",
+      "squawks/0535-provider-delete-box-waits-for-the-click.md",
+      "the_one/gleepglorp/guide/model-providers.md"
+    ],
+    "total": 6,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

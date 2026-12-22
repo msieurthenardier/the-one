@@ -1,0 +1,115 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "squawk/0535-provider-delete-box-waits-for-the-click"
+  },
+  "run": {
+    "id": "20261221t233913z-3cc76c18",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium",
+      "gate=standard",
+      "cap=100",
+      "query=The provider editor Delete provider button now reads who uses the provider on the first click instead of on open; the in-use box takes focus even from a focused ancestor, and a click supersedes…"
+    ]
+  },
+  "commit": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "tree": "75799cd9e6aa450c00b6d1f69d6c45d19d8ec0c1",
+  "target": "main",
+  "target_source": "config",
+  "base": "318d4825a7cfed284973845b5b4d4816dda4b710",
+  "created": "2026-12-21T23:39:13Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "capped-1.xml",
+        "capped-2.xml",
+        "capped-3.xml"
+      ],
+      "digest": "b8e7f3654a826a9f284da9d1ff0ca54ddc46c8f1a165c799c2f8fadaa2fff34f",
+      "counts": {
+        "cases": 100,
+        "passed": 100,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 33,
+        "hash": "04840a9a2f30832c1d64850481f20c3fd986d1a8dd8d2f58cea3f509148ccd17",
+        "ids": [
+          "tests/browser/test_app_spawn_credential_wiring.py",
+          "tests/browser/test_flow_admin_navigation.py",
+          "tests/browser/test_flow_agent_crud.py",
+          "tests/browser/test_flow_agents_delete_dialog.py",
+          "tests/browser/test_flow_chat.py",
+          "tests/browser/test_flow_chat_gleepglorp.py",
+          "tests/browser/test_flow_chat_widgets.py",
+          "tests/browser/test_flow_connectors_library.py",
+          "tests/browser/test_flow_oauth_callback_cross_site.py",
+          "tests/browser/test_flow_provider_dirty_confirm.py",
+          "tests/browser/test_flow_provider_editor.py",
+          "tests/browser/test_flow_provider_items.py",
+          "tests/browser/test_flow_provider_library.py",
+          "tests/browser/test_flow_provider_models_patch.py",
+          "tests/browser/test_flow_provider_setup.py",
+          "tests/browser/test_flow_studio_knowledge_inventory.py",
+          "tests/browser/test_flow_studio_library_focus.py",
+          "tests/browser/test_flow_studio_mcp_editor_controller.py",
+          "tests/browser/test_flow_studio_mcp_editor_create.py",
+          "tests/browser/test_flow_studio_mcp_editor_signin_lifecycle.py",
+          "tests/browser/test_flow_studio_purge_now_button.py",
+          "tests/browser/test_flow_studio_tools_mcp_credentials.py",
+          "tests/browser/test_markdown.py",
+          "tests/browser/test_router_route_change.py",
+          "tests/browser/test_studio_connector_editor.py",
+          "tests/browser/test_ui_api_errors.py",
+          "tests/browser/test_ui_chart_contract.py",
+          "tests/browser/test_ui_editor_contract.py",
+          "tests/browser/test_ui_modal_dialog_rule.py",
+          "tests/browser/test_ui_notice_contract.py",
+          "tests/browser/test_ui_subagent_dock_contract.py",
+          "tests/browser/test_ui_widget_frame_contract.py",
+          "tests/browser/test_ui_widget_frame_links.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "08734c240d76fc105778a9b6ae24a44f6e705f71",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "08734c240d76fc105778a9b6ae24a44f6e705f71",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/static/js/areas/studio/provider-delete.js",
+      "tests/browser/test_flow_provider_editor.py",
+      "tests/browser/test_flow_provider_library.py",
+      "docs/ui-testid-registry.md",
+      "squawks/0535-provider-delete-box-waits-for-the-click.md",
+      "the_one/gleepglorp/guide/model-providers.md"
+    ],
+    "total": 6,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

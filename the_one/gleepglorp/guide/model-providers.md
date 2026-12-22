@@ -45,7 +45,7 @@ From the drawer it can instead fill this form for you as unsaved edits, type cha
 
 ## Delete a provider
 
-**Delete provider** is in the Danger zone. If agents still use the provider, it tells you which, and you must move them to another provider first.
+**Delete provider**, in the Danger zone: click, then confirm. If in use, the first click shows by whom. Tick **Delete anyway and clear their model**, click Delete, then confirm.
 
 ## Related topics
 

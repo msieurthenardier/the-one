@@ -122,6 +122,7 @@ def test_delete_lands_on_library_with_focus_on_the_neighbour(
     delete_btn = page.locator('[data-testid="delete-provider-btn"]')
     expect(delete_btn).to_be_visible(timeout=8000)
     delete_btn.click()
+    expect(delete_btn).to_contain_text("Confirm delete?")
     delete_btn.click()
     _nav.expect_route(page, "library")
     expect(_lists.library_start(page)).to_be_visible(timeout=8000)
@@ -384,6 +385,7 @@ def test_a_held_delete_resolving_on_another_provider_leaves_it_alone(
     expect(delete_btn).to_be_visible(timeout=8000)
     held, handler = _hold(page, f"**/api/providers/{pid}", "DELETE")
     delete_btn.click()
+    expect(delete_btn).to_contain_text("Confirm delete?")
     delete_btn.click()
     _wait_held(page, held)
 
