@@ -111,6 +111,12 @@ Charter agreed 2026-12-21 (operator: "yes, create sortie 32"). Status `planning`
     - the worktree venv note (no action).
 - **Committed; both legs `completed`; flight `landed`.** The draft PR is opened with both legs checked off.
 
+- **Debrief, 2026-12-22.** `flight-debrief.md` is written from a Developer interview and an Architect design review (both Sonnet, read-only). No operator interview.
+  - Metrics reuse the fix pass's gate.
+  - Squawks 0536 to 0539 logged under the operator's standing "fewer check-ins" rule.
+  - The flight is marked `completed`.
+  - No maintenance recommendation: Missions 38 to 41 completed after the last maintenance report (2026-11-24).
+
 ## Leg Progress
 
 ### 01-gate-picks-without-the-map

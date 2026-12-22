@@ -1,6 +1,6 @@
 # Sortie: Gates without the test map
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@
 Each map rebuild loads the host for about an hour, and there are two (`make test-map` and `make test-map-per-test`): the pair run after the v1.6.0 release on 2026-12-21 took close to two hours before the operator stopped the second. Since sortie 31, doodlebug already ranks the gate's picks. Operator decision, 2026-12-21: "lets stop using the test map", then the scope "Sortie: doodlebug picks" (the gate picks the floor, then the change's own edited tests, then doodlebug's ranking; the floor is kept).
 
 ### Success Criteria
-- [ ] **The gate picks without the map.** `make gate` picks the floor, then the change's own edited tests, then doodlebug's ranking, up to 100. It reads no map and no per-test store. If doodlebug is missing, it still runs (floor and edited tests) and says which picker it used.
-- [ ] **The map is retired.** `make test-map`, `make test-map-per-test` and the map's record and store code are gone. No code under `scripts/` or `tests/` reads `.git/the-one-test-map/`.
-- [ ] **The fallback still works.** The floor-only fallback runs when selection fails, as it does today.
-- [ ] **The docs match.** CLAUDE.md and `the_one/agents.md` no longer describe the map or its rebuild rule, and test history still records each run's failures.
+- [x] **The gate picks without the map.** `make gate` picks the floor, then the change's own edited tests, then doodlebug's ranking, up to 100. It reads no map and no per-test store. If doodlebug is missing, it still runs (floor and edited tests) and says which picker it used.
+- [x] **The map is retired.** `make test-map`, `make test-map-per-test` and the map's record and store code are gone. No code under `scripts/` or `tests/` reads `.git/the-one-test-map/`.
+- [x] **The fallback still works.** The floor-only fallback runs when selection fails, as it does today.
+- [x] **The docs match.** *(One small gap found at the debrief: squawk 0538.)* CLAUDE.md and `the_one/agents.md` no longer describe the map or its rebuild rule, and test history still records each run's failures.
 
 ### Constraints
 - The 100-test cap stays.
