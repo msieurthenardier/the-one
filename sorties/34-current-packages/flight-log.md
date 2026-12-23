@@ -128,6 +128,15 @@ Six non-blocking findings, all taken; no gate run (`make gate-release` follows a
 - Verified: 140 passed (`test_net_guard`, `test_run_tests_netns`, `test_evals_harness`, `test_operator_port_guard`, `test_test_history_catalog`); ruff clean; `uv lock --check` passes.
 - Falsified inside a namespace, in memory: the outside-proxy test fails with the proxy ignored (both transports, or either one), the loopback-proxy test with every proxy refused, in both libraries.
 
+### Debrief fix
+The `fastapi` move had weakened the shared-app guard, which DD5 missed: `tests/_api_app.py` counted `app.router.routes`, and an included router is one entry there, so a route added inside it did not change the count.
+- The snapshot now lists every route through `iter_routes` (path, methods, route; 160 routes), so an added, removed or replaced one shows. The check costs about 35 µs per test (0.3 µs before), about half a second of CPU over the unit tier.
+- New test in `tests/test_api_app_guard.py`: a route added to an included sub-router fails `check_isolation`, and the list is put back. It fails with the old count; it passes serially and with `-n 2`.
+- Other readers of routes in `tests/`, `scripts/` and `evals/`: no other one is silently defeated. The name-rule, secrets, 403-sweep and credential-gate tests walk through the helper already; `tests/test_about.py` reads a router with no include and asserts its length, so an include there fails loudly.
+- **Gate** (`make gate`, exit 0): unit 14874 passed, 17 skipped (the release gate's 14873 plus the new test). `PARALLEL_RESULT rc=0 total=72s lanes=3 engines=chromium,webkit failed=-`; `standard gate: capped: 100 item(s) of at most 100 (floor 38, edited 0, ranked 62)`; `left out: ranked 214 file(s) not reached of 266`; `engines: chromium,webkit (engine harness changed: Makefile, pyproject.toml, scripts/run-tests.sh (+2 more))`; `ranked: doodlebug 0.7.0 (fused), 266 files ranked, 0 without vectors`; `ran 100 browser test item(s) (floor 38, edited 0, ranked 62); nothing more to run`.
+- query: the unit suite check that no test changed the shared API app now walks every route through included routers; only test code changed, and API client tests could break.
+- Fingerprint before and after: `c2e81bb238e06dc5031b46c26b0badcb3513a7acc7853c0ab1e98e5cf20689d0`.
+
 ---
 
 ## Flight Director Notes

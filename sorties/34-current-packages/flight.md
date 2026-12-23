@@ -1,6 +1,6 @@
 # Sortie: Current packages
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 

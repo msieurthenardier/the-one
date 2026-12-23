@@ -25,6 +25,8 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from tests._api_routes import iter_routes
+
 
 @functools.cache
 def shared_app() -> FastAPI:
@@ -51,7 +53,13 @@ def _snapshot(app: FastAPI) -> dict[str, Any]:
         "dependency_overrides": dict(app.dependency_overrides),
         "user_middleware": list(app.user_middleware),
         "exception_handlers": set(app.exception_handlers),
-        "routes": len(app.router.routes),
+        # Every route served, included routers walked: an include is one entry that points at
+        # the original router, so counting entries misses a route added there (sortie 34).
+        # Two routes compare equal on path, endpoint and methods.
+        "routes": [
+            (path, frozenset(getattr(route, "methods", None) or ()), route)
+            for path, route in iter_routes(app.router.routes)
+        ],
         "on_startup": len(app.router.on_startup),
         "on_shutdown": len(app.router.on_shutdown),
         "lifespan_context": app.router.lifespan_context,
