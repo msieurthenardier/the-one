@@ -5,6 +5,7 @@ import sys
 import uvicorn
 
 from the_one.config import settings
+from the_one.interfaces import server_limits
 
 
 def _quit_command(wait: bool = False) -> int:
@@ -90,11 +91,24 @@ def cli_entry() -> None:
         prime_login_shell_path()  # frozen macOS only (DD7); a no-op elsewhere
         from the_one.interfaces.web.app import app
 
-        uvicorn.run(app, host=settings.host, port=settings.port)
+        uvicorn.run(
+            app,
+            host=settings.host,
+            port=settings.port,
+            timeout_graceful_shutdown=server_limits.CONNECTION_WAIT_SECONDS,
+        )
     elif args[0] == "app":
         from the_one.interfaces.app import run as run_app
+        from the_one.interfaces.desktop import exit_timer
 
-        run_app(start_hidden="--hidden" in args[1:])
+        # However the session ends, a leftover window-library thread must not keep the
+        # process alive (squawk 0546).
+        try:
+            run_app(start_hidden="--hidden" in args[1:])
+        except BaseException as exc:
+            exit_timer.arm(exit_timer.exit_code_for(exc))
+            raise
+        exit_timer.arm(0)
     elif args[0] == "version":
         from the_one import __version__
 

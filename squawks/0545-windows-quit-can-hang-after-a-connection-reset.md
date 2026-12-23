@@ -16,9 +16,11 @@ Found in sortie 34's Windows build. The cause was read from code, not reproduced
 - `uvicorn` awaits `wait_closed()` in `_wait_tasks_to_complete`, in 0.44.0 and 0.58.0 alike. The app sets no `timeout_graceful_shutdown`, which would bound that wait.
 
 ## Corrective Action
-*(written at completion)*
-Suggested: pass `timeout_graceful_shutdown` (for example 10 seconds) to `uvicorn.Config` in the desktop launcher. The wait then ends and the app's shutdown steps still run. Check first what it does to a reply that is still streaming when the user quits. If that needs a decision, this is not a squawk.
+[Sortie 35](../sorties/35-a-quit-that-finishes/flight.md) leg 1. The server waits at most 5 seconds for open connections (`timeout_graceful_shutdown`, from `the_one/interfaces/server_limits.py`), in the desktop app and in `the-one serve`. After that it cancels the open requests and runs the app's shutdown steps.
+
+Suggested (original): pass `timeout_graceful_shutdown` (for example 10 seconds) to `uvicorn.Config` in the desktop launcher. The wait then ends and the app's shutdown steps still run. Check first what it does to a reply that is still streaming when the user quits. If that needs a decision, this is not a squawk.
 
 ## Verification
-*(written at completion)*
-Suggested: a unit test with a server whose `wait_closed()` never returns: the lifespan shutdown still runs, within the bound.
+`tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced; the Windows lifecycle check is still to run.
+
+Suggested (original): a unit test with a server whose `wait_closed()` never returns: the lifespan shutdown still runs, within the bound.

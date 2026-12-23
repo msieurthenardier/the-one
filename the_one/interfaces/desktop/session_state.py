@@ -68,6 +68,10 @@ class SessionState:
         # also keeps them as locals for its ``finally``. Inert until leg 4 (DD3).
         self.server = None
         self.thread = None
+        # True from the server thread's start until that thread is seen to have ended. Still
+        # True after ``run()`` when the drain ran out of time or was interrupted; the exit
+        # timer then waits longer (sortie 35, DD2). ``run()`` does not clear it.
+        self.server_unfinished: bool = False
         # macOS (DD3): a terminate is being drained (a repeat answers NSTerminateLater
         # and starts nothing), and ``webview.start`` has returned (path S).
         self.terminate_pending: bool = False

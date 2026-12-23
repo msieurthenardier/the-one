@@ -1,0 +1,92 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/35-a-quit-that-finishes"
+  },
+  "run": {
+    "id": "20261223t224010z-461ce511",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "03101b5962732d9b9d1a859db7f3c8f67e4793fd",
+  "tree": "13d8bb4e4064c0e93f5dd3623b76aa1c6de5d724",
+  "target": "main",
+  "target_source": "config",
+  "base": "03101b5962732d9b9d1a859db7f3c8f67e4793fd",
+  "created": "2026-12-23T22:40:10Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3369b40ab7460dd988c0ecf97d82366c6414c429f20ecece1aba2d0f58e29899",
+      "counts": {
+        "cases": 14916,
+        "passed": 14899,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 564,
+        "hash": "a250218ec92dc9e6d6f3e348553c1cd091805dbfd139115f05dac7747a3147e2",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 564,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "12313410d1075620980f8c2464066c0fdd631e72",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "12313410d1075620980f8c2464066c0fdd631e72",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/interfaces/desktop/exit_timer.py",
+      "the_one/interfaces/desktop/shell.py",
+      "the_one/interfaces/server_limits.py",
+      "the_one/main.py",
+      "tests/test_desktop_exit_timer.py",
+      "tests/test_server_limits.py",
+      "sorties/35-a-quit-that-finishes/flight-log.md",
+      "sorties/35-a-quit-that-finishes/flight.md",
+      "sorties/35-a-quit-that-finishes/legs/01-bound-both-waits.md"
+    ],
+    "total": 10,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}
