@@ -12,7 +12,7 @@ Sortie 34's package checks found two quits that do not finish: squawk 0545 (Wind
 
 ### Success Criteria
 - [ ] **A stuck connection does not hold the quit.** With a connection the server never sees closed, the server stops waiting after 5 seconds and the app's own shutdown steps still run.
-- [ ] **A leftover thread does not keep the app alive.** With a window-library thread that never ends, the process is gone within 5 seconds of the server stopping.
+- [ ] **A leftover thread does not keep the app alive.** (Linux only since the Windows run; see DD2.) With a window-library thread that never ends, the process is gone within 5 seconds of the server stopping.
 - [ ] **An ordinary quit is unchanged.** It takes no longer, ends with the same exit code and runs the same steps.
 - [ ] **The packaged app passes.** The Linux window check passes 12 of 12 runs, and the Windows lifecycle check passes.
 
@@ -40,7 +40,7 @@ Put a limit on the two waits that have none: the server's wait for open connecti
 - `the-one serve` has the same wait with no limit at all, so it gets the same one.
 - The browser-fallback branch of `run()` joins the server thread with no timeout; the same setting bounds it.
 
-**DD2. A timer ends the process if Python cannot.** After the desktop session has ended, the app starts a daemon thread and then exits the normal way. If the process still exists 3 seconds later, the timer logs the names of the threads left over, flushes the logs and calls `os._exit` with the exit code the process was ending with.
+**DD2. On Linux, a timer ends the process if Python cannot.** *Changed after Windows run 51460140227: the timer was first armed on every system. There it fired on all 6 ordinary quits with no thread left over, and `quit --wait` took 10.3 s instead of 5.3 to 6.9. Why is not proven. The hang was only ever seen on Linux, so Windows and macOS now exit as they did before. The same `pywebview` thread exists on Windows, so a hang there is possible from the source, but no run has shown one.* After the desktop session has ended, the app starts a daemon thread and then exits the normal way. If the process still exists 3 seconds later, the timer logs the names of the threads left over, flushes the logs and calls `os._exit` with the exit code the process was ending with.
 - An ordinary exit wins the race, so exit hooks still run and nothing changes for it.
 - Not chosen: looking for leftover threads and exiting at once. Idle thread-pool workers are non-daemon too, so ordinary quits would be cut short.
 - Not chosen: making `pywebview`'s thread a daemon. It would patch the library and cover one thread; `pywebview` starts non-daemon threads in at least six places.
@@ -69,7 +69,7 @@ Checked 2026-12-23 at `03101b59`.
 | Shutdown steps: routines 5 s, sub-agents about 9, watchers 5, indexing 20 + 20, MCP pool 10 to 20, and some with no limit | verified (Architect, by reading) |
 | All packaged entry points and the console script reach `main.py`'s `app` branch through `cli_entry` | verified (Architect) |
 | No thread that Python waits for is still doing useful work after the drain | true only when the drain finished. **Corrected by the review**: after a drain that timed out, Python still joins executor workers, daemon ones included; DD2 now allows for it |
-| The timer runs on Windows with `pythonnet` loaded | **unverified**; if it cannot, an exit there is as today |
+| The timer runs on Windows with `pythonnet` loaded | verified, and harmful: it fired on every ordinary quit (run 51460140227). Not armed there any more |
 
 ### Prerequisites
 - [x] The Linux build image and `m32/ubuntu-26.04:baseline` are on this host.

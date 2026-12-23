@@ -63,12 +63,38 @@ All five findings taken. The counts and test names in the leg entry above are fr
 
 **Package check**: `.deb` rebuilt after the gate; `gtk-smoke.sh ubuntu-26.04` passed 4 of 4, one at a time. The timer fired in 1 (run 2), naming `Thread-6 (generate_js_object)`. The 12 runs in the leg entry used the timer as it was before these fixes.
 
+### Timer on Linux only (2026-12-23)
+**Why**: in Windows run 51460140227 the timer fired on all 6 ordinary quits, with "leftover threads: none". Diagnosis, read-only, from the logs, the library sources and probes on Linux:
+- **Proven** (source or probe):
+  - The window loop had ended before the server's drain began.
+  - `pythonnet` 3.2.1's exit hook runs 80 full Python garbage collections, plus .NET ones.
+  - The timer needs Python's lock to act. In a Linux probe a 1 s timer logged at 3.0 s while an exit hook held the lock. So the line's time is only the latest time the timer can have been armed, and its "3.0s" is the setting, not a measurement.
+  - Nothing in the sources read waits for a sleeping daemon thread.
+  - On Windows `pywebview`'s non-daemon `generate_js_object` thread also waits without a limit, on a semaphore that closing the window does not release.
+- **Inferred**: most of the time between the drain and the exit is that `pythonnet` hook. 80 collections with the app loaded took 3.05 s on this Linux host. The server thread's own end is not ruled out.
+- **Unknown**: why `quit --wait` took 10.3 s with the timer and 5.3 to 6.9 s before. No cause is claimed.
+- No run has shown squawk 0546's hang on Windows; the quit-during-boot row passed.
+
+**Changed**: `BootPolicy.arms_exit_timer`, true for Linux only. `exit_timer.arm()` reads it and otherwise starts no thread, so every way the session can end is covered and `main.py` changed only in a comment. The conftest stub now replaces `exit_timer._start`, one step further in, so in-process tests run the real check.
+
+**Tests**: a row in the policy table; `test_the_app_branch_arms_after_the_session_on_linux_only` runs the three endings on Linux, Windows and macOS (it replaces the test without a platform). The child processes set the Linux policy themselves.
+
+**Falsified**, by editing, then put back:
+- Check in `arm()` forced true: the Windows and macOS cases failed; the Linux ones passed.
+- Windows flag set to true: the Windows case and the policy table failed.
+
+**Gate** (`make gate`, same query, exit 0): unit 14910 passed, 17 skipped in 294 s; browser `PARALLEL_RESULT rc=0 total=93s lanes=3 engines=chromium failed=-`, 100 passed. The `standard gate:` lines are the same as in the leg's gate.
+- Fingerprint before and after: `c7db7bc1f38b286929acede72abfbcbff656cfb95c0f29bfbfc270b4cb2ba58e`.
+- Two more `.doodlebug/results/` records (`...233145z-82c1b88b`, `...233328z-ba771515`).
+
+**Package check**: `.deb` rebuilt after the gate; `gtk-smoke.sh ubuntu-26.04` passed 8 of 8, one at a time. The timer fired in 1 (run 2), naming `Thread-6 (generate_js_object)`. Not run on Windows since this change.
+
 ## Deviations
 - The `.deb` was built while the gate ran (the hand-off allows independent work side by side). The smoke runs started after the gate.
 - The 12 smoke runs went one at a time, so `gtk-smoke.sh` did not need a change.
 
 ## Notes from leg 1
-- After a crash the windowed Windows app shows an error dialog. From the PyInstaller bootloader's source, it holds Python's lock while the dialog is open, so the timer should not close it early. If the dialog stays open more than 3 seconds, the timer can end the process as soon as it is closed, before the exit hooks run. Not tried on Windows.
+- The timer no longer runs on Windows, so the earlier note here about the error dialog after a crash does not apply any more.
 
 ---
 
@@ -78,3 +104,5 @@ All five findings taken. The counts and test names in the leg entry above are fr
 - 2026-12-23: Architect review: approve with changes (1 high, 4 medium, 1 low), all taken. The high one: an existing test runs the `app` branch in-process, so the timer would have ended the test worker. No second round; the changes follow the Architect's own fixes.
 - 2026-12-23: Gate re-check: still one cluster of decisions, one leg.
 - Leg 1 risk tier: **high** (process lifecycle). The Architect has just checked the same single leg against the code, so the Developer's design check runs in the same hand-off and stops the leg only for a high or medium finding.
+- 2026-12-23: The operator approved pushing the branch and running the Windows build on it. Checkpoint commit `797cd456`; run 51460140227, `lifecycle` mode.
+- 2026-12-23: That run passed 12 of 12 rows, and I still rejected it: its app log has the timer's line on 6 of 6 ordinary quits, and `quit --wait` in the installer logs rose from 5.3 to 6.9 s to 10.3 s. The rows allow 20 s or more, so they could not see it. The timer is now armed on Linux only (DD2). I read only the pass marks first; the log had the answer.

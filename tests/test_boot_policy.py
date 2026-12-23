@@ -46,6 +46,7 @@ TABLE = {
     "quit_via_dock_terminate": (False, False, True, False),
     "focus_via_dock": (False, False, True, False),
     "removes_native_bridge": (False, True, True, False),
+    "arms_exit_timer": (False, True, False, False),
 }
 POLICIES = (WINDOWS, LINUX, MACOS, OTHER)
 TRAYS = (

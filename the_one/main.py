@@ -102,7 +102,7 @@ def cli_entry() -> None:
         from the_one.interfaces.desktop import exit_timer
 
         # However the session ends, a leftover window-library thread must not keep the
-        # process alive (squawk 0546).
+        # process alive (squawk 0546; arm() does nothing except on Linux).
         try:
             run_app(start_hidden="--hidden" in args[1:])
         except BaseException as exc:

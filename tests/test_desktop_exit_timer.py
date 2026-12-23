@@ -27,9 +27,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import the_one.interfaces.app as app_mod
 from the_one import main
-from the_one.interfaces.desktop import exit_timer
+from the_one.interfaces.desktop import boot_policy, exit_timer
 from the_one.interfaces.desktop.session_state import state
 
+state.policy = boot_policy.LINUX
 threads, end, grace = sys.argv[1], sys.argv[2], float(sys.argv[3])
 exit_timer.GRACE_SECONDS = grace
 atexit.register(lambda: print("atexit ran", flush=True))
@@ -151,15 +152,23 @@ def test_the_grace_follows_the_servers_end(unfinished, seconds) -> None:
     assert exit_timer.grace_seconds() == seconds
 
 
-def test_no_in_process_test_can_arm_the_real_timer(armed_exit_timers) -> None:
-    assert exit_timer.arm == armed_exit_timers.append
+def test_no_in_process_test_can_start_the_real_timer(armed_exit_timers) -> None:
+    assert exit_timer._start == armed_exit_timers.append
 
 
 @pytest.mark.parametrize(
+    ("platform", "armed"), [("linux", True), ("win32", False), ("darwin", False)]
+)
+@pytest.mark.parametrize(
     ("exc", "code"), [(None, 0), (RuntimeError("x"), 1), (SystemExit(3), 3)], ids=str
 )
-def test_the_app_branch_arms_after_the_session(monkeypatch, armed_exit_timers, exc, code) -> None:
+def test_the_app_branch_arms_after_the_session_on_linux_only(
+    monkeypatch, armed_exit_timers, platform, armed, exc, code
+) -> None:
     import the_one.interfaces.app as app_mod
+
+    monkeypatch.setattr(sys, "platform", platform)
+    state.reset()
 
     def session(**kw) -> None:
         assert armed_exit_timers == []  # not while the session runs
@@ -173,7 +182,7 @@ def test_the_app_branch_arms_after_the_session(monkeypatch, armed_exit_timers, e
     else:
         with pytest.raises(type(exc)):
             main.cli_entry()
-    assert armed_exit_timers == [code]
+    assert armed_exit_timers == ([code] if armed else [])
 
 
 def test_other_commands_do_not_arm(monkeypatch, armed_exit_timers) -> None:

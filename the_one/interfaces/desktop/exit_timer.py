@@ -1,10 +1,13 @@
-"""End the desktop process when a leftover thread keeps it alive (sortie 35, DD2).
+"""On Linux, end the desktop process when a leftover thread keeps it alive (sortie 35, DD2).
 
 Python waits at exit for every non-daemon thread. ``pywebview`` starts such threads, and one
 that waits for the window loop after the loop has ended never finishes (squawk 0546), so the
 window and the server are gone but the process stays. ``main.py`` arms this timer once the
 desktop session has ended and then exits the normal way. An ordinary exit wins the race and is
 unchanged; otherwise the timer names the leftover threads and ends the process.
+
+``BootPolicy.arms_exit_timer`` is true on Linux only, where the hang was seen. On Windows the
+timer fired on ordinary quits that had no thread left over, so no timer thread starts there.
 """
 
 from __future__ import annotations
@@ -46,7 +49,14 @@ def grace_seconds() -> float:
 
 
 def arm(code: int) -> None:
-    """End the process with ``code`` if it still exists after ``grace_seconds()``."""
+    """End the process with ``code`` if it still exists after ``grace_seconds()``.
+
+    Does nothing where the platform's policy says so."""
+    if state.policy.arms_exit_timer:
+        _start(code)
+
+
+def _start(code: int) -> None:
     threading.Thread(
         target=_end_process, args=(code, grace_seconds()), name="exit-timer", daemon=True
     ).start()

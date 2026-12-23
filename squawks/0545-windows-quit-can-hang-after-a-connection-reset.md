@@ -21,6 +21,6 @@ Found in sortie 34's Windows build. The cause was read from code, not reproduced
 Suggested (original): pass `timeout_graceful_shutdown` (for example 10 seconds) to `uvicorn.Config` in the desktop launcher. The wait then ends and the app's shutdown steps still run. Check first what it does to a reply that is still streaming when the user quits. If that needs a decision, this is not a squawk.
 
 ## Verification
-`tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced; the Windows lifecycle check is still to run.
+`tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced. The Windows lifecycle check passed 12 of 12 with this limit in the build (run 51460140227); its slower quits belong to the exit timer of squawk 0546, which Windows no longer uses. A Windows run without that timer is still to come.
 
 Suggested (original): a unit test with a server whose `wait_closed()` never returns: the lifespan shutdown still runs, within the bound.
