@@ -1,0 +1,1489 @@
+diff --git a/tests/_sdk_wire.py b/tests/_sdk_wire.py
+new file mode 100644
+index 00000000..5de2ea80
+--- /dev/null
++++ b/tests/_sdk_wire.py
+@@ -0,0 +1,103 @@
++"""Answer the Claude and OpenAI SDKs from memory, at the transport (sortie 33).
++
++:func:`capture_sdk_requests` patches ``httpx2.AsyncClient.__init__``, so a client our own code
++builds (with its headers, credential and timeout) sends into a ``MockTransport`` and the test
++reads the request actually sent.
++"""
++
++from __future__ import annotations
++
++import json
++from collections.abc import Callable
++from typing import Any
++
++import httpx2
++
++ANTHROPIC_MESSAGE: dict[str, Any] = {
++    "id": "msg_1",
++    "type": "message",
++    "role": "assistant",
++    "model": "m",
++    "content": [{"type": "text", "text": "ok"}],
++    "stop_reason": "end_turn",
++    "stop_sequence": None,
++    "usage": {"input_tokens": 1, "output_tokens": 1},
++}
++
++
++def _sse(events: list[tuple[str | None, str]]) -> str:
++    return "".join(f"event: {e}\ndata: {d}\n\n" if e else f"data: {d}\n\n" for e, d in events)
++
++
++def _is_stream(request: httpx2.Request) -> bool:
++    return bool(request.content and json.loads(request.content).get("stream"))
++
++
++def anthropic_ok(request: httpx2.Request) -> httpx2.Response:
++    """A successful reply to a Claude request, streamed or not (or an empty model list)."""
++    if request.url.path.endswith("/models"):
++        return httpx2.Response(200, json={"data": [], "has_more": False})
++    if not _is_stream(request):
++        return httpx2.Response(200, json=ANTHROPIC_MESSAGE)
++    start = {**ANTHROPIC_MESSAGE, "content": [], "stop_reason": None}
++    events = [
++        {"type": "message_start", "message": start},
++        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
++        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}},
++        {"type": "content_block_stop", "index": 0},
++        {
++            "type": "message_delta",
++            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
++            "usage": {"output_tokens": 1},
++        },
++        {"type": "message_stop"},
++    ]
++    return httpx2.Response(
++        200,
++        text=_sse([(e["type"], json.dumps(e)) for e in events]),
++        headers={"content-type": "text/event-stream"},
++    )
++
++
++def openai_ok(request: httpx2.Request) -> httpx2.Response:
++    """A successful chat completion, streamed or not (or an empty model list)."""
++    if request.url.path.endswith("/models"):
++        return httpx2.Response(200, json={"object": "list", "data": []})
++    base = {"id": "c1", "created": 0, "model": "m"}
++    reply = {"role": "assistant", "content": "ok"}
++    if not _is_stream(request):
++        choice = {"index": 0, "message": reply, "finish_reason": "stop"}
++        return httpx2.Response(200, json={**base, "object": "chat.completion", "choices": [choice]})
++    chunk = {
++        **base,
++        "object": "chat.completion.chunk",
++        "choices": [{"index": 0, "delta": reply, "finish_reason": "stop"}],
++    }
++    return httpx2.Response(
++        200,
++        text=_sse([(None, json.dumps(chunk)), (None, "[DONE]")]),
++        headers={"content-type": "text/event-stream"},
++    )
++
++
++def capture_sdk_requests(
++    monkeypatch: Any, handler: Callable[[httpx2.Request], httpx2.Response]
++) -> list[httpx2.Request]:
++    """Route every ``httpx2.AsyncClient`` built from now on into ``handler``; return the
++    list the requests are recorded in."""
++    sent: list[httpx2.Request] = []
++    original_init = httpx2.AsyncClient.__init__
++
++    def record(request: httpx2.Request) -> httpx2.Response:
++        sent.append(request)
++        return handler(request)
++
++    def patched_init(self: Any, *args: Any, **kwargs: Any) -> None:
++        kwargs["transport"] = httpx2.MockTransport(record)
++        original_init(self, *args, **kwargs)
++
++    monkeypatch.setattr(httpx2.AsyncClient, "__init__", patched_init)
++    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
++        monkeypatch.delenv(name, raising=False)
++        monkeypatch.delenv(name.lower(), raising=False)
++    return sent
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 0372b58a..9abeaff2 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -754,10 +754,11 @@ def stub_desktop_host(monkeypatch):
+ # Ports 8484 (the operator's running app) and 8485 (the Flight Director's
+ # preview instance) must never be reached by a unit test: the desktop shell's
+ # focus / quit / takeover paths POST to a running instance, and a test that
+-# forgets to stub them would act on the real one. Every httpx request passes
+-# through ``Client.send`` / ``AsyncClient.send``, so refusing there covers
+-# ``httpx.get/post``, ``Client`` and ``AsyncClient`` alike. In-process
+-# ``TestClient`` requests go to ``testserver`` and are unaffected.
++# forgets to stub them would act on the real one. Every request passes through
++# ``Client.send`` / ``AsyncClient.send``, so refusing there covers ``get/post``,
++# ``Client`` and ``AsyncClient`` alike, in both ``httpx`` and ``httpx2`` (the
++# Claude and OpenAI SDKs and MCP run on ``httpx2``). In-process ``TestClient``
++# requests go to ``testserver`` and are unaffected.
+ _OPERATOR_PORTS = frozenset({8484, 8485})
+ 
+ 
+@@ -773,18 +774,23 @@ def _refuse_operator_port(request) -> None:
+ @pytest.fixture(autouse=True)
+ def _never_reach_operator_ports(monkeypatch):
+     import httpx
++    import httpx2
++
++    def guard(library) -> None:
++        real_send = library.Client.send
++        real_async_send = library.AsyncClient.send
+ 
+-    real_send = httpx.Client.send
+-    real_async_send = httpx.AsyncClient.send
++        def guarded_send(self, request, *args, **kwargs):
++            _refuse_operator_port(request)
++            return real_send(self, request, *args, **kwargs)
+ 
+-    def guarded_send(self, request, *args, **kwargs):
+-        _refuse_operator_port(request)
+-        return real_send(self, request, *args, **kwargs)
++        async def guarded_async_send(self, request, *args, **kwargs):
++            _refuse_operator_port(request)
++            return await real_async_send(self, request, *args, **kwargs)
+ 
+-    async def guarded_async_send(self, request, *args, **kwargs):
+-        _refuse_operator_port(request)
+-        return await real_async_send(self, request, *args, **kwargs)
++        monkeypatch.setattr(library.Client, "send", guarded_send)
++        monkeypatch.setattr(library.AsyncClient, "send", guarded_async_send)
+ 
+-    monkeypatch.setattr(httpx.Client, "send", guarded_send)
+-    monkeypatch.setattr(httpx.AsyncClient, "send", guarded_async_send)
++    for library in (httpx, httpx2):
++        guard(library)
+     yield
+diff --git a/tests/fixtures/scripted_transport.py b/tests/fixtures/scripted_transport.py
+index 2069be5c..3fc2331f 100644
+--- a/tests/fixtures/scripted_transport.py
++++ b/tests/fixtures/scripted_transport.py
+@@ -8,11 +8,11 @@ tool_result → final-answer`` round-trip is queued differently per provider:
+   per call (mirrors ``test_anthropic_provider.py``'s ``_CreateRecorder`` /
+   ``_StreamRecorder``; the stub shapes are copied here so this harness stays
+   import-stable regardless of that working-tree-modified file's state).
+-- **OpenAI** — an ``httpx.MockTransport`` with a **stateful** handler: the same
++- **OpenAI** — an ``httpx2.MockTransport`` with a **stateful** handler: the same
+   ``/chat/completions`` path is hit both turns, so the handler holds a call
+   counter and serves turn-1 (tool_call-emitting) then turn-2 (final answer). The
+   transport is injected by replacing ``prov.client`` with an ``AsyncOpenAI``
+-  wrapping an ``httpx.AsyncClient(transport=...)`` (instance-only, no global patch).
++  wrapping an ``httpx2.AsyncClient(transport=...)`` (instance-only, no global patch).
+ - **Ollama** — ``OllamaProvider`` holds no persistent client, so ``complete()``
+   is driven by monkeypatching ``httpx.AsyncClient.__init__`` to force the mock
+   transport (handler also serves ``/api/show`` → ``{"model_info": {}}`` for the
+@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
+ from typing import Any
+ 
+ import httpx
++import httpx2
+ 
+ # ---------------------------------------------------------------------------
+ # Provider-neutral canned turn + harness handle
+@@ -356,7 +357,7 @@ def make_openai(
+     counter = {"n": 0}
+     request_bodies: list[dict[str, Any]] = []
+ 
+-    def handler(request: httpx.Request) -> httpx.Response:
++    def handler(request: httpx2.Request) -> httpx2.Response:
+         try:
+             request_bodies.append(json.loads(request.content))
+         except (ValueError, TypeError):
+@@ -365,19 +366,19 @@ def make_openai(
+         counter["n"] += 1
+         turn = turns[idx]
+         if streaming:
+-            return httpx.Response(
++            return httpx2.Response(
+                 200,
+                 content=_openai_stream_body(turn),
+                 headers={"content-type": "text/event-stream"},
+             )
+-        return httpx.Response(200, json=_openai_complete_body(turn))
++        return httpx2.Response(200, json=_openai_complete_body(turn))
+ 
+-    transport = httpx.MockTransport(handler)
++    transport = httpx2.MockTransport(handler)
+     prov = OpenAIProvider(model="gpt-test", api_key="x", config=config)
+     prov.client = openai.AsyncOpenAI(
+         api_key="x",
+         base_url=str(prov.client.base_url),
+-        http_client=httpx.AsyncClient(transport=transport),
++        http_client=httpx2.AsyncClient(transport=transport),
+     )
+     return ScriptedProvider(
+         provider=prov, call_count=lambda: counter["n"], request_bodies=request_bodies
+@@ -431,7 +432,7 @@ def make_openrouter(
+     counter = {"n": 0}
+     request_bodies: list[dict[str, Any]] = []
+ 
+-    def handler(request: httpx.Request) -> httpx.Response:
++    def handler(request: httpx2.Request) -> httpx2.Response:
+         try:
+             request_bodies.append(json.loads(request.content))
+         except (ValueError, TypeError):
+@@ -440,19 +441,19 @@ def make_openrouter(
+         counter["n"] += 1
+         turn = turns[idx]
+         if streaming:
+-            return httpx.Response(
++            return httpx2.Response(
+                 200,
+                 content=_openai_stream_body(turn),
+                 headers={"content-type": "text/event-stream"},
+             )
+-        return httpx.Response(200, json=_openai_complete_body(turn))
++        return httpx2.Response(200, json=_openai_complete_body(turn))
+ 
+-    transport = httpx.MockTransport(handler)
++    transport = httpx2.MockTransport(handler)
+     prov = OpenRouterProvider(model=model, api_key="x", config=config)
+     prov.client = openai.AsyncOpenAI(
+         api_key="x",
+         base_url=str(prov.client.base_url),
+-        http_client=httpx.AsyncClient(transport=transport),
++        http_client=httpx2.AsyncClient(transport=transport),
+     )
+     # Defuse the live context-resolver: pretend resolution already happened so
+     # the OpenRouter override (a real network call on its own client) never runs.
+diff --git a/tests/fixtures/tool_schemas.py b/tests/fixtures/tool_schemas.py
+index 8dfc4dad..7b729b1e 100644
+--- a/tests/fixtures/tool_schemas.py
++++ b/tests/fixtures/tool_schemas.py
+@@ -8,14 +8,14 @@ existing ``tests.fixtures.mcp.*`` imports)::
+ 
+     from tests.fixtures.tool_schemas import PRESS_KEY_INPUT_SCHEMA, make_bad_request
+ 
+-The module imports only ``anthropic`` + ``httpx`` (already test deps) and
++The module imports only ``anthropic`` + ``httpx2`` (already dependencies) and
+ stdlib — no ``the_one.*`` import, so it adds no production coupling.
+ """
+ 
+ from __future__ import annotations
+ 
+ import anthropic
+-import httpx
++import httpx2
+ 
+ # The real-world #122 trigger: goldfinch's ``press_key`` tool input_schema
+ # (top-level ``anyOf`` alongside a top-level ``type``), inlined verbatim
+@@ -51,5 +51,5 @@ def make_bad_request(msg: str) -> anthropic.BadRequestError:
+     Only the message string is load-bearing — the provider error path reads
+     str(err) only, never .body or .response.headers.
+     """
+-    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+-    return anthropic.BadRequestError(msg, response=httpx.Response(400, request=req), body=None)
++    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
++    return anthropic.BadRequestError(msg, response=httpx2.Response(400, request=req), body=None)
+diff --git a/the_one/diagnostics.py b/the_one/diagnostics.py
+index 9a81237a..fc74896e 100644
+--- a/the_one/diagnostics.py
++++ b/the_one/diagnostics.py
+@@ -315,20 +315,14 @@ _LLM_PROVIDER_MODULES: tuple[str, ...] = (
+ 
+ 
+ def _probe_llm_providers() -> ProbeResult:
+-    """Import every lazily-loaded LLM provider module as a smoke check.
++    """Import every lazily-loaded LLM provider module, then send through each SDK.
+ 
+-    This is the gate for the M16 frozen-provider regression: provider modules
+-    are loaded via a string ``__import__`` in ``registry.py`` that PyInstaller's
+-    static analysis can't follow, so a missing hiddenimports entry silently
+-    tree-shakes them out of the bundle. The failure only surfaced at runtime
+-    when a user created an agent — ``get_provider()`` raised ``ModuleNotFoundError``,
+-    the WS handler crashed, and the chat dropped silently.
++    The gate for the M16 frozen-provider regression: ``registry.py`` loads providers
++    by string ``__import__``, which PyInstaller cannot follow. The SDKs also import
++    modules only at first use (``the_one/llm/_sdk_probe.py``, sortie 33 DD10).
+ 
+-    - **Frozen**: all provider modules MUST import (the freeze installs
+-      ``[all-llms]`` and bundles ``the_one.llm``), so any failure is a hard gate
+-      → ``ok=False`` (``RESULT: FAIL``). The CI packaged-smoke reads this exit code.
+-    - **Not frozen** (dev host): optional SDK extras (openai/anthropic) may be
+-      absent, so import failures are informational only → ``ok=True``.
++    - **Frozen**: any failure is a hard gate → ``ok=False`` (``RESULT: FAIL``).
++    - **Not frozen** (dev host): SDK extras may be absent → informational, ``ok=True``.
+ 
+     Never raises — all exceptions are caught.
+     """
+@@ -342,23 +336,24 @@ def _probe_llm_providers() -> ProbeResult:
+             failures.append(f"{mod} ({exc.__class__.__name__}: {exc})")
+ 
+     if not failures:
+-        return ProbeResult(
+-            "llm providers",
+-            True,
+-            f"all {len(_LLM_PROVIDER_MODULES)} provider modules importable",
+-        )
++        try:
++            importlib.import_module("the_one.llm._sdk_probe").exercise_sdks()
++            ok = f"all {len(_LLM_PROVIDER_MODULES)} provider modules importable; SDK requests ok"
++            return ProbeResult("llm providers", True, ok)
++        except Exception as exc:  # noqa: BLE001 — report, never crash doctor
++            failures.append(f"SDK request ({exc.__class__.__name__}: {exc})")
+     detail = "; ".join(failures)
+     if is_frozen():
+         return ProbeResult(
+             "llm providers",
+             False,
+-            f"provider module(s) missing from frozen bundle "
++            f"frozen bundle is missing a provider module or an SDK piece "
+             f"(add to the-one.spec hiddenimports): {detail}",
+         )
+     return ProbeResult(
+         "llm providers",
+         True,
+-        f"skipped (extras not installed in dev): {detail}",
++        f"skipped (extras not installed in dev, or the SDK check failed): {detail}",
+     )
+ 
+ 
+diff --git a/the_one/interfaces/web/api.py b/the_one/interfaces/web/api.py
+index d8dec085..bdeb85f9 100644
+--- a/the_one/interfaces/web/api.py
++++ b/the_one/interfaces/web/api.py
+@@ -118,6 +118,7 @@ from the_one.llm import (
+     plan_credentials,
+     provider_service,
+ )
++from the_one.llm._sdk_clients import anthropic_key_client, build_client
+ from the_one.llm.model_listing import (
+     ModelListingError,
+     _auth_headers,
+@@ -4253,7 +4254,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
+             import openai
+ 
+             try:
+-                client = openai.AsyncOpenAI(api_key=provider.api_key)
++                client = build_client(openai.AsyncOpenAI, api_key=provider.api_key)
+                 await client.models.list()
+                 return {"status": "ok", "detail": "Connected to OpenAI"}
+             except openai.OpenAIError as e:
+@@ -4262,7 +4263,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
+             import anthropic
+ 
+             try:
+-                client = anthropic.AsyncAnthropic(api_key=provider.api_key)
++                client = anthropic_key_client(anthropic, provider.api_key)
+                 await client.models.list()
+                 return {"status": "ok", "detail": "Connected to Anthropic"}
+             except anthropic.AnthropicError as e:
+@@ -4298,8 +4299,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
+                 PLAN_TOKEN_REJECTED_MESSAGE,
+             )
+ 
+-            # Check BEFORE building a client: with ``auth_token=None`` the SDK
+-            # would fall back to ``ANTHROPIC_AUTH_TOKEN`` from the environment.
++            # Check BEFORE building a client, so a missing token is reported as such.
+             if not provider.api_key:
+                 return {"status": "error", "detail": PLAN_TOKEN_MISSING_MESSAGE}
+             try:
+diff --git a/the_one/llm/_openai_errors.py b/the_one/llm/_openai_errors.py
+new file mode 100644
+index 00000000..dd589766
+--- /dev/null
++++ b/the_one/llm/_openai_errors.py
+@@ -0,0 +1,32 @@
++"""Keep the response body in OpenAI-family chat errors (sortie 33 DD12).
++
++openai 3.x shortens a status error's text to ``Error code: N - <error.message>``. The rest of
++the body matters here: OpenRouter puts the upstream cause in ``error.metadata.raw``, which the
++image fallback reads to tell a context-length 400 from a refused image, and the user reads in
++the chat. ``str(exc)`` goes back to what 2.x produced; type, ``status_code`` and ``body`` are
++untouched.
++"""
++
++from __future__ import annotations
++
++import contextlib
++import json
++from collections.abc import Iterator
++
++import openai
++
++
++@contextlib.contextmanager
++def full_error_text() -> Iterator[None]:
++    """Re-raise any ``openai.APIStatusError`` with the whole response body in its text."""
++    try:
++        yield
++    except openai.APIStatusError as exc:
++        text = exc.response.text.strip()
++        try:
++            message = f"Error code: {exc.status_code} - {json.loads(text)}"
++        except ValueError:
++            message = text or f"Error code: {exc.status_code}"
++        exc.message = message
++        exc.args = (message,)
++        raise
+diff --git a/the_one/llm/_sdk_clients.py b/the_one/llm/_sdk_clients.py
+new file mode 100644
+index 00000000..988f5aee
+--- /dev/null
++++ b/the_one/llm/_sdk_clients.py
+@@ -0,0 +1,36 @@
++"""The one place a Claude or OpenAI SDK client is constructed (sortie 33 DD3, DD3a).
++
++Both SDKs apply ``ANTHROPIC_CUSTOM_HEADERS`` / ``OPENAI_CUSTOM_HEADERS`` over the client's own
++credential, so an ``Authorization`` line in either would replace a plan token or an OpenRouter
++key. :func:`build_client` resets the client's custom headers to the ones we passed.
++``_custom_headers`` is private SDK state; ``tests/test_sdk_credentials.py`` asserts the header
++actually sent, so an SDK change fails loudly. ``client.copy()`` and ``client.with_options()``
++read the environment again, so ``tests/test_sdk_client_guard.py`` forbids both.
++
++Neither SDK is imported here: callers pass the class or module, and tests substitute mocks.
++"""
++
++from __future__ import annotations
++
++import os
++from typing import Any
++
++# A Claude client is never built without an explicit credential: with none, anthropic 2.x reads
++# the environment and then a sign-in profile on disk. A provider with no key sends this instead
++# and gets a 401; a plan provider replaces or refuses it before any request.
++NO_CREDENTIAL_PLACEHOLDER = "anthropic-no-credential-set"
++
++
++def build_client(factory: Any, **kwargs: Any) -> Any:
++    """``factory(**kwargs)`` with the SDK's custom headers reset to our ``default_headers``."""
++    client = factory(**kwargs)
++    client._custom_headers = dict(kwargs.get("default_headers") or {})
++    return client
++
++
++def anthropic_key_client(anthropic_mod: Any, api_key: str | None) -> Any:
++    """An API-key Claude client: the stored key, else ``ANTHROPIC_API_KEY``, else a placeholder."""
++    return build_client(
++        anthropic_mod.AsyncAnthropic,
++        api_key=api_key or os.environ.get("ANTHROPIC_API_KEY") or NO_CREDENTIAL_PLACEHOLDER,
++    )
+diff --git a/the_one/llm/_sdk_probe.py b/the_one/llm/_sdk_probe.py
+new file mode 100644
+index 00000000..23539328
+--- /dev/null
++++ b/the_one/llm/_sdk_probe.py
+@@ -0,0 +1,110 @@
++"""``the-one doctor``: one ``complete`` and one ``stream`` through each LLM SDK (sortie 33 DD10).
++
++The SDKs import many modules only at first use, so a frozen build can import our provider
++modules and still fail the first chat. Each provider is built as a chat builds it (default
++transport, so the TLS trust store loads too), then its client is swapped for one on an
++in-memory ``httpx2.MockTransport``: no network, and only a dummy key.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from typing import Any
++
++_KEY = "doctor-probe-not-a-key"
++
++
++def _sse(events: list[tuple[str | None, str]]) -> str:
++    return "".join(f"event: {e}\ndata: {d}\n\n" if e else f"data: {d}\n\n" for e, d in events)
++
++
++def _anthropic_reply(stream: bool) -> dict[str, Any]:
++    message = {
++        "id": "msg_probe",
++        "type": "message",
++        "role": "assistant",
++        "model": "probe",
++        "content": [{"type": "text", "text": "ok"}],
++        "stop_reason": "end_turn",
++        "stop_sequence": None,
++        "usage": {"input_tokens": 1, "output_tokens": 1},
++    }
++    if not stream:
++        return {"json": message}
++    start = {**message, "content": [], "stop_reason": None}
++    events = [
++        {"type": "message_start", "message": start},
++        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
++        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "ok"}},
++        {"type": "content_block_stop", "index": 0},
++        {
++            "type": "message_delta",
++            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
++            "usage": {"output_tokens": 1},
++        },
++        {"type": "message_stop"},
++    ]
++    return {"text": _sse([(e["type"], json.dumps(e)) for e in events])}
++
++
++def _openai_reply(stream: bool) -> dict[str, Any]:
++    base = {"id": "chatcmpl-probe", "created": 0, "model": "probe"}
++    text = {"role": "assistant", "content": "ok"}
++    if not stream:
++        choice = {"index": 0, "message": text, "finish_reason": "stop"}
++        return {"json": {**base, "object": "chat.completion", "choices": [choice]}}
++    chunk = {
++        **base,
++        "object": "chat.completion.chunk",
++        "choices": [{"index": 0, "delta": text, "finish_reason": "stop"}],
++    }
++    return {"text": _sse([(None, json.dumps(chunk)), (None, "[DONE]")])}
++
++
++async def _exercise(provider: Any, factory: Any, reply: Any) -> None:
++    import httpx2
++
++    from the_one.llm._sdk_clients import build_client
++    from the_one.llm.base import Message
++
++    def handler(request: Any) -> Any:
++        stream = bool(json.loads(request.content).get("stream"))
++        headers = {"content-type": "text/event-stream" if stream else "application/json"}
++        return httpx2.Response(200, headers=headers, **reply(stream))
++
++    await provider.aclose()
++    provider.client = build_client(
++        factory,
++        api_key=_KEY,
++        max_retries=0,
++        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
++    )
++    try:
++        messages = [Message.user("probe")]
++        answer = await provider.complete(messages, max_tokens=16)
++        streamed = [c.content async for c in provider.stream(messages, max_tokens=16)]
++        if answer.content != "ok" or "".join(streamed) != "ok":
++            raise RuntimeError(f"{provider.name}: unexpected reply from the fake transport")
++    finally:
++        await provider.aclose()
++
++
++async def _exercise_all() -> None:
++    import anthropic
++    import openai
++
++    from the_one.llm.anthropic_provider import AnthropicProvider
++    from the_one.llm.openai_provider import OpenAIProvider
++
++    await _exercise(
++        AnthropicProvider(model="claude-haiku-4-5", api_key=_KEY),
++        anthropic.AsyncAnthropic,
++        _anthropic_reply,
++    )
++    await _exercise(OpenAIProvider(model="gpt-4o", api_key=_KEY), openai.AsyncOpenAI, _openai_reply)
++
++
++def exercise_sdks() -> None:
++    """Run the check; raise on any failure."""
++    asyncio.run(_exercise_all())
+diff --git a/the_one/llm/anthropic_plan_provider.py b/the_one/llm/anthropic_plan_provider.py
+index 5f68cdf0..68ae335e 100644
+--- a/the_one/llm/anthropic_plan_provider.py
++++ b/the_one/llm/anthropic_plan_provider.py
+@@ -5,7 +5,7 @@ SDK-client construction seam (``_build_client``) to authenticate with a
+ consumer-OAuth access token (``auth_token`` bearer mode + the
+ ``anthropic-beta: oauth-2025-04-20`` header) instead of an API key.
+ Everything else — ``_build_kwargs``, streaming, thinking capture/replay,
+-tool schema sanitization, temperature retry — is inherited. Mirrors the
++tool schema sanitization, the strip-and-retry loop — is inherited. Mirrors the
+ ``OpenRouterProvider(OpenAIProvider)`` precedent.
+ 
+ M19 F01 L02 (DD-3 half): tokens are fed by the self-resolving credential
+@@ -13,8 +13,8 @@ source keyed by ``provider_config_id``. The ``_before_request`` hook
+ (awaited by the parent at the top of ``complete()``/``stream()``) obtains
+ a fresh access token from ``plan_credentials.get_credential_source`` and
+ applies it via **in-place ``client.auth_token`` mutation** — design-review
+-verified against anthropic SDK 0.96.0 (``_bearer_auth`` is a property read
+-per-request via ``_build_headers``; nothing is cached at construction) and
++verified against anthropic SDK 2.23.0 (the bearer header is built per
++request; nothing is cached at construction) and
+ premise-pinned by ``tests/test_anthropic_provider.py``.
+ 
+ Precedence: an explicit ``access_token`` constructor kwarg (tests,
+@@ -34,6 +34,7 @@ from typing import Any
+ import anthropic
+ 
+ from the_one.llm import output_limits
++from the_one.llm._sdk_clients import NO_CREDENTIAL_PLACEHOLDER, build_client
+ from the_one.llm.anthropic_provider import AnthropicProvider
+ from the_one.llm.base import Message, StreamChunk
+ from the_one.llm.registry import register_provider
+@@ -87,19 +88,18 @@ class AnthropicPlanProvider(AnthropicProvider):
+     def _build_client(self, api_key: str | None) -> anthropic.AsyncAnthropic:
+         """Bearer-token client: ``auth_token`` + OAuth beta header.
+ 
+-        ``api_key=None`` is passed EXPLICITLY (and re-forced below) so the
+-        SDK's ``ANTHROPIC_API_KEY`` env fallback can never put this client
+-        into ``x-api-key`` mode — plan providers authenticate with the
+-        OAuth bearer token only. The stored-config ``api_key`` arg is
+-        deliberately ignored.
++        A token is always passed (a placeholder until ``_before_request``
++        sets or refuses one), so the SDK never reads the environment or a
++        sign-in profile for a credential. ``api_key`` is also forced to
++        ``None``: plan providers authenticate with the OAuth bearer token
++        only, and the stored-config ``api_key`` arg is deliberately ignored.
+         """
+-        client = anthropic.AsyncAnthropic(
++        client = build_client(
++            anthropic.AsyncAnthropic,
+             api_key=None,
+-            auth_token=self._access_token,
++            auth_token=self._access_token or NO_CREDENTIAL_PLACEHOLDER,
+             default_headers={"anthropic-beta": OAUTH_BETA_HEADER},
+         )
+-        # The SDK constructor falls back to os.environ["ANTHROPIC_API_KEY"]
+-        # when api_key is None; null it out so bearer mode is unconditional.
+         client.api_key = None
+         return client
+ 
+@@ -111,14 +111,14 @@ class AnthropicPlanProvider(AnthropicProvider):
+           registry — short-circuit.
+         - Otherwise resolve the process-wide credential source by
+           ``provider_config_id`` and apply its token by mutating
+-          ``client.auth_token`` in place (SDK 0.96.0 reads the bearer
++          ``client.auth_token`` in place (the SDK reads the bearer
+           header per-request; see module docstring). The source refreshes
+           proactively / single-flight and raises the typed
+           ``ReauthRequiredError`` on terminal failure — which propagates
+           from here so agents fail actionably instead of with a bare SDK
+           auth error.
+         """
+-        if self._access_token is not None:
++        if self._access_token:
+             return
+         # Lazy import: keeps the module importable without touching the
+         # credential-source machinery for static-token construction, and
+@@ -169,7 +169,7 @@ class AnthropicPlanProvider(AnthropicProvider):
+         self,
+         messages: list[Message],
+         tools: list[dict[str, Any]] | None = None,
+-        temperature: float = 0.0,
++        temperature: float | None = None,
+         max_tokens: int | None = None,
+         *,
+         enable_thinking: bool | None = None,
+@@ -188,7 +188,7 @@ class AnthropicPlanProvider(AnthropicProvider):
+         self,
+         messages: list[Message],
+         tools: list[dict[str, Any]] | None = None,
+-        temperature: float = 0.0,
++        temperature: float | None = None,
+         max_tokens: int | None = None,
+         *,
+         enable_thinking: bool | None = None,
+diff --git a/the_one/llm/anthropic_provider.py b/the_one/llm/anthropic_provider.py
+index 2d577f12..eccc3cf9 100644
+--- a/the_one/llm/anthropic_provider.py
++++ b/the_one/llm/anthropic_provider.py
+@@ -18,6 +18,7 @@ from the_one.llm._request_params import (
+     resolve_stop,
+ )
+ from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
++from the_one.llm._sdk_clients import anthropic_key_client
+ from the_one.llm._stop_reason import (  # noqa: F401 (``_usage_from_sdk``: convenience re-export)
+     _usage_from_sdk,
+     message_from_sdk,
+@@ -53,8 +54,8 @@ _NONSTREAMING_MAX = 21_333
+ # we can map it to the tool's name in the post-drop ``kwargs["tools"]`` list.
+ _TOOLS_INDEX_RE = re.compile(r"tools\.(\d+)\.")
+ 
+-# Squawk 0009: a drifted/out-of-range anthropic SDK can drop a sampling kwarg
+-# (e.g. ``temperature``) from ``messages.create``/``messages.stream``, raising a
++# Squawk 0009: a drifted/out-of-range anthropic SDK can drop a request kwarg
++# (e.g. ``cache_control``) from ``messages.create``/``messages.stream``, raising a
+ # ``TypeError: ... got an unexpected keyword argument '<name>'`` at call time
+ # (before any 400 / any stream delta). This pulls the offending parameter name so
+ # the provider can strip it and retry once, degrading gracefully rather than
+@@ -261,9 +262,8 @@ class AnthropicProvider(LLMProvider):
+         """Construct the SDK client. Seam for subclasses (M19 F01 DD-4):
+         ``AnthropicPlanProvider`` overrides this to build a bearer-token
+         (``auth_token``) client with the OAuth beta header instead of the
+-        ``x-api-key`` client below. Behavior-preserving extraction — the
+-        body is byte-identical to the previous inline construction."""
+-        return anthropic.AsyncAnthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"))
++        API-key client below."""
++        return anthropic_key_client(anthropic, api_key)
+ 
+     async def _before_request(self) -> None:
+         """Pre-request hook, awaited at the top of ``complete()`` and ``stream()``.
+@@ -339,7 +339,6 @@ class AnthropicProvider(LLMProvider):
+         self,
+         messages: list[Message],
+         tools: list[dict[str, Any]] | None,
+-        temperature: float,
+         max_tokens: int,
+         enable_thinking: bool | None = None,
+     ) -> dict[str, Any]:
+@@ -376,7 +375,6 @@ class AnthropicProvider(LLMProvider):
+             "model": self.model,
+             "messages": api_messages,
+             "max_tokens": max_tokens,
+-            "temperature": temperature,
+         }
+         if system_prompt:
+             if self._cache_disabled:
+@@ -416,10 +414,8 @@ class AnthropicProvider(LLMProvider):
+ 
+         # M16 F10 L03 (adaptive pivot): single enforcement site for extended
+         # thinking. Adaptive-only — Sonnet 4.6+ reject the Leg 02 per-token budget
+-        # wire format (400); ``adaptive`` is the on-mode. No temperature/max_tokens
+-        # forcing: adaptive has no token budget to leave headroom above, and newer
+-        # models reject the ``temperature`` parameter anyway (the existing
+-        # temperature-retry at ``complete``/``stream`` handles that). ``effort``
++        # wire format (400); ``adaptive`` is the on-mode. No max_tokens forcing:
++        # adaptive has no token budget to leave headroom above. ``effort``
+         # deferred to A4.
+         if thinking_active:
+             # DD3: request "summarized" display explicitly. On Sonnet 5,
+@@ -462,7 +458,7 @@ class AnthropicProvider(LLMProvider):
+         self,
+         messages: list[Message],
+         tools: list[dict[str, Any]] | None = None,
+-        temperature: float = 0.0,
++        temperature: float | None = None,  # ignored: no Claude request carries it
+         max_tokens: int | None = None,
+         *,
+         enable_thinking: bool | None = None,
+@@ -476,10 +472,10 @@ class AnthropicProvider(LLMProvider):
+                 _NONSTREAMING_MAX,
+                 MODEL_NONSTREAMING_TOKENS.get(self.model, _NONSTREAMING_MAX),
+             )
+-        kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
++        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
+         had_images = _image_wire.has_image_blocks(kwargs["messages"])
+ 
+-        # Sortie 14 DD5: a bounded attempt loop. Each strip (temperature, a named
++        # Sortie 14 DD5: a bounded attempt loop. Each strip (thinking, a named
+         # unexpected kwarg, the cache markers) removes its key and re-runs the whole
+         # attempt; a strip fires only while its key is still in kwargs, so a repeat
+         # failure naming an already-stripped key falls through to the re-raise.
+@@ -506,14 +502,14 @@ class AnthropicProvider(LLMProvider):
+         self,
+         messages: list[Message],
+         tools: list[dict[str, Any]] | None = None,
+-        temperature: float = 0.0,
++        temperature: float | None = None,  # ignored: no Claude request carries it
+         max_tokens: int | None = None,
+         *,
+         enable_thinking: bool | None = None,
+     ) -> AsyncIterator[StreamChunk]:
+         """Native Anthropic streaming via ``client.messages.stream``.
+ 
+-        Ports the F3 ``BadRequestError`` temperature-retry from ``complete()``.
++        Runs the same ``BadRequestError`` strip-and-retry as ``complete()``.
+         The retry is gated by ``yielded_any``: once any chunk has been
+         emitted, retrying would duplicate output to the consumer. In
+         practice, Anthropic raises BadRequestError on request submission
+@@ -523,7 +519,7 @@ class AnthropicProvider(LLMProvider):
+         await self._resolve_max_context_tokens_if_needed()
+         if max_tokens is None:
+             max_tokens = await self._resolve_output_limit()
+-        kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
++        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
+         had_images = _image_wire.has_image_blocks(kwargs["messages"])
+         yielded_any = False
+         # Sortie 14 DD5: same bounded strip loop as complete(), gated by
+@@ -569,10 +565,6 @@ class AnthropicProvider(LLMProvider):
+     ) -> bool:
+         """Strip the key a 400 names, once. True when kwargs changed (re-run)."""
+         text = str(exc).lower()
+-        if "temperature" in text and "temperature" in kwargs:
+-            # Newer Claude models (Opus 4.x, Sonnet 4.x) reject `temperature`.
+-            kwargs.pop("temperature", None)
+-            return True
+         if "thinking" in kwargs and "thinking" in text and "not supported" in text:
+             # Sortie 17 DD2: the model cannot think; remember it and retry without.
+             _NO_THINKING_MODELS.add(self.model)
+@@ -602,7 +594,7 @@ class AnthropicProvider(LLMProvider):
+         logger.warning(
+             "anthropic: installed SDK rejected %r as an unexpected keyword "
+             "argument; retrying without it — the bundled anthropic version "
+-            "may be out of range (expected <0.97)",
++            "may be out of range",
+             name,
+         )
+         kwargs.pop(name, None)
+diff --git a/the_one/llm/model_listing.py b/the_one/llm/model_listing.py
+index 09506006..60c204b7 100644
+--- a/the_one/llm/model_listing.py
++++ b/the_one/llm/model_listing.py
+@@ -20,6 +20,7 @@ import httpx
+ 
+ from the_one.db.models import LLMProviderConfig
+ from the_one.llm import ollama_api, plan_credentials
++from the_one.llm._sdk_clients import anthropic_key_client, build_client
+ from the_one.llm.provider_service import PLAN_TOKEN_TYPE as _PLAN_TOKEN_TYPE
+ 
+ logger = logging.getLogger(__name__)
+@@ -38,14 +39,15 @@ def _plan_bearer_client(anthropic_mod: Any, token: str) -> Any:
+     """Build a bearer-mode Anthropic SDK client for plan-token calls.
+ 
+     Mirrors ``AnthropicPlanProvider._build_client``: ``auth_token`` bearer
+-    mode + the OAuth beta header, with ``api_key`` force-nulled so the
+-    SDK's ``ANTHROPIC_API_KEY`` env fallback can't flip it into
+-    ``x-api-key`` mode. Takes the (handler-locally imported) ``anthropic``
+-    module as a parameter so tests can substitute it via ``sys.modules``.
++    mode + the OAuth beta header, with ``api_key`` force-nulled. Callers
++    check for a token first. Takes the (handler-locally imported)
++    ``anthropic`` module as a parameter so tests can substitute it via
++    ``sys.modules``.
+     """
+     from the_one.llm.anthropic_plan_provider import OAUTH_BETA_HEADER
+ 
+-    client = anthropic_mod.AsyncAnthropic(
++    client = build_client(
++        anthropic_mod.AsyncAnthropic,
+         api_key=None,
+         auth_token=token,
+         default_headers={"anthropic-beta": OAUTH_BETA_HEADER},
+@@ -156,7 +158,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
+ 
+             from the_one.llm.model_catalog import context_window_for
+ 
+-            client = openai.AsyncOpenAI(api_key=provider.api_key)
++            client = build_client(openai.AsyncOpenAI, api_key=provider.api_key)
+             response = await client.models.list()
+             return [
+                 {"id": m.id, "name": m.id, "context_length": context_window_for("openai", m.id)}
+@@ -170,7 +172,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
+ 
+             from the_one.llm.model_catalog import context_window_for
+ 
+-            client = anthropic.AsyncAnthropic(api_key=provider.api_key)
++            client = anthropic_key_client(anthropic, provider.api_key)
+             response = await client.models.list()
+             # context_length is catalog-sourced per model: 1M for current Claude
+             # (claude-sonnet-4 family), 200k for Haiku-class, null if unknown.
+@@ -226,8 +228,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
+             {"id": model_id, "name": model_id, "context_length": window}
+             for model_id, window in sorted(models_for("anthropic").items())
+         ]
+-        # No token: serve the static catalog without building a client (the
+-        # SDK would read ``ANTHROPIC_AUTH_TOKEN`` from the environment).
++        # No token: serve the static catalog without building a client.
+         if not provider.api_key:
+             return static_catalog
+         try:
+diff --git a/the_one/llm/openai_provider.py b/the_one/llm/openai_provider.py
+index f70dd1ec..7663a533 100644
+--- a/the_one/llm/openai_provider.py
++++ b/the_one/llm/openai_provider.py
+@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
+ from functools import partial
+ from typing import Any
+ 
+-import httpx
+ import openai
+ 
+ from the_one.llm import _image_wire, output_limits
++from the_one.llm._openai_errors import full_error_text
+ from the_one.llm._request_params import (
+     _coerce_effort,
+     _coerce_response_format,
+@@ -19,6 +19,7 @@ from the_one.llm._request_params import (
+     resolve_response_format,
+     resolve_stop,
+ )
++from the_one.llm._sdk_clients import build_client
+ from the_one.llm._stop_reason import log_cut_off, normalize_openai
+ from the_one.llm._streaming import _StreamAccumulator
+ from the_one.llm.base import (
+@@ -43,7 +44,7 @@ logger = logging.getLogger(__name__)
+ # stuck upstream model holds the WebSocket open for 10 minutes with no user
+ # feedback. 300s read covers slow reasoning models without leaving the user
+ # hanging indefinitely.
+-DEFAULT_OPENAI_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=10.0)
++DEFAULT_OPENAI_TIMEOUT = openai.Timeout(connect=10.0, read=300.0, write=10.0, pool=10.0)
+ 
+ 
+ # F7 L04: bytes-per-token for the mid-stream usage byte-heuristic.
+@@ -63,7 +64,7 @@ class OpenAIProvider(LLMProvider):
+         model: str = "gpt-4o",
+         api_key: str | None = None,
+         base_url: str | None = None,
+-        timeout: httpx.Timeout | None = None,
++        timeout: openai.Timeout | None = None,
+         **kwargs: Any,
+     ):
+         # NOTE: any new instance attribute added here MUST also be set in
+@@ -77,7 +78,7 @@ class OpenAIProvider(LLMProvider):
+         }
+         if base_url is not None:
+             client_kwargs["base_url"] = base_url
+-        self.client = openai.AsyncOpenAI(**client_kwargs)
++        self.client = build_client(openai.AsyncOpenAI, **client_kwargs)
+         self._read_a4_config(kwargs.get("config"))
+ 
+     def _read_a4_config(self, config: Any) -> None:
+@@ -118,7 +119,7 @@ class OpenAIProvider(LLMProvider):
+     async def aclose(self) -> None:
+         """Release the persistent OpenAI HTTP client.
+ 
+-        F05 L01: ``openai.AsyncOpenAI`` wraps an ``httpx.AsyncClient``
++        F05 L01: ``openai.AsyncOpenAI`` wraps an ``httpx2.AsyncClient``
+         whose ``aclose()`` is idempotent — safe to call multiple times.
+         """
+         await self.client.close()
+@@ -203,7 +204,8 @@ class OpenAIProvider(LLMProvider):
+             kwargs["tools"] = tools_payload
+         kwargs.update(self._a4_request_kwargs())
+ 
+-        response = await self.client.chat.completions.create(**kwargs)
++        with full_error_text():
++            response = await self.client.chat.completions.create(**kwargs)
+         choice = response.choices[0]
+         msg = choice.message
+ 
+@@ -288,7 +290,8 @@ class OpenAIProvider(LLMProvider):
+             kwargs["tools"] = tools_payload
+         kwargs.update(self._a4_request_kwargs())
+ 
+-        stream = await self.client.chat.completions.create(**kwargs)
++        with full_error_text():
++            stream = await self.client.chat.completions.create(**kwargs)
+ 
+         content = ""
+         usage: TokenUsage | None = None
+diff --git a/the_one/llm/openrouter_provider.py b/the_one/llm/openrouter_provider.py
+index 25639ac6..87683002 100644
+--- a/the_one/llm/openrouter_provider.py
++++ b/the_one/llm/openrouter_provider.py
+@@ -26,11 +26,11 @@ import logging
+ import os
+ from typing import Any, ClassVar
+ 
+-import httpx
+ import openai
+ 
+ from the_one.llm import openrouter_api, output_limits
+ from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
++from the_one.llm._sdk_clients import build_client
+ from the_one.llm.openai_provider import DEFAULT_OPENAI_TIMEOUT, OpenAIProvider
+ from the_one.llm.registry import register_provider
+ 
+@@ -89,7 +89,7 @@ class OpenRouterProvider(OpenAIProvider):
+         api_key: str | None = None,
+         base_url: str = "https://openrouter.ai/api/v1",
+         config: dict | None = None,  # A4 keys read via _read_a4_config; referer/title hardcoded
+-        timeout: httpx.Timeout | None = None,
++        timeout: openai.Timeout | None = None,
+         **kwargs: Any,
+     ):
+         # Override constructor entirely — do NOT call super().__init__() —
+@@ -117,7 +117,7 @@ class OpenRouterProvider(OpenAIProvider):
+                 "X-Title": _APP_NAME,
+             },
+         }
+-        self.client = openai.AsyncOpenAI(**client_kwargs)
++        self.client = build_client(openai.AsyncOpenAI, **client_kwargs)
+ 
+         # Stash the resolved-but-pre-placeholder key for capability lookups.
+         # Passing ``_NO_KEY_PLACEHOLDER`` to ``openrouter_api`` would just
+diff --git a/tests/test_anthropic_prompt_caching.py b/tests/test_anthropic_prompt_caching.py
+index 02e73f67..80b23307 100644
+--- a/tests/test_anthropic_prompt_caching.py
++++ b/tests/test_anthropic_prompt_caching.py
+@@ -25,6 +25,7 @@ from tests.test_anthropic_provider import (
+     _StubResponse,
+     _tool,
+ )
++from the_one.llm import anthropic_provider as ap
+ from the_one.llm.anthropic_provider import (
+     _CACHE_CONTROL,
+     AnthropicProvider,
+@@ -53,7 +54,7 @@ def _sdk_usage(**kw: Any) -> Any:
+ def test_build_kwargs_marks_system_and_top_level(monkeypatch):
+     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+     prov = AnthropicProvider(model="claude-test")
+-    kw = prov._build_kwargs(_msgs(), _TOOLS, 0.0, 100)
++    kw = prov._build_kwargs(_msgs(), _TOOLS, 100)
+     assert kw["system"] == [
+         {"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}
+     ]
+diff --git a/tests/test_anthropic_thinking_model.py b/tests/test_anthropic_thinking_model.py
+index 807a1f67..776158df 100644
+--- a/tests/test_anthropic_thinking_model.py
++++ b/tests/test_anthropic_thinking_model.py
+@@ -36,7 +36,7 @@ SQUAWK_400 = (
+     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+     "'message': 'adaptive thinking is not supported on this model'}}"
+ )
+-TEMP_400 = "temperature may only be set to 1 when thinking is enabled"
++CACHE_400 = "cache_control: Extra inputs are not permitted"
+ REPLAY_400 = "a final assistant message must start with a thinking block"
+ ON = {"thinking_enabled": True}
+ 
+diff --git a/tests/test_empty_assistant.py b/tests/test_empty_assistant.py
+index 9cab1d6b..ff91aa2d 100644
+--- a/tests/test_empty_assistant.py
++++ b/tests/test_empty_assistant.py
+@@ -72,7 +72,7 @@ def test_thinking_off_a_stored_thinking_only_reply_is_not_sent_empty(monkeypatch
+         Message.assistant("", thinking=thinking(), stop_reason="max_tokens"),
+         Message.user("continue"),
+     ]
+-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
++    kwargs = prov._build_kwargs(history, None, 100)
+     assert {"role": "assistant", "content": ""} not in kwargs["messages"]
+     assert _roles(kwargs) == ["user", "user"]
+ 
+@@ -84,5 +84,5 @@ def test_thinking_on_a_thinking_only_reply_is_not_sent(monkeypatch):
+         Message.assistant("", thinking=thinking(), stop_reason="max_tokens"),
+         Message.user("continue"),
+     ]
+-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
++    kwargs = prov._build_kwargs(history, None, 100)
+     assert "thinking" in kwargs  # the request itself still thinks
+diff --git a/tests/test_evals_models.py b/tests/test_evals_models.py
+index c4ed6616..dbbd558b 100644
+--- a/tests/test_evals_models.py
++++ b/tests/test_evals_models.py
+@@ -109,7 +109,7 @@ def test_effective_values_read_from_real_providers(monkeypatch):
+         "thinking": False,
+         "reasoning_effort": None,
+         "num_ctx": None,
+-        "temperature": 0.0,
++        "temperature": None,  # no Claude request carries one (sortie 33 DD8)
+     }
+     ollama = get_provider(
+         "ollama",
+diff --git a/tests/test_evals_outcomes.py b/tests/test_evals_outcomes.py
+index d0345cfb..0b188e1e 100644
+--- a/tests/test_evals_outcomes.py
++++ b/tests/test_evals_outcomes.py
+@@ -11,6 +11,7 @@ from pathlib import Path
+ import _evals_helpers as h
+ import anthropic
+ import httpx
++import httpx2
+ import pytest
+ from _evals_helpers import FAKE_TOKEN, make_tree, opts, run, simple_scenario, token_file
+ 
+@@ -23,7 +24,7 @@ from evals.scripted import call, text
+ evals_isolation = h.evals_isolation
+ real_data_dir = h.real_data_dir
+ 
+-REQ = httpx.Request("POST", "http://localhost:11434/api/chat")
++SDK_REQ = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+ 
+ 
+ def records(run_dir: Path) -> list[dict]:
+diff --git a/tests/test_gleepglorp_proposals_continuation.py b/tests/test_gleepglorp_proposals_continuation.py
+index 38299d40..f68bc1ce 100644
+--- a/tests/test_gleepglorp_proposals_continuation.py
++++ b/tests/test_gleepglorp_proposals_continuation.py
+@@ -363,7 +363,7 @@ def test_anthropic_builds_two_user_entries() -> None:
+     from the_one.llm.anthropic_provider import AnthropicProvider
+ 
+     p = AnthropicProvider(model="claude-sonnet-4-6", api_key="x")
+-    msgs = p._build_kwargs(_two_users(), None, 0.0, 100)["messages"]
++    msgs = p._build_kwargs(_two_users(), None, 100)["messages"]
+     assert [m["role"] for m in msgs] == ["user", "user"]
+     assert "proposal_id" not in str(msgs)
+     assert "Do not apply it." in str(msgs[0]) and "next" in str(msgs[1])
+diff --git a/tests/test_history_repair.py b/tests/test_history_repair.py
+index a07e692e..194bf5b4 100644
+--- a/tests/test_history_repair.py
++++ b/tests/test_history_repair.py
+@@ -172,7 +172,7 @@ async def test_stored_broken_history_heals_on_resync_and_builds_valid_anthropic_
+     assert msgs[3].tool_result.is_error is True
+ 
+     provider = AnthropicProvider(model="claude-sonnet-4-6", api_key="test-key")
+-    api = provider._build_kwargs(msgs, None, 0.0, 100)["messages"]
++    api = provider._build_kwargs(msgs, None, 100)["messages"]
+     for i, m in enumerate(api):
+         uses = [
+             b["id"] for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_use"
+diff --git a/tests/test_image_providers.py b/tests/test_image_providers.py
+index 57d11e94..d65ee6e2 100644
+--- a/tests/test_image_providers.py
++++ b/tests/test_image_providers.py
+@@ -10,6 +10,7 @@ from types import SimpleNamespace
+ from typing import Any
+ 
+ import httpx
++import httpx2
+ import openai
+ import pytest
+ from _image_helpers import B64, call, img, result, thinking, turn_with_images
+@@ -83,7 +84,7 @@ def _tool_result_content(kwargs: dict[str, Any], index: int = -1) -> Any:
+ 
+ @pytest.mark.parametrize("cls", CLAUDES)
+ def test_anthropic_sends_a_tool_result_with_text_then_image_blocks(cls) -> None:
+-    kw = _claude(cls)._build_kwargs(turn_with_images(img(1), img(2)), None, 0.0, 100)
++    kw = _claude(cls)._build_kwargs(turn_with_images(img(1), img(2)), None, 100)
+     assert _tool_result_content(kw) == [
+         {"type": "text", "text": "shot done"},
+         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": B64}},
+diff --git a/tests/test_image_wire.py b/tests/test_image_wire.py
+index d2741f84..7f7c294a 100644
+--- a/tests/test_image_wire.py
++++ b/tests/test_image_wire.py
+@@ -337,10 +337,12 @@ def test_the_first_image_request_is_the_one_before_any_assistant_reply() -> None
+ 
+ def test_status_and_message_read_the_sdk_and_httpx_shapes() -> None:
+     import httpx
++    import httpx2
+     import openai
+ 
+     req = httpx.Request("POST", "http://x")
+-    sdk = openai.BadRequestError("nope", response=httpx.Response(400, request=req), body=None)
++    sdk_response = httpx2.Response(400, request=httpx2.Request("POST", "http://x"))
++    sdk = openai.BadRequestError("nope", response=sdk_response, body=None)
+     assert wire.status_and_message(sdk)[0] == 400
+     http = httpx.HTTPStatusError("m", request=req, response=httpx.Response(500, request=req))
+     assert wire.status_and_message(http)[0] == 500
+diff --git a/tests/test_llm_provider_cross_provider_conformance.py b/tests/test_llm_provider_cross_provider_conformance.py
+index 783e6301..c713d83d 100644
+--- a/tests/test_llm_provider_cross_provider_conformance.py
++++ b/tests/test_llm_provider_cross_provider_conformance.py
+@@ -404,7 +404,7 @@ async def test_openrouter_anthropic_stream_smoke_sanitizes():
+ 
+ 
+ # ---------------------------------------------------------------------------
+-# 3. Anthropic stream() temperature-retry → tools.N → tool-name mapping.
++# 3. Anthropic stream() strip-retry → tools.N → tool-name mapping.
+ # ---------------------------------------------------------------------------
+ 
+ 
+diff --git a/tests/test_model_catalog_integration.py b/tests/test_model_catalog_integration.py
+index 974f20ca..254f3496 100644
+--- a/tests/test_model_catalog_integration.py
++++ b/tests/test_model_catalog_integration.py
+@@ -7,8 +7,9 @@ These tests prove the flight's headline guarantees end-to-end:
+    128k for gpt-4o) — from the bundled seed, not the class default (200k).
+ 
+ 2. **No-network on the resolve path**: OpenAI/Anthropic resolve makes no HTTP
+-   call — monkeypatching `httpx.AsyncClient.send` (and `httpx.Client.send`) to
+-   raise confirms the resolve still succeeds from the seed.
++   call — monkeypatching `AsyncClient.send` and `Client.send` of both `httpx`
++   and `httpx2` (the SDKs' library) to raise confirms the resolve still
++   succeeds from the seed.
+ 
+ 3. **Shipped-model coverage**: parametrized conformance test asserts
+    `context_window_for` returns the expected non-None window for the app's
+diff --git a/tests/test_openai_provider.py b/tests/test_openai_provider.py
+index 724f8805..f134caea 100644
+--- a/tests/test_openai_provider.py
++++ b/tests/test_openai_provider.py
+@@ -4,7 +4,7 @@ config->attr read shared with OpenRouterProvider (which skips
+ super().__init__() and therefore needs its own call to the same helper).
+ 
+ No network: OpenAI's persistent ``client`` is replaced with an
+-``AsyncOpenAI`` wrapping an ``httpx.MockTransport`` (the exact pattern
++``AsyncOpenAI`` wrapping an ``httpx2.MockTransport`` (the exact pattern
+ ``tests/fixtures/scripted_transport.py::make_openai`` uses internally) so
+ these run host-native without a container. Per the leg's Implementation
+ Guidance, the shared conformance harness is NOT expanded here (that's L05) —
+@@ -26,7 +26,7 @@ from __future__ import annotations
+ import json
+ from typing import Any
+ 
+-import httpx
++import httpx2
+ import openai
+ import pytest
+ 
+diff --git a/tests/test_openrouter_provider.py b/tests/test_openrouter_provider.py
+index e965ff32..28d43d29 100644
+--- a/tests/test_openrouter_provider.py
++++ b/tests/test_openrouter_provider.py
+@@ -6,6 +6,7 @@ import copy
+ import logging
+ 
+ import httpx
++import httpx2
+ import pytest
+ 
+ from tests.fixtures.tool_schemas import PRESS_KEY_INPUT_SCHEMA
+@@ -223,11 +224,11 @@ class TestTimeout:
+ 
+         prov = OpenRouterProvider(model="m", api_key="x")
+         # The openai SDK exposes the configured timeout on the client.
+-        # Read tolerates either dict or httpx.Timeout shape.
++        # Read tolerates either dict or openai.Timeout shape.
+         assert prov.client.timeout.read == DEFAULT_OPENAI_TIMEOUT.read
+ 
+     def test_explicit_timeout_overrides_default(self):
+-        import httpx
++        import openai
+ 
+         from the_one.llm.openrouter_provider import OpenRouterProvider
+ 
+diff --git a/tests/test_openrouter_wire_level.py b/tests/test_openrouter_wire_level.py
+index 1a78bc8b..64d90ed1 100644
+--- a/tests/test_openrouter_wire_level.py
++++ b/tests/test_openrouter_wire_level.py
+@@ -5,13 +5,15 @@ construction-level tests in ``test_openrouter_provider.py`` only inspect
+ the in-memory client. Both layers matter; this file is the wire layer.
+ 
+ Pattern mirrors ``tests/test_ollama_provider_auth.py``: monkeypatch
+-``httpx.AsyncClient.__init__`` so every client (including the one built
+-internally by ``openai.AsyncOpenAI``) gets a ``MockTransport`` that
+-captures the outgoing ``httpx.Request``.
++``AsyncClient.__init__`` so every client gets a ``MockTransport`` that captures
++the outgoing request. BOTH libraries are patched: ``openai.AsyncOpenAI`` builds
++an ``httpx2`` client, while ``complete()`` also reads the model listing through
++``openrouter_api`` on ``httpx``. Patching only one sends real requests.
+ """
+ 
+ from __future__ import annotations
+ 
+ import httpx
++import httpx2
+ import pytest
+ 
+diff --git a/tests/test_operator_port_guard.py b/tests/test_operator_port_guard.py
+index d65a278d..326c66bf 100644
+--- a/tests/test_operator_port_guard.py
++++ b/tests/test_operator_port_guard.py
+@@ -1,11 +1,19 @@
+-"""The conftest guard against unit tests reaching the operator's ports (M32 F2 L05)."""
++"""The conftest guard against unit tests reaching the operator's ports (M32 F2 L05).
++
++Both HTTP libraries are covered: ``httpx`` (our own calls) and ``httpx2`` (the Claude and
++OpenAI SDKs, MCP).
++"""
+ 
+ from __future__ import annotations
+ 
+ import httpx
++import httpx2
+ import pytest
+ 
++LIBRARIES = pytest.mark.parametrize("library", [httpx, httpx2], ids=["httpx", "httpx2"])
++
+ 
++@LIBRARIES
+ @pytest.mark.parametrize("port", [8484, 8485])
+-def test_sync_httpx_to_operator_ports_is_refused(port):
++def test_sync_requests_to_operator_ports_are_refused(library, port):
+     with pytest.raises(AssertionError, match="operator's port"):
+diff --git a/tests/test_output_limits.py b/tests/test_output_limits.py
+index 9f0551c3..b9ec9bcf 100644
+--- a/tests/test_output_limits.py
++++ b/tests/test_output_limits.py
+@@ -11,7 +11,7 @@ from types import SimpleNamespace
+ from typing import Any
+ 
+ import anthropic
+-import httpx
++import httpx2
+ import openai
+ import pytest
+ 
+@@ -340,7 +340,7 @@ async def test_openrouter_ignores_a_catalog_hit_for_the_same_id():
+ 
+ 
+ def _recording(captured: list[dict]):
+-    def handler(request: httpx.Request) -> httpx.Response:
++    def handler(request: httpx2.Request) -> httpx2.Response:
+         body = json.loads(request.content)
+         captured.append(body)
+         if body.get("stream"):
+diff --git a/tests/test_provider_api.py b/tests/test_provider_api.py
+index e684d4c5..492a8226 100644
+--- a/tests/test_provider_api.py
++++ b/tests/test_provider_api.py
+@@ -19,6 +19,7 @@ from httpx import ASGITransport, AsyncClient
+ from tests._api_app import shared_app
+ from tests._credential_helpers import auth_headers
+ from tests._schema_template import connect_template_db
++from tests._sdk_wire import anthropic_ok, capture_sdk_requests, openai_ok
+ from the_one.encryption import Encryptor
+ 
+ 
+diff --git a/tests/test_sdk_client_guard.py b/tests/test_sdk_client_guard.py
+new file mode 100644
+index 00000000..98e442ed
+--- /dev/null
++++ b/tests/test_sdk_client_guard.py
+@@ -0,0 +1,19 @@
++"""Static guards on how Claude and OpenAI SDK clients are built (sortie 33 DD3a, DD6).
++
++1. Under ``the_one/`` a client is constructed only through ``build_client``
++   (``the_one/llm/_sdk_clients.py``), which drops the SDKs' custom-header environment variables.
++2. No SDK client is copied: ``.copy(`` and ``.with_options(`` read those variables again.
++3. No ``httpx`` object is handed to an SDK: they run on ``httpx2``. openai 3.x still accepts a
++   legacy ``httpx.AsyncClient``, so an unconverted fake would keep passing on the wrong library.
++"""
++
++from __future__ import annotations
++
++import ast
++from pathlib import Path
++
++REPO = Path(__file__).resolve().parent.parent
++_CLIENTS = frozenset({"AsyncAnthropic", "AsyncOpenAI", "Anthropic", "OpenAI"})
++_HELPER = REPO / "the_one" / "llm" / "_sdk_clients.py"
++
++
+diff --git a/tests/test_sdk_errors.py b/tests/test_sdk_errors.py
+new file mode 100644
+index 00000000..b3d98143
+--- /dev/null
++++ b/tests/test_sdk_errors.py
+@@ -0,0 +1,26 @@
++"""SDK-raised errors, produced at the transport, still reach the right strip, translation or
++fallback (sortie 33 DD12)."""
++
++from __future__ import annotations
++
++import json
++
++import anthropic
++import httpx2
++import openai
++import pytest
++
++from tests._sdk_wire import anthropic_ok, capture_sdk_requests, openai_ok
++from tests.test_image_providers import img, turn_with_images
++from the_one.llm import _image_wire
++from the_one.llm import anthropic_provider as ap
++from the_one.llm.anthropic_plan_provider import (
++    AnthropicPlanTokenProvider,
++    PlanRequestRefusedError,
++    PlanTokenRejectedError,
++)
++from the_one.llm.anthropic_provider import AnthropicProvider
++from the_one.llm.base import Message
++from the_one.llm.openai_provider import OpenAIProvider
++from the_one.llm.openrouter_provider import OpenRouterProvider
++
+diff --git a/tests/test_stop_reason.py b/tests/test_stop_reason.py
+index 0eb9ed0f..cc2ea437 100644
+--- a/tests/test_stop_reason.py
++++ b/tests/test_stop_reason.py
+@@ -8,7 +8,7 @@ import logging
+ from types import SimpleNamespace
+ from typing import Any
+ 
+-import httpx
++import httpx2
+ import openai
+ import pytest
+ 
+@@ -308,7 +308,7 @@ def _openai_provider(cls, handler, **kw: Any):
+     prov.client = openai.AsyncOpenAI(
+         api_key="x",
+         base_url="http://test/v1",
+-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
++        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+     )
+     return prov
+ 
+diff --git a/tests/test_streaming.py b/tests/test_streaming.py
+index acbd1866..92f23a67 100644
+--- a/tests/test_streaming.py
++++ b/tests/test_streaming.py
+@@ -5,7 +5,7 @@ Covers:
+ - LLMProvider.stream default impl (calls complete, yields one final chunk)
+ - MockProvider.stream with stream_chunks config
+ - MockProvider.stream falls back to default-impl when stream_chunks unset
+-- Anthropic streaming-path BadRequestError temperature retry (yielded_any guard)
++- Anthropic streaming-path BadRequestError strip-and-retry (yielded_any guard)
+ - Agent.step uses streaming under the hood
+ - Agent.step calls on_chunk callback per content delta
+ - ollama_api.chat_stream parses SSE correctly
+@@ -166,7 +166,7 @@ class TestMockStreamFallback:
+ 
+ 
+ # ---------------------------------------------------------------------------
+-# Anthropic streaming BadRequestError temperature retry
++# Anthropic streaming BadRequestError strip-and-retry
+ # ---------------------------------------------------------------------------
+ 
+ 
+diff --git a/sorties/33-current-claude-and-openai-sdks/flight-log.md b/sorties/33-current-claude-and-openai-sdks/flight-log.md
+new file mode 100644
+index 00000000..9607d1f3
+--- /dev/null
++++ b/sorties/33-current-claude-and-openai-sdks/flight-log.md
+@@ -0,0 +1,10 @@
++# Flight Log: Current Claude and OpenAI SDKs
++
++**Flight**: [Current Claude and OpenAI SDKs](flight.md)
++
++## Leg Progress
++
++### plan-token-check
++**Status**: landed
++**Started**: 2026-12-23T16:00Z
++**Completed**: 2026-12-23T16:01Z
+diff --git a/sorties/33-current-claude-and-openai-sdks/flight.md b/sorties/33-current-claude-and-openai-sdks/flight.md
+new file mode 100644
+index 00000000..cbbf8cfd
+--- /dev/null
++++ b/sorties/33-current-claude-and-openai-sdks/flight.md
+@@ -0,0 +1,9 @@
++# Sortie: Current Claude and OpenAI SDKs
++
++**Status**: in-flight
++
++## Charter
++
++*Agreed by the operator 2026-12-23.*
++
++### Outcome
+diff --git a/sorties/33-current-claude-and-openai-sdks/legs/01-plan-token-check.md b/sorties/33-current-claude-and-openai-sdks/legs/01-plan-token-check.md
+new file mode 100644
+index 00000000..1019039d
+--- /dev/null
++++ b/sorties/33-current-claude-and-openai-sdks/legs/01-plan-token-check.md
+@@ -0,0 +1,6 @@
++# Leg: plan-token-check
++
++**Status**: landed
++**Flight**: [Current Claude and OpenAI SDKs](../flight.md)
++
++## Objective
+diff --git a/sorties/33-current-claude-and-openai-sdks/legs/02-move-both-sdks.md b/sorties/33-current-claude-and-openai-sdks/legs/02-move-both-sdks.md
+new file mode 100644
+index 00000000..34f405f1
+--- /dev/null
++++ b/sorties/33-current-claude-and-openai-sdks/legs/02-move-both-sdks.md
+@@ -0,0 +1,6 @@
++# Leg: move-both-sdks
++
++**Status**: in-flight
++**Flight**: [Current Claude and OpenAI SDKs](../flight.md)
++
++## Objective
+diff --git a/sorties/33-current-claude-and-openai-sdks/legs/03-live-check.md b/sorties/33-current-claude-and-openai-sdks/legs/03-live-check.md
+new file mode 100644
+index 00000000..3d9fa035
+--- /dev/null
++++ b/sorties/33-current-claude-and-openai-sdks/legs/03-live-check.md
+@@ -0,0 +1,8 @@
++# Leg: live-check
++
++**Status**: planning
++**Flight**: [Current Claude and OpenAI SDKs](../flight.md)
++
++## Objective
++Confirm with the operator that real accounts work on the new SDKs, on a scratch instance.
++
+diff --git a/uv.lock b/uv.lock
+index e3b2a703..905cb5a0 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -40,12 +40,12 @@ wheels = [
+ 
+ [[package]]
+ name = "anthropic"
+-version = "0.96.0"
++version = "2.23.0"
+ source = { registry = "https://pypi.org/simple" }
+ dependencies = [
+     { name = "anyio" },
+-    { name = "distro" },
+     { name = "docstring-parser" },
+-    { name = "httpx" },
++    { name = "httpx2" },
+     { name = "jiter" },
++    { name = "opentelemetry-api" },
+     { name = "pydantic" },

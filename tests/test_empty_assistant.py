@@ -72,7 +72,7 @@ def test_thinking_off_a_stored_thinking_only_reply_is_not_sent_empty(monkeypatch
         Message.assistant("", thinking=thinking(), stop_reason="max_tokens"),
         Message.user("continue"),
     ]
-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
+    kwargs = prov._build_kwargs(history, None, 100)
     assert {"role": "assistant", "content": ""} not in kwargs["messages"]
     assert _roles(kwargs) == ["user", "user"]
 
@@ -84,7 +84,7 @@ def test_thinking_on_a_thinking_only_reply_is_not_sent(monkeypatch):
         Message.assistant("", thinking=thinking(), stop_reason="max_tokens"),
         Message.user("continue"),
     ]
-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
+    kwargs = prov._build_kwargs(history, None, 100)
     assert "thinking" in kwargs  # the request itself still thinks
     assert "assistant" not in _roles(kwargs)
 
@@ -99,7 +99,7 @@ def test_a_normal_history_builds_the_byte_identical_request(monkeypatch):
         Message.assistant("done"),
         Message.user("next"),
     ]
-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
+    kwargs = prov._build_kwargs(history, None, 100)
     assert kwargs == {
         "model": "claude-test",
         "messages": [
@@ -126,7 +126,6 @@ def test_a_normal_history_builds_the_byte_identical_request(monkeypatch):
             {"role": "user", "content": "next"},
         ],
         "max_tokens": 100,
-        "temperature": 0.0,
         "system": [
             {"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}},
         ],
@@ -137,7 +136,7 @@ def test_a_normal_history_builds_the_byte_identical_request(monkeypatch):
 def test_the_current_user_message_is_never_removed(monkeypatch):
     prov = _provider(monkeypatch, thinking_on=False)
     history = [Message.assistant("", thinking=thinking()), Message.user("go")]
-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
+    kwargs = prov._build_kwargs(history, None, 100)
     assert kwargs["messages"] == [{"role": "user", "content": "go"}]
 
 
@@ -208,7 +207,7 @@ def test_a_cut_off_reply_after_a_tool_image_keeps_thinking_off_for_the_request(m
         Message.assistant("", thinking=thinking(), stop_reason="max_tokens"),
         Message.user("continue"),
     ]
-    kwargs = prov._build_kwargs(history, None, 0.0, 100)
+    kwargs = prov._build_kwargs(history, None, 100)
     # Sortie 29 DD6: the unclosed turn goes without thinking at all, and the empty reply is out.
     assert "thinking" not in kwargs
     assert [m["role"] for m in kwargs["messages"]][-2:] == ["user", "user"]

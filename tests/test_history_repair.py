@@ -172,7 +172,7 @@ async def test_stored_broken_history_heals_on_resync_and_builds_valid_anthropic_
     assert msgs[3].tool_result.is_error is True
 
     provider = AnthropicProvider(model="claude-sonnet-4-6", api_key="test-key")
-    api = provider._build_kwargs(msgs, None, 0.0, 100)["messages"]
+    api = provider._build_kwargs(msgs, None, 100)["messages"]
     for i, m in enumerate(api):
         uses = [
             b["id"] for b in m["content"] if isinstance(b, dict) and b.get("type") == "tool_use"

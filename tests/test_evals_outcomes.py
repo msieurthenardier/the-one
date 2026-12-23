@@ -11,6 +11,7 @@ from pathlib import Path
 import _evals_helpers as h
 import anthropic
 import httpx
+import httpx2
 import pytest
 from _evals_helpers import FAKE_TOKEN, make_tree, opts, run, simple_scenario, token_file
 
@@ -23,7 +24,7 @@ from evals.scripted import call, text
 evals_isolation = h.evals_isolation
 real_data_dir = h.real_data_dir
 
-REQ = httpx.Request("POST", "http://localhost:11434/api/chat")
+SDK_REQ = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
 
 
 def records(run_dir: Path) -> list[dict]:
@@ -58,15 +59,15 @@ def _plan_errors():
         (lambda: _plan_errors()[0]("bare 429"), "transient"),
         (
             lambda: anthropic.RateLimitError(
-                "slow down", response=httpx.Response(429, request=REQ), body=None
+                "slow down", response=httpx2.Response(429, request=SDK_REQ), body=None
             ),
             "transient",
         ),
-        (lambda: anthropic.APIConnectionError(request=REQ), "transient"),
-        (lambda: anthropic.APITimeoutError(request=REQ), "transient"),
+        (lambda: anthropic.APIConnectionError(request=SDK_REQ), "transient"),
+        (lambda: anthropic.APITimeoutError(request=SDK_REQ), "transient"),
         (
             lambda: anthropic.InternalServerError(
-                "overloaded", response=httpx.Response(529, request=REQ), body=None
+                "overloaded", response=httpx2.Response(529, request=SDK_REQ), body=None
             ),
             "transient",
         ),

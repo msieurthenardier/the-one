@@ -111,6 +111,7 @@ Four layers compose bottom-up: **Interfaces** (CLI + Web/FastAPI) -> **Agent** (
 ## Conventions
 
 - Python 3.12+, async throughout. ruff (rules E, F, I, N, W), line length 100.
+- **Dependency soak: 5 days** (operator, sortie 33). Do not take a release younger than 5 days unless the operator waives it for that release (for example a security fix).
 - The 800-line module rule is enforced for Python by `tests/test_python_module_size.py` (its `ALLOWANCE` of ceilings only shrinks; a PR that must grow a listed module raises the ceiling with a reason) as for JS areas by `tests/test_area_module_size.py`.
 - Tools return strings; errors are caught and wrapped by the agent loop. LLM provider schemas default to OpenAI function-calling format; override `tool_schema()` for others.
 - Named project-wide patterns (`trust-the-runtime`, `canonical-import + convenience-re-export`, `removing-dead-code`, `landmark-elements-over-aria-roles`, ...) live in `the_one/agents.md` "Project Conventions".

@@ -25,6 +25,7 @@ from tests.test_anthropic_provider import (
     _StubResponse,
     _tool,
 )
+from the_one.llm import anthropic_provider as ap
 from the_one.llm.anthropic_provider import (
     _CACHE_CONTROL,
     AnthropicProvider,
@@ -53,7 +54,7 @@ def _sdk_usage(**kw: Any) -> Any:
 def test_build_kwargs_marks_system_and_top_level(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     prov = AnthropicProvider(model="claude-test")
-    kw = prov._build_kwargs(_msgs(), _TOOLS, 0.0, 100)
+    kw = prov._build_kwargs(_msgs(), _TOOLS, 100)
     assert kw["system"] == [
         {"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}
     ]
@@ -63,7 +64,7 @@ def test_build_kwargs_marks_system_and_top_level(monkeypatch):
 def test_build_kwargs_no_system_still_sends_top_level(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     prov = AnthropicProvider(model="claude-test")
-    kw = prov._build_kwargs(_msgs(None), None, 0.0, 100)
+    kw = prov._build_kwargs(_msgs(None), None, 100)
     assert "system" not in kw
     assert kw["cache_control"] == {"type": "ephemeral"}
 
@@ -71,7 +72,7 @@ def test_build_kwargs_no_system_still_sends_top_level(monkeypatch):
 def test_both_markers_carry_equal_values_from_one_constant(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     prov = AnthropicProvider(model="claude-test")
-    kw = prov._build_kwargs(_msgs(), None, 0.0, 100)
+    kw = prov._build_kwargs(_msgs(), None, 100)
     assert kw["system"][0]["cache_control"] == kw["cache_control"] == _CACHE_CONTROL
     # copies, not the shared constant
     assert kw["cache_control"] is not _CACHE_CONTROL
@@ -89,7 +90,7 @@ def test_three_provider_types_build_identical_kwargs(monkeypatch):
     plain = AnthropicProvider(model="claude-test", api_key="sk-test")
     plan = AnthropicPlanProvider(model="claude-test", access_token="oauth-tok")
     token = AnthropicPlanTokenProvider(model="claude-test", access_token="tok")
-    built = [p._build_kwargs(_msgs(), _TOOLS, 0.0, 100) for p in (plain, plan, token)]
+    built = [p._build_kwargs(_msgs(), _TOOLS, 100) for p in (plain, plan, token)]
     assert built[0] == built[1] == built[2]
     assert "cache_control" in built[0]
 
@@ -218,20 +219,32 @@ async def test_complete_type_error_cache_control_strips_and_disables(monkeypatch
     assert prov._cache_disabled is True
 
 
-async def test_complete_temperature_400_strips_only_temperature(monkeypatch):
-    rec = _CreateRecorder(side_effects=[make_bad_request("temperature: unsupported")])
+def _thinking_on(monkeypatch) -> None:
+    """Send ``thinking``, a second strippable key; forget models found unable to think."""
+    monkeypatch.setenv("THE_ONE_ANTHROPIC_EXTENDED_THINKING", "true")
+    monkeypatch.setattr(ap, "_NO_THINKING_MODELS", set())
+
+
+def _thinking_400() -> anthropic.BadRequestError:
+    return make_bad_request("adaptive thinking is not supported on this model")
+
+
+async def test_complete_thinking_400_strips_only_thinking(monkeypatch):
+    _thinking_on(monkeypatch)
+    rec = _CreateRecorder(side_effects=[_thinking_400()])
     prov = _provider_with_create(monkeypatch, rec)
     await prov.complete(_msgs(), tools=_TOOLS)
-    assert "temperature" not in rec.calls[1]
+    assert "thinking" in rec.calls[0] and "thinking" not in rec.calls[1]
     assert "cache_control" in rec.calls[1]  # caching untouched
     assert prov._cache_disabled is False
 
 
 async def test_complete_type_error_other_kwarg_still_strips(monkeypatch):
-    rec = _CreateRecorder(side_effects=[_type_error("temperature")])
+    _thinking_on(monkeypatch)
+    rec = _CreateRecorder(side_effects=[_type_error("thinking")])
     prov = _provider_with_create(monkeypatch, rec)
     await prov.complete(_msgs(), tools=_TOOLS)
-    assert "temperature" not in rec.calls[1]
+    assert "thinking" not in rec.calls[1]
     assert "cache_control" in rec.calls[1]
 
 
@@ -243,23 +256,23 @@ async def test_complete_unrelated_type_error_reraises(monkeypatch):
     assert len(rec.calls) == 1
 
 
-async def test_complete_type_error_cache_then_temperature_400_succeeds(monkeypatch):
+async def test_complete_type_error_cache_then_thinking_400_succeeds(monkeypatch):
     """The composition the old nested retry could not do: an old SDK without
-    ``cache_control`` AND a model that rejects ``temperature``."""
-    rec = _CreateRecorder(
-        side_effects=[_type_error("cache_control"), make_bad_request("temperature: unsupported")]
-    )
+    ``cache_control`` AND a model that cannot think."""
+    _thinking_on(monkeypatch)
+    rec = _CreateRecorder(side_effects=[_type_error("cache_control"), _thinking_400()])
     prov = _provider_with_create(monkeypatch, rec)
     msg = await prov.complete(_msgs(), tools=_TOOLS)
     assert isinstance(msg, Message)
     assert len(rec.calls) == 3
     assert "cache_control" not in rec.calls[2]
-    assert "temperature" not in rec.calls[2]
+    assert "thinking" not in rec.calls[2]
 
 
-async def test_complete_repeat_temperature_400_reraises_not_loops(monkeypatch):
-    err1 = make_bad_request("temperature: unsupported")
-    err2 = make_bad_request("tools.0.custom.input_schema: temperature bad")
+async def test_complete_repeat_thinking_400_reraises_not_loops(monkeypatch):
+    _thinking_on(monkeypatch)
+    err1 = _thinking_400()
+    err2 = make_bad_request("tools.0.custom.input_schema: thinking is not supported")
     rec = _CreateRecorder(side_effects=[err1, err2])
     prov = _provider_with_create(monkeypatch, rec)
     with pytest.raises(anthropic.BadRequestError) as ei:
@@ -320,13 +333,12 @@ async def test_stream_type_error_cache_control_strips_and_retries(monkeypatch):
     assert prov._cache_disabled is True
 
 
-async def test_stream_type_error_cache_then_temperature_400_succeeds(monkeypatch):
+async def test_stream_type_error_cache_then_thinking_400_succeeds(monkeypatch):
+    _thinking_on(monkeypatch)
     rec = _StreamRecorder(
         [
             lambda: _StreamCM([], None, raise_on_enter=_type_error("cache_control")),
-            lambda: _StreamCM(
-                [], None, raise_on_enter=make_bad_request("temperature: unsupported")
-            ),
+            lambda: _StreamCM([], None, raise_on_enter=_thinking_400()),
             _ok_cm,
         ]
     )
@@ -335,15 +347,18 @@ async def test_stream_type_error_cache_then_temperature_400_succeeds(monkeypatch
     assert chunks[-1].is_final
     assert len(rec.calls) == 3
     assert "cache_control" not in rec.calls[2]
-    assert "temperature" not in rec.calls[2]
+    assert "thinking" not in rec.calls[2]
 
 
 async def test_stream_repeat_400_reraises_with_tool_name(monkeypatch):
+    _thinking_on(monkeypatch)
     rec = _StreamRecorder(
         [
-            lambda: _StreamCM([], None, raise_on_enter=make_bad_request("temperature: no")),
+            lambda: _StreamCM([], None, raise_on_enter=_thinking_400()),
             lambda: _StreamCM(
-                [], None, raise_on_enter=make_bad_request("tools.0.custom: temperature bad")
+                [],
+                None,
+                raise_on_enter=make_bad_request("tools.0.custom: thinking is not supported"),
             ),
         ]
     )

@@ -1,4 +1,4 @@
-"""The wording judge (DD14): Haiku 4.5 through the plan-token provider at temperature 0.
+"""The wording judge (DD14): Haiku 4.5 through the plan-token provider.
 
 ``judge(rubric)`` sends the rubric and one saved note's text and parses
 ``{"pass": bool, "reason": str}``. A malformed reply, a transport failure or an
@@ -84,7 +84,7 @@ class AnthropicJudge:
                 Message.system(rubric),
                 Message.user(f"Note to grade:\n\n{note_text}"),
             ]
-            reply = await self.provider.complete(msgs, temperature=0.0, max_tokens=300)
+            reply = await self.provider.complete(msgs, max_tokens=300)
             return reply.content if isinstance(reply.content, str) else ""
 
         try:

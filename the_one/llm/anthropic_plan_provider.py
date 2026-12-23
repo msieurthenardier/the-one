@@ -5,7 +5,7 @@ SDK-client construction seam (``_build_client``) to authenticate with a
 consumer-OAuth access token (``auth_token`` bearer mode + the
 ``anthropic-beta: oauth-2025-04-20`` header) instead of an API key.
 Everything else — ``_build_kwargs``, streaming, thinking capture/replay,
-tool schema sanitization, temperature retry — is inherited. Mirrors the
+tool schema sanitization, the strip-and-retry loop — is inherited. Mirrors the
 ``OpenRouterProvider(OpenAIProvider)`` precedent.
 
 M19 F01 L02 (DD-3 half): tokens are fed by the self-resolving credential
@@ -13,8 +13,8 @@ source keyed by ``provider_config_id``. The ``_before_request`` hook
 (awaited by the parent at the top of ``complete()``/``stream()``) obtains
 a fresh access token from ``plan_credentials.get_credential_source`` and
 applies it via **in-place ``client.auth_token`` mutation** — design-review
-verified against anthropic SDK 0.96.0 (``_bearer_auth`` is a property read
-per-request via ``_build_headers``; nothing is cached at construction) and
+verified against anthropic SDK 2.23.0 (the bearer header is built per
+request; nothing is cached at construction) and
 premise-pinned by ``tests/test_anthropic_provider.py``.
 
 Precedence: an explicit ``access_token`` constructor kwarg (tests,
@@ -34,6 +34,7 @@ from typing import Any
 import anthropic
 
 from the_one.llm import output_limits
+from the_one.llm._sdk_clients import NO_CREDENTIAL_PLACEHOLDER, build_client
 from the_one.llm.anthropic_provider import AnthropicProvider
 from the_one.llm.base import Message, StreamChunk
 from the_one.llm.registry import register_provider
@@ -87,19 +88,18 @@ class AnthropicPlanProvider(AnthropicProvider):
     def _build_client(self, api_key: str | None) -> anthropic.AsyncAnthropic:
         """Bearer-token client: ``auth_token`` + OAuth beta header.
 
-        ``api_key=None`` is passed EXPLICITLY (and re-forced below) so the
-        SDK's ``ANTHROPIC_API_KEY`` env fallback can never put this client
-        into ``x-api-key`` mode — plan providers authenticate with the
-        OAuth bearer token only. The stored-config ``api_key`` arg is
-        deliberately ignored.
+        A token is always passed (a placeholder until ``_before_request``
+        sets or refuses one), so the SDK never reads the environment or a
+        sign-in profile for a credential. ``api_key`` is also forced to
+        ``None``: plan providers authenticate with the OAuth bearer token
+        only, and the stored-config ``api_key`` arg is deliberately ignored.
         """
-        client = anthropic.AsyncAnthropic(
+        client = build_client(
+            anthropic.AsyncAnthropic,
             api_key=None,
-            auth_token=self._access_token,
+            auth_token=self._access_token or NO_CREDENTIAL_PLACEHOLDER,
             default_headers={"anthropic-beta": OAUTH_BETA_HEADER},
         )
-        # The SDK constructor falls back to os.environ["ANTHROPIC_API_KEY"]
-        # when api_key is None; null it out so bearer mode is unconditional.
         client.api_key = None
         return client
 
@@ -111,14 +111,14 @@ class AnthropicPlanProvider(AnthropicProvider):
           registry — short-circuit.
         - Otherwise resolve the process-wide credential source by
           ``provider_config_id`` and apply its token by mutating
-          ``client.auth_token`` in place (SDK 0.96.0 reads the bearer
+          ``client.auth_token`` in place (the SDK reads the bearer
           header per-request; see module docstring). The source refreshes
           proactively / single-flight and raises the typed
           ``ReauthRequiredError`` on terminal failure — which propagates
           from here so agents fail actionably instead of with a bare SDK
           auth error.
         """
-        if self._access_token is not None:
+        if self._access_token:
             return
         # Lazy import: keeps the module importable without touching the
         # credential-source machinery for static-token construction, and
@@ -169,7 +169,7 @@ class AnthropicPlanProvider(AnthropicProvider):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
@@ -188,7 +188,7 @@ class AnthropicPlanProvider(AnthropicProvider):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,

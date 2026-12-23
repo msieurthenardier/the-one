@@ -6,6 +6,7 @@ import copy
 import logging
 
 import httpx
+import httpx2
 import pytest
 
 from tests.fixtures.tool_schemas import PRESS_KEY_INPUT_SCHEMA
@@ -223,15 +224,15 @@ class TestTimeout:
 
         prov = OpenRouterProvider(model="m", api_key="x")
         # The openai SDK exposes the configured timeout on the client.
-        # Read tolerates either dict or httpx.Timeout shape.
+        # Read tolerates either dict or openai.Timeout shape.
         assert prov.client.timeout.read == DEFAULT_OPENAI_TIMEOUT.read
 
     def test_explicit_timeout_overrides_default(self):
-        import httpx
+        import openai
 
         from the_one.llm.openrouter_provider import OpenRouterProvider
 
-        custom = httpx.Timeout(connect=2.0, read=5.0, write=2.0, pool=2.0)
+        custom = openai.Timeout(connect=2.0, read=5.0, write=2.0, pool=2.0)
         prov = OpenRouterProvider(model="m", api_key="x", timeout=custom)
         assert prov.client.timeout.read == 5.0
 
@@ -394,25 +395,31 @@ class TestStreaming:
         # trailing usage chunk and NO empty-choices metadata chunk.
         sse_body = 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'
 
-        def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(
+        sent: list[str] = []
+
+        def handler(req: httpx2.Request) -> httpx2.Response:
+            sent.append(req.url.path)
+            return httpx2.Response(
                 200,
                 content=sse_body,
                 headers={"content-type": "text/event-stream"},
             )
 
-        transport = httpx.MockTransport(handler)
-        client = httpx.AsyncClient(transport=transport)
+        transport = httpx2.MockTransport(handler)
+        client = httpx2.AsyncClient(transport=transport)
 
         # Construct provider, then swap the SDK's underlying http client
         prov = OpenRouterProvider(model="m", api_key="x")
         prov.client = openai.AsyncOpenAI(
             api_key="x", base_url=str(prov.client.base_url), http_client=client
         )
+        # The context resolver reads the real model listing over httpx; keep it off.
+        prov._max_context_tokens_resolved = True
 
         chunks = []
         async for chunk in prov.stream([Message(role=Role.USER, content="hi")]):
             chunks.append(chunk)
+        assert sent, "no request captured"
         assert chunks, "stream returned no chunks"
         assert chunks[-1].is_final is True
         assert chunks[-1].usage is None

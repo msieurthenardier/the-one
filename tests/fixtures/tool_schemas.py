@@ -8,14 +8,14 @@ existing ``tests.fixtures.mcp.*`` imports)::
 
     from tests.fixtures.tool_schemas import PRESS_KEY_INPUT_SCHEMA, make_bad_request
 
-The module imports only ``anthropic`` + ``httpx`` (already test deps) and
+The module imports only ``anthropic`` + ``httpx2`` (already dependencies) and
 stdlib — no ``the_one.*`` import, so it adds no production coupling.
 """
 
 from __future__ import annotations
 
 import anthropic
-import httpx
+import httpx2
 
 # The real-world #122 trigger: goldfinch's ``press_key`` tool input_schema
 # (top-level ``anyOf`` alongside a top-level ``type``), inlined verbatim
@@ -51,5 +51,5 @@ def make_bad_request(msg: str) -> anthropic.BadRequestError:
     Only the message string is load-bearing — the provider error path reads
     str(err) only, never .body or .response.headers.
     """
-    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    return anthropic.BadRequestError(msg, response=httpx.Response(400, request=req), body=None)
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return anthropic.BadRequestError(msg, response=httpx2.Response(400, request=req), body=None)

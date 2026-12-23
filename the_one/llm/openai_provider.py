@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 from functools import partial
 from typing import Any
 
-import httpx
 import openai
 
 from the_one.llm import _image_wire, output_limits
+from the_one.llm._openai_errors import full_error_text
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -19,6 +19,7 @@ from the_one.llm._request_params import (
     resolve_response_format,
     resolve_stop,
 )
+from the_one.llm._sdk_clients import build_client
 from the_one.llm._stop_reason import log_cut_off, normalize_openai
 from the_one.llm._streaming import _StreamAccumulator
 from the_one.llm.base import (
@@ -43,7 +44,7 @@ logger = logging.getLogger(__name__)
 # stuck upstream model holds the WebSocket open for 10 minutes with no user
 # feedback. 300s read covers slow reasoning models without leaving the user
 # hanging indefinitely.
-DEFAULT_OPENAI_TIMEOUT = httpx.Timeout(connect=10.0, read=300.0, write=10.0, pool=10.0)
+DEFAULT_OPENAI_TIMEOUT = openai.Timeout(connect=10.0, read=300.0, write=10.0, pool=10.0)
 
 
 # F7 L04: bytes-per-token for the mid-stream usage byte-heuristic.
@@ -63,7 +64,7 @@ class OpenAIProvider(LLMProvider):
         model: str = "gpt-4o",
         api_key: str | None = None,
         base_url: str | None = None,
-        timeout: httpx.Timeout | None = None,
+        timeout: openai.Timeout | None = None,
         **kwargs: Any,
     ):
         # NOTE: any new instance attribute added here MUST also be set in
@@ -77,7 +78,7 @@ class OpenAIProvider(LLMProvider):
         }
         if base_url is not None:
             client_kwargs["base_url"] = base_url
-        self.client = openai.AsyncOpenAI(**client_kwargs)
+        self.client = build_client(openai.AsyncOpenAI, **client_kwargs)
         self._read_a4_config(kwargs.get("config"))
 
     def _read_a4_config(self, config: Any) -> None:
@@ -118,7 +119,7 @@ class OpenAIProvider(LLMProvider):
     async def aclose(self) -> None:
         """Release the persistent OpenAI HTTP client.
 
-        F05 L01: ``openai.AsyncOpenAI`` wraps an ``httpx.AsyncClient``
+        F05 L01: ``openai.AsyncOpenAI`` wraps an ``httpx2.AsyncClient``
         whose ``aclose()`` is idempotent — safe to call multiple times.
         """
         await self.client.close()
@@ -203,7 +204,8 @@ class OpenAIProvider(LLMProvider):
             kwargs["tools"] = tools_payload
         kwargs.update(self._a4_request_kwargs())
 
-        response = await self.client.chat.completions.create(**kwargs)
+        with full_error_text():
+            response = await self.client.chat.completions.create(**kwargs)
         choice = response.choices[0]
         msg = choice.message
 
@@ -288,7 +290,8 @@ class OpenAIProvider(LLMProvider):
             kwargs["tools"] = tools_payload
         kwargs.update(self._a4_request_kwargs())
 
-        stream = await self.client.chat.completions.create(**kwargs)
+        with full_error_text():
+            stream = await self.client.chat.completions.create(**kwargs)
 
         content = ""
         usage: TokenUsage | None = None

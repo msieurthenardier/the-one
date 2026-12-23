@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import anthropic
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -340,7 +340,7 @@ async def test_openrouter_ignores_a_catalog_hit_for_the_same_id():
 
 
 def _recording(captured: list[dict]):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         captured.append(body)
         if body.get("stream"):
@@ -349,8 +349,8 @@ def _recording(captured: list[dict]):
                 'data: {"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}\n\n'
                 "data: [DONE]\n\n"
             )
-            return httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"})
-        return httpx.Response(
+            return httpx2.Response(200, text=sse, headers={"content-type": "text/event-stream"})
+        return httpx2.Response(
             200,
             json={
                 "id": "c",
@@ -378,7 +378,7 @@ def _or_provider(
     prov.client = openai.AsyncOpenAI(
         api_key="k",
         base_url="http://test/v1",
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_recording(captured))),
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_recording(captured))),
     )
     prov._max_context_tokens_resolved = True
     prov._listed_output_limit = listed
@@ -528,7 +528,7 @@ async def test_the_openai_provider_clamps_with_a_known_catalog_window():
     prov.client = openai.AsyncOpenAI(
         api_key="k",
         base_url="http://test/v1",
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(_recording(captured))),
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(_recording(captured))),
     )
     prov.max_context_tokens = 20_000
     prov.context_window_known = True
@@ -541,9 +541,9 @@ async def test_the_openai_provider_clamps_with_a_known_catalog_window():
 
 
 def _real_client(captured: list[dict]) -> anthropic.AsyncAnthropic:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         captured.append(json.loads(request.content))
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "msg_1",
@@ -558,7 +558,7 @@ def _real_client(captured: list[dict]) -> anthropic.AsyncAnthropic:
         )
 
     return anthropic.AsyncAnthropic(
-        api_key="sk-test", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        api_key="sk-test", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
     )
 
 
@@ -592,9 +592,9 @@ async def test_the_sdk_refuses_one_token_more(monkeypatch):
     assert captured[0]["max_tokens"] == 21_333
 
 
-async def test_opus_4_1_dated_id_sends_the_models_8192_ceiling(monkeypatch):
+async def test_an_id_in_the_sdks_map_sends_the_models_8192_ceiling(monkeypatch):
     captured: list[dict] = []
-    prov = AnthropicProvider(model="claude-opus-4-1-20250805", api_key="sk-test")
+    prov = AnthropicProvider(model="claude-opus-4-20250514", api_key="sk-test")
     prov.client = _real_client(captured)
     await prov.complete([Message.user("go")])
     assert captured[0]["max_tokens"] == 8_192

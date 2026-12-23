@@ -5,7 +5,7 @@ Covers:
 - LLMProvider.stream default impl (calls complete, yields one final chunk)
 - MockProvider.stream with stream_chunks config
 - MockProvider.stream falls back to default-impl when stream_chunks unset
-- Anthropic streaming-path BadRequestError temperature retry (yielded_any guard)
+- Anthropic streaming-path BadRequestError strip-and-retry (yielded_any guard)
 - Agent.step uses streaming under the hood
 - Agent.step calls on_chunk callback per content delta
 - ollama_api.chat_stream parses SSE correctly
@@ -166,12 +166,12 @@ class TestMockStreamFallback:
 
 
 # ---------------------------------------------------------------------------
-# Anthropic streaming BadRequestError temperature retry
+# Anthropic streaming BadRequestError strip-and-retry
 # ---------------------------------------------------------------------------
 
 
 class TestAnthropicStreamRetry:
-    async def test_temperature_retry_yields_after_retry(self) -> None:
+    async def test_strip_retry_yields_after_retry(self) -> None:
         from the_one.llm.anthropic_provider import AnthropicProvider
 
         provider = AnthropicProvider(model="claude-test", api_key="test-key")
@@ -197,14 +197,12 @@ class TestAnthropicStreamRetry:
         def _stream_factory(**kwargs: Any):
             call_count["n"] += 1
             if call_count["n"] == 1:
-                # First call: raise BadRequestError mentioning "temperature"
+                # First call: raise BadRequestError mentioning "cache_control"
                 # BEFORE entering the context manager — synthesised by raising
                 # in __aenter__.
                 bad_cm = MagicMock()
                 bad_cm.__aenter__ = AsyncMock(
-                    side_effect=make_bad_request(
-                        "Unsupported parameter: temperature must be omitted."
-                    )
+                    side_effect=make_bad_request("cache_control: Extra inputs are not permitted")
                 )
                 bad_cm.__aexit__ = AsyncMock(return_value=False)
                 return bad_cm
@@ -220,11 +218,11 @@ class TestAnthropicStreamRetry:
         assert chunks[-1].is_final is True
         # Two attempts were made
         assert call_count["n"] == 2
-        # Retry should have called stream() WITHOUT temperature kwarg.
+        # Retry should have called stream() WITHOUT the cache marker.
         second_call_kwargs = provider.client.messages.stream.call_args_list[1].kwargs
-        assert "temperature" not in second_call_kwargs
+        assert "cache_control" not in second_call_kwargs
 
-    async def test_non_temperature_bad_request_propagates(self) -> None:
+    async def test_unrelated_bad_request_propagates(self) -> None:
         from the_one.llm.anthropic_provider import AnthropicProvider
 
         provider = AnthropicProvider(model="claude-test", api_key="test-key")

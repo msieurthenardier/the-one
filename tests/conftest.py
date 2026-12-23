@@ -754,10 +754,11 @@ def stub_desktop_host(monkeypatch):
 # Ports 8484 (the operator's running app) and 8485 (the Flight Director's
 # preview instance) must never be reached by a unit test: the desktop shell's
 # focus / quit / takeover paths POST to a running instance, and a test that
-# forgets to stub them would act on the real one. Every httpx request passes
-# through ``Client.send`` / ``AsyncClient.send``, so refusing there covers
-# ``httpx.get/post``, ``Client`` and ``AsyncClient`` alike. In-process
-# ``TestClient`` requests go to ``testserver`` and are unaffected.
+# forgets to stub them would act on the real one. Every request passes through
+# ``Client.send`` / ``AsyncClient.send``, so refusing there covers ``get/post``,
+# ``Client`` and ``AsyncClient`` alike, in both ``httpx`` and ``httpx2`` (the
+# Claude and OpenAI SDKs and MCP run on ``httpx2``). In-process ``TestClient``
+# requests go to ``testserver`` and are unaffected.
 _OPERATOR_PORTS = frozenset({8484, 8485})
 
 
@@ -773,18 +774,23 @@ def _refuse_operator_port(request) -> None:
 @pytest.fixture(autouse=True)
 def _never_reach_operator_ports(monkeypatch):
     import httpx
+    import httpx2
 
-    real_send = httpx.Client.send
-    real_async_send = httpx.AsyncClient.send
+    def guard(library) -> None:
+        real_send = library.Client.send
+        real_async_send = library.AsyncClient.send
 
-    def guarded_send(self, request, *args, **kwargs):
-        _refuse_operator_port(request)
-        return real_send(self, request, *args, **kwargs)
+        def guarded_send(self, request, *args, **kwargs):
+            _refuse_operator_port(request)
+            return real_send(self, request, *args, **kwargs)
 
-    async def guarded_async_send(self, request, *args, **kwargs):
-        _refuse_operator_port(request)
-        return await real_async_send(self, request, *args, **kwargs)
+        async def guarded_async_send(self, request, *args, **kwargs):
+            _refuse_operator_port(request)
+            return await real_async_send(self, request, *args, **kwargs)
 
-    monkeypatch.setattr(httpx.Client, "send", guarded_send)
-    monkeypatch.setattr(httpx.AsyncClient, "send", guarded_async_send)
+        monkeypatch.setattr(library.Client, "send", guarded_send)
+        monkeypatch.setattr(library.AsyncClient, "send", guarded_async_send)
+
+    for library in (httpx, httpx2):
+        guard(library)
     yield

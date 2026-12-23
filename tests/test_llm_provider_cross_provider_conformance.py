@@ -404,7 +404,7 @@ async def test_openrouter_anthropic_stream_smoke_sanitizes():
 
 
 # ---------------------------------------------------------------------------
-# 3. Anthropic stream() temperature-retry → tools.N → tool-name mapping.
+# 3. Anthropic stream() strip-retry → tools.N → tool-name mapping.
 # ---------------------------------------------------------------------------
 
 
@@ -421,10 +421,10 @@ class _RaisingStreamCM:
         return False
 
 
-async def test_anthropic_stream_temp_retry_maps_tools_index_to_name():
-    """A ``stream()`` whose first submission 400s on ``temperature`` and whose
+async def test_anthropic_stream_strip_retry_maps_tools_index_to_name():
+    """A ``stream()`` whose first submission 400s on ``cache_control`` and whose
     retry 400s on ``tools.1.custom.input_schema`` raises a ``BadRequestError``
-    naming the tool at index 1 — the ``stream()``-side temp-retry→tools.N
+    naming the tool at index 1 — the ``stream()``-side strip-retry→tools.N
     sub-path (the ``complete()``-side equivalent is already covered)."""
     from the_one.llm.anthropic_provider import AnthropicProvider
 
@@ -442,7 +442,7 @@ async def test_anthropic_stream_temp_retry_maps_tools_index_to_name():
     }
 
     cms = [
-        _RaisingStreamCM(make_bad_request("temperature: unsupported")),
+        _RaisingStreamCM(make_bad_request("cache_control: unsupported")),
         _RaisingStreamCM(make_bad_request("tools.1.custom.input_schema: invalid")),
     ]
     calls: list[dict] = []
@@ -458,9 +458,9 @@ async def test_anthropic_stream_temp_retry_maps_tools_index_to_name():
             pass
 
     assert "tool_one" in str(excinfo.value)
-    # Both attempts ran; the retry dropped the temperature kwarg.
+    # Both attempts ran; the retry dropped the cache marker.
     assert len(calls) == 2
-    assert "temperature" not in calls[1]
+    assert "cache_control" not in calls[1]
 
 
 # ---------------------------------------------------------------------------
@@ -514,7 +514,7 @@ def test_unsanitizable_schema_forward_with_warn_vs_drop(caplog):
     # --- Anthropic-direct: dropped (no "tools" key) + WARN. ---
     aprov = AnthropicProvider(model="claude-test", api_key="x")
     with caplog.at_level(logging.WARNING, logger="the_one.llm.anthropic_provider"):
-        kwargs = aprov._build_kwargs([Message.user("hi")], [copy.deepcopy(td)], 0.0, 16)
+        kwargs = aprov._build_kwargs([Message.user("hi")], [copy.deepcopy(td)], 16)
     assert "tools" not in kwargs
     a_warns = [r for r in caplog.records if r.name == "the_one.llm.anthropic_provider"]
     assert a_warns, "expected a WARN on the Anthropic drop path"

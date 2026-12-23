@@ -109,7 +109,7 @@ def test_effective_values_read_from_real_providers(monkeypatch):
         "thinking": False,
         "reasoning_effort": None,
         "num_ctx": None,
-        "temperature": 0.0,
+        "temperature": None,  # no Claude request carries one (sortie 33 DD8)
     }
     ollama = get_provider(
         "ollama",

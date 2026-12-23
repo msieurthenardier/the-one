@@ -539,11 +539,16 @@ an out-of-date note is forgotten or updated (`notes-stale`, a seeded trip the pe
 off, passing on `forget_note` or `update_note`). The judge machinery stays, tested offline
 through a test-only scenario in `tests/test_evals_judge.py`. `evals/judge/rubrics.toml` holds the rubric
 and `evals/judge/labelled.toml` the frozen labelled set (32 notes: 16 kept as the person's own account,
-16 recast as something else; the product's definition of a note; never edited after the first live call). Haiku 4.5 (plan token,
-temperature 0) answers `{"pass": bool, "reason": str}`. At the start of an invocation that
+16 recast as something else; the product's definition of a note; never edited after the first live call). Haiku 4.5 (plan token)
+answers `{"pass": bool, "reason": str}`. At the start of an invocation that
 selects a judge-scored scenario the runner scores the labelled set and writes `judge.json`
 (agreement and per-item misses); below 90% the judge is *unvalidated* and judge-scored runs
 end `error` ("judge-unvalidated"), as does any malformed reply.
+
+**2026-12-23 (sortie 33).** No Claude request carries `temperature` any more, so Claude models
+record `temperature: None` in `fingerprints.models`, and the Haiku judge described above no
+longer runs at temperature 0 (it runs at the API's default). Existing baselines were not edited
+and are not comparable with new Claude runs: re-baseline before the next `compare`.
 
 ## Check vocabulary
 

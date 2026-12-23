@@ -19,6 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from tests._api_app import shared_app
 from tests._credential_helpers import auth_headers
 from tests._schema_template import connect_template_db
+from tests._sdk_wire import anthropic_ok, capture_sdk_requests, openai_ok
 from the_one.encryption import Encryptor
 
 
@@ -2171,6 +2172,25 @@ class TestConnectionTest:
         assert resp.status_code == 200
         assert resp.json()["status"] == "error"
         assert "invalid api key" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "provider_type, handler, key",
+        [
+            ("openai", openai_ok, "sk-openai-test-1234"),
+            ("anthropic", anthropic_ok, "sk-ant-test-key-1234"),
+        ],
+    )
+    async def test_sdk_clients_ignore_custom_headers(
+        self, client: AsyncClient, monkeypatch, provider_type, handler, key
+    ) -> None:
+        monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "Authorization: Bearer LEAK")
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer LEAK")
+        pid = await _create_provider(client, provider_type)
+        sent = capture_sdk_requests(monkeypatch, handler)
+        resp = await client.post(f"/api/providers/{pid}/test")
+        assert resp.json()["status"] == "ok", resp.json()
+        (request,) = sent
+        assert request.headers.get_list("authorization") == [f"Bearer {key}"]
 
     async def test_anthropic_success(self, client: AsyncClient) -> None:
         pid = await _create_provider(client, "anthropic")
@@ -4401,6 +4421,19 @@ class TestPlanTokenConnectionTest:
         assert body["status"] == "error"
         assert "setup-token" in body["detail"]
         mod.AsyncAnthropic.assert_not_called()
+
+    async def test_the_sent_request_carries_only_the_stored_token(
+        self, plan_env, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "env-auth-token")
+        monkeypatch.setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Bearer LEAK")
+        pid = await _make_token_provider(plan_env)
+        sent = capture_sdk_requests(monkeypatch, anthropic_ok)
+        resp = await plan_env.client.post(f"/api/providers/{pid}/test")
+        assert resp.json()["status"] == "ok", resp.json()
+        (request,) = sent
+        assert request.headers.get_list("authorization") == [f"Bearer {_TOKEN}"]
+        assert request.headers["anthropic-beta"] == "oauth-2025-04-20"
 
     async def test_rejected_token(self, plan_env) -> None:
         pid = await _make_token_provider(plan_env)

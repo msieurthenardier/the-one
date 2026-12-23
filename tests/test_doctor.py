@@ -273,10 +273,12 @@ class TestProbeLLMProviders:
     provider regression gate)."""
 
     def test_ok_when_all_modules_importable(self) -> None:
-        """On a dev host with the source tree present, all provider modules import."""
+        """On a dev host with the source tree present, all provider modules import, and both
+        SDKs complete and stream through the in-memory transport."""
         result = _probe_llm_providers()
         assert result.ok is True
         assert "importable" in result.detail
+        assert "SDK requests ok" in result.detail
 
     def test_frozen_fail_when_module_missing(self) -> None:
         """Frozen build missing a provider module → ok=False, actionable detail.
@@ -292,6 +294,21 @@ class TestProbeLLMProviders:
         assert result.ok is False
         assert "the_one.llm.ollama_provider" in result.detail
         assert "hiddenimports" in result.detail
+
+    @pytest.mark.parametrize("frozen", [True, False])
+    def test_a_broken_sdk_fails_only_a_frozen_build(self, frozen: bool) -> None:
+        """A module the SDK imports at first use is missing from the bundle: the check
+        reports it and never raises."""
+
+        def _boom() -> None:
+            raise ModuleNotFoundError("No module named 'anthropic.resources.messages'")
+
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(diagnostics, "is_frozen", lambda: frozen)
+            mp.setattr("the_one.llm._sdk_probe.exercise_sdks", _boom)
+            result = _probe_llm_providers()
+        assert result.ok is (not frozen)
+        assert "anthropic.resources.messages" in result.detail
 
     def test_nonfrozen_missing_is_informational_skip(self) -> None:
         """Missing provider on a non-frozen host → ok=True (extras may be absent)."""
