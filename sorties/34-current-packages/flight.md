@@ -1,6 +1,6 @@
 # Sortie: Current packages
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,10 @@ The app runs on current versions of its other packages, and the user notices no 
 Sortie 33 moved the Claude and OpenAI SDKs and left everything else for a second change. A trial resolve on 2026-12-23 moves 96 packages; `fastapi` goes from 0.136 to 0.168. Staying current also makes security fixes quicker to take.
 
 ### Success Criteria
-- [ ] **Current versions.** Every package is on the newest version that is at least 5 days old, or is listed here with the reason it is held back.
-- [ ] **Isolated by default.** Test runs on this machine are cut off from the network without anyone setting anything.
-- [ ] **Nothing broke.** The full browser suite passes in Chromium and WebKit, and the Linux package passes its `doctor` check.
-- [ ] **Existing data opens.** Saved keys, sign-ins, chats and knowledge bases written by the current version still open.
+- [x] **Current versions.** Every package is on the newest version that is at least 5 days old, or is listed here with the reason it is held back.
+- [x] **Isolated by default.** Test runs on this machine are cut off from the network without anyone setting anything.
+- [x] **Nothing broke.** The full browser suite passes in Chromium and WebKit, and the Linux package passes its `doctor` check.
+- [x] **Existing data opens.** Saved keys, sign-ins, chats and knowledge bases written by the current version still open.
 
 ### Constraints
 - No new features and no visible changes.
@@ -51,6 +51,8 @@ Move 91 locked packages to their newest versions at least 5 days old, hold the o
 | `pywebview` | `<6` | overrides our title-bar theme | unchanged |
 | `ruff`, `playwright` | exact pins | side effects of their own | own squawks |
 | `pillow` | 13.0.0 | already the newest; see DD10 | a fixed release |
+
+Two more follow a held package and are not held themselves: `mcp-types` (with `mcp`) and `pyee` 14 (`playwright` 1.64 requires `<15`). At landing, `uv pip list --outdated` with the same cutoff shows only these and the table's rows.
 
 `anthropic` and `openai` keep their sortie 33 ranges. Build tools outside the lock (`pyinstaller`, its hooks, `uv`) do not move.
 
@@ -122,8 +124,8 @@ Checked by the trial on 2026-12-23 against `main` at `b9079c39`, unless noted.
 ### Prerequisites
 - [x] The move list is saved from the trial and becomes part of leg 2's spec.
 - [x] Docker answers on this host, and the Linux build image is cached (sortie 33).
-- [ ] The host is quiet enough for the full browser run. Re-check before it starts; the trial ran at a load of about 25 from another project.
-- [ ] If the lock is made on or after 2026-12-26, keep the same cutoff (`2026-12-19T00:00:00Z`), so it matches what was tested.
+- [x] The host is quiet enough for the full browser run (load 0.80 at its start); the trial ran at a load of about 25 from another project.
+- [x] (Not needed: locked on 2026-12-23.) If the lock is made on or after 2026-12-26, keep the same cutoff (`2026-12-19T00:00:00Z`), so it matches what was tested.
 
 ---
 
@@ -144,8 +146,8 @@ No visible change is planned, so there is no mockup, no app guide edit and no gu
 
 > **Note:** These are tentative suggestions, not commitments. Legs are planned and created one at a time as the flight progresses.
 
-- [ ] `isolated-by-default` - DD3, DD4 and their docs, on today's packages. Closes on the standard gate.
-- [ ] `move-the-packages` - The lock move with its holds, test fixes, data check, TLS check, all three package builds and docs. Closes on `make gate-release`.
+- [x] `isolated-by-default` - DD3, DD4 and their docs, on today's packages. Closes on the standard gate.
+- [x] `move-the-packages` - The lock move with its holds, test fixes, data check, TLS check, all three package builds and docs. Closes on `make gate-release`.
 
 ---
 

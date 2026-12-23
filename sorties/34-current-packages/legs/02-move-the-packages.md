@@ -1,6 +1,6 @@
 # Leg: move-the-packages
 
-**Status**: in-flight
+**Status**: completed
 **Flight**: [Current packages](../flight.md)
 
 ## Objective

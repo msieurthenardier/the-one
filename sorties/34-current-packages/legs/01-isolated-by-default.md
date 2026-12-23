@@ -1,6 +1,6 @@
 # Leg: isolated-by-default
 
-**Status**: landed
+**Status**: completed
 **Flight**: [Current packages](../flight.md)
 
 ## Objective

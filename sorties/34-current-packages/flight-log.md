@@ -5,7 +5,7 @@
 ## Leg Progress
 
 ### isolated-by-default
-**Status**: landed
+**Status**: completed
 **Started**: 2026-12-23T19:52Z (baseline taken just before)
 **Completed**: 2026-12-23T20:06Z
 **Changed**: `run-tests.sh` isolates the network by default (`THE_ONE_TEST_NETNS`: unset, `1`, `0`; anything else exits 2). A new guard, `tests/_net_guard.py`, refuses non-loopback `httpx`/`httpx2` requests and ends a run that selected a `live` item inside the namespace with exit 4. No package moved.
@@ -49,9 +49,9 @@
 - One falsification run (the launch branch disabled) ran its own pytest without the namespace; it selected only the stubbed `unset_and_1` script tests.
 
 ### move-the-packages
-**Status**: in-flight (AC11, the Windows and macOS builds, is open and is the Flight Director's)
+**Status**: completed
 **Started**: 2026-12-23T20:07Z
-**Completed**: not yet; everything but AC11 done at 2026-12-23T20:28Z
+**Completed**: 2026-12-23, after the platform builds and `make gate-release`; the local work was done at 20:28Z
 **Changed**: 91 packages moved up and `pytest-base-url` left the lock, equal to the trial's list. New holds `model2vec<0.10`, `tokenizers<1` (now a direct dependency, only to hold it) and `readability-lxml<0.9`. Route-listing tests walk included routers. Both release audits skip `CVE-2026-137940`. Nothing under `the_one/` changed but `agents.md`, and no package was held back beyond the plan.
 
 **Files**:
@@ -83,7 +83,13 @@
 
 **Falsified** (in memory and in scratch copies of the workflows): both helper tests fail with a walk that skips included routers; the audit test fails for each file with the flag removed, a second id added, or the squawk comment gone.
 
-**For AC11**: `pyobjc` 12.2 to 13.1, `pythonnet` 3.1.0 to 3.2.1, `pywin32` 311 to 312, `pywinpty` 3.0.5 to 3.1.2; `cryptography` 51, `uvicorn` 0.58, `websockets` 17.4.
+**AC11** (Flight Director; `mode=lifecycle`, all on head `42274b49`):
+- macOS, run 51430892496: passed. `doctor` passed; lifecycle 15 PASS, 0 FAIL.
+- Windows, run 51430885963: **failed** on row L7. The app took 65 s to quit during an upgrade and its server never finished. The log holds one connection reset just before it, and Python 3.12's Windows networking code then leaves the server waiting forever. Both `uvicorn` versions wait the same way, so by reading it is not from this move. Logged as squawk 0545.
+- Windows, run 51433630178, the same commit again: passed, 12 of 12 rows, no connection reset.
+- The review fixes and a README correction came after these builds. They change tests, documents and one comment in `pyproject.toml`, nothing that ships.
+
+**For AC11, moved packages to watch**: `pyobjc` 12.2 to 13.1, `pythonnet` 3.1.0 to 3.2.1, `pywin32` 311 to 312, `pywinpty` 3.0.5 to 3.1.2; `cryptography` 51, `uvicorn` 0.58, `websockets` 17.4.
 
 **Not covered**: the Linux desktop window was never opened on `pygobject` 3.58.2 (no display; the build log warns that hidden import `gi._option` was not found).
 
@@ -94,6 +100,33 @@
 - The first gate run failed one unit test, `test_api_app_guard`: the new helper test named its toy routers `router`, which the guard reads as the API router. Renamed; the second run is the gate above.
 - AC10: stopping the AppImage by its recorded PID left the app it launched running. It was identified by its scratch data directory and port and stopped; the check script's cleanup was not enough.
 - `the_one/agents.md`: also removed a `tzdata<2026.5` ceiling that `pyproject.toml` no longer has.
+
+**Linux window check** (AC10 follow-up, 2026-12-23, no code change). The packages above, in `packaging/linux/checks/` containers on `ubuntu-26.04` `baseline` (image built first) with a private Xvfb:
+- `gates.sh` deb: `G1p=PASS G1u=PASS G2=PASS G3=PASS G4=PASS upgrade=N/A single=PASS`; AppImage: the same line. The window screenshot shows the app rendered.
+- `gtk-smoke.sh` deb, three runs of the unchanged script: **runs 1 and 2 FAIL one step, `step5-quit-exits` ("still running"); run 3 `OVERALL PASS`**. Every other step passed in all three: the window maps, a close request hides it, a second launch shows it, `the-one quit` exits, the size survives a relaunch.
+- The failing step sends `POST /api/window/quit` as soon as a fresh window is visible. The server replies and shuts down, but the process stays until killed. In both failures the page's `POST /api/window/chrome` was handled after the quit; in the passing run, before it. Whether this predates the package move is **not known**: no old package was built to compare. `pywebview` (5.4) and `desktop/shell.py` are unchanged; `pygobject` and `uvicorn` moved.
+- The `gi._option` warning is not new with this move: PyInstaller's `hook-gi.py` lists it as a hidden import, neither `pygobject` 3.56.3 nor 3.58.2 ships that module, and nothing in the app imports it.
+- Noticed: `packaging/linux/README.md` still names PyGObject 3.56.3 and pycairo 1.29.0 (now 3.58.2 and 1.29.2).
+
+**Quit hang: diagnosis** (2026-12-23, no fix). **It is not new with this sortie.** The published v1.6.0 `.deb` (checksum checked), built before sorties 33 and 34, fails the same step.
+- `gtk-smoke.sh`, 8 runs each, alternating, one container at a time: **old 3 of 8 failed, new 2 of 8 failed**, all at `step5-quit-exits`.
+- All 5 hangs had the quit handled before the page's first `POST /api/window/chrome`. The reverse does not hold: two new-package runs quit that early and exited.
+- Thread dumps (`py-spy` 0.4.1, installed only in a disposable probe container), the same for both packages: the main thread is in `threading._shutdown`, waiting on one non-daemon thread, `pywebview` 5.4's `generate_js_object`, which is in `run_js` waiting on a semaphore in `gtk.py`. Only a callback on the GTK loop releases it, and the loop has ended. `pywebview` releases its `evaluate_js` semaphores when a window closes, not this one. `pywebview` and `desktop/shell.py` are the same in both.
+- What a user sees: no window and no server, but the process stays (watched for under a minute; nothing would release it). `the-one quit` says "GleepGlorp AI is not running." and leaves it. A new launch works and can be quit normally. `SIGTERM` ends the stuck one.
+- When: a quit (API, `the-one quit` or tray, which share the path) while the page is still loading at start-up. Seen on GTK only; Windows and macOS were not tried.
+
+**Release gate** (2026-12-23). Before it, `packaging/linux/README.md` was corrected to PyGObject 3.58.2 and pycairo 1.29.2; no other old version number was found in `packaging/` (85 passed, 1 skipped in the packaging tests run for it). `DOODLEBUG_RUN_LABEL=agent:developer make gate-release`, variable unset, exit 0.
+- Unit 14873 passed, 17 skipped (same names) in 190 s: the leg's 14881 plus 4 proxy tests, less 12 from the shorter bad-value test.
+- `PARALLEL_RESULT rc=0 total=2301s lanes=26 engines=chromium,webkit failed=-`; no lane over budget (closest: `chats` 525 of 540 s).
+- Load 0.80 before, 6.39 after. Fingerprint before and after: `9e80265d72386357c345e6b203afcf23fd3ded8948dcb59c11d80bdfe7a38e44`.
+
+### Review fixes
+Six non-blocking findings, all taken; no gate run (`make gate-release` follows as its own step).
+- `tests/_net_guard.py` now also refuses a request when its transport was built with a non-loopback proxy (read from the constructor's `proxy` argument, so no private attribute); the "Not covered" list names direct `httpcore`, a transport that skips `super()`, earlier DNS lookups and a loopback proxy that forwards out. Four new tests in `tests/test_net_guard.py`.
+- `the_one/agents.md`: unit skips lead with 17, then 12 un-isolated; `requires_bwrap` is 42 passed, 2 skipped.
+- `pyproject.toml`: a reason for the exact `ruff` and `playwright` pins. `tests/test_run_tests_netns.py`: the bad-value test is 8 cases, not 20. `tests/browser/_widget_sink.py`: wording.
+- Verified: 140 passed (`test_net_guard`, `test_run_tests_netns`, `test_evals_harness`, `test_operator_port_guard`, `test_test_history_catalog`); ruff clean; `uv lock --check` passes.
+- Falsified inside a namespace, in memory: the outside-proxy test fails with the proxy ignored (both transports, or either one), the loopback-proxy test with every proxy refused, in both libraries.
 
 ---
 
@@ -109,4 +142,6 @@
 - Leg 1 risk tier: **high**. It changes the shared test runner and the safety net that keeps tests off the network, so the Developer reviews the design first.
 - Leg 2 risk tier: **high** (every page, stored secrets and all three packages). The trial and the Architect already tested its design, so the Developer's design check runs in the same hand-off and stops the leg only for a high or medium finding.
 - Commit order for leg 2: the Windows and macOS builds need a pushed branch, so the Flight Director makes one checkpoint commit after leg 2's standard gate, and a second after `make gate-release` and the review.
+- Review tier: Sonnet (credential gate tests, sandbox tests, encryption packages). Confirmed with no blocking issue; the six small fixes started no second round, and I read their diff myself.
+- The Linux quit hang and the Windows slow quit are logged as squawks 0546 and 0545, not fixed here: both predate the move (0546 by an 8-run comparison with v1.6.0, 0545 by reading), and each needs a change under `the_one/`.
 - Leg 1 design check: 2 high, 5 medium, 4 low, all taken with the Developer's own probed fixes, so no second round. The high ones: refusing `live` items did not work under xdist, and the check for a cut-off socket would have passed without isolation.

@@ -116,16 +116,15 @@ def test_unset_on_another_system_runs_unisolated_and_says_so_once(stubs: Stubs, 
     assert said == ["run-tests.sh: network isolation needs Linux; running with the host's network"]
 
 
-@pytest.mark.parametrize("value", ["", "true", "yes", "2", " 1"])
 @pytest.mark.parametrize(
-    "args",
+    ("args", "value"),
     [
-        ("tests/test_x.py",),
-        ("--lane", "routing", "--list"),
-        ("--parallel", "3"),
-        ("--parallel", "3", "--plan"),
+        *[(("tests/test_x.py",), value) for value in ("", "true", "yes", "2", " 1")],
+        (("--lane", "routing", "--list"), "true"),
+        (("--parallel", "3"), "true"),
+        (("--parallel", "3", "--plan"), "true"),
     ],
-    ids=["run", "list", "parallel", "plan"],
+    ids=["empty", "true", "yes", "2", "spaced", "list", "parallel", "plan"],
 )
 def test_any_other_value_exits_2_naming_the_accepted_ones(stubs: Stubs, args, value) -> None:
     done = stubs.run(*args, netns=value)

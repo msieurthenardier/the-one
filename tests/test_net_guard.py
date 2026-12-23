@@ -71,6 +71,52 @@ async def test_loopback_passes_the_guard(library, host):
         assert _net_guard.REFUSAL not in str(error)
 
 
+# ── through a proxy ──────────────────────────────────────────────────────────
+
+
+def _use_proxy(monkeypatch, url: str) -> None:
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv("HTTP_PROXY", url)
+
+
+async def _proxied_errors(library) -> list[Exception]:
+    """A loopback request from a sync and an async client that read the environment's proxy."""
+    errors: list[Exception] = []
+    try:
+        with library.Client(timeout=0.5) as client:
+            client.get("http://127.0.0.1:9/")
+    except library.HTTPError as exc:
+        errors.append(exc)
+    try:
+        async with library.AsyncClient(timeout=0.5) as client:
+            await client.get("http://127.0.0.1:9/")
+    except library.HTTPError as exc:
+        errors.append(exc)
+    return errors
+
+
+@LIBRARIES
+async def test_a_loopback_request_through_an_outside_proxy_is_refused(library, monkeypatch):
+    _use_proxy(monkeypatch, "http://192.0.2.1:9")
+    errors = await _proxied_errors(library)
+    assert len(errors) == 2
+    for error in errors:
+        _assert_refused(library, "127.0.0.1", error)
+        assert "through the proxy '192.0.2.1'" in str(error)
+
+
+@LIBRARIES
+async def test_a_loopback_proxy_passes_the_guard(library, monkeypatch):
+    # Nothing listens on port 9: a connection error is expected, the guard's refusal is not.
+    _use_proxy(monkeypatch, "http://127.0.0.1:9")
+    errors = await _proxied_errors(library)
+    assert len(errors) == 2
+    for error in errors:
+        assert _net_guard.REFUSAL not in str(error)
+
+
 # ── a scratch run of its own ─────────────────────────────────────────────────
 
 _GUARD_FILE = """

@@ -4,17 +4,23 @@ pytest run loads it with ``-p tests._net_guard``.
 Two parts:
 
 * The four default transports (``HTTPTransport`` and ``AsyncHTTPTransport`` of ``httpx`` and
-  ``httpx2``) raise their library's ``ConnectError`` for a host that is not loopback. Installed
-  once, never removed; a ``live`` item lifts it through a flag the wrappers read, so the methods
-  are never swapped between tests (``tests/test_evals_harness.py`` checks their identity).
-  Not covered: raw sockets, ``websockets``, ``urllib``, ``requests`` and server subprocesses;
-  ``scripts/run-tests.sh``'s network namespace covers those.
+  ``httpx2``) raise their library's ``ConnectError`` for a host that is not loopback, and for any
+  host when the transport was built with a proxy that is not loopback (the request would leave
+  through it; the proxy is read from the constructor's ``proxy`` argument, which is how a client
+  passes ``HTTP_PROXY`` on). Installed once, never removed; a ``live`` item lifts it through a
+  flag the wrappers read, so the methods are never swapped between tests
+  (``tests/test_evals_harness.py`` checks their identity).
+  Not covered: raw sockets, ``websockets``, ``urllib``, ``requests``, direct ``httpcore`` use, a
+  transport that does not call ``super()``, DNS lookups made before the transport, a loopback
+  proxy that forwards outward, and server subprocesses; ``scripts/run-tests.sh``'s network
+  namespace covers those.
 * Inside that namespace (``THE_ONE_TEST_IN_NETNS=1``) a run that selected a ``live`` item ends
   with exit code 4 before any test runs.
 """
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import os
 from collections.abc import Generator
@@ -29,6 +35,7 @@ LIVE_REFUSAL = (
     "and set THE_ONE_TEST_URL to a dev instance (never port 8484 or 8485)"
 )
 _INSTALLED = "_the_one_net_guard"
+_PROXY_HOST = "_the_one_proxy_host"
 _LOOPBACK_V4 = ipaddress.ip_network("127.0.0.0/8")
 _LOOPBACK_V6 = ipaddress.ip_address("::1")
 
@@ -46,13 +53,34 @@ def is_loopback(host: str) -> bool:
     return address == _LOOPBACK_V6 or address in _LOOPBACK_V4
 
 
-def _check(library, request) -> None:
+def _check(library, transport, request) -> None:
+    if _live_item_running:
+        return
     host = request.url.host
-    if not _live_item_running and not is_loopback(host):
+    proxy = getattr(transport, _PROXY_HOST, None)
+    via = ""
+    if proxy is not None and not is_loopback(proxy):
+        via = f" through the proxy {proxy!r}"
+    if via or not is_loopback(host):
         raise library.ConnectError(
-            f"{REFUSAL} {host!r} (only localhost, 127.0.0.0/8 and ::1 outside live tests)",
+            f"{REFUSAL} {host!r}{via} (only localhost, 127.0.0.0/8 and ::1 outside live tests)",
             request=request,
         )
+
+
+def _record_proxy(library, cls) -> None:
+    original = cls.__init__
+
+    @functools.wraps(original)
+    def __init__(transport, *args, **kwargs):  # noqa: N807 (replaces the class's own)
+        original(transport, *args, **kwargs)
+        proxy = kwargs.get("proxy")
+        if proxy is not None:
+            # A URL, a string or a ``Proxy``, which holds its ``url``.
+            host = library.URL(getattr(proxy, "url", proxy)).host
+            setattr(transport, _PROXY_HOST, host)
+
+    cls.__init__ = __init__
 
 
 def _guard_sync(library) -> None:
@@ -62,9 +90,10 @@ def _guard_sync(library) -> None:
     original = cls.handle_request
 
     def handle_request(transport, request):
-        _check(library, request)
+        _check(library, transport, request)
         return original(transport, request)
 
+    _record_proxy(library, cls)
     cls.handle_request = handle_request
     setattr(cls, _INSTALLED, True)
 
@@ -76,9 +105,10 @@ def _guard_async(library) -> None:
     original = cls.handle_async_request
 
     async def handle_async_request(transport, request):
-        _check(library, request)
+        _check(library, transport, request)
         return await original(transport, request)
 
+    _record_proxy(library, cls)
     cls.handle_async_request = handle_async_request
     setattr(cls, _INSTALLED, True)
 
