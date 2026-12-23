@@ -81,4 +81,6 @@ jobs:
         # build needs system cairo/pkg-config the runner doesn't have — and
         # the linux gtk chain isn't part of the shipped artifact anyway.
         # Exit semantics verified: 1 on findings, 0 clean.
-        run: pip-audit --disable-pip -r release-requirements.txt
+        # --ignore-vuln: one pillow advisory with no fixed release, in
+        # ImageMath, which we do not use. Remove when a fix ships (squawk 0544).
+        run: pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940

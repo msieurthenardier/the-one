@@ -1,0 +1,110 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/34-current-packages"
+  },
+  "run": {
+    "id": "20261223t202456z-78e51426",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "tree": "824ff68d9647872216d7c7a93a0c127348121610",
+  "target": "main",
+  "target_source": "config",
+  "base": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "created": "2026-12-23T20:24:56Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "fe93f6bdc8d5085fb61957c1e970623893f7ebceeae5ce5c97d251338e48ba76",
+      "counts": {
+        "cases": 14898,
+        "passed": 14881,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 562,
+        "hash": "d11a89982ae3c04322eea69b98f6baa976f6f0b9abb30b49ceb858419883d29f",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 562,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "d17f0bf2afb7b1c4082e5873529603ea083a7a11",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d17f0bf2afb7b1c4082e5873529603ea083a7a11",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/run-tests.sh",
+      "scripts/ui_capture.py",
+      "tests/_api_routes.py",
+      "tests/_net_guard.py",
+      "tests/_runner_helpers.py",
+      "tests/conftest.py",
+      "tests/test_api_name_rule.py",
+      "tests/test_api_routes_helper.py",
+      "tests/test_mcp_sandbox_integration.py",
+      "tests/test_net_guard.py",
+      "tests/test_release_workflow.py",
+      "tests/test_run_tests_doodlebug.py",
+      "tests/test_run_tests_netns.py",
+      "tests/test_seam_routes_403_sweep.py",
+      ".flightops/agent-crews/leg-execution.md",
+      ".github/workflows/pr-lint.yml",
+      ".github/workflows/release.yml",
+      "CLAUDE.md",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "ci/tasks/browser.yml",
+      "pyproject.toml",
+      "sorties/34-current-packages/flight-log.md",
+      "sorties/34-current-packages/flight.md",
+      "sorties/34-current-packages/legs/01-isolated-by-default.md",
+      "sorties/34-current-packages/legs/02-move-the-packages.md",
+      "squawks/0544-remove-the-pillow-audit-exception.md",
+      "uv.lock"
+    ],
+    "total": 28,
+    "unlisted": 0,
+    "withheld": 3
+  }
+}

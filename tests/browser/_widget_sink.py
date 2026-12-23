@@ -7,7 +7,7 @@ what a sandboxed widget frame manages to send out.
 * a UDP socket that counts datagrams (WebRTC STUN);
 * a TCP listener that counts accepts (a WebKit ``preconnect`` opens a bare connection).
 
-Used by the contract tests and by the measurement probes. Under ``THE_ONE_TEST_NETNS=1`` all of
+Used by the contract tests and by the measurement probes. Inside the network namespace all of
 it is loopback.
 """
 

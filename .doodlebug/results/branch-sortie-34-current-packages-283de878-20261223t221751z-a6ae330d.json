@@ -1,0 +1,116 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/34-current-packages"
+  },
+  "run": {
+    "id": "20261223t221751z-a6ae330d",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "2fa05515b2866ec5c230ee81205350a6d7fe67b1",
+  "tree": "5d5eb493cc8f4e801666961e2b5a8e0bbc9417d6",
+  "target": "main",
+  "target_source": "config",
+  "base": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "created": "2026-12-23T22:17:51Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "d597ea35d3a4a44401188a96e748d7f316176d978acfcae8503a674e1c02ecee",
+      "counts": {
+        "cases": 14891,
+        "passed": 14874,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 562,
+        "hash": "d11a89982ae3c04322eea69b98f6baa976f6f0b9abb30b49ceb858419883d29f",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 562,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "e70343dc4bad14e5efd4053e38c09acd231e8684",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "e70343dc4bad14e5efd4053e38c09acd231e8684",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/_api_app.py",
+      "scripts/run-tests.sh",
+      "scripts/ui_capture.py",
+      "tests/_api_routes.py",
+      "tests/_net_guard.py",
+      "tests/_runner_helpers.py",
+      "tests/browser/_widget_sink.py",
+      "tests/conftest.py",
+      "tests/test_api_app_guard.py",
+      "tests/test_api_name_rule.py",
+      "tests/test_api_routes_helper.py",
+      "tests/test_mcp_sandbox_integration.py",
+      "tests/test_net_guard.py",
+      "tests/test_release_workflow.py",
+      "tests/test_run_tests_doodlebug.py",
+      "tests/test_run_tests_netns.py",
+      "tests/test_seam_routes_403_sweep.py",
+      "sorties/34-current-packages/flight-debrief.md",
+      "sorties/34-current-packages/flight.md",
+      "squawks/0547-chats-lane-is-almost-at-its-budget.md",
+      "squawks/0548-no-test-embeds-long-text-with-the-real-model.md",
+      "squawks/0549-update-ruff.md",
+      "squawks/0550-update-playwright.md",
+      ".flightops/agent-crews/leg-execution.md",
+      ".github/workflows/pr-lint.yml",
+      ".github/workflows/release.yml",
+      "CLAUDE.md",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "ci/tasks/browser.yml",
+      "packaging/linux/README.md",
+      "pyproject.toml",
+      "sorties/34-current-packages/flight-log.md",
+      "sorties/34-current-packages/legs/01-isolated-by-default.md"
+    ],
+    "total": 39,
+    "unlisted": 5,
+    "withheld": 3
+  }
+}

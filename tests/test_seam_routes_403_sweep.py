@@ -7,7 +7,7 @@ the *set* of gated seams — a fifth seam added by copy-paste without the
 `if not settings.dev_mode: raise HTTPException(403, ...)` guard at the top
 of its handler would not be caught by any existing test. This module
 closes that gap: it discovers every route mounted under `/api/_test/` by
-walking `router.routes` (not a hardcoded list) and parametrizes one 403
+walking the router's routes (not a hardcoded list) and parametrizes one 403
 assertion per (method, path), plus a set-comparison test that fails loudly
 if the discovered seam set drifts from what this test currently knows
 about.
@@ -26,10 +26,12 @@ from __future__ import annotations
 import re
 
 import pytest
+from fastapi import APIRouter
 from fastapi.routing import APIRoute
 from httpx import ASGITransport, AsyncClient
 
 from tests._api_app import shared_app
+from tests._api_routes import iter_routes
 from tests._credential_helpers import auth_headers
 from the_one.config import settings
 from the_one.interfaces.web.api import router
@@ -93,23 +95,23 @@ _EXPECTED_SEAMS: frozenset[tuple[str, str]] = frozenset(
 )
 
 
-def _discover_seam_routes() -> list[tuple[str, str]]:
+def _discover_seam_routes(api_router: APIRouter = router) -> list[tuple[str, str]]:
     """Every (method, path) pair for a route mounted under `/api/_test/`.
 
-    Walks `router.routes` directly (the router this app mounts under
-    `/api` — see `the_one/interfaces/web/app.py`'s
-    `app.include_router(api_router)`), not a hardcoded list, so a new
-    seam route is picked up automatically rather than requiring this
-    test file to be remembered.
+    Walks the API router (the router this app mounts under `/api` — see
+    `the_one/interfaces/web/app.py`'s `app.include_router(api_router)`),
+    included routers too, not a hardcoded list, so a new seam route is
+    picked up automatically rather than requiring this test file to be
+    remembered.
     """
     seams: list[tuple[str, str]] = []
-    for route in router.routes:
+    for path, route in iter_routes(api_router.routes):
         if not isinstance(route, APIRoute):
             continue
-        if not route.path.startswith(_SEAM_PREFIX):
+        if not path.startswith(_SEAM_PREFIX):
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
-            seams.append((method, route.path))
+            seams.append((method, path))
     return sorted(seams)
 
 

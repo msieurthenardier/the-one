@@ -10,7 +10,9 @@ dependencies = [
     # FetchUrlTool (the_one/tools/web.py) when fetching text/html. Keep
     # in base dependencies — moving to [dev] would re-open the host-env
     # gap that Flight 01 Leg 01 surfaced (and commit e65077e closed).
-    "readability-lxml>=0.8",
+    # Held below 0.9 (sortie 34): 0.9 pins chardet<6, which moves the installers
+    # from a 0BSD to an LGPL chardet, and may change extracted page text.
+    "readability-lxml>=0.8,<0.9",
     "markdownify>=0.13",
     "pydantic>=2.0",
     "rich>=13.0",
@@ -21,8 +23,7 @@ dependencies = [
     # `watchfiles` itself now (the change-monitoring watcher, DD-0/DD-9's
     # `doctor` gate) rather than reaching it only transitively through
     # `uvicorn[standard]`'s reload supervisor, which `the-one serve` never
-    # uses. `uv.lock` already pins 1.1.1 with Windows/macOS/Linux wheels —
-    # this declaration changes no resolved version.
+    # uses.
     "watchfiles>=1.0",
     # M28 F1 L1 (DD8): the operator time-zone setting. tzdata is the IANA zone
     # database as a package (Windows has none; the zone-name set is read from its
@@ -37,6 +38,8 @@ dependencies = [
     # 14-day dependency soak for 2.3.0 (2026-10-12), so no soak caps are
     # placed on httpx2/httpcore2/truststore/opentelemetry-api. 2.x closes the
     # PYSEC-2026-3481/3482/3483 advisories that 1.28.1 fixed.
+    # Held at 2.3.0 (sortie 34): 2.4 makes users sign in to MCP servers again,
+    # renames an error we match and changes tool schemas that models see.
     "mcp==2.3.0",
     # mcp 2.x runs on httpx2 (a separate package from httpx); floor mirrors
     # mcp 2.3.0's own requirement. Everything under the_one/mcp/ uses it.
@@ -143,7 +146,12 @@ dependencies = [
     # model is package data present in every checkout and the doctor's
     # `embedding model` gate is unconditional (DD-7). Its numpy requirement is
     # already satisfied: numpy entered the closure transitively via usearch.
-    "model2vec>=0.9",
+    # Held below 0.10 (sortie 34): 0.10 removed tokenize(max_length=), so
+    # embedding any text over 512 characters raises TypeError.
+    "model2vec>=0.9,<0.10",
+    # Model2vec's tokenizer, named here only to hold it: model2vec 0.9 cannot
+    # load its model on tokenizers 1.0 (sortie 34). Lift with model2vec.
+    "tokenizers<1",
     # Chart images for chat platforms (M35 F3 L1): the server draws a chart as a PNG with
     # Pillow and the bundled Geist TTFs, so Pillow is a base dependency (pystray still pulls
     # it in for the gui extra). pillow>=13.0 floor (12.3 closed PYSEC-2026-2253..2257,
@@ -180,9 +188,11 @@ gui = [
     "pystray>=0.19",
 ]
 # urllib3 floor is a toolchain-only CVE fix (reaches the tree solely via
-# requests, pulled by dev/test tooling — pip-audit/cachecontrol/pytest-base-url;
+# requests, pulled by dev/test tooling — pip-audit/cachecontrol;
 # NOT in the runtime closure). Closes PYSEC-2026-142, PYSEC-2026-141.
-dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.15.15", "pre-commit>=3", "playwright==1.64.0", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
+# ruff and playwright are pinned exactly: a new version changes lint and format
+# rules, or the browser builds the tests run on, so each moves in its own squawk.
+dev = ["pytest>=8.0", "pytest-asyncio>=1.5", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.15.15", "pre-commit>=3", "playwright==1.64.0", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
 
 [project.scripts]
 the-one = "the_one.main:cli_entry"
@@ -217,6 +227,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Each async fixture runs on the event loop of its own scope. Named so that
+# pytest-asyncio does not warn about the unset default (sortie 34).
+asyncio_default_fixture_loop_scope = "fixture-scope"
 # importlib import-mode + explicit pythonpath: required so the existing
 # `from conftest import FakeLLM, StubTool` pattern in tests/test_*.py keeps
 # resolving to tests/conftest.py once tests/browser/conftest.py exists.

@@ -1,0 +1,1419 @@
+diff --git a/scripts/run-tests.sh b/scripts/run-tests.sh
+index 948e74a0..a8d63691 100755
+--- a/scripts/run-tests.sh
++++ b/scripts/run-tests.sh
+@@ -122,6 +122,14 @@ unit suite runs outside the concurrent set; a local gate and a CI build never
+ run at the same time. Env: TEST_TIMEOUT (seconds; default 1200, or 2400 with
+ --parallel, where it bounds the whole run), TEST_LANE_DIR, PYTHON, THE_ONE_TEST_NETNS, THE_ONE_REQUIRE_WEBKIT,
+ THE_ONE_TEST_ENGINES.
++Network isolation (THE_ONE_TEST_NETNS) is the default: on Linux, pytest runs in a loopback-only
++network namespace (unshare -rn), and a host where that fails exits 2. Unset on another system
++runs with the host's network and says so. 1 isolates or exits 2. 0 runs with the host's network
++on purpose: for a host or CI container that refuses user namespaces, or for a live test (set
++THE_ONE_TEST_URL to a dev instance with it). Any other value, empty included, exits 2. A bare
++pytest is not isolated: it gets only the tests/conftest.py guard, which refuses non-loopback
++httpx and httpx2 requests and misses raw sockets, websockets, urllib, requests and server
++subprocesses.
+ THE_ONE_TEST_ENGINES (M39 F4) is a comma list of chromium and webkit; unset means both. A
+ Chromium-only run collects no WebKit params, so the contracts lanes and layout run in
+ Chromium alone. Anything else (set but empty, an empty element, another name) exits 2.
+@@ -232,6 +240,38 @@ engines_list=""
+ engines_webkit=1
+ parse_engines
+ 
++# Network isolation (sortie 34): THE_ONE_TEST_NETNS is unset (isolate on Linux), 1 (isolate) or
++# 0 (run with the host's network); anything else, set but empty included, exits 2. The value is
++# checked here, with the engines; the decision is made later by decide_netns, after every mode
++# that runs no test has exited and before anything is created.
++if [[ -n ${THE_ONE_TEST_NETNS+x} && "$THE_ONE_TEST_NETNS" != "0" && "$THE_ONE_TEST_NETNS" != "1" ]]; then
++  echo "run-tests.sh: THE_ONE_TEST_NETNS='$THE_ONE_TEST_NETNS': expected 1 (isolate), 0 (use the host's network) or unset (isolate on Linux)" >&2
++  exit 2
++fi
++netns_note=""  # what decide_netns has to say when the caller left the choice to it
++# decide_netns: resolve the choice to 1 or 0, export it (a --parallel parent's children inherit
++# it), and when it is 1 require a working namespace: exit 2, never a quiet fallback.
++decide_netns() {
++  if [[ -z ${THE_ONE_TEST_NETNS+x} ]]; then
++    local system
++    system="$(uname -s)"
++    if [[ "$system" == "Linux" ]]; then
++      THE_ONE_TEST_NETNS=1
++    else
++      THE_ONE_TEST_NETNS=0
++      netns_note="run-tests.sh: network isolation needs Linux; running with the host's network"
++    fi
++  fi
++  export THE_ONE_TEST_NETNS
++  if [[ "$THE_ONE_TEST_NETNS" != "1" ]]; then return 0; fi
++  # A loopback-only namespace: it keeps a test off the network, and under WSL2 mirrored
++  # networking it stops Chromium aborting loopback requests with ERR_NETWORK_CHANGED.
++  if ! unshare -rn sh -c 'ip link set lo up' >/dev/null 2>&1; then
++    echo "run-tests.sh: network isolation is unavailable here: 'unshare -rn' + 'ip link set lo up' failed (need util-linux unshare, iproute2 ip, and unprivileged user namespaces). Set THE_ONE_TEST_NETNS=0 to run with the host's network." >&2
++    exit 2
++  fi
++}
++
+ if [[ -n "$parallel" && -n "$lane" ]]; then
+   echo "run-tests.sh: --parallel runs every lane; it cannot be combined with --lane" >&2
+   usage >&2
+@@ -797,6 +837,16 @@ if [[ -n "$parallel" ]]; then
+     exit 0
+   fi
+ 
++  # One decision for the whole run, said here; the children inherit the exported value.
++  decide_netns
++  if [[ -n "$netns_note" ]]; then
++    echo "$netns_note" >&2
++  elif [[ "$THE_ONE_TEST_NETNS" == "1" ]]; then
++    echo "run-tests.sh: network isolation on: each lane runs in a loopback-only network namespace" >&2
++  else
++    echo "run-tests.sh: network isolation off (THE_ONE_TEST_NETNS=0)" >&2
++  fi
++
+   # The parent's TEST_TIMEOUT (set above) bounds the whole run; children inherit
+   # the same exported value, so the parent's watchdog is the binding cap.
+ 
+@@ -1065,6 +1115,7 @@ if [[ -n "$lane" ]]; then
+   fi
+ 
+   echo "run-tests.sh: lane '$lane' — ${#lane_files[@]} browser test file(s)" >&2
++  decide_netns
+ 
+   # History (M40 F1 DD5): only a top-level lane run records (a --parallel child has
+   # RUN_TESTS_PARENT_PID set; the parent records for it and owns its junit path). The
+@@ -1083,10 +1134,12 @@ if [[ -n "$lane" ]]; then
+   if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
+   set -- -m browser "${lane_files[@]}" "${pytest_args[@]}"
+ else
++  decide_netns
+   dbug_prepare
+   if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
+   set -- "${pytest_args[@]}"
+ fi
++if [[ -n "$netns_note" ]]; then echo "$netns_note" >&2; fi
+ 
+ pgid=""
+ watchdog=""
+@@ -1118,24 +1171,15 @@ trap 'exit 130' INT
+ 
+ # Launch pytest in its own session/process group. setsid makes the child a
+ # process-group leader whose PID == PGID, so we can signal the whole tree.
+-if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
+-  # Opt-in loopback-only network namespace (WSL2 mirrored networking reflects
+-  # Windows' rotating IPv6 addresses; Chromium's NetworkChangeNotifier then
+-  # aborts in-flight loopback requests with ERR_NETWORK_CHANGED). Fail loudly
+-  # rather than silently running un-isolated.
+-  if ! unshare -rn sh -c 'ip link set lo up' >/dev/null 2>&1; then
+-    echo "run-tests.sh: THE_ONE_TEST_NETNS=1 but 'unshare -rn' + 'ip link set lo up' is unavailable here (need util-linux unshare, iproute2 ip, and unprivileged user namespaces). Unset THE_ONE_TEST_NETNS to run without isolation." >&2
+-    exit 2
+-  fi
+-fi
+-
+ # doodlebug records (DD9): the tested state, after the traps and the checks above (every early
+ # exit has passed), right before pytest starts.
+ dbug_begin "$run_junit"
+ 
+-if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
++if [[ "$THE_ONE_TEST_NETNS" == "1" ]]; then
+   echo "run-tests.sh: running pytest in an isolated loopback-only network namespace" >&2
+-  setsid unshare -rn sh -c 'ip link set lo up && exec "$@"' sh \
++  # THE_ONE_TEST_IN_NETNS says pytest really is inside the namespace (tests/_net_guard.py
++  # refuses `live` items there); the caller's THE_ONE_TEST_NETNS alone does not.
++  setsid unshare -rn sh -c 'ip link set lo up && export THE_ONE_TEST_IN_NETNS=1 && exec "$@"' sh \
+     "${PYTHON:-python3}" -m pytest "$@" &
+ else
+   setsid "${PYTHON:-python3}" -m pytest "$@" &
+diff --git a/scripts/ui_capture.py b/scripts/ui_capture.py
+index 3ebd4eaa..46485877 100644
+--- a/scripts/ui_capture.py
++++ b/scripts/ui_capture.py
+@@ -18,7 +18,8 @@ inside the repo.
+ ``THE_ONE_TEST_NETNS=1`` re-runs the whole script inside a loopback-only network
+ namespace (``unshare -rn``, ``lo`` up) before anything starts, as
+ ``scripts/run-tests.sh`` does: Chromium under WSL mirrored networking otherwise
+-aborts loopback requests with ``ERR_NETWORK_CHANGED``.
++aborts loopback requests with ``ERR_NETWORK_CHANGED``. Here it stays opt-in: this is a capture
++tool, not a test run, so unlike ``run-tests.sh`` it isolates only when the variable is ``1``.
+ 
+     THE_ONE_TEST_NETNS=1 .venv/bin/python scripts/ui_capture.py --out DIR
+     .venv/bin/python scripts/ui_capture.py --list
+diff --git a/tests/_api_routes.py b/tests/_api_routes.py
+new file mode 100644
+index 00000000..c8672b06
+--- /dev/null
++++ b/tests/_api_routes.py
+@@ -0,0 +1,25 @@
++"""The routes a router or app serves, with their full paths (sortie 34).
++
++``fastapi`` 0.168 no longer copies an included router's routes into the parent's ``routes``:
++it keeps one entry without a ``path`` that wraps the original router and the prefix it was
++included under. A test that lists routes walks through here, so that a route in a sub-router
++is not silently left out.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Iterable, Iterator
++from typing import Any
++
++
++def iter_routes(routes: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, Any]]:
++    """``(full path, route)`` for every route in ``routes``, included routers walked."""
++    for route in routes:
++        original = getattr(route, "original_router", None)
++        if original is not None:
++            context = getattr(route, "include_context", None)
++            yield from iter_routes(original.routes, prefix + (getattr(context, "prefix", "") or ""))
++            continue
++        path = getattr(route, "path", None)
++        if path is not None:
++            yield prefix + path, route
+diff --git a/tests/_net_guard.py b/tests/_net_guard.py
+new file mode 100644
+index 00000000..ec628399
+--- /dev/null
++++ b/tests/_net_guard.py
+@@ -0,0 +1,142 @@
++"""Keeps tests off the network (sortie 34, DD4). Registered by ``tests/conftest.py``; a scratch
++pytest run loads it with ``-p tests._net_guard``.
++
++Two parts:
++
++* The four default transports (``HTTPTransport`` and ``AsyncHTTPTransport`` of ``httpx`` and
++  ``httpx2``) raise their library's ``ConnectError`` for a host that is not loopback. Installed
++  once, never removed; a ``live`` item lifts it through a flag the wrappers read, so the methods
++  are never swapped between tests (``tests/test_evals_harness.py`` checks their identity).
++  Not covered: raw sockets, ``websockets``, ``urllib``, ``requests`` and server subprocesses;
++  ``scripts/run-tests.sh``'s network namespace covers those.
++* Inside that namespace (``THE_ONE_TEST_IN_NETNS=1``) a run that selected a ``live`` item ends
++  with exit code 4 before any test runs.
++"""
++
++from __future__ import annotations
++
++import ipaddress
++import os
++from collections.abc import Generator
++
++import httpx
++import httpx2
++import pytest
++
++REFUSAL = "network guard: refused a connection to"
++LIVE_REFUSAL = (
++    "live tests cannot run inside the network namespace: run them with THE_ONE_TEST_NETNS=0 "
++    "and set THE_ONE_TEST_URL to a dev instance (never port 8484 or 8485)"
++)
++_INSTALLED = "_the_one_net_guard"
++_LOOPBACK_V4 = ipaddress.ip_network("127.0.0.0/8")
++_LOOPBACK_V6 = ipaddress.ip_address("::1")
++
++_live_item_running = False
++
++
++def is_loopback(host: str) -> bool:
++    """``localhost``, ``127.0.0.0/8`` or ``::1`` (``URL.host`` has no brackets)."""
++    if host == "localhost":
++        return True
++    try:
++        address = ipaddress.ip_address(host)
++    except ValueError:
++        return False
++    return address == _LOOPBACK_V6 or address in _LOOPBACK_V4
++
++
++def _check(library, request) -> None:
++    host = request.url.host
++    if not _live_item_running and not is_loopback(host):
++        raise library.ConnectError(
++            f"{REFUSAL} {host!r} (only localhost, 127.0.0.0/8 and ::1 outside live tests)",
++            request=request,
++        )
++
++
++def _guard_sync(library) -> None:
++    cls = library.HTTPTransport
++    if _INSTALLED in cls.__dict__:
++        return
++    original = cls.handle_request
++
++    def handle_request(transport, request):
++        _check(library, request)
++        return original(transport, request)
++
++    cls.handle_request = handle_request
++    setattr(cls, _INSTALLED, True)
++
++
++def _guard_async(library) -> None:
++    cls = library.AsyncHTTPTransport
++    if _INSTALLED in cls.__dict__:
++        return
++    original = cls.handle_async_request
++
++    async def handle_async_request(transport, request):
++        _check(library, request)
++        return await original(transport, request)
++
++    cls.handle_async_request = handle_async_request
++    setattr(cls, _INSTALLED, True)
++
++
++def install() -> None:
++    """Wrap the four transports. Safe to call more than once."""
++    for library in (httpx, httpx2):
++        _guard_sync(library)
++        _guard_async(library)
++
++
++def pytest_configure(config: pytest.Config) -> None:
++    install()
++
++
++@pytest.hookimpl(wrapper=True)
++def pytest_runtest_protocol(
++    item: pytest.Item, nextitem: pytest.Item | None
++) -> Generator[None, object, object]:
++    global _live_item_running
++    _live_item_running = item.get_closest_marker("live") is not None
++    try:
++        return (yield)
++    finally:
++        _live_item_running = False
++
++
++# ── `live` items inside the namespace ──
++# Under xdist the controller collects nothing and an exception raised in a worker is an internal
++# error, so a worker drops its items and reports a flag, and the controller sets the status.
++
++_REFUSED = "_the_one_live_refused"
++
++
++# trylast: the items left are the ones `-m` and `-k` selected.
++@pytest.hookimpl(trylast=True)
++def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
++    if os.environ.get("THE_ONE_TEST_IN_NETNS") != "1":
++        return
++    if not any(item.get_closest_marker("live") for item in items):
++        return
++    if not hasattr(config, "workerinput"):
++        raise pytest.UsageError(LIVE_REFUSAL)
++    config.workeroutput[_REFUSED] = True
++    items[:] = []
++
++
++@pytest.hookimpl(optionalhook=True)
++def pytest_testnodedown(node, error) -> None:
++    if getattr(node, "workeroutput", {}).get(_REFUSED):
++        setattr(node.config, _REFUSED, True)
++
++
++def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
++    if getattr(session.config, _REFUSED, False):
++        session.exitstatus = pytest.ExitCode.USAGE_ERROR
++
++
++def pytest_terminal_summary(terminalreporter, config: pytest.Config) -> None:
++    if getattr(config, _REFUSED, False):
++        terminalreporter.write_line(f"ERROR: {LIVE_REFUSAL}", red=True)
+diff --git a/tests/_runner_helpers.py b/tests/_runner_helpers.py
+index 288a7baf..1fe7dd61 100644
+--- a/tests/_runner_helpers.py
++++ b/tests/_runner_helpers.py
+@@ -36,7 +36,11 @@ def _clean_env(**extra: str) -> dict[str, str]:
+     # failure store (the hook tests below turn it on, with their own store directory).
+     # DOODLEBUG_RECORD=0 (DD9): no test run through this script calls a real dbug or writes a
+     # results record (tests/test_run_tests_doodlebug.py opts in, with a fake DBUG).
+-    return {**base, "THE_ONE_TEST_HISTORY": "0", "DOODLEBUG_RECORD": "0", **extra}
++    # THE_ONE_TEST_NETNS=0 (sortie 34): these tests also run under a bare pytest where user
++    # namespaces may be refused. A test of isolation passes its own value or deletes the key
++    # (tests/test_run_tests_netns.py).
++    quiet = {"THE_ONE_TEST_HISTORY": "0", "DOODLEBUG_RECORD": "0", "THE_ONE_TEST_NETNS": "0"}
++    return {**base, **quiet, **extra}
+ 
+ 
+ FAKE_PYTHON = """#!/usr/bin/env bash
+diff --git a/tests/conftest.py b/tests/conftest.py
+index 9abeaff2..ab6f47fc 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -77,6 +77,7 @@ if _minted_history_dir is not None:
+     atexit.register(shutil.rmtree, _minted_history_dir, ignore_errors=True)
+ os.environ.setdefault("THE_ONE_TEST_MODE", "1")
+ 
++from tests import _net_guard  # noqa: E402
+ from the_one.llm.base import LLMProvider, Message  # noqa: E402
+ from the_one.platform.sandbox import SandboxProfile  # noqa: E402
+ from the_one.tools.base import Tool  # noqa: E402
+@@ -97,8 +98,11 @@ def pytest_configure(config: pytest.Config) -> None:
+     top-level and browser-subdir conftest hooks and runs them in turn,
+     so there is no conflict between the two.
+     """
+-    del config  # unused; signature mandated by pytest hookspec
+     _daemonize_aiosqlite_worker_threads()
++    # The network guard (sortie 34). Registering runs its own pytest_configure, which installs
++    # it before any test module is imported, here and in every xdist worker.
++    if not config.pluginmanager.is_registered(_net_guard):
++        config.pluginmanager.register(_net_guard, "the-one-net-guard")
+ 
+ 
+ def _daemonize_aiosqlite_worker_threads() -> None:
+diff --git a/tests/test_api_name_rule.py b/tests/test_api_name_rule.py
+index b9dbbda8..f85bf47c 100644
+--- a/tests/test_api_name_rule.py
++++ b/tests/test_api_name_rule.py
+@@ -13,6 +13,7 @@ import pytest
+ from httpx import ASGITransport, AsyncClient
+ 
+ from tests._api_app import shared_app
++from tests._api_routes import iter_routes
+ from tests._credential_helpers import auth_headers
+ from tests._routine_schedules import daily
+ from tests._schema_template import connect_template_db
+@@ -187,8 +188,7 @@ _SECRET = {"allowed_tools": ["write_file"], "values": [{"key": "k", "value": "v-
+ 
+ def test_every_route_is_classified() -> None:
+     found = set()
+-    for route in router.routes:
+-        path = getattr(route, "path", "")
++    for path, route in iter_routes(router.routes):
+         if not path.startswith(PREFIXES):
+             continue
+         for method in getattr(route, "methods", set()) & {"POST", "PUT"}:
+diff --git a/tests/test_api_routes_helper.py b/tests/test_api_routes_helper.py
+new file mode 100644
+index 00000000..9dc17ab8
+--- /dev/null
++++ b/tests/test_api_routes_helper.py
+@@ -0,0 +1,41 @@
++"""``tests/_api_routes.py`` finds routes in included routers (sortie 34)."""
++
++from __future__ import annotations
++
++from fastapi import APIRouter, FastAPI
++
++from tests._api_routes import iter_routes
++from tests.test_seam_routes_403_sweep import _discover_seam_routes
++
++
++def _nested() -> APIRouter:
++    inner = APIRouter(prefix="/c")
++
++    @inner.post("/deep")
++    def deep() -> None: ...
++
++    middle = APIRouter(prefix="/b")
++    middle.include_router(inner, prefix="/inc")
++    outer = APIRouter(prefix="/api")
++    outer.include_router(middle)
++    return outer
++
++
++def test_a_route_two_routers_down_is_found_with_its_full_path() -> None:
++    router = _nested()
++    assert [path for path, _ in iter_routes(router.routes)] == ["/api/b/inc/c/deep"]
++    app = FastAPI()
++    app.include_router(router)
++    assert "/api/b/inc/c/deep" in [path for path, _ in iter_routes(app.routes)]
++    assert list(app.openapi()["paths"]) == ["/api/b/inc/c/deep"]
++
++
++def test_the_seam_sweep_finds_a_seam_in_a_sub_router() -> None:
++    seams = APIRouter()
++
++    @seams.post("/_test/hidden")
++    def hidden() -> None: ...
++
++    router = APIRouter(prefix="/api")
++    router.include_router(seams)
++    assert _discover_seam_routes(router) == [("POST", "/api/_test/hidden")]
+diff --git a/tests/test_mcp_sandbox_integration.py b/tests/test_mcp_sandbox_integration.py
+index 03148608..4daff1ec 100644
+--- a/tests/test_mcp_sandbox_integration.py
++++ b/tests/test_mcp_sandbox_integration.py
+@@ -20,11 +20,11 @@ Coverage matrix:
+        PYTEST_CURRENT_TEST) are filtered. Filtering attribution: 8-key
+        allowlist via ``_build_subprocess_env`` (NOT primarily
+        ``--clearenv`` — that's defense-in-depth).
+-* #4   Network refusal — ``try_connect("8.8.8.8", 53)`` under
+-       ``network_allowed=False`` + ``--unshare-net`` returns a
+-       network-unreachable error string (IP-literal avoids DNS).
++* #4   Network refusal — ``try_connect`` to a server on the runner's
++       loopback under ``network_allowed=False`` + ``--unshare-net``
++       returns a connect-failed error string.
+ * #5   Network allowed — same call under ``network_allowed=True``
+-       returns ``"connected"``. Skipped if test-runner has no outbound.
++       returns ``"connected"``.
+ * #6   Writable-path nonexistent — surfaces as ``SandboxError``
+        catalog #1 per L2 (mission 07 flight 04). Asserts the
+        operator-actionable substring (``writable_paths entry`` /
+@@ -58,7 +58,6 @@ from __future__ import annotations
+ 
+ import os
+ import shutil
+-import socket
+ import subprocess
+ import sys
+ import uuid
+@@ -67,6 +66,7 @@ from typing import Any
+ 
+ import pytest
+ 
++from tests._sandbox_fixtures import loopback_server
+ from tests.fixtures.mcp.hello_server import (
+     make_mcp_app,
+     register_naughty_tools,
+@@ -156,20 +156,6 @@ def writable_scratch_dir() -> Any:
+             shutil.rmtree(scratch, ignore_errors=True)
+ 
+ 
+-def _has_outbound_network() -> bool:
+-    """Probe whether the test runner can make an outbound TCP connect.
+-
+-    Used by test #5 to skip when the test-runner has no outbound
+-    network — proves the test failure (when it happens) was caused by
+-    ``--unshare-net``, not by a missing route on the runner itself.
+-    """
+-    try:
+-        with socket.create_connection(("8.8.8.8", 53), timeout=2.0):
+-            return True
+-    except OSError:
+-        return False
+-
+-
+ def _has_sys_admin() -> bool:
+     """Return True if the current process has CAP_SYS_ADMIN (effective).
+ 
+@@ -342,31 +328,21 @@ async def test_sandbox_env_allowlist_invariant_with_home_override() -> None:
+ 
+ @pytest.mark.requires_bwrap
+ async def test_sandbox_network_refused_under_unshare_net() -> None:
+-    """try_connect under network_allowed=False returns network-unreachable.
++    """try_connect under network_allowed=False cannot reach a server on the host.
+ 
+-    IP-literal target (8.8.8.8:53) avoids DNS resolution being the
+-    failure cause; under ``--unshare-net``, the OS-level network
+-    namespace is empty so connect raises ENETUNREACH or similar.
+-    The tool returns the error as a string (does NOT raise) so we
+-    assert on the value directly.
++    The target listens on the test runner's loopback; under
++    ``--unshare-net`` the sandbox has a loopback of its own with nothing
++    on it, so the connect fails. The tool returns the error as a string
++    (does NOT raise) so we assert on the value directly.
+     """
+     source = _build_naughty_source(
+         sandbox={"writable_paths": [], "network_allowed": False},
+     )
+-    async with MCPClient(source) as client:
+-        result = await client.call_tool("try_connect", {"host": "8.8.8.8", "port": 53})
++    with loopback_server() as port:
++        async with MCPClient(source) as client:
++            result = await client.call_tool("try_connect", {"host": "127.0.0.1", "port": port})
+ 
+-    text = result.text
+-    # Different kernels emit different strerror text for the
+-    # network-namespace-empty case; accept any of the canonical forms.
+-    assert (
+-        "Network is unreachable" in text
+-        or "ENETUNREACH" in text
+-        or "Network unreachable" in text
+-        or "Connection refused" in text
+-        or "No route to host" in text
+-        or "connect failed" in text
+-    ), f"expected network-failure text, got: {text!r}"
++    assert result.text.startswith("connect failed"), f"got: {result.text!r}"
+ 
+ 
+ # ---------------------------------------------------------------------------
+@@ -375,23 +351,18 @@ async def test_sandbox_network_refused_under_unshare_net() -> None:
+ 
+ 
+ @pytest.mark.requires_bwrap
+-@pytest.mark.skipif(
+-    not _has_outbound_network(),
+-    reason="test runner has no outbound network; can't validate network_allowed=True",
+-)
+ async def test_sandbox_network_allowed_when_network_allowed_true() -> None:
+     """Under network_allowed=True the connect succeeds (no --unshare-net).
+ 
+-    Skip-gated on the test-runner's own outbound capability — proves
+-    the failure (if any) is in the sandbox-allowed path, not in the
+-    runner's missing route. Targets 8.8.8.8:53 (Google DNS) as a
+-    well-known always-up TCP endpoint with low ambient flake.
++    The positive control for the test above: the sandbox shares the test
++    runner's network, so the same server on the runner's loopback answers.
+     """
+     source = _build_naughty_source(
+         sandbox={"writable_paths": [], "network_allowed": True},
+     )
+-    async with MCPClient(source) as client:
+-        result = await client.call_tool("try_connect", {"host": "8.8.8.8", "port": 53})
++    with loopback_server() as port:
++        async with MCPClient(source) as client:
++            result = await client.call_tool("try_connect", {"host": "127.0.0.1", "port": port})
+ 
+     assert result.text == "connected"
+ 
+diff --git a/tests/test_net_guard.py b/tests/test_net_guard.py
+new file mode 100644
+index 00000000..68e42b02
+--- /dev/null
++++ b/tests/test_net_guard.py
+@@ -0,0 +1,193 @@
++"""The test-run network guard (sortie 34, ``tests/_net_guard.py``).
++
++No test here needs, or reaches, an outside address: refusals happen before a connection, the
++loopback cases use a port nothing listens on, and the scratch runs use an ``.invalid`` name.
++"""
++
++from __future__ import annotations
++
++import os
++import subprocess
++import sys
++from pathlib import Path
++
++import httpx
++import httpx2
++import pytest
++
++from tests import _net_guard
++
++REPO = Path(__file__).resolve().parent.parent
++LIBRARIES = pytest.mark.parametrize("library", [httpx, httpx2], ids=["httpx", "httpx2"])
++# An address reserved for documentation and a name that only looks like loopback.
++OUTSIDE = ["192.0.2.1", "localhost.example", "128.0.0.1", "[2001:db8::1]"]
++LOOPBACK = ["localhost", "127.0.0.1", "127.1.2.3", "[::1]"]
++
++
++def _error(library, host: str) -> Exception | None:
++    transport = library.HTTPTransport()
++    try:
++        transport.handle_request(library.Request("GET", f"http://{host}:9/"))
++    except library.HTTPError as exc:
++        return exc
++    finally:
++        transport.close()
++    return None
++
++
++async def _async_error(library, host: str) -> Exception | None:
++    transport = library.AsyncHTTPTransport()
++    try:
++        await transport.handle_async_request(library.Request("GET", f"http://{host}:9/"))
++    except library.HTTPError as exc:
++        return exc
++    finally:
++        await transport.aclose()
++    return None
++
++
++def _assert_refused(library, host: str, error: Exception | None) -> None:
++    assert isinstance(error, library.ConnectError), repr(error)
++    assert f"{_net_guard.REFUSAL} {host.strip('[]')!r}" in str(error)
++
++
++@LIBRARIES
++@pytest.mark.parametrize("host", OUTSIDE)
++def test_sync_transport_refuses_an_outside_host(library, host):
++    _assert_refused(library, host, _error(library, host))
++
++
++@LIBRARIES
++@pytest.mark.parametrize("host", OUTSIDE)
++async def test_async_transport_refuses_an_outside_host(library, host):
++    _assert_refused(library, host, await _async_error(library, host))
++
++
++@LIBRARIES
++@pytest.mark.parametrize("host", LOOPBACK)
++async def test_loopback_passes_the_guard(library, host):
++    # Nothing listens on port 9: a connection error is expected, the guard's refusal is not.
++    for error in (_error(library, host), await _async_error(library, host)):
++        assert _net_guard.REFUSAL not in str(error)
++
++
++# ── a scratch run of its own ─────────────────────────────────────────────────
++
++_GUARD_FILE = """
++import httpx
++import pytest
++
++
++def _refused():
++    try:
++        httpx.get("http://guard.invalid/", timeout=0.5, trust_env=False)
++    except httpx.ConnectError as exc:
++        return "network guard" in str(exc)
++    raise AssertionError("a .invalid name answered")
++
++
++@pytest.mark.parametrize("n", range(4))
++def test_guarded(n):
++    assert _refused()
++
++
++@pytest.mark.live
++def test_lifted_for_a_live_item():
++    assert not _refused()
++
++
++@pytest.mark.parametrize("n", range(4))
++def test_guarded_again(n):
++    assert _refused()
++"""
++
++_LIVE_FILE = """
++from pathlib import Path
++
++import pytest
++
++
++@pytest.mark.live
++def test_live():
++    Path(__file__).with_name("live.ran").write_text("ran")
++
++
++def test_plain():
++    Path(__file__).with_name("plain.ran").write_text("ran")
++"""
++
++
++def _scratch_run(tmp_path: Path, source: str, *args: str, inside: bool):
++    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers =\n    live: live\n")
++    (tmp_path / "test_scratch.py").write_text(source)
++    drop = ("THE_ONE_TEST_IN_NETNS", "PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")
++    env = {k: v for k, v in os.environ.items() if k not in drop}
++    env["PYTHONPATH"] = str(REPO)
++    if inside:
++        env["THE_ONE_TEST_IN_NETNS"] = "1"
++    return subprocess.run(
++        [sys.executable, "-m", "pytest", "-p", "tests._net_guard", "-p", "no:cacheprovider",
++         "-c", "pytest.ini", "--rootdir", ".", "test_scratch.py", *args],
++        cwd=tmp_path,
++        env=env,
++        capture_output=True,
++        text=True,
++        timeout=90,
++    )  # fmt: skip
++
++
++@pytest.mark.timeout(120)
++@pytest.mark.parametrize("workers", [(), ("-n", "2")], ids=["serial", "xdist"])
++def test_the_guard_stays_between_tests_and_lifts_only_for_a_live_item(tmp_path, workers):
++    done = _scratch_run(tmp_path, _GUARD_FILE, *workers, inside=False)
++    assert done.returncode == 0, done.stdout + done.stderr
++    assert "9 passed" in done.stdout
++
++
++_AFTER_CONFTEST = """
++from pathlib import Path
++
++import httpx
++
++
++def pytest_sessionfinish(session):
++    try:
++        httpx.get("http://guard.invalid/", timeout=0.5, trust_env=False)
++    except httpx.ConnectError as exc:
++        Path(__file__).with_name("after.txt").write_text(str(exc))
++"""
++
++
++@pytest.mark.timeout(120)
++def test_the_guard_is_back_once_a_live_item_has_finished(tmp_path):
++    (tmp_path / "conftest.py").write_text(_AFTER_CONFTEST)
++    done = _scratch_run(tmp_path, _LIVE_FILE, "-m", "live", inside=False)
++    assert done.returncode == 0, done.stdout + done.stderr
++    assert _net_guard.REFUSAL in (tmp_path / "after.txt").read_text()
++
++
++@pytest.mark.timeout(120)
++@pytest.mark.parametrize("workers", [(), ("-n", "2")], ids=["serial", "xdist"])
++def test_a_selected_live_item_ends_the_run_inside_the_namespace(tmp_path, workers):
++    done = _scratch_run(tmp_path, _LIVE_FILE, *workers, inside=True)
++    output = done.stdout + done.stderr
++    assert done.returncode == 4, output
++    assert _net_guard.LIVE_REFUSAL in output and "INTERNALERROR" not in output
++    for part in ("THE_ONE_TEST_NETNS=0", "THE_ONE_TEST_URL", "dev instance"):
++        assert part in _net_guard.LIVE_REFUSAL
++    assert not list(tmp_path.glob("*.ran")), "a test ran"
++
++
++@pytest.mark.timeout(120)
++@pytest.mark.parametrize("workers", [(), ("-n", "2")], ids=["serial", "xdist"])
++def test_a_marker_expression_with_not_live_is_unaffected(tmp_path, workers):
++    done = _scratch_run(tmp_path, _LIVE_FILE, "-m", "not live", *workers, inside=True)
++    assert done.returncode == 0, done.stdout + done.stderr
++    assert [p.name for p in tmp_path.glob("*.ran")] == ["plain.ran"]
++
++
++@pytest.mark.timeout(120)
++def test_outside_the_namespace_a_live_item_runs(tmp_path):
++    done = _scratch_run(tmp_path, _LIVE_FILE, inside=False)
++    assert done.returncode == 0, done.stdout + done.stderr
++    assert sorted(p.name for p in tmp_path.glob("*.ran")) == ["live.ran", "plain.ran"]
+diff --git a/tests/test_release_workflow.py b/tests/test_release_workflow.py
+index 907b4880..26231d20 100644
+--- a/tests/test_release_workflow.py
++++ b/tests/test_release_workflow.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ import re
+ from pathlib import Path
+ 
++import pytest
+ import yaml
+ 
+ ROOT = Path(__file__).resolve().parent.parent
+@@ -106,6 +107,24 @@ def test_audit_job():
+     assert "needs" not in job
+ 
+ 
++@pytest.mark.parametrize("name", ["pr-lint.yml", "release.yml"])
++def test_the_audit_skips_exactly_one_advisory(name):
++    """Sortie 34: the one pip-audit exception (squawk 0544). Any other finding still fails."""
++    path = WORKFLOWS / name
++    commands = [
++        step["run"]
++        for job in _doc(path)["jobs"].values()
++        for step in job.get("steps", [])
++        if str(step.get("run", "")).startswith("pip-audit")
++    ]
++    assert commands == [
++        "pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940"
++    ]
++    text = path.read_text(encoding="utf-8")
++    assert text.count("--ignore-vuln CVE") == 1
++    assert "squawk 0544" in text
++
++
+ def test_version_job():
+     job = JOBS["version"]
+     checkout = next(
+diff --git a/tests/test_run_tests_doodlebug.py b/tests/test_run_tests_doodlebug.py
+index 247d57d0..b39dda69 100644
+--- a/tests/test_run_tests_doodlebug.py
++++ b/tests/test_run_tests_doodlebug.py
+@@ -507,32 +507,44 @@ def test_term_mid_pytest_removes_the_scratch_directory(rig: Rig) -> None:
+     assert [c.split()[0] for c in rig.calls()] == ["begin"]
+ 
+ 
+-def test_the_netns_exit_2_path_leaves_nothing_and_never_begins(rig: Rig) -> None:
++def _run_without_namespaces(rig: Rig, netns: str | None, *args: str, **extra: str):
++    """Run with an ``unshare`` that fails; ``netns=None`` leaves THE_ONE_TEST_NETNS unset."""
+     bin_dir = rig.root / "bin"
+     bin_dir.mkdir()
+     _exe(bin_dir / "unshare", "#!/usr/bin/env bash\nexit 1\n")
+-    proc = rig.run(
+-        "tests/test_x.py",
+-        THE_ONE_TEST_NETNS="1",
+-        PATH=f"{bin_dir}:{os.environ['PATH']}",
++    env = rig.env(PATH=f"{bin_dir}:{os.environ['PATH']}", **extra)
++    del env["THE_ONE_TEST_NETNS"]
++    if netns is not None:
++        env["THE_ONE_TEST_NETNS"] = netns
++    proc = subprocess.run(
++        ["bash", str(SCRIPT), *args], cwd=REPO, capture_output=True, text=True, timeout=120, env=env
+     )
++    assert "Set THE_ONE_TEST_NETNS=0" in proc.stderr
++    return proc
++
++
++NETNS_WANTED = pytest.mark.parametrize("netns", ["1", None], ids=["1", "unset"])
++
++
++@NETNS_WANTED
++def test_the_netns_exit_2_path_leaves_nothing_and_never_begins(rig: Rig, netns) -> None:
++    proc = _run_without_namespaces(rig, netns, "tests/test_x.py")
+     assert proc.returncode == 2 and rig.calls() == [] and rig.left() == []
+ 
+ 
+-def test_the_history_directory_no_longer_leaks_on_the_netns_exit(rig: Rig) -> None:
+-    bin_dir = rig.root / "bin"
+-    bin_dir.mkdir()
+-    _exe(bin_dir / "unshare", "#!/usr/bin/env bash\nexit 1\n")
+-    proc = rig.run(
+-        "--lane",
+-        "routing",
+-        THE_ONE_TEST_NETNS="1",
++@NETNS_WANTED
++@pytest.mark.parametrize("args", [("--lane", "routing"), ("--parallel", "3")], ids=["lane", "par"])
++def test_the_history_directory_no_longer_leaks_on_the_netns_exit(rig: Rig, netns, args) -> None:
++    store = rig.root / "store"
++    proc = _run_without_namespaces(
++        rig,
++        netns,
++        *args,
+         THE_ONE_TEST_HISTORY="1",
+-        THE_ONE_TEST_HISTORY_DIR=str(rig.root / "store"),
+-        DOODLEBUG_RECORD="0",
+-        PATH=f"{bin_dir}:{os.environ['PATH']}",
++        THE_ONE_TEST_HISTORY_DIR=str(store),
+     )
+-    assert proc.returncode == 2 and rig.left() == []
++    assert proc.returncode == 2 and rig.calls() == [] and rig.left() == []
++    assert not store.exists() and not (rig.root / "lanes").exists()
+ 
+ 
+ def test_an_aborted_parallel_run_records_nothing_and_leaves_nothing(rig: Rig) -> None:
+diff --git a/tests/test_run_tests_netns.py b/tests/test_run_tests_netns.py
+new file mode 100644
+index 00000000..50d323c3
+--- /dev/null
++++ b/tests/test_run_tests_netns.py
+@@ -0,0 +1,173 @@
++"""``scripts/run-tests.sh`` network isolation (sortie 34, DD3): isolate by default,
++``THE_ONE_TEST_NETNS=0`` to opt out, never a quiet fallback.
++
++``unshare``, ``ip``, ``uname`` and the pytest interpreter are stubs, so nothing here needs user
++namespaces. The exit-2 paths' side effects (no doodlebug record, no history directory) are in
++``tests/test_run_tests_doodlebug.py``.
++"""
++
++from __future__ import annotations
++
++import os
++import subprocess
++from pathlib import Path
++
++import pytest
++from _runner_helpers import REPO, SCRIPT, _clean_env
++
++pytestmark = pytest.mark.timeout(240)
++
++FAKE_UNSHARE = """#!/usr/bin/env bash
++echo "$*" >> "${FAKE_OUT:?}/unshare.calls"
++if [[ "${FAKE_UNSHARE_FAIL:-}" == "1" ]]; then exit 1; fi
++shift
++exec "$@"
++"""
++
++FAKE_PYTEST = """#!/usr/bin/env bash
++if [[ "${1:-}" == "-m" && "${2:-}" == "scripts.test_history" ]]; then exit 0; fi
++printf 'netns=%s inside=%s\\n' "${THE_ONE_TEST_NETNS-unset}" "${THE_ONE_TEST_IN_NETNS-unset}" \\
++  > "${FAKE_OUT:?}/env.$$"
++for a in "$@"; do
++  case "$a" in --junitxml=*) printf '<testsuites/>\\n' > "${a#--junitxml=}" ;; esac
++done
++exit 0
++"""
++
++
++class Stubs:
++    def __init__(self, root: Path) -> None:
++        self.out = root / "out"
++        self.bin = root / "bin"
++        self.lanes = root / "lanes"
++        self.out.mkdir()
++        self.bin.mkdir()
++        for name, text in (
++            ("unshare", FAKE_UNSHARE),
++            ("ip", "#!/usr/bin/env bash\nexit 0\n"),
++            ("uname", '#!/usr/bin/env bash\necho "${FAKE_UNAME:-Linux}"\n'),
++            ("python", FAKE_PYTEST),
++        ):
++            (self.bin / name).write_text(text)
++            (self.bin / name).chmod(0o755)
++
++    def run(self, *args: str, netns: str | None, **env: str) -> subprocess.CompletedProcess[str]:
++        """Run the script; ``netns=None`` leaves THE_ONE_TEST_NETNS unset."""
++        full = _clean_env()
++        del full["THE_ONE_TEST_NETNS"]
++        full.pop("THE_ONE_TEST_IN_NETNS", None)
++        if netns is not None:
++            full["THE_ONE_TEST_NETNS"] = netns
++        full.update(
++            PATH=f"{self.bin}:{os.environ['PATH']}",
++            PYTHON=str(self.bin / "python"),
++            FAKE_OUT=str(self.out),
++            TEST_LANE_DIR=str(self.lanes),
++            TEST_TIMEOUT="120",
++            **env,
++        )
++        return subprocess.run(
++            ["bash", str(SCRIPT), *args],
++            cwd=REPO,
++            capture_output=True,
++            text=True,
++            timeout=180,
++            env=full,
++        )
++
++    def unshare_calls(self) -> list[str]:
++        log = self.out / "unshare.calls"
++        return log.read_text().splitlines() if log.exists() else []
++
++    def child_envs(self) -> list[str]:
++        return [f.read_text().strip() for f in self.out.glob("env.*")]
++
++
++@pytest.fixture
++def stubs(tmp_path: Path) -> Stubs:
++    return Stubs(tmp_path)
++
++
++@pytest.mark.parametrize("netns", [None, "1"], ids=["unset", "1"])
++@pytest.mark.parametrize("args", [("tests/test_x.py",), ("--lane", "routing")], ids=["run", "lane"])
++def test_unset_and_1_run_pytest_inside_a_namespace(stubs: Stubs, netns, args) -> None:
++    done = stubs.run(*args, netns=netns)
++    assert done.returncode == 0, done.stderr
++    assert stubs.child_envs() == ["netns=1 inside=1"]
++    probe, run = stubs.unshare_calls()
++    assert probe.startswith("-rn ") and "-m pytest" not in probe
++    assert run.startswith("-rn ") and "-m pytest" in run
++    assert "isolated loopback-only network namespace" in done.stderr
++
++
++def test_0_runs_with_the_hosts_network(stubs: Stubs) -> None:
++    done = stubs.run("tests/test_x.py", netns="0")
++    assert done.returncode == 0, done.stderr
++    assert stubs.child_envs() == ["netns=0 inside=unset"] and stubs.unshare_calls() == []
++    assert "network" not in done.stdout + done.stderr
++
++
++@pytest.mark.parametrize("args", [("tests/test_x.py",), ("--lane", "routing")], ids=["run", "lane"])
++def test_unset_on_another_system_runs_unisolated_and_says_so_once(stubs: Stubs, args) -> None:
++    done = stubs.run(*args, netns=None, FAKE_UNAME="Darwin")
++    assert done.returncode == 0, done.stderr
++    assert stubs.child_envs() == ["netns=0 inside=unset"] and stubs.unshare_calls() == []
++    said = [ln for ln in (done.stdout + done.stderr).splitlines() if "isolation" in ln]
++    assert said == ["run-tests.sh: network isolation needs Linux; running with the host's network"]
++
++
++@pytest.mark.parametrize("value", ["", "true", "yes", "2", " 1"])
++@pytest.mark.parametrize(
++    "args",
++    [
++        ("tests/test_x.py",),
++        ("--lane", "routing", "--list"),
++        ("--parallel", "3"),
++        ("--parallel", "3", "--plan"),
++    ],
++    ids=["run", "list", "parallel", "plan"],
++)
++def test_any_other_value_exits_2_naming_the_accepted_ones(stubs: Stubs, args, value) -> None:
++    done = stubs.run(*args, netns=value)
++    assert done.returncode == 2
++    assert "expected 1 (isolate), 0 (use the host's network) or unset" in done.stderr
++    assert stubs.child_envs() == [] and stubs.unshare_calls() == [] and not stubs.lanes.exists()
++
++
++def test_help_works_with_a_bad_value(stubs: Stubs) -> None:
++    done = stubs.run("--help", netns="true")
++    assert done.returncode == 0 and "THE_ONE_TEST_NETNS" in done.stdout
++
++
++@pytest.mark.parametrize(
++    "args",
++    [("--help",), ("--lane", "routing", "--list"), ("--parallel", "3", "--plan")],
++    ids=["help", "list", "plan"],
++)
++def test_modes_that_run_no_test_need_no_namespace(stubs: Stubs, args) -> None:
++    done = stubs.run(*args, netns=None, FAKE_UNSHARE_FAIL="1")
++    assert done.returncode == 0, done.stderr
++    assert stubs.unshare_calls() == []
++
++
++@pytest.mark.parametrize(
++    ("netns", "system", "child", "said"),
++    [
++        (None, "Linux", "netns=1 inside=1", "network isolation on: each lane"),
++        ("1", "Linux", "netns=1 inside=1", "network isolation on: each lane"),
++        ("0", "Linux", "netns=0 inside=unset", "network isolation off (THE_ONE_TEST_NETNS=0)"),
++        (None, "Darwin", "netns=0 inside=unset", "network isolation needs Linux"),
++    ],
++    ids=["unset", "1", "0", "unset-darwin"],
++)
++def test_parallel_decides_once_and_the_children_inherit_it(
++    stubs: Stubs, netns, system, child, said
++) -> None:
++    done = stubs.run("--parallel", "3", netns=netns, FAKE_UNAME=system)
++    assert done.returncode == 0, done.stdout + done.stderr
++    envs = stubs.child_envs()
++    assert len(envs) > 3 and set(envs) == {child}
++    decisions = [ln for ln in done.stderr.splitlines() if "network isolation" in ln]
++    assert len(decisions) == 1 and said in decisions[0], done.stderr
++    logs = "".join(f.read_text() for f in stubs.lanes.glob("*.log"))
++    assert "needs Linux" not in logs
+diff --git a/tests/test_seam_routes_403_sweep.py b/tests/test_seam_routes_403_sweep.py
+index 20dd3a5a..b4d2a45b 100644
+--- a/tests/test_seam_routes_403_sweep.py
++++ b/tests/test_seam_routes_403_sweep.py
+@@ -7,7 +7,7 @@ the *set* of gated seams — a fifth seam added by copy-paste without the
+ `if not settings.dev_mode: raise HTTPException(403, ...)` guard at the top
+ of its handler would not be caught by any existing test. This module
+ closes that gap: it discovers every route mounted under `/api/_test/` by
+-walking `router.routes` (not a hardcoded list) and parametrizes one 403
++walking the router's routes (not a hardcoded list) and parametrizes one 403
+ assertion per (method, path), plus a set-comparison test that fails loudly
+ if the discovered seam set drifts from what this test currently knows
+ about.
+@@ -26,10 +26,12 @@ from __future__ import annotations
+ import re
+ 
+ import pytest
++from fastapi import APIRouter
+ from fastapi.routing import APIRoute
+ from httpx import ASGITransport, AsyncClient
+ 
+ from tests._api_app import shared_app
++from tests._api_routes import iter_routes
+ from tests._credential_helpers import auth_headers
+ from the_one.config import settings
+ from the_one.interfaces.web.api import router
+@@ -93,23 +95,23 @@ _EXPECTED_SEAMS: frozenset[tuple[str, str]] = frozenset(
+ )
+ 
+ 
+-def _discover_seam_routes() -> list[tuple[str, str]]:
++def _discover_seam_routes(api_router: APIRouter = router) -> list[tuple[str, str]]:
+     """Every (method, path) pair for a route mounted under `/api/_test/`.
+ 
+-    Walks `router.routes` directly (the router this app mounts under
+-    `/api` — see `the_one/interfaces/web/app.py`'s
+-    `app.include_router(api_router)`), not a hardcoded list, so a new
+-    seam route is picked up automatically rather than requiring this
+-    test file to be remembered.
++    Walks the API router (the router this app mounts under `/api` — see
++    `the_one/interfaces/web/app.py`'s `app.include_router(api_router)`),
++    included routers too, not a hardcoded list, so a new seam route is
++    picked up automatically rather than requiring this test file to be
++    remembered.
+     """
+     seams: list[tuple[str, str]] = []
+-    for route in router.routes:
++    for path, route in iter_routes(api_router.routes):
+         if not isinstance(route, APIRoute):
+             continue
+-        if not route.path.startswith(_SEAM_PREFIX):
++        if not path.startswith(_SEAM_PREFIX):
+             continue
+         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+-            seams.append((method, route.path))
++            seams.append((method, path))
+     return sorted(seams)
+ 
+ 
+diff --git a/.flightops/agent-crews/leg-execution.md b/.flightops/agent-crews/leg-execution.md
+index 6800f023..29de6881 100644
+--- a/.flightops/agent-crews/leg-execution.md
++++ b/.flightops/agent-crews/leg-execution.md
+@@ -76,7 +76,7 @@ Flight Director run the full suite, or a Developer run only covering tests befor
+ these rules apply instead.
+ 1. A Developer runs every gate; the Flight Director starts no gate and no test run, and reads the
+    result. A leg, a fix pass (review fix, HAT fix, post-gate change) and a squawk close on the
+-   standard gate, `THE_ONE_TEST_NETNS=1 make gate QUERY='...'`, run by the Developer who made
++   standard gate, `make gate QUERY='...'`, run by the Developer who made
+    the change: the unit tier in full, then at most 100 browser tests, picked in this order: the
+    floor (only when an app or harness path changed), the tests the change edits (at most 20
+    items), then doodlebug's ranking for the query (when the change is browser-relevant and a
+@@ -129,8 +129,8 @@ A release closes on `make gate-release` before the tag.
+ The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
+ run in planned batches with a checkpoint commit at each batch end, and one HAT
+ closes the flight.
+-1. Each leg's Developer runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before
+-   signalling; `THE_ONE_TEST_NETNS=1 make test-unit` plus a hand-picked lane is allowed only for
++1. Each leg's Developer runs `make gate QUERY='...'` (standard) before
++   signalling; `make test-unit` plus a hand-picked lane is allowed only for
+    quick iteration before it.
+ 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
+    deleted selector, class, testid and moved path, and for exact pins of any response
+diff --git a/.github/workflows/pr-lint.yml b/.github/workflows/pr-lint.yml
+index 2de4a17f..f79ec6b6 100644
+--- a/.github/workflows/pr-lint.yml
++++ b/.github/workflows/pr-lint.yml
+@@ -81,4 +81,6 @@ jobs:
+         # build needs system cairo/pkg-config the runner doesn't have — and
+         # the linux gtk chain isn't part of the shipped artifact anyway.
+         # Exit semantics verified: 1 on findings, 0 clean.
+-        run: pip-audit --disable-pip -r release-requirements.txt
++        # --ignore-vuln: one pillow advisory with no fixed release, in
++        # ImageMath, which we do not use. Remove when a fix ships (squawk 0544).
++        run: pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index e3fc891f..b2bc8a89 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -75,7 +75,9 @@ jobs:
+       - name: Export release dependency closure (runtime + installer extras)
+         run: uv export --frozen --no-dev --no-emit-project --extra gui --extra all-llms --format requirements-txt > release-requirements.txt
+       - name: pip-audit (release closure, fails on findings)
+-        run: pip-audit --disable-pip -r release-requirements.txt
++        # --ignore-vuln: one pillow advisory with no fixed release, in
++        # ImageMath, which we do not use. Remove when a fix ships (squawk 0544).
++        run: pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940
+ 
+   # The version gate: tag path (push + refs/tags/v) or dry-run path (dispatch). Full history, so
+   # the tagged commit can be checked against origin/main.
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 28cd44b9..73727cda 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -34,7 +34,7 @@ the-one quit
+ # or "unsupported (<reason>)"; never writes from a source checkout
+ the-one autostart on|off|status
+ 
+-# Tests (this WSL host: not bare pytest; THE_ONE_TEST_NETNS=1 + run-tests.sh, see Testing)
++# Tests (this WSL host: not bare pytest; scripts/run-tests.sh, which isolates the network, see Testing)
+ python -m pytest tests/ --tb=short -q
+ python -m pytest tests/test_example.py -q          # single file
+ python -m pytest tests/test_example.py::test_name   # single test
+@@ -133,5 +133,5 @@ For UI-heavy flights, structure HAT steps as **state transition sequences**, not
+ 
+ ## Testing
+ 
+-**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests) and `make gate-release` (unit, then every browser lane in both engines; never concurrent; before a release tag only), `make test-bwrap`; ad-hoc single-file runs go through `PYTHON=.venv/bin/python bash scripts/run-tests.sh tests/...`. On this WSL host every test run, unit files and falsification runs included, uses `THE_ONE_TEST_NETNS=1` (see below).
++**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests) and `make gate-release` (unit, then every browser lane in both engines; never concurrent; before a release tag only), `make test-bwrap`; ad-hoc single-file runs go through `PYTHON=.venv/bin/python bash scripts/run-tests.sh tests/...`. On this WSL host every test run, unit files and falsification runs included, goes through that script or a `make` target that uses it, network isolated (see below).
+ 
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 70830a2c..a742c933 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -57,7 +57,7 @@ make gate-release    # release gate, before a release tag: unit tests, then ever
+ # A harness change gets a capped set, and the gate says what ran and asks for nothing more; a "the selector failed" line means the gate did not pass.
+ ```
+ 
+-On WSL2 with mirrored networking, browser runs need `THE_ONE_TEST_NETNS=1`; see "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
++`scripts/run-tests.sh` cuts test runs off from the network by default on Linux (`unshare -rn`, so it needs unprivileged user namespaces); set `THE_ONE_TEST_NETNS=0` only where namespaces are refused or for a `live` test against a dev instance. A bare `pytest` gets only the `tests/conftest.py` guard (`httpx` and `httpx2`), which misses raw sockets, `websockets`, `urllib`, `requests` and server subprocesses. See "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
+ 
+ ```bash
+ ruff check the_one/ tests/ scripts/ evals/
+diff --git a/Makefile b/Makefile
+index a35161c5..8400d84b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -283,7 +283,7 @@ test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — l
+ 
+ .PHONY: test-bwrap
+ test-bwrap: ## Run @requires_bwrap sandbox tests host-native (default-deselected; needs bwrap)
+-	$(PY) -m pytest -m requires_bwrap tests/ -v --tb=short
++	PYTHON=$(PY) bash scripts/run-tests.sh tests/ -m requires_bwrap -v --tb=short
+ 
+ .PHONY: test-live
+ test-live: ## Run live-LLM tests host-native (AIAT — requires a running the-one server)
+diff --git a/ci/tasks/browser.yml b/ci/tasks/browser.yml
+index 44b82b80..b0601b15 100644
+--- a/ci/tasks/browser.yml
++++ b/ci/tasks/browser.yml
+@@ -72,6 +72,8 @@ run:
+       export THE_ONE_TEST_ENGINES=chromium,webkit
+       # No failure history in CI (M40 F1): the store is a local, per-clone artifact.
+       export THE_ONE_TEST_HISTORY=0
++      # No network namespace in CI: this task's container may refuse user namespaces.
++      export THE_ONE_TEST_NETNS=0
+       # Per-lane logs go to a known dir so a failure's pytest output survives in
+       # the build log (the container is torn down afterwards).
+       export TEST_LANE_DIR="$PWD/lane-logs"
+diff --git a/pyproject.toml b/pyproject.toml
+index 88168e24..5a38e279 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -10,7 +10,9 @@ dependencies = [
+     # FetchUrlTool (the_one/tools/web.py) when fetching text/html. Keep
+     # in base dependencies — moving to [dev] would re-open the host-env
+     # gap that Flight 01 Leg 01 surfaced (and commit e65077e closed).
+-    "readability-lxml>=0.8",
++    # Held below 0.9 (sortie 34): 0.9 pins chardet<6, which moves the installers
++    # from a 0BSD to an LGPL chardet, and may change extracted page text.
++    "readability-lxml>=0.8,<0.9",
+     "markdownify>=0.13",
+     "pydantic>=2.0",
+     "rich>=13.0",
+@@ -21,8 +23,7 @@ dependencies = [
+     # `watchfiles` itself now (the change-monitoring watcher, DD-0/DD-9's
+     # `doctor` gate) rather than reaching it only transitively through
+     # `uvicorn[standard]`'s reload supervisor, which `the-one serve` never
+-    # uses. `uv.lock` already pins 1.1.1 with Windows/macOS/Linux wheels —
+-    # this declaration changes no resolved version.
++    # uses.
+     "watchfiles>=1.0",
+     # M28 F1 L1 (DD8): the operator time-zone setting. tzdata is the IANA zone
+     # database as a package (Windows has none; the zone-name set is read from its
+@@ -37,6 +38,8 @@ dependencies = [
+     # 14-day dependency soak for 2.3.0 (2026-10-12), so no soak caps are
+     # placed on httpx2/httpcore2/truststore/opentelemetry-api. 2.x closes the
+     # PYSEC-2026-3481/3482/3483 advisories that 1.28.1 fixed.
++    # Held at 2.3.0 (sortie 34): 2.4 makes users sign in to MCP servers again,
++    # renames an error we match and changes tool schemas that models see.
+     "mcp==2.3.0",
+     # mcp 2.x runs on httpx2 (a separate package from httpx); floor mirrors
+     # mcp 2.3.0's own requirement. Everything under the_one/mcp/ uses it.
+diff --git a/sorties/34-current-packages/flight-log.md b/sorties/34-current-packages/flight-log.md
+new file mode 100644
+index 00000000..446d33ea
+--- /dev/null
++++ b/sorties/34-current-packages/flight-log.md
+@@ -0,0 +1,21 @@
++# Flight Log: Current packages
++
++**Flight**: [Current packages](flight.md)
++
++## Leg Progress
++
++### isolated-by-default
++**Status**: landed
++**Started**: 2026-12-23T19:52Z (baseline taken just before)
++**Completed**: 2026-12-23T20:06Z
++**Changed**: `run-tests.sh` isolates the network by default (`THE_ONE_TEST_NETNS`: unset, `1`, `0`; anything else exits 2). A new guard, `tests/_net_guard.py`, refuses non-loopback `httpx`/`httpx2` requests and ends a run that selected a `live` item inside the namespace with exit 4. No package moved.
++
++**Files**:
++- Changed: `scripts/run-tests.sh`, `Makefile`, `scripts/ui_capture.py`, `ci/tasks/browser.yml`, `tests/conftest.py`, `tests/_runner_helpers.py`, `tests/test_run_tests_doodlebug.py`, `tests/test_mcp_sandbox_integration.py`, `CLAUDE.md`, `CONTRIBUTING.md`, `the_one/agents.md`, `.flightops/agent-crews/leg-execution.md`
++- New: `tests/_net_guard.py`, `tests/test_net_guard.py`, `tests/test_run_tests_netns.py`
++- Records: three files under `.doodlebug/results/` (`...195113z-c7f09b2d`, `...200403z-e24907be`, `...200524z-4a3b39a0`)
++- Sortie artifacts: this log and the leg status
++
++**Baseline** (before any edit, `THE_ONE_TEST_NETNS=1 make test-unit`): 14806 passed, 17 skipped.
++
++**Gate** (`env -u THE_ONE_TEST_NETNS DOODLEBUG_RUN_LABEL=agent:developer make gate`, exit 0). The variable was unset, so this gate is itself the proof of AC1; both tiers printed the namespace line. Unit 14877 passed, 17 skipped in 221 s: the baseline plus 71 new tests, with the same 17 skips by name. Browser `rc=0 total=69s lanes=3 engines=chromium,webkit failed=-`.
+diff --git a/sorties/34-current-packages/flight.md b/sorties/34-current-packages/flight.md
+new file mode 100644
+index 00000000..905de0c8
+--- /dev/null
++++ b/sorties/34-current-packages/flight.md
+@@ -0,0 +1,34 @@
++# Sortie: Current packages
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++The app runs on current versions of its other packages, and the user notices no difference.
++
++### Why Now
++Sortie 33 moved the Claude and OpenAI SDKs and left everything else for a second change. A trial resolve on 2026-12-23 moves 96 packages; `fastapi` goes from 0.136 to 0.168. Staying current also makes security fixes quicker to take.
++
++### Success Criteria
++- [ ] **Current versions.** Every package is on the newest version that is at least 5 days old, or is listed here with the reason it is held back.
++- [ ] **Isolated by default.** Test runs on this machine are cut off from the network without anyone setting anything.
++- [ ] **Nothing broke.** The full browser suite passes in Chromium and WebKit, and the Linux package passes its `doctor` check.
++- [ ] **Existing data opens.** Saved keys, sign-ins, chats and knowledge bases written by the current version still open.
++
++### Constraints
++- No new features and no visible changes.
++- A package that needs real code changes is dropped and handled separately.
++- The operator's installed app and its data are not touched.
++- If text sent to models changes (prompt text, tool descriptions or schemas), stop and ask the operator: checking it needs an eval run, which uses plan quota.
++
++**Held back at charter:** `pywebview` 6, `usearch` above 2.26.4, `tokenizers` 1.0, `model2vec` 0.13. `ruff` and `playwright` move in their own small updates. The trial added three more; DD1 has the full list.
++
++---
++
++## Pre-Flight
++
++### Objective
++Move 91 locked packages to their newest versions at least 5 days old, hold the ones that need real code changes, and first make test runs isolated by default so a changed HTTP library cannot send test traffic out.
++
++### Open Questions
+diff --git a/sorties/34-current-packages/legs/01-isolated-by-default.md b/sorties/34-current-packages/legs/01-isolated-by-default.md
+new file mode 100644
+index 00000000..c61c0acc
+--- /dev/null
++++ b/sorties/34-current-packages/legs/01-isolated-by-default.md
+@@ -0,0 +1,20 @@
++# Leg: isolated-by-default
++
++**Status**: landed
++**Flight**: [Current packages](../flight.md)
++
++## Objective
++Cut test runs off from the network unless someone asks otherwise, on today's packages (DD3, DD4).
++
++## Context
++- In sortie 33 two test runs reached outside addresses because nobody set `THE_ONE_TEST_NETNS`.
++- No package moves in this leg: `pyproject.toml` and `uv.lock` stay as they are.
++- `scripts/run-tests.sh` compares the variable with `1` in two places, near "Launch pytest in its own session/process group".
++
++## Acceptance Criteria
++
++**`scripts/run-tests.sh`**
++- [ ] AC1. Unset on Linux isolates exactly as `1` does; `1` is unchanged; `0` runs un-isolated. Unset on another system runs un-isolated and prints one line saying so — verify: tests with stubbed `unshare` and `uname`
++- [ ] AC2. When isolation is wanted and unavailable, the script exits 2 before a doodlebug record or a history directory exists, and its message names `THE_ONE_TEST_NETNS=0` — verify: the two existing exit-2 tests, also run with the variable unset
++- [ ] AC3. Any other value, the empty string included, exits 2 with the accepted values, for `--list` and `--plan` too; `--help` still works — verify: test
++- [ ] AC4. `--parallel` decides once in the parent, prints the decision there, and exports `1` or `0` to its children, before it creates a lane directory, history file or doodlebug record; `--list`, `--help` and `--plan` need no namespace — verify: tests
+diff --git a/sorties/34-current-packages/legs/02-move-the-packages.md b/sorties/34-current-packages/legs/02-move-the-packages.md
+new file mode 100644
+index 00000000..38d99b42
+--- /dev/null
++++ b/sorties/34-current-packages/legs/02-move-the-packages.md
+@@ -0,0 +1,21 @@
++# Leg: move-the-packages
++
++**Status**: in-flight
++**Flight**: [Current packages](../flight.md)
++
++## Objective
++Move the lock to the tested set with its holds, fix what that breaks, prove existing data opens, and build all three packages.
++
++## Context
++- The trial's move list is `moves-final.txt` in the session scratchpad: 90 updates and one removal. Its worktree `.venv` holds the same set.
++- Test runs are isolated by default since leg 1, so the TLS check (AC9) and the package build (AC10) run outside `scripts/run-tests.sh`. The unit baseline is now 14,877 passed and 17 skipped.
++- Leg 1's guard wraps the `httpx` and `httpx2` transports, and its `live` refusal uses `pytest-xdist` hooks. `tests/test_net_guard.py` runs early, because this leg moves all four packages. It does not show which transport a library uses: check that `huggingface-hub` 2.x and the SDKs still go through the guarded ones.
++- The operator approved the two workflow dispatches, the audit exception and the three TLS requests (flight log). Nothing else outward is approved.
++
++## Acceptance Criteria
++
++**The lock**
++- [ ] AC1. `pyproject.toml` carries every hold in DD1 with a one-line reason: `model2vec<0.10`, `tokenizers<1` and `readability-lxml<0.9` are new; the rest exist. A comment made wrong by the move is corrected, `pytest-base-url` included — verify: reading
++- [ ] AC2. `uv lock --check` passes, the lock has no `[options]` block, and its changes equal the trial's list; any difference is reported before it is kept — verify: compare names and versions
++- [ ] AC3. No package in the lock is younger than 2026-12-19, and no `mcp`, `anthropic`, `openai`, `ruff`, `playwright`, `pillow`, `usearch` or `pywebview` version changes — verify: the lock diff
++
+diff --git a/squawks/0544-remove-the-pillow-audit-exception.md b/squawks/0544-remove-the-pillow-audit-exception.md
+new file mode 100644
+index 00000000..14e9d549
+--- /dev/null
++++ b/squawks/0544-remove-the-pillow-audit-exception.md
+@@ -0,0 +1,23 @@
++# Squawk 0544: Remove the pillow audit exception when a fix ships
++
++**Status**: deferred
++**Type**: servicing
++**Severity**: routine
++**Reported**: 2026-12-23
++
++## Report
++Sortie 34 makes the PR and release audits skip `CVE-2026-137940` in `pillow` (operator decision, 2026-12-23), because no fixed release exists and the check blocked every PR and any release. The exception must not outlive the fix.
++
++## Evidence
++- `.github/workflows/pr-lint.yml` and `.github/workflows/release.yml` - `--ignore-vuln CVE-2026-137940` at the end of the `pip-audit` command.
++- `pillow` 13.0.0 is the newest release. The advisory (GHSA-rr9w-vmjp-9cg9, published 2026-12-22) is in `ImageMath`, which nothing in `the_one/`, `packaging/` or `scripts/` uses.
++
++## Corrective Action
++*(written at completion)*
++Suggested: raise the `pillow` floor to the fixed version, re-lock, and remove the flag, its comment and its test pin. The 5-day soak applies unless the operator waives it.
++
++## Verification
++*(written at completion)*
++Suggested: `pip-audit` on the release closure passes without the flag.
++
++**Deferred**: 2026-12-23, until a `pillow` release fixes `CVE-2026-137940`.
+diff --git a/uv.lock b/uv.lock
+index 905cb5a0..b8ae3320 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -2,9 +2,13 @@ version = 1
+ revision = 3
+ requires-python = ">=3.12"
+ resolution-markers = [
+-    "python_full_version >= '3.14' and sys_platform == 'linux'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+     "python_full_version < '3.14' and sys_platform == 'linux'",
+-    "python_full_version >= '3.14' and sys_platform != 'linux'",
++    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'linux'",
++    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform != 'linux'",
++    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy' and sys_platform != 'linux'",
+     "python_full_version < '3.14' and sys_platform != 'linux'",
+ ]
+ 
+@@ -22,7 +26,7 @@ wheels = [
+ 
+ [[package]]
+ name = "annotated-doc"
+-version = "0.0.4"
++version = "0.0.7"
+ source = { registry = "https://pypi.org/simple" }
+-sdist = { url = "https://files.pythonhosted.org/packages/57/ba/046ceea27344560984e26a590f90bc7f4a75b06701f653222458922b558c/annotated_doc-0.0.4.tar.gz", hash = "sha256:fbcda96e87e9c92ad167c2e53839e57503ecfda18804ea28102353485033faa4", size = 7288, upload-time = "2025-11-10T22:07:42.062Z" }
++sdist = { url = "https://files.pythonhosted.org/packages/0b/7d/bdbf3062e5dae31da8b3de1e3269110beb93d268df4a7f6d22b167c6cee0/annotated_doc-0.0.7.tar.gz", hash = "sha256:0a30ef8f5322a4173720ae6712dc9a5e58f5a19868f3f167b4b5778db066c2b5", size = 10764, upload-time = "2026-11-18T11:06:55.181Z" }
+ wheels = [

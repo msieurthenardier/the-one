@@ -507,32 +507,44 @@ def test_term_mid_pytest_removes_the_scratch_directory(rig: Rig) -> None:
     assert [c.split()[0] for c in rig.calls()] == ["begin"]
 
 
-def test_the_netns_exit_2_path_leaves_nothing_and_never_begins(rig: Rig) -> None:
+def _run_without_namespaces(rig: Rig, netns: str | None, *args: str, **extra: str):
+    """Run with an ``unshare`` that fails; ``netns=None`` leaves THE_ONE_TEST_NETNS unset."""
     bin_dir = rig.root / "bin"
     bin_dir.mkdir()
     _exe(bin_dir / "unshare", "#!/usr/bin/env bash\nexit 1\n")
-    proc = rig.run(
-        "tests/test_x.py",
-        THE_ONE_TEST_NETNS="1",
-        PATH=f"{bin_dir}:{os.environ['PATH']}",
+    env = rig.env(PATH=f"{bin_dir}:{os.environ['PATH']}", **extra)
+    del env["THE_ONE_TEST_NETNS"]
+    if netns is not None:
+        env["THE_ONE_TEST_NETNS"] = netns
+    proc = subprocess.run(
+        ["bash", str(SCRIPT), *args], cwd=REPO, capture_output=True, text=True, timeout=120, env=env
     )
+    assert "Set THE_ONE_TEST_NETNS=0" in proc.stderr
+    return proc
+
+
+NETNS_WANTED = pytest.mark.parametrize("netns", ["1", None], ids=["1", "unset"])
+
+
+@NETNS_WANTED
+def test_the_netns_exit_2_path_leaves_nothing_and_never_begins(rig: Rig, netns) -> None:
+    proc = _run_without_namespaces(rig, netns, "tests/test_x.py")
     assert proc.returncode == 2 and rig.calls() == [] and rig.left() == []
 
 
-def test_the_history_directory_no_longer_leaks_on_the_netns_exit(rig: Rig) -> None:
-    bin_dir = rig.root / "bin"
-    bin_dir.mkdir()
-    _exe(bin_dir / "unshare", "#!/usr/bin/env bash\nexit 1\n")
-    proc = rig.run(
-        "--lane",
-        "routing",
-        THE_ONE_TEST_NETNS="1",
+@NETNS_WANTED
+@pytest.mark.parametrize("args", [("--lane", "routing"), ("--parallel", "3")], ids=["lane", "par"])
+def test_the_history_directory_no_longer_leaks_on_the_netns_exit(rig: Rig, netns, args) -> None:
+    store = rig.root / "store"
+    proc = _run_without_namespaces(
+        rig,
+        netns,
+        *args,
         THE_ONE_TEST_HISTORY="1",
-        THE_ONE_TEST_HISTORY_DIR=str(rig.root / "store"),
-        DOODLEBUG_RECORD="0",
-        PATH=f"{bin_dir}:{os.environ['PATH']}",
+        THE_ONE_TEST_HISTORY_DIR=str(store),
     )
-    assert proc.returncode == 2 and rig.left() == []
+    assert proc.returncode == 2 and rig.calls() == [] and rig.left() == []
+    assert not store.exists() and not (rig.root / "lanes").exists()
 
 
 def test_an_aborted_parallel_run_records_nothing_and_leaves_nothing(rig: Rig) -> None:

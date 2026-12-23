@@ -1,0 +1,134 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/34-current-packages"
+  },
+  "run": {
+    "id": "20261223t213819z-27256dcc",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "42274b491c4c6d156ffe6eb32ba7853c36beb105",
+  "tree": "f6e470dafeda8aa930bf9db43b734e44dca2bd62",
+  "target": "main",
+  "target_source": "config",
+  "base": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "created": "2026-12-23T21:38:19Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "23b5d31ff8325d9535af2bc2ec02521d17d3b35f57ce7438e1302f8fb1fd3660",
+      "counts": {
+        "cases": 5699,
+        "passed": 5692,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 266,
+        "hash": "1f3c83e56be33dd17e844679d931688cececfab8232996e04a3e55d1726322c5",
+        "ids": [],
+        "skipped": [],
+        "truncated": 266,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "f0d2489c353af6dd943f5b61a3be210de7e06f02",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "f0d2489c353af6dd943f5b61a3be210de7e06f02",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/_net_guard.py",
+      "tests/browser/_widget_sink.py",
+      "scripts/run-tests.sh",
+      "scripts/ui_capture.py",
+      "tests/_api_routes.py",
+      "tests/_runner_helpers.py",
+      "tests/conftest.py",
+      "tests/test_net_guard.py",
+      "tests/test_run_tests_netns.py",
+      "tests/test_api_name_rule.py",
+      "tests/test_api_routes_helper.py",
+      "tests/test_mcp_sandbox_integration.py",
+      "tests/test_release_workflow.py",
+      "tests/test_run_tests_doodlebug.py",
+      "tests/test_seam_routes_403_sweep.py",
+      "packaging/linux/README.md",
+      "pyproject.toml",
+      "sorties/34-current-packages/flight-log.md",
+      "squawks/0545-windows-quit-can-hang-after-a-connection-reset.md",
+      "squawks/0546-linux-quit-during-page-load-leaves-the-app-running.md",
+      ".flightops/agent-crews/leg-execution.md",
+      ".github/workflows/pr-lint.yml",
+      ".github/workflows/release.yml",
+      "CLAUDE.md",
+      "CONTRIBUTING.md",
+      "Makefile",
+      "ci/tasks/browser.yml",
+      "sorties/34-current-packages/flight.md",
+      "sorties/34-current-packages/legs/01-isolated-by-default.md",
+      "sorties/34-current-packages/legs/02-move-the-packages.md",
+      "squawks/0544-remove-the-pillow-audit-exception.md",
+      "uv.lock"
+    ],
+    "total": 32,
+    "unlisted": 0,
+    "withheld": 3
+  }
+}

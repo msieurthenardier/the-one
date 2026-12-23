@@ -72,6 +72,8 @@ run:
       export THE_ONE_TEST_ENGINES=chromium,webkit
       # No failure history in CI (M40 F1): the store is a local, per-clone artifact.
       export THE_ONE_TEST_HISTORY=0
+      # No network namespace in CI: this task's container may refuse user namespaces.
+      export THE_ONE_TEST_NETNS=0
       # Per-lane logs go to a known dir so a failure's pytest output survives in
       # the build log (the container is torn down afterwards).
       export TEST_LANE_DIR="$PWD/lane-logs"

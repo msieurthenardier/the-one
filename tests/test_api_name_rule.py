@@ -13,6 +13,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from tests._api_app import shared_app
+from tests._api_routes import iter_routes
 from tests._credential_helpers import auth_headers
 from tests._routine_schedules import daily
 from tests._schema_template import connect_template_db
@@ -187,8 +188,7 @@ _SECRET = {"allowed_tools": ["write_file"], "values": [{"key": "k", "value": "v-
 
 def test_every_route_is_classified() -> None:
     found = set()
-    for route in router.routes:
-        path = getattr(route, "path", "")
+    for path, route in iter_routes(router.routes):
         if not path.startswith(PREFIXES):
             continue
         for method in getattr(route, "methods", set()) & {"POST", "PUT"}:

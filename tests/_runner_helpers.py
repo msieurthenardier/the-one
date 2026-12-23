@@ -36,7 +36,11 @@ def _clean_env(**extra: str) -> dict[str, str]:
     # failure store (the hook tests below turn it on, with their own store directory).
     # DOODLEBUG_RECORD=0 (DD9): no test run through this script calls a real dbug or writes a
     # results record (tests/test_run_tests_doodlebug.py opts in, with a fake DBUG).
-    return {**base, "THE_ONE_TEST_HISTORY": "0", "DOODLEBUG_RECORD": "0", **extra}
+    # THE_ONE_TEST_NETNS=0 (sortie 34): these tests also run under a bare pytest where user
+    # namespaces may be refused. A test of isolation passes its own value or deletes the key
+    # (tests/test_run_tests_netns.py).
+    quiet = {"THE_ONE_TEST_HISTORY": "0", "DOODLEBUG_RECORD": "0", "THE_ONE_TEST_NETNS": "0"}
+    return {**base, **quiet, **extra}
 
 
 FAKE_PYTHON = """#!/usr/bin/env bash

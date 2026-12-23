@@ -57,7 +57,7 @@ make gate-release    # release gate, before a release tag: unit tests, then ever
 # A harness change gets a capped set, and the gate says what ran and asks for nothing more; a "the selector failed" line means the gate did not pass.
 ```
 
-On WSL2 with mirrored networking, browser runs need `THE_ONE_TEST_NETNS=1`; see "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
+`scripts/run-tests.sh` cuts test runs off from the network by default on Linux (`unshare -rn`, so it needs unprivileged user namespaces); set `THE_ONE_TEST_NETNS=0` only where namespaces are refused or for a `live` test against a dev instance. A bare `pytest` gets only the `tests/conftest.py` guard (`httpx` and `httpx2`), which misses raw sockets, `websockets`, `urllib`, `requests` and server subprocesses. See "Testing" in [CLAUDE.md](CLAUDE.md). Lint and format must be clean:
 
 ```bash
 ruff check the_one/ tests/ scripts/ evals/

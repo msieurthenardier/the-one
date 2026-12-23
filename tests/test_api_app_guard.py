@@ -14,6 +14,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from tests._api_app import check_isolation, shared_app
+from the_one.interfaces.web import about_api
+
 _TESTS = Path(__file__).parent
 
 _BUILDS_APP = re.compile(r"\bFastAPI\(")
@@ -65,3 +70,22 @@ def test_guard_detects_the_pattern(tmp_path: Path) -> None:
     g = tmp_path / "test_y.py"
     g.write_text(build, encoding="utf-8")
     assert _offenders([g]) == []
+
+
+def test_a_route_added_to_an_included_router_fails_the_isolation_check() -> None:
+    """The shared app serves a sub-router's routes from the sub-router itself, so a route
+    added there changes the app while its own list of entries stays the same length."""
+    app = shared_app()
+    check_isolation()
+    entries = len(app.router.routes)
+    sub_router = about_api.router
+    before = list(sub_router.routes)
+    # No request is sent while the probe is there, so fastapi caches nothing that holds it.
+    sub_router.add_api_route("/_isolation_probe", lambda: None)
+    try:
+        assert len(app.router.routes) == entries
+        with pytest.raises(AssertionError, match=r"\['routes'\]"):
+            check_isolation()
+    finally:
+        sub_router.routes[:] = before
+    check_isolation()

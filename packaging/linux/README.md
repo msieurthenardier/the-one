@@ -67,7 +67,7 @@ Output under `$M32_BUILD` (default `$HOME/the-one-m32-build/f2`, outside the rep
   hash-pinned closure in `/opt/venv`, PyInstaller 6.22.3 and pyinstaller-hooks-contrib 2026.8.
 - `appimagetool` and the type2 runtime are downloaded in the Dockerfile and checked against the
   SHA-256 values in "Pinned tools" below.
-- PyGObject 3.56.3 and pycairo 1.29.0 compile from source (`libgirepository-2.0-dev`,
+- PyGObject 3.58.2 and pycairo 1.29.2 compile from source (`libgirepository-2.0-dev`,
   `libcairo2-dev`, `gobject-introspection`, `gcc`). Build tools are never added to `uv.lock` or
   the root `pyproject.toml`.
 - `libgirepository-2.0-0` is installed system-wide (as on the Flight 1 host). The Ayatana
