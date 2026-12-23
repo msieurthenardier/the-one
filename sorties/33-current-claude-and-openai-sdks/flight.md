@@ -1,6 +1,6 @@
 # Sortie: Current Claude and OpenAI SDKs
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -13,10 +13,10 @@ Agents talk to Claude and OpenAI through current SDKs, on Claude's current API v
 The Claude SDK is two major versions behind (0.96.0, from April) and OpenAI's is one behind (2.32.0). Both are held back by version ceilings in `pyproject.toml`, so the gap keeps growing.
 
 ### Success Criteria
-- [ ] **Current versions.** `anthropic` 2.23.0 and `openai` 3.74.1 are locked, and the old ceilings are replaced with ones for the new major versions.
-- [ ] **Clean Claude requests.** No Claude request carries `temperature`, and none relies on the fail-and-retry fallback to succeed.
-- [ ] **Providers still work.** Sign-in, model listing, chat, streaming, tools and thinking work for Claude (API key, plan sign-in, plan token), OpenAI and OpenRouter. Automated tests cover all of them, plus a short live check on the accounts the operator chooses.
-- [ ] **Soak rule written down.** `CLAUDE.md` states the 5-day soak, including that the operator can waive it.
+- [x] **Current versions.** `anthropic` 2.23.0 and `openai` 3.74.1 are locked, and the old ceilings are replaced with ones for the new major versions.
+- [x] **Clean Claude requests.** No Claude request carries `temperature`, and none relies on the fail-and-retry fallback to succeed.
+- [x] **Providers still work.** Sign-in, model listing, chat, streaming, tools and thinking work for Claude (API key, plan sign-in, plan token), OpenAI and OpenRouter. Automated tests cover all of them, plus a short live check on the accounts the operator chooses.
+- [x] **Soak rule written down.** `CLAUDE.md` states the 5-day soak, including that the operator can waive it.
 
 ### Constraints
 - Plan credentials never fall back to an API key from the environment, and OpenRouter never picks up `OPENAI_API_KEY`.
@@ -124,7 +124,7 @@ Verified against the working tree at `c79bbc3c`. SDK claims were checked in a th
 - [x] Both versions are past the 5-day soak (both uploaded 2026-12-18).
 - [x] Docker answers on this host (29.10.2), for the Linux package build.
 - [x] **Plan-token check, before any source edit.** With the operator's approval, the Developer sends one short Haiku 4.5 message through the plan token on 2.23.0, from a scratch environment. The token is read from its file by the script and never printed. If the API refuses, stop: the version choice goes back to the operator.
-- [ ] The working tree is clean and `make gate` can run (`THE_ONE_TEST_NETNS=1`, quiet host). Re-check at leg start.
+- [x] The working tree is clean and `make gate` can run (`THE_ONE_TEST_NETNS=1`, quiet host). Re-check at leg start.
 
 ---
 
@@ -146,7 +146,7 @@ No user-facing surface changes, so no mockup is needed and the app guide is unaf
 
 - [x] `plan-token-check` - One short live Haiku 4.5 message on 2.23.0 with the eval plan token, from a scratch environment. No source edits. Needs the operator's approval; a refusal stops the flight.
 - [x] `move-both-sdks` - Everything else above, with its tests, docs and packaged-build check. One leg: the two SDKs share the test fixtures and the port guard, and a half-moved tree does not pass.
-- [ ] `live-check` - A guided session on a scratch instance (non-default port and data directory) with the accounts the operator chooses: test connection, model list, a streamed reply, a tool call, and thinking where the model supports it. Uses a small amount of real quota.
+- [x] `live-check` - A guided session on a scratch instance (non-default port and data directory) with the accounts the operator chooses: test connection, model list, a streamed reply, a tool call, and thinking where the model supports it. Uses a small amount of real quota.
 
 ---
 

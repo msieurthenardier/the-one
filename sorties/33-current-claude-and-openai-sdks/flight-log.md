@@ -89,6 +89,28 @@
   - `standard gate: ran 100 browser test item(s) (floor 38, edited 0, ranked 62); nothing more to run`
 - Tree fingerprint before and after the gate: `bd60de9375c28ff9a851ed253550c5a0ad30574c320c202eea294efa1b9797b6` (unchanged).
 
+### live-check
+**Status**: completed
+**Started**: 2026-12-23T16:36Z
+**Completed**: 2026-12-23T17:04Z
+**Changed**: No source change. The operator used real accounts on a scratch instance (port 8493, scratch data and working directories) running commit `0383ec3c`.
+
+**Results** (operator's screen, checked against the saved chats and the server log):
+- Connection and live model list: all three accounts pass. The operator connected them; the Flight Director then ran the test and list calls for each.
+- Claude plan, Haiku 4.5: replies, `current_time` and `python_exec` calls. No thinking, as designed for a fixed-budget model.
+- Claude API key, Haiku 5.5 and Opus 5.6: replies, thinking before and after tool calls, web tools, and three sub-agents with their results collected.
+- OpenRouter, `nvidia/nemotron-3.5-lightning:free`: replies and a `current_time` call. No thinking shown: the OpenRouter provider has never read reasoning text from replies.
+- Made-up Claude key: `401 invalid x-api-key (...)` in the provider test and model list. The key is in neither the reply nor the log. Run by the Flight Director.
+- Log: no `temperature` retry, no credential. Every error was the provider's answer, listed next.
+
+**Provider errors seen, none caused by the SDK move**:
+- Claude plan with Sonnet 5.6: a bare 429, translated to our "Your Claude plan didn't allow this request" message. The new SDK's error text still reaches that translation.
+- OpenRouter: 429 from two overloaded free models, and a 402 from a paid model picked by mistake. The full upstream cause was kept in the error (DD12).
+- Claude plan model list before sign-in: a logged traceback and the built-in list, as designed.
+- DuckDuckGo search refused automated requests (status 202).
+
+**Not covered**: OpenAI directly, and an OAuth token refresh.
+
 ---
 
 ## Flight Director Notes
