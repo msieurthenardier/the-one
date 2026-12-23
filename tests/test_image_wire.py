@@ -337,10 +337,12 @@ def test_the_first_image_request_is_the_one_before_any_assistant_reply() -> None
 
 def test_status_and_message_read_the_sdk_and_httpx_shapes() -> None:
     import httpx
+    import httpx2
     import openai
 
     req = httpx.Request("POST", "http://x")
-    sdk = openai.BadRequestError("nope", response=httpx.Response(400, request=req), body=None)
+    sdk_response = httpx2.Response(400, request=httpx2.Request("POST", "http://x"))
+    sdk = openai.BadRequestError("nope", response=sdk_response, body=None)
     assert wire.status_and_message(sdk)[0] == 400
     http = httpx.HTTPStatusError("m", request=req, response=httpx.Response(500, request=req))
     assert wire.status_and_message(http)[0] == 500

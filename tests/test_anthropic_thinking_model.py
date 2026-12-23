@@ -36,7 +36,7 @@ SQUAWK_400 = (
     "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
     "'message': 'adaptive thinking is not supported on this model'}}"
 )
-TEMP_400 = "temperature may only be set to 1 when thinking is enabled"
+CACHE_400 = "cache_control: Extra inputs are not permitted"
 REPLAY_400 = "a final assistant message must start with a thinking block"
 ON = {"thinking_enabled": True}
 
@@ -159,21 +159,21 @@ CLASSES = [AnthropicProvider, AnthropicPlanProvider, AnthropicPlanTokenProvider]
 
 @pytest.mark.parametrize("cls", CLASSES)
 def test_incapable_model_gets_no_thinking_and_no_blocks(cls):
-    kw = _make(cls, "claude-haiku-4-5")._build_kwargs(_history(), None, 0.0, 100)
+    kw = _make(cls, "claude-haiku-4-5")._build_kwargs(_history(), None, 100)
     assert "thinking" not in kw
     assert not ({"thinking", "redacted_thinking"} & _block_types(kw))
 
 
 @pytest.mark.parametrize("cls", CLASSES)
 def test_capable_model_unchanged(cls):
-    kw = _make(cls, "claude-sonnet-4-6")._build_kwargs(_history(), None, 0.0, 100)
+    kw = _make(cls, "claude-sonnet-4-6")._build_kwargs(_history(), None, 100)
     assert kw["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert {"thinking", "redacted_thinking"} <= _block_types(kw)
 
 
 def test_enable_thinking_false_still_wins():
     prov = _make(AnthropicProvider, "claude-sonnet-4-6")
-    kw = prov._build_kwargs(_history(), None, 0.0, 100, False)
+    kw = prov._build_kwargs(_history(), None, 100, False)
     assert "thinking" not in kw
 
 
@@ -240,33 +240,31 @@ async def test_stream_strips_thinking_then_succeeds(monkeypatch):
     assert not ({"thinking", "redacted_thinking"} & _block_types(rec.calls[1]))
 
 
-async def test_temperature_then_thinking_composes_complete(monkeypatch):
+async def test_cache_then_thinking_composes_complete(monkeypatch):
     prov, rec = _prov(
         monkeypatch,
-        side_effects=[make_bad_request("temperature: unsupported"), make_bad_request(SQUAWK_400)],
+        side_effects=[make_bad_request(CACHE_400), make_bad_request(SQUAWK_400)],
     )
     out = await prov.complete(_user_msg(), tools=[_tool("t", {"type": "object", "properties": {}})])
     assert out.content == "ok"
     assert len(rec.calls) == 3
-    assert "temperature" not in rec.calls[2] and "thinking" not in rec.calls[2]
-    assert "temperature" not in rec.calls[1] and "thinking" in rec.calls[1]
+    assert "cache_control" not in rec.calls[2] and "thinking" not in rec.calls[2]
+    assert "cache_control" not in rec.calls[1] and "thinking" in rec.calls[1]
 
 
-async def test_temperature_then_thinking_composes_stream(monkeypatch):
+async def test_cache_then_thinking_composes_stream(monkeypatch):
     prov = AnthropicProvider(model="claude-test", api_key="sk-test", config=ON)
-    rec = _StreamRecorder(
-        [_err_stream("temperature: unsupported"), _err_stream(SQUAWK_400), _ok_stream()]
-    )
+    rec = _StreamRecorder([_err_stream(CACHE_400), _err_stream(SQUAWK_400), _ok_stream()])
     monkeypatch.setattr(prov.client.messages, "stream", rec)
     [c async for c in prov.stream(_user_msg())]
     assert len(rec.calls) == 3
-    assert "temperature" not in rec.calls[2] and "thinking" not in rec.calls[2]
+    assert "cache_control" not in rec.calls[2] and "thinking" not in rec.calls[2]
 
 
-async def test_temperature_400_leaves_thinking(monkeypatch):
-    prov, rec = _prov(monkeypatch, side_effects=[make_bad_request(TEMP_400)])
+async def test_cache_400_leaves_thinking(monkeypatch):
+    prov, rec = _prov(monkeypatch, side_effects=[make_bad_request(CACHE_400)])
     await prov.complete(_user_msg())
-    assert "temperature" not in rec.calls[1]
+    assert "cache_control" not in rec.calls[1]
     assert "thinking" in rec.calls[1]
     assert not ap._NO_THINKING_MODELS
 

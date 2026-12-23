@@ -1,0 +1,119 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "sortie/33-current-claude-and-openai-sdks"
+  },
+  "run": {
+    "id": "20261223t161928z-793bacd0",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "c79bbc3c07b81998fe24e2d59411a4933784e057",
+  "tree": "82d6c61141e8a05c7eb4efbe9314453d20327bbd",
+  "target": "main",
+  "target_source": "config",
+  "base": "c79bbc3c07b81998fe24e2d59411a4933784e057",
+  "created": "2026-12-23T16:19:28Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "4c8444fa0cf12fa9e4c7169bbbe6c8dafc25b852f04862ed883f453ee14e8715",
+      "counts": {
+        "cases": 14829,
+        "passed": 14811,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "4c2182aaefb46bddae99e65b20980df429b1c34dba9572d74866e5b848182f8e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "50e66008f5de1de867ae5c21f6d6e2d84f659345",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_evals_freeze.py",
+      "class": "tests.test_evals_freeze",
+      "case": "test_the_scoring_modules_are_frozen",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "50e66008f5de1de867ae5c21f6d6e2d84f659345",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "9c25a656ac92bee4539f743842d3670b63d74d9e04f24f0391407812a1c600aa",
+    "bytes": 65228,
+    "files": 41,
+    "withheld": 3,
+    "cut": 4,
+    "against": "base",
+    "fingerprint": "50e66008f5de1de867ae5c21f6d6e2d84f659345",
+    "fill": "tiers-shares/1",
+    "manifest": "1c21e0f640be690c309460a8242b8733ae8d9d2f215d79cd41016ce8e78f9a13",
+    "truncated": 23,
+    "withheld_by": {
+      "name": 1,
+      "size": 1,
+      "secret": 1
+    },
+    "withheld_kinds": {
+      "test": 2,
+      "source": 0,
+      "other": 1
+    },
+    "excluded": 2
+  }
+}

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import httpx2
 import openai
 import pytest
 from _image_helpers import B64, call, img, result, thinking, turn_with_images
@@ -83,7 +84,7 @@ def _tool_result_content(kwargs: dict[str, Any], index: int = -1) -> Any:
 
 @pytest.mark.parametrize("cls", CLAUDES)
 def test_anthropic_sends_a_tool_result_with_text_then_image_blocks(cls) -> None:
-    kw = _claude(cls)._build_kwargs(turn_with_images(img(1), img(2)), None, 0.0, 100)
+    kw = _claude(cls)._build_kwargs(turn_with_images(img(1), img(2)), None, 100)
     assert _tool_result_content(kw) == [
         {"type": "text", "text": "shot done"},
         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": B64}},
@@ -93,7 +94,7 @@ def test_anthropic_sends_a_tool_result_with_text_then_image_blocks(cls) -> None:
 
 @pytest.mark.parametrize("cls", CLAUDES)
 def test_anthropic_without_window_images_is_byte_identical_to_before(cls) -> None:
-    kw = _claude(cls)._build_kwargs(turn_with_images(), None, 0.0, 100)
+    kw = _claude(cls)._build_kwargs(turn_with_images(), None, 100)
     assert kw["messages"][-1] == {
         "role": "user",
         "content": [
@@ -101,13 +102,13 @@ def test_anthropic_without_window_images_is_byte_identical_to_before(cls) -> Non
         ],
     }
     # Metadata only (a restored chat): the same string content.
-    kw = _claude(cls)._build_kwargs(turn_with_images(img(1, data=None)), None, 0.0, 100)
+    kw = _claude(cls)._build_kwargs(turn_with_images(img(1, data=None)), None, 100)
     assert _tool_result_content(kw) == "shot done"
 
 
 def test_anthropic_sends_only_stored_images_the_first_20() -> None:
     images = [img(0, stored=False)] + [img(i) for i in range(1, 26)]
-    kw = _claude()._build_kwargs(turn_with_images(*images), None, 0.0, 100)
+    kw = _claude()._build_kwargs(turn_with_images(*images), None, 100)
     blocks = _tool_result_content(kw)
     assert len([b for b in blocks if b["type"] == "image"]) == 20
 
@@ -140,7 +141,7 @@ def _thinking_texts(kwargs: dict[str, Any]) -> list[str]:
 def test_dd6_no_thinking_before_the_last_user_message_when_an_earlier_turn_had_an_image(
     cls,
 ) -> None:
-    kw = _claude(cls)._build_kwargs(_earlier_image_chat(), None, 0.0, 100)
+    kw = _claude(cls)._build_kwargs(_earlier_image_chat(), None, 100)
     assert _thinking_texts(kw) == ["t3"]  # t1 and t2 gone, the current turn's kept
     assert kw["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert all(m["content"] not in ("", []) for m in kw["messages"])
@@ -149,7 +150,7 @@ def test_dd6_no_thinking_before_the_last_user_message_when_an_earlier_turn_had_a
 def test_dd6_holds_across_a_codec_round_trip_where_the_bytes_are_gone() -> None:
     restored = decode_messages(encode_messages(_earlier_image_chat()))
     assert restored[3].tool_result.images[0].data is None
-    kw = _claude()._build_kwargs(restored, None, 0.0, 100)
+    kw = _claude()._build_kwargs(restored, None, 100)
     assert _thinking_texts(kw) == ["t3"]
     assert _tool_result_content(kw, 2) == "shot done"  # no image: nothing to send
 
@@ -161,7 +162,7 @@ def test_a_chat_without_an_earlier_image_replays_all_its_thinking() -> None:
         Message.assistant("hello", thinking=thinking("t1")),
         Message.user("two"),
     ]
-    kw = _claude()._build_kwargs(msgs, None, 0.0, 100)
+    kw = _claude()._build_kwargs(msgs, None, 100)
     assert _thinking_texts(kw) == ["t1"]
 
 
@@ -180,20 +181,20 @@ def _unclosed_chat() -> list[Message]:
 
 @pytest.mark.parametrize("cls", CLAUDES)
 def test_an_unclosed_tool_loop_goes_without_thinking_and_never_sends_an_empty_message(cls) -> None:
-    kw = _claude(cls)._build_kwargs(_unclosed_chat(), None, 0.0, 100)
+    kw = _claude(cls)._build_kwargs(_unclosed_chat(), None, 100)
     assert "thinking" not in kw
     assert _thinking_texts(kw) == []
     assert all(m["content"] not in ("", []) for m in kw["messages"])
     # Derived from the history on every request: a closed loop gets thinking back.
     closed = _unclosed_chat()
     closed.insert(6, Message.assistant("done"))
-    assert "thinking" in _claude(cls)._build_kwargs(closed, None, 0.0, 100)
+    assert "thinking" in _claude(cls)._build_kwargs(closed, None, 100)
 
 
 def test_thinking_off_is_byte_identical_apart_from_images() -> None:
     off = _claude(config={})
-    with_images = off._build_kwargs(turn_with_images(img(1)), None, 0.0, 100)
-    without = off._build_kwargs(turn_with_images(), None, 0.0, 100)
+    with_images = off._build_kwargs(turn_with_images(img(1)), None, 100)
+    without = off._build_kwargs(turn_with_images(), None, 100)
     assert "thinking" not in with_images and "thinking" not in without
     assert with_images["messages"][:-1] == without["messages"][:-1]
 
@@ -220,11 +221,11 @@ async def test_anthropic_retries_once_on_text_after_an_image_rejection_and_withh
     assert _tool_result_content(rec.calls[1]) == "shot done"
     assert all(im.withheld and im.data == B64 for im in msgs[3].tool_result.images)
     # The rest of the turn is image-free and matches the request that succeeded.
-    assert _images_in(prov._build_kwargs(msgs, None, 0.0, 100)) == 0
+    assert _images_in(prov._build_kwargs(msgs, None, 100)) == 0
     assert not wire._NO_IMAGE_MODELS  # an Anthropic model is never remembered
     # A later image in this turn also stays out (the model was shown none this turn).
     more = [*msgs, call("c2"), result("c2", img(3))]
-    assert _images_in(prov._build_kwargs(more, None, 0.0, 100)) == 0
+    assert _images_in(prov._build_kwargs(more, None, 100)) == 0
 
 
 async def test_anthropic_stream_retries_on_text_too() -> None:
@@ -293,7 +294,8 @@ async def _chunks(texts: list[str], _: None):
 
 
 def _status(status: int, message: str = "bad request") -> openai.APIStatusError:
-    response = httpx.Response(status, request=_REQ, json={"error": {"message": message}})
+    request = httpx2.Request("POST", "http://test/v1/chat/completions")
+    response = httpx2.Response(status, request=request, json={"error": {"message": message}})
     return openai.APIStatusError(message, response=response, body=None)
 
 

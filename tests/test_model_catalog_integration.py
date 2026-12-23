@@ -7,8 +7,9 @@ These tests prove the flight's headline guarantees end-to-end:
    128k for gpt-4o) — from the bundled seed, not the class default (200k).
 
 2. **No-network on the resolve path**: OpenAI/Anthropic resolve makes no HTTP
-   call — monkeypatching `httpx.AsyncClient.send` (and `httpx.Client.send`) to
-   raise confirms the resolve still succeeds from the seed.
+   call — monkeypatching `AsyncClient.send` and `Client.send` of both `httpx`
+   and `httpx2` (the SDKs' library) to raise confirms the resolve still
+   succeeds from the seed.
 
 3. **Shipped-model coverage**: parametrized conformance test asserts
    `context_window_for` returns the expected non-None window for the app's
@@ -26,6 +27,7 @@ These tests prove the flight's headline guarantees end-to-end:
 
 from __future__ import annotations
 
+import contextlib
 import types
 from unittest.mock import AsyncMock, patch
 
@@ -121,12 +123,33 @@ class TestOfflineRestartSurvival:
 # ---------------------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def _no_http(send_called: list):
+    """Fail any request sent through ``httpx`` or ``httpx2``."""
+
+    def _raise_on_send(*args, **kwargs):
+        send_called.append(("sync", args, kwargs))
+        raise AssertionError("Client.send was called — resolve path hit the network")
+
+    async def _araise_on_send(*args, **kwargs):
+        send_called.append(("async", args, kwargs))
+        raise AssertionError("AsyncClient.send was called — resolve path hit the network")
+
+    with (
+        patch("httpx.AsyncClient.send", new=_araise_on_send),
+        patch("httpx.Client.send", new=_raise_on_send),
+        patch("httpx2.AsyncClient.send", new=_araise_on_send),
+        patch("httpx2.Client.send", new=_raise_on_send),
+    ):
+        yield
+
+
 class TestNoNetworkOnResolvePath:
-    """Patching httpx.AsyncClient.send (and httpx.Client.send) to raise confirms
-    the OpenAI/Anthropic resolve path makes no HTTP call.
+    """Patching ``send`` on both libraries to raise confirms the
+    OpenAI/Anthropic resolve path makes no HTTP call.
 
     Note: we patch `.send` (not `.__init__`) because AnthropicProvider.__init__
-    constructs an anthropic.AsyncAnthropic → httpx.AsyncClient at instantiation.
+    constructs an anthropic.AsyncAnthropic → httpx2.AsyncClient at instantiation.
     Patching __init__ to raise would break construction before the test reaches
     resolve. Patching .send leaves construction intact and only fails if a real
     HTTP request is attempted.
@@ -139,18 +162,7 @@ class TestNoNetworkOnResolvePath:
 
         send_called = []
 
-        def _raise_on_send(*args, **kwargs):
-            send_called.append(("sync", args, kwargs))
-            raise AssertionError("httpx.Client.send was called — resolve path hit the network")
-
-        async def _araise_on_send(*args, **kwargs):
-            send_called.append(("async", args, kwargs))
-            raise AssertionError("httpx.AsyncClient.send was called — resolve path hit the network")
-
-        with (
-            patch("httpx.AsyncClient.send", new=_araise_on_send),
-            patch("httpx.Client.send", new=_raise_on_send),
-        ):
+        with _no_http(send_called):
             provider = AnthropicProvider(model="claude-sonnet-4-6", api_key="x")
             await provider._resolve_max_context_tokens_if_needed()
 
@@ -166,18 +178,7 @@ class TestNoNetworkOnResolvePath:
 
         send_called = []
 
-        def _raise_on_send(*args, **kwargs):
-            send_called.append(("sync", args, kwargs))
-            raise AssertionError("httpx.Client.send called")
-
-        async def _araise_on_send(*args, **kwargs):
-            send_called.append(("async", args, kwargs))
-            raise AssertionError("httpx.AsyncClient.send called")
-
-        with (
-            patch("httpx.AsyncClient.send", new=_araise_on_send),
-            patch("httpx.Client.send", new=_raise_on_send),
-        ):
+        with _no_http(send_called):
             provider = OpenAIProvider(model="gpt-4o", api_key="x")
             await provider._resolve_max_context_tokens_if_needed()
 

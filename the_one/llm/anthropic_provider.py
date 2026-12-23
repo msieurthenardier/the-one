@@ -18,6 +18,7 @@ from the_one.llm._request_params import (
     resolve_stop,
 )
 from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
+from the_one.llm._sdk_clients import anthropic_key_client
 from the_one.llm._stop_reason import (  # noqa: F401 (``_usage_from_sdk``: convenience re-export)
     _usage_from_sdk,
     message_from_sdk,
@@ -53,8 +54,8 @@ _NONSTREAMING_MAX = 21_333
 # we can map it to the tool's name in the post-drop ``kwargs["tools"]`` list.
 _TOOLS_INDEX_RE = re.compile(r"tools\.(\d+)\.")
 
-# Squawk 0009: a drifted/out-of-range anthropic SDK can drop a sampling kwarg
-# (e.g. ``temperature``) from ``messages.create``/``messages.stream``, raising a
+# Squawk 0009: a drifted/out-of-range anthropic SDK can drop a request kwarg
+# (e.g. ``cache_control``) from ``messages.create``/``messages.stream``, raising a
 # ``TypeError: ... got an unexpected keyword argument '<name>'`` at call time
 # (before any 400 / any stream delta). This pulls the offending parameter name so
 # the provider can strip it and retry once, degrading gracefully rather than
@@ -261,9 +262,8 @@ class AnthropicProvider(LLMProvider):
         """Construct the SDK client. Seam for subclasses (M19 F01 DD-4):
         ``AnthropicPlanProvider`` overrides this to build a bearer-token
         (``auth_token``) client with the OAuth beta header instead of the
-        ``x-api-key`` client below. Behavior-preserving extraction — the
-        body is byte-identical to the previous inline construction."""
-        return anthropic.AsyncAnthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"))
+        API-key client below."""
+        return anthropic_key_client(anthropic, api_key)
 
     async def _before_request(self) -> None:
         """Pre-request hook, awaited at the top of ``complete()`` and ``stream()``.
@@ -339,7 +339,6 @@ class AnthropicProvider(LLMProvider):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None,
-        temperature: float,
         max_tokens: int,
         enable_thinking: bool | None = None,
     ) -> dict[str, Any]:
@@ -376,7 +375,6 @@ class AnthropicProvider(LLMProvider):
             "model": self.model,
             "messages": api_messages,
             "max_tokens": max_tokens,
-            "temperature": temperature,
         }
         if system_prompt:
             if self._cache_disabled:
@@ -416,10 +414,8 @@ class AnthropicProvider(LLMProvider):
 
         # M16 F10 L03 (adaptive pivot): single enforcement site for extended
         # thinking. Adaptive-only — Sonnet 4.6+ reject the Leg 02 per-token budget
-        # wire format (400); ``adaptive`` is the on-mode. No temperature/max_tokens
-        # forcing: adaptive has no token budget to leave headroom above, and newer
-        # models reject the ``temperature`` parameter anyway (the existing
-        # temperature-retry at ``complete``/``stream`` handles that). ``effort``
+        # wire format (400); ``adaptive`` is the on-mode. No max_tokens forcing:
+        # adaptive has no token budget to leave headroom above. ``effort``
         # deferred to A4.
         if thinking_active:
             # DD3: request "summarized" display explicitly. On Sonnet 5,
@@ -462,7 +458,7 @@ class AnthropicProvider(LLMProvider):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,  # ignored: no Claude request carries it
         max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
@@ -476,10 +472,10 @@ class AnthropicProvider(LLMProvider):
                 _NONSTREAMING_MAX,
                 MODEL_NONSTREAMING_TOKENS.get(self.model, _NONSTREAMING_MAX),
             )
-        kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
+        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
         had_images = _image_wire.has_image_blocks(kwargs["messages"])
 
-        # Sortie 14 DD5: a bounded attempt loop. Each strip (temperature, a named
+        # Sortie 14 DD5: a bounded attempt loop. Each strip (thinking, a named
         # unexpected kwarg, the cache markers) removes its key and re-runs the whole
         # attempt; a strip fires only while its key is still in kwargs, so a repeat
         # failure naming an already-stripped key falls through to the re-raise.
@@ -506,14 +502,14 @@ class AnthropicProvider(LLMProvider):
         self,
         messages: list[Message],
         tools: list[dict[str, Any]] | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,  # ignored: no Claude request carries it
         max_tokens: int | None = None,
         *,
         enable_thinking: bool | None = None,
     ) -> AsyncIterator[StreamChunk]:
         """Native Anthropic streaming via ``client.messages.stream``.
 
-        Ports the F3 ``BadRequestError`` temperature-retry from ``complete()``.
+        Runs the same ``BadRequestError`` strip-and-retry as ``complete()``.
         The retry is gated by ``yielded_any``: once any chunk has been
         emitted, retrying would duplicate output to the consumer. In
         practice, Anthropic raises BadRequestError on request submission
@@ -523,7 +519,7 @@ class AnthropicProvider(LLMProvider):
         await self._resolve_max_context_tokens_if_needed()
         if max_tokens is None:
             max_tokens = await self._resolve_output_limit()
-        kwargs = self._build_kwargs(messages, tools, temperature, max_tokens, enable_thinking)
+        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
         had_images = _image_wire.has_image_blocks(kwargs["messages"])
         yielded_any = False
         # Sortie 14 DD5: same bounded strip loop as complete(), gated by
@@ -569,10 +565,6 @@ class AnthropicProvider(LLMProvider):
     ) -> bool:
         """Strip the key a 400 names, once. True when kwargs changed (re-run)."""
         text = str(exc).lower()
-        if "temperature" in text and "temperature" in kwargs:
-            # Newer Claude models (Opus 4.x, Sonnet 4.x) reject `temperature`.
-            kwargs.pop("temperature", None)
-            return True
         if "thinking" in kwargs and "thinking" in text and "not supported" in text:
             # Sortie 17 DD2: the model cannot think; remember it and retry without.
             _NO_THINKING_MODELS.add(self.model)
@@ -602,7 +594,7 @@ class AnthropicProvider(LLMProvider):
         logger.warning(
             "anthropic: installed SDK rejected %r as an unexpected keyword "
             "argument; retrying without it — the bundled anthropic version "
-            "may be out of range (expected <0.97)",
+            "may be out of range",
             name,
         )
         kwargs.pop(name, None)

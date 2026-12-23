@@ -26,11 +26,11 @@ import logging
 import os
 from typing import Any, ClassVar
 
-import httpx
 import openai
 
 from the_one.llm import openrouter_api, output_limits
 from the_one.llm._schema_sanitize import UnsanitizableToolSchema, sanitize_tool_schema
+from the_one.llm._sdk_clients import build_client
 from the_one.llm.openai_provider import DEFAULT_OPENAI_TIMEOUT, OpenAIProvider
 from the_one.llm.registry import register_provider
 
@@ -89,7 +89,7 @@ class OpenRouterProvider(OpenAIProvider):
         api_key: str | None = None,
         base_url: str = "https://openrouter.ai/api/v1",
         config: dict | None = None,  # A4 keys read via _read_a4_config; referer/title hardcoded
-        timeout: httpx.Timeout | None = None,
+        timeout: openai.Timeout | None = None,
         **kwargs: Any,
     ):
         # Override constructor entirely — do NOT call super().__init__() —
@@ -117,7 +117,7 @@ class OpenRouterProvider(OpenAIProvider):
                 "X-Title": _APP_NAME,
             },
         }
-        self.client = openai.AsyncOpenAI(**client_kwargs)
+        self.client = build_client(openai.AsyncOpenAI, **client_kwargs)
 
         # Stash the resolved-but-pre-placeholder key for capability lookups.
         # Passing ``_NO_KEY_PLACEHOLDER`` to ``openrouter_api`` would just

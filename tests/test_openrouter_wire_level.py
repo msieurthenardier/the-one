@@ -5,14 +5,16 @@ construction-level tests in ``test_openrouter_provider.py`` only inspect
 the in-memory client. Both layers matter; this file is the wire layer.
 
 Pattern mirrors ``tests/test_ollama_provider_auth.py``: monkeypatch
-``httpx.AsyncClient.__init__`` so every client (including the one built
-internally by ``openai.AsyncOpenAI``) gets a ``MockTransport`` that
-captures the outgoing ``httpx.Request``.
+``AsyncClient.__init__`` so every client gets a ``MockTransport`` that captures
+the outgoing request. BOTH libraries are patched: ``openai.AsyncOpenAI`` builds
+an ``httpx2`` client, while ``complete()`` also reads the model listing through
+``openrouter_api`` on ``httpx``. Patching only one sends real requests.
 """
 
 from __future__ import annotations
 
 import httpx
+import httpx2
 import pytest
 
 from the_one.llm.base import Message, Role
@@ -36,13 +38,15 @@ def _find_chat_request(captured: list[httpx.Request]) -> httpx.Request:
     )
 
 
-def _capture_handler(captured: list[httpx.Request]):
-    """Return an httpx handler that records each request and replies with
-    a minimal-but-valid OpenAI chat completion payload."""
+def _capture_handler(captured: list, library):
+    """Return a ``library`` handler that records each request and replies with
+    a minimal-but-valid OpenAI chat completion payload (or an empty listing)."""
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request):
         captured.append(request)
-        return httpx.Response(
+        if request.url.path.endswith("/models"):
+            return library.Response(200, json={"data": []})
+        return library.Response(
             200,
             json={
                 "id": "x",
@@ -63,18 +67,22 @@ def _capture_handler(captured: list[httpx.Request]):
     return handler
 
 
-def _patch_async_client(monkeypatch, captured: list[httpx.Request]) -> None:
-    """Wire ``MockTransport`` into every ``httpx.AsyncClient`` constructed
-    after this call returns — including the one that ``openai.AsyncOpenAI``
-    builds internally when no ``http_client`` kwarg is given."""
+def _patch_async_client(monkeypatch, captured: list) -> None:
+    """Wire a ``MockTransport`` into every ``httpx`` and ``httpx2`` ``AsyncClient``
+    constructed after this call returns — including the one that
+    ``openai.AsyncOpenAI`` builds internally when no ``http_client`` is given."""
 
-    original_init = httpx.AsyncClient.__init__
+    def patch(library) -> None:
+        original_init = library.AsyncClient.__init__
 
-    def patched_init(self, *args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(_capture_handler(captured))
-        original_init(self, *args, **kwargs)
+        def patched_init(self, *args, **kwargs):
+            kwargs["transport"] = library.MockTransport(_capture_handler(captured, library))
+            original_init(self, *args, **kwargs)
 
-    monkeypatch.setattr(httpx.AsyncClient, "__init__", patched_init)
+        monkeypatch.setattr(library.AsyncClient, "__init__", patched_init)
+
+    for library in (httpx, httpx2):
+        patch(library)
 
 
 # ── D1: no-leak invariant on the wire ────────────────────────────────────

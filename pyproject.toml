@@ -41,6 +41,9 @@ dependencies = [
     # mcp 2.x runs on httpx2 (a separate package from httpx); floor mirrors
     # mcp 2.3.0's own requirement. Everything under the_one/mcp/ uses it.
     "httpx2>=2.10.0",
+    # anthropic 2.x requires truststore>=0.10.5 on macOS and Windows; the floor
+    # here keeps every platform on one version (sortie 33).
+    "truststore>=0.10.5",
     # CVE floors (deps — some direct, most transitive — promoted to
     # explicit floors so any resolve that starts from these ranges instead
     # of uv.lock, e.g. `pip install -e ".[gui,all-llms]"` in
@@ -152,20 +155,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# openai>=2.16 floor: openrouter_provider's no-leak invariant
-# (the_one/llm/openrouter_provider.py:21-32) depends on the SDK
-# rejecting api_key="" at construction time, which became the public
-# behaviour in openai 2.16. Earlier versions accept the empty string and
-# silently fall back to OPENAI_API_KEY, defeating the no-leak guard.
-# openai<3 ceiling (squawks 0241/0225): openai 3.x moved its HTTP layer from
-# httpx to httpx2, so the httpx.AsyncClient/httpx.Timeout seams this app and its
-# wire-level tests use (openai_provider, openrouter_provider,
-# tests/test_openrouter_wire_level.py, test_ollama_provider_auth.py) no longer
-# reach the SDK's requests. Moving to 3.x is a migration of those seams, not a
-# range bump; uv.lock already holds 2.x.
-openai = ["openai>=2.16,<3"]
-anthropic = ["anthropic>=0.40,<0.97"]
-all-llms = ["openai>=2.16,<3", "anthropic>=0.40,<0.97"]
+# openrouter_provider's no-leak invariant depends on the SDK rejecting
+# api_key="" at construction and reading OPENAI_API_KEY only for None, so it
+# always passes a non-empty placeholder.
+# openai and anthropic 2.x/3.x run on httpx2 (not httpx) and take their own
+# Timeout type. The ceilings stop at the next major: both SDKs read environment
+# variables that the_one/llm/_sdk_clients.py overrides through a private
+# attribute, so a major bump is a migration, not a range bump (sortie 33).
+openai = ["openai>=3.74.1,<4"]
+anthropic = ["anthropic>=2.23.0,<3"]
+all-llms = ["openai>=3.74.1,<4", "anthropic>=2.23.0,<3"]
 # Prompt evals (Mission 30): the reference tokenizer for `python -m evals measure-prompt`.
 # Optional and never imported by the unit suite (the counter is injectable); CI does not
 # install it. 0.14.0 was uploaded 2026-08-17, past the 14-day soak.

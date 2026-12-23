@@ -363,7 +363,7 @@ def test_anthropic_builds_two_user_entries() -> None:
     from the_one.llm.anthropic_provider import AnthropicProvider
 
     p = AnthropicProvider(model="claude-sonnet-4-6", api_key="x")
-    msgs = p._build_kwargs(_two_users(), None, 0.0, 100)["messages"]
+    msgs = p._build_kwargs(_two_users(), None, 100)["messages"]
     assert [m["role"] for m in msgs] == ["user", "user"]
     assert "proposal_id" not in str(msgs)
     assert "Do not apply it." in str(msgs[0]) and "next" in str(msgs[1])

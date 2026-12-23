@@ -118,7 +118,9 @@ SCORING_DIGESTS = {
     # turn runs and scores exactly as before; no existing check or score changes.
     "checks.py": "cc594909decb02fa051d208fae616f3cbff8aa1abd03a34fd4b0e13affd7c838",
     "outcomes.py": "237504b33206c31673cbfc30b20c7ee8c99ddcfe8962ba45e96475a9d1b90ffd",
-    "judge.py": "2d341a249779c75a3e2e6ffd880953312b04841b82471909e3c3fae880543916",
+    # Sortie 33 (DD1, operator-approved spec): judge.py no longer passes temperature=0.0, which
+    # no Claude request carries any more; prompt, parsing and verdicts are unchanged.
+    "judge.py": "327fd57a29739cf553e380dfeea60f068821060b4e2ab949409ed452874c4505",
     # Sortie 23 leg 1 (the leg's own scope, DD8/DD9): harness.py imports `agent_names_in_use`
     # from its new home (`the_one.db.connector_entries`) and gains an optional `after_seed`
     # hook (awaited between seeding an agent and building it) so a measure variant can give

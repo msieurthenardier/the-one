@@ -20,6 +20,7 @@ import httpx
 
 from the_one.db.models import LLMProviderConfig
 from the_one.llm import ollama_api, plan_credentials
+from the_one.llm._sdk_clients import anthropic_key_client, build_client
 from the_one.llm.provider_service import PLAN_TOKEN_TYPE as _PLAN_TOKEN_TYPE
 
 logger = logging.getLogger(__name__)
@@ -38,14 +39,15 @@ def _plan_bearer_client(anthropic_mod: Any, token: str) -> Any:
     """Build a bearer-mode Anthropic SDK client for plan-token calls.
 
     Mirrors ``AnthropicPlanProvider._build_client``: ``auth_token`` bearer
-    mode + the OAuth beta header, with ``api_key`` force-nulled so the
-    SDK's ``ANTHROPIC_API_KEY`` env fallback can't flip it into
-    ``x-api-key`` mode. Takes the (handler-locally imported) ``anthropic``
-    module as a parameter so tests can substitute it via ``sys.modules``.
+    mode + the OAuth beta header, with ``api_key`` force-nulled. Callers
+    check for a token first. Takes the (handler-locally imported)
+    ``anthropic`` module as a parameter so tests can substitute it via
+    ``sys.modules``.
     """
     from the_one.llm.anthropic_plan_provider import OAUTH_BETA_HEADER
 
-    client = anthropic_mod.AsyncAnthropic(
+    client = build_client(
+        anthropic_mod.AsyncAnthropic,
         api_key=None,
         auth_token=token,
         default_headers={"anthropic-beta": OAUTH_BETA_HEADER},
@@ -156,7 +158,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
 
             from the_one.llm.model_catalog import context_window_for
 
-            client = openai.AsyncOpenAI(api_key=provider.api_key)
+            client = build_client(openai.AsyncOpenAI, api_key=provider.api_key)
             response = await client.models.list()
             return [
                 {"id": m.id, "name": m.id, "context_length": context_window_for("openai", m.id)}
@@ -170,7 +172,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
 
             from the_one.llm.model_catalog import context_window_for
 
-            client = anthropic.AsyncAnthropic(api_key=provider.api_key)
+            client = anthropic_key_client(anthropic, provider.api_key)
             response = await client.models.list()
             # context_length is catalog-sourced per model: 1M for current Claude
             # (claude-sonnet-4 family), 200k for Haiku-class, null if unknown.
@@ -226,8 +228,7 @@ async def list_models_for_provider(provider: LLMProviderConfig) -> list[dict[str
             {"id": model_id, "name": model_id, "context_length": window}
             for model_id, window in sorted(models_for("anthropic").items())
         ]
-        # No token: serve the static catalog without building a client (the
-        # SDK would read ``ANTHROPIC_AUTH_TOKEN`` from the environment).
+        # No token: serve the static catalog without building a client.
         if not provider.api_key:
             return static_catalog
         try:

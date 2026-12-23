@@ -8,7 +8,7 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -308,7 +308,7 @@ def _openai_provider(cls, handler, **kw: Any):
     prov.client = openai.AsyncOpenAI(
         api_key="x",
         base_url="http://test/v1",
-        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
     )
     return prov
 
@@ -339,7 +339,7 @@ def _completion(finish: str, calls: list[dict], content: str | None = None) -> d
 async def test_openai_complete_cut_off_drops_the_last_call_before_parsing(monkeypatch, caplog, cls):
     caplog.set_level(logging.WARNING)
     body = _completion("length", [_GOOD_CALL, _PARTIAL_CALL])
-    prov = _openai_provider(cls, lambda req: httpx.Response(200, json=body))
+    prov = _openai_provider(cls, lambda req: httpx2.Response(200, json=body))
 
     real_loads = json.loads
 
@@ -360,7 +360,7 @@ async def test_openai_complete_cut_off_drops_the_last_call_before_parsing(monkey
 async def test_openai_complete_normal_finish_keeps_every_call_and_no_reason(caplog):
     caplog.set_level(logging.WARNING)
     body = _completion("tool_calls", [_GOOD_CALL])
-    prov = _openai_provider(OpenAIProvider, lambda req: httpx.Response(200, json=body))
+    prov = _openai_provider(OpenAIProvider, lambda req: httpx2.Response(200, json=body))
     msg = await prov.complete([Message.user("go")], max_tokens=100)
     assert [c.id for c in msg.tool_calls] == ["a"]
     assert msg.stop_reason is None
@@ -389,7 +389,7 @@ async def test_openai_stream_cut_off_drops_the_highest_index(caplog, cls):
     )
     prov = _openai_provider(
         cls,
-        lambda req: httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"}),
+        lambda req: httpx2.Response(200, text=sse, headers={"content-type": "text/event-stream"}),
     )
     chunks = [c async for c in prov.stream([Message.user("go")], max_tokens=100)]
     final = chunks[-1]
@@ -406,7 +406,7 @@ async def test_openai_stream_takes_the_last_non_none_finish_reason():
     )
     prov = _openai_provider(
         OpenAIProvider,
-        lambda req: httpx.Response(200, text=sse, headers={"content-type": "text/event-stream"}),
+        lambda req: httpx2.Response(200, text=sse, headers={"content-type": "text/event-stream"}),
     )
     chunks = [c async for c in prov.stream([Message.user("go")], max_tokens=100)]
     assert chunks[-1].message.stop_reason == "max_tokens"

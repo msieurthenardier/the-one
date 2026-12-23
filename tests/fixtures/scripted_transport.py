@@ -8,11 +8,11 @@ tool_result → final-answer`` round-trip is queued differently per provider:
   per call (mirrors ``test_anthropic_provider.py``'s ``_CreateRecorder`` /
   ``_StreamRecorder``; the stub shapes are copied here so this harness stays
   import-stable regardless of that working-tree-modified file's state).
-- **OpenAI** — an ``httpx.MockTransport`` with a **stateful** handler: the same
+- **OpenAI** — an ``httpx2.MockTransport`` with a **stateful** handler: the same
   ``/chat/completions`` path is hit both turns, so the handler holds a call
   counter and serves turn-1 (tool_call-emitting) then turn-2 (final answer). The
   transport is injected by replacing ``prov.client`` with an ``AsyncOpenAI``
-  wrapping an ``httpx.AsyncClient(transport=...)`` (instance-only, no global patch).
+  wrapping an ``httpx2.AsyncClient(transport=...)`` (instance-only, no global patch).
 - **Ollama** — ``OllamaProvider`` holds no persistent client, so ``complete()``
   is driven by monkeypatching ``httpx.AsyncClient.__init__`` to force the mock
   transport (handler also serves ``/api/show`` → ``{"model_info": {}}`` for the
@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+import httpx2
 
 # ---------------------------------------------------------------------------
 # Provider-neutral canned turn + harness handle
@@ -356,7 +357,7 @@ def make_openai(
     counter = {"n": 0}
     request_bodies: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         try:
             request_bodies.append(json.loads(request.content))
         except (ValueError, TypeError):
@@ -365,19 +366,19 @@ def make_openai(
         counter["n"] += 1
         turn = turns[idx]
         if streaming:
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 content=_openai_stream_body(turn),
                 headers={"content-type": "text/event-stream"},
             )
-        return httpx.Response(200, json=_openai_complete_body(turn))
+        return httpx2.Response(200, json=_openai_complete_body(turn))
 
-    transport = httpx.MockTransport(handler)
+    transport = httpx2.MockTransport(handler)
     prov = OpenAIProvider(model="gpt-test", api_key="x", config=config)
     prov.client = openai.AsyncOpenAI(
         api_key="x",
         base_url=str(prov.client.base_url),
-        http_client=httpx.AsyncClient(transport=transport),
+        http_client=httpx2.AsyncClient(transport=transport),
     )
     return ScriptedProvider(
         provider=prov, call_count=lambda: counter["n"], request_bodies=request_bodies
@@ -431,7 +432,7 @@ def make_openrouter(
     counter = {"n": 0}
     request_bodies: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         try:
             request_bodies.append(json.loads(request.content))
         except (ValueError, TypeError):
@@ -440,19 +441,19 @@ def make_openrouter(
         counter["n"] += 1
         turn = turns[idx]
         if streaming:
-            return httpx.Response(
+            return httpx2.Response(
                 200,
                 content=_openai_stream_body(turn),
                 headers={"content-type": "text/event-stream"},
             )
-        return httpx.Response(200, json=_openai_complete_body(turn))
+        return httpx2.Response(200, json=_openai_complete_body(turn))
 
-    transport = httpx.MockTransport(handler)
+    transport = httpx2.MockTransport(handler)
     prov = OpenRouterProvider(model=model, api_key="x", config=config)
     prov.client = openai.AsyncOpenAI(
         api_key="x",
         base_url=str(prov.client.base_url),
-        http_client=httpx.AsyncClient(transport=transport),
+        http_client=httpx2.AsyncClient(transport=transport),
     )
     # Defuse the live context-resolver: pretend resolution already happened so
     # the OpenRouter override (a real network call on its own client) never runs.

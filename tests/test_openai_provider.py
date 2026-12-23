@@ -4,7 +4,7 @@ config->attr read shared with OpenRouterProvider (which skips
 super().__init__() and therefore needs its own call to the same helper).
 
 No network: OpenAI's persistent ``client`` is replaced with an
-``AsyncOpenAI`` wrapping an ``httpx.MockTransport`` (the exact pattern
+``AsyncOpenAI`` wrapping an ``httpx2.MockTransport`` (the exact pattern
 ``tests/fixtures/scripted_transport.py::make_openai`` uses internally) so
 these run host-native without a container. Per the leg's Implementation
 Guidance, the shared conformance harness is NOT expanded here (that's L05) —
@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import httpx
+import httpx2
 import openai
 import pytest
 
@@ -214,15 +214,15 @@ class TestA4RequestKwargsMapping:
 # ---------------------------------------------------------------------------
 
 
-def _recording_transport() -> tuple[httpx.MockTransport, list[dict[str, Any]]]:
+def _recording_transport() -> tuple[httpx2.MockTransport, list[dict[str, Any]]]:
     bodies: list[dict[str, Any]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         try:
             bodies.append(json.loads(request.content))
         except (ValueError, TypeError):
             bodies.append({})
-        return httpx.Response(
+        return httpx2.Response(
             200,
             json={
                 "id": "chatcmpl-test",
@@ -239,7 +239,7 @@ def _recording_transport() -> tuple[httpx.MockTransport, list[dict[str, Any]]]:
             },
         )
 
-    return httpx.MockTransport(handler), bodies
+    return httpx2.MockTransport(handler), bodies
 
 
 def _inject_transport(prov: OpenAIProvider) -> list[dict[str, Any]]:
@@ -250,7 +250,7 @@ def _inject_transport(prov: OpenAIProvider) -> list[dict[str, Any]]:
     prov.client = openai.AsyncOpenAI(
         api_key="x",
         base_url=str(prov.client.base_url),
-        http_client=httpx.AsyncClient(transport=transport),
+        http_client=httpx2.AsyncClient(transport=transport),
     )
     return bodies
 
@@ -284,7 +284,7 @@ class TestConfigToWireOpenAI:
         prov = OpenAIProvider(model="gpt-4o", api_key="x", config=_A4_CONFIG)
         transport, bodies = _recording_transport()
 
-        def stream_handler(request: httpx.Request) -> httpx.Response:
+        def stream_handler(request: httpx2.Request) -> httpx2.Response:
             try:
                 bodies.append(json.loads(request.content))
             except (ValueError, TypeError):
@@ -298,12 +298,12 @@ class TestConfigToWireOpenAI:
                 + "\n\n"
                 + "data: [DONE]\n\n"
             )
-            return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+            return httpx2.Response(200, content=sse, headers={"content-type": "text/event-stream"})
 
         prov.client = openai.AsyncOpenAI(
             api_key="x",
             base_url=str(prov.client.base_url),
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(stream_handler)),
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(stream_handler)),
         )
 
         chunks = [c async for c in prov.stream([Message.user("hi")])]
@@ -364,7 +364,7 @@ class TestConfigToWireOpenRouter:
         prov = self._build(monkeypatch, _A4_CONFIG)
         transport, bodies = _recording_transport()
 
-        def stream_handler(request: httpx.Request) -> httpx.Response:
+        def stream_handler(request: httpx2.Request) -> httpx2.Response:
             try:
                 bodies.append(json.loads(request.content))
             except (ValueError, TypeError):
@@ -378,12 +378,12 @@ class TestConfigToWireOpenRouter:
                 + "\n\n"
                 + "data: [DONE]\n\n"
             )
-            return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+            return httpx2.Response(200, content=sse, headers={"content-type": "text/event-stream"})
 
         prov.client = openai.AsyncOpenAI(
             api_key="x",
             base_url=str(prov.client.base_url),
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(stream_handler)),
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(stream_handler)),
         )
 
         chunks = [c async for c in prov.stream([Message.user("hi")])]

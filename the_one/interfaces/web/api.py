@@ -118,6 +118,7 @@ from the_one.llm import (
     plan_credentials,
     provider_service,
 )
+from the_one.llm._sdk_clients import anthropic_key_client, build_client
 from the_one.llm.model_listing import (
     ModelListingError,
     _auth_headers,
@@ -4253,7 +4254,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
             import openai
 
             try:
-                client = openai.AsyncOpenAI(api_key=provider.api_key)
+                client = build_client(openai.AsyncOpenAI, api_key=provider.api_key)
                 await client.models.list()
                 return {"status": "ok", "detail": "Connected to OpenAI"}
             except openai.OpenAIError as e:
@@ -4262,7 +4263,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
             import anthropic
 
             try:
-                client = anthropic.AsyncAnthropic(api_key=provider.api_key)
+                client = anthropic_key_client(anthropic, provider.api_key)
                 await client.models.list()
                 return {"status": "ok", "detail": "Connected to Anthropic"}
             except anthropic.AnthropicError as e:
@@ -4298,8 +4299,7 @@ async def test_provider(provider_id: str) -> dict[str, Any]:
                 PLAN_TOKEN_REJECTED_MESSAGE,
             )
 
-            # Check BEFORE building a client: with ``auth_token=None`` the SDK
-            # would fall back to ``ANTHROPIC_AUTH_TOKEN`` from the environment.
+            # Check BEFORE building a client, so a missing token is reported as such.
             if not provider.api_key:
                 return {"status": "error", "detail": PLAN_TOKEN_MISSING_MESSAGE}
             try:

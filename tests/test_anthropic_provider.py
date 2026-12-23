@@ -26,6 +26,7 @@ import anthropic
 import pytest
 
 from tests.fixtures.tool_schemas import make_bad_request
+from the_one.llm._sdk_clients import NO_CREDENTIAL_PLACEHOLDER
 from the_one.llm.anthropic_provider import (
     AnthropicProvider,
     _coerce_bool,
@@ -255,11 +256,11 @@ async def test_all_tools_unsanitizable_omits_tools_key(monkeypatch):
 # --------------------------------------------------------------------------
 
 
-async def test_temperature_branch_fires_first(monkeypatch):
-    """A BadRequestError containing 'temperature' triggers the existing retry
-    (temperature popped, second call succeeds, no name-mapping)."""
+async def test_strip_branch_fires_before_name_mapping(monkeypatch):
+    """A BadRequestError naming ``cache_control`` triggers the strip-and-retry
+    (markers popped, second call succeeds, no name-mapping)."""
     rec = _CreateRecorder(
-        side_effects=[make_bad_request("temperature: unsupported")],
+        side_effects=[make_bad_request("cache_control: unsupported")],
         default_response=_StubResponse(),
     )
     prov = _provider_with_create(monkeypatch, rec)
@@ -269,7 +270,7 @@ async def test_temperature_branch_fires_first(monkeypatch):
 
     assert isinstance(result, Message)
     assert len(rec.calls) == 2  # original + retry
-    assert "temperature" not in rec.calls[1]  # popped before retry
+    assert "cache_control" not in rec.calls[1]  # popped before retry
 
 
 async def test_tools_n_maps_to_name_complete(monkeypatch):
@@ -310,12 +311,12 @@ async def test_index_shift_maps_post_drop_complete(monkeypatch):
     assert "good_b" in str(ei.value)
 
 
-async def test_temperature_retry_second_call_name_maps_complete(monkeypatch):
-    """First 400 on temperature, retry 400s on tools.N → retry failure is also
+async def test_strip_retry_second_call_name_maps_complete(monkeypatch):
+    """First 400 strips a key, retry 400s on tools.N → retry failure is also
     name-mapped (complete() only)."""
-    temp_err = make_bad_request("temperature: unsupported")
+    strip_err = make_bad_request("cache_control: unsupported")
     tools_err = make_bad_request("tools.0.custom.input_schema: invalid")
-    rec = _CreateRecorder(side_effects=[temp_err, tools_err])
+    rec = _CreateRecorder(side_effects=[strip_err, tools_err])
     prov = _provider_with_create(monkeypatch, rec)
     tools = [_tool("only_tool", {"type": "object", "properties": {"x": {"type": "string"}}})]
 
@@ -342,7 +343,7 @@ async def test_unparseable_index_falls_back_to_original_complete(monkeypatch):
 
 
 async def test_non_tools_n_reraised_unchanged_complete(monkeypatch):
-    """A non-temperature, non-tools.N BadRequestError is re-raised unchanged."""
+    """A BadRequestError with nothing to strip and no tools.N is re-raised unchanged."""
     err = make_bad_request("messages.0: something unrelated")
     rec = _CreateRecorder(side_effects=[err])
     prov = _provider_with_create(monkeypatch, rec)
@@ -488,14 +489,14 @@ async def test_non_tools_n_reraised_unchanged_stream(monkeypatch):
     assert ei.value is err
 
 
-async def test_temperature_branch_fires_first_stream(monkeypatch):
-    """A submission-time temperature 400 in stream() triggers the retry; the
-    retry's stream succeeds (temperature popped)."""
-    temp_err = make_bad_request("temperature: unsupported")
+async def test_strip_branch_fires_first_stream(monkeypatch):
+    """A submission-time ``cache_control`` 400 in stream() triggers the retry; the
+    retry's stream succeeds (markers popped)."""
+    strip_err = make_bad_request("cache_control: unsupported")
     final = _StubResponse(content=[_StubContentBlock("text", text="ok")], usage=None)
     rec = _StreamRecorder(
         [
-            lambda: _StreamCM([], None, raise_on_enter=temp_err),
+            lambda: _StreamCM([], None, raise_on_enter=strip_err),
             lambda: _StreamCM(["ok"], final),
         ]
     )
@@ -506,7 +507,7 @@ async def test_temperature_branch_fires_first_stream(monkeypatch):
 
     assert any("ok" in c.content for c in chunks if not c.is_final)
     assert len(rec.calls) == 2
-    assert "temperature" not in rec.calls[1]
+    assert "cache_control" not in rec.calls[1]
 
 
 # --------------------------------------------------------------------------
@@ -616,8 +617,8 @@ def test_init_thinking_enabled_false_preserved(monkeypatch):
 
 
 async def test_thinking_enabled_sets_adaptive_no_temperature_force(monkeypatch):
-    """config thinking_enabled=True → adaptive; no budget_tokens; temperature and
-    max_tokens LEFT at the caller's values (DD6 forcing is gone)."""
+    """config thinking_enabled=True → adaptive; no budget_tokens; max_tokens left
+    at the caller's value and no temperature, even when the caller passes one."""
     monkeypatch.delenv("THE_ONE_ANTHROPIC_EXTENDED_THINKING", raising=False)
     rec = _CreateRecorder()
     prov = _provider_with_create_config(monkeypatch, rec, {"thinking_enabled": True})
@@ -627,13 +628,13 @@ async def test_thinking_enabled_sets_adaptive_no_temperature_force(monkeypatch):
     sent = rec.calls[0]
     assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert "budget_tokens" not in sent["thinking"]
-    # Load-bearing proof DD6's forcing is gone: caller's values untouched.
-    assert sent["temperature"] == 0.0
+    # Load-bearing proof DD6's forcing is gone: caller's limit untouched.
+    assert "temperature" not in sent
     assert sent["max_tokens"] == 16384
 
 
 async def test_thinking_disabled_passthrough_byte_identical(monkeypatch):
-    """No config → no thinking key; temperature/max_tokens are the caller's values."""
+    """No config → no thinking key; max_tokens is the caller's value; no temperature."""
     monkeypatch.delenv("THE_ONE_ANTHROPIC_EXTENDED_THINKING", raising=False)
     rec = _CreateRecorder()
     prov = _provider_with_create(monkeypatch, rec)  # no config
@@ -642,7 +643,7 @@ async def test_thinking_disabled_passthrough_byte_identical(monkeypatch):
 
     sent = rec.calls[0]
     assert "thinking" not in sent
-    assert sent["temperature"] == 0.3
+    assert "temperature" not in sent
     assert sent["max_tokens"] == 1234
 
 
@@ -656,7 +657,7 @@ async def test_thinking_enabled_false_disables_passthrough(monkeypatch):
 
     sent = rec.calls[0]
     assert "thinking" not in sent
-    assert sent["temperature"] == 0.3
+    assert "temperature" not in sent
     assert sent["max_tokens"] == 1234
 
 
@@ -669,7 +670,7 @@ async def test_enable_thinking_false_suppresses(monkeypatch):
 
     sent = rec.calls[0]
     assert "thinking" not in sent
-    assert sent["temperature"] == 0.3
+    assert "temperature" not in sent
 
 
 async def test_enable_thinking_none_uses_configured_enable(monkeypatch):
@@ -1099,22 +1100,22 @@ def _prov_with_config(config: dict[str, Any] | None) -> AnthropicProvider:
 async def test_build_kwargs_stop_wired():
     """resolve_stop non-empty -> kwargs['stop_sequences']; unset -> key absent."""
     prov = _prov_with_config({"stop": ["</s>", "STOP"]})
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert kwargs["stop_sequences"] == ["</s>", "STOP"]
 
     prov_unset = _prov_with_config(None)
-    kwargs_unset = prov_unset._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs_unset = prov_unset._build_kwargs([Message.user("hi")], None, 16384)
     assert "stop_sequences" not in kwargs_unset
 
 
 async def test_build_kwargs_reasoning_effort_wired():
     """resolve_reasoning_effort non-empty -> output_config['effort']; unset -> no effort key."""
     prov = _prov_with_config({"reasoning_effort": "high"})
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert kwargs["output_config"]["effort"] == "high"
 
     prov_unset = _prov_with_config(None)
-    kwargs_unset = prov_unset._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs_unset = prov_unset._build_kwargs([Message.user("hi")], None, 16384)
     assert "output_config" not in kwargs_unset
 
 
@@ -1123,7 +1124,7 @@ async def test_build_kwargs_response_format_json_schema_wired():
     prov = _prov_with_config(
         {"response_format": {"type": "json_schema", "schema": {"type": "object"}}}
     )
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert kwargs["output_config"]["format"] == {
         "type": "json_schema",
         "schema": {"type": "object"},
@@ -1135,7 +1136,7 @@ async def test_build_kwargs_response_format_json_object_noop_warns(caplog):
     logs a warning naming the reason (no bare JSON mode on this surface)."""
     prov = _prov_with_config({"response_format": {"type": "json_object"}})
     with caplog.at_level(logging.WARNING, logger=_LOGGER_NAME):
-        kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+        kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
 
     assert "output_config" not in kwargs
     records = [r for r in caplog.records if r.name == _LOGGER_NAME]
@@ -1145,7 +1146,7 @@ async def test_build_kwargs_response_format_json_object_noop_warns(caplog):
 async def test_build_kwargs_output_config_omitted_when_empty():
     """Neither effort nor format set -> no output_config key at all (never empty)."""
     prov = _prov_with_config({})
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert "output_config" not in kwargs
 
 
@@ -1154,7 +1155,7 @@ async def test_build_kwargs_effort_coexists_with_thinking(monkeypatch):
     and kwargs['output_config']['effort'] set, neither clobbers the other."""
     monkeypatch.delenv("THE_ONE_ANTHROPIC_EXTENDED_THINKING", raising=False)
     prov = _prov_with_config({"thinking_enabled": True, "reasoning_effort": "high"})
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert kwargs["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert kwargs["output_config"]["effort"] == "high"
 
@@ -1165,16 +1166,16 @@ async def test_build_kwargs_a4_none_path_no_config_no_env(monkeypatch):
     monkeypatch.delenv("THE_ONE_RESPONSE_FORMAT", raising=False)
     monkeypatch.delenv("THE_ONE_STOP", raising=False)
     prov = _prov_with_config(None)
-    kwargs = prov._build_kwargs([Message.user("hi")], None, 0.0, 16384)
+    kwargs = prov._build_kwargs([Message.user("hi")], None, 16384)
     assert "stop_sequences" not in kwargs
     assert "output_config" not in kwargs
 
 
-async def test_temperature_retry_preserves_a4_kwargs(monkeypatch):
-    """The temperature-retry only pops 'temperature'; the retried call still
+async def test_strip_retry_preserves_a4_kwargs(monkeypatch):
+    """A cache strip pops only the cache markers; the retried call still
     carries stop_sequences and output_config from A4 config."""
     rec = _CreateRecorder(
-        side_effects=[make_bad_request("temperature: unsupported")],
+        side_effects=[make_bad_request("cache_control: unsupported")],
         default_response=_StubResponse(),
     )
     prov = _provider_with_create_config(
@@ -1186,7 +1187,7 @@ async def test_temperature_retry_preserves_a4_kwargs(monkeypatch):
     assert isinstance(result, Message)
     assert len(rec.calls) == 2  # original + retry
     retried = rec.calls[1]
-    assert "temperature" not in retried
+    assert "cache_control" not in retried
     assert retried["stop_sequences"] == ["</s>"]
     assert retried["output_config"]["effort"] == "high"
 
@@ -1317,15 +1318,15 @@ def test_plan_provider_registry_construction_bearer_mode(monkeypatch):
 
 
 def test_plan_provider_constructs_without_access_token(monkeypatch):
-    """No-token construction succeeds — client carries auth_token=None and
-    fails at request time (no raise requirement in Leg 1)."""
+    """No-token construction succeeds — client carries the placeholder, never a
+    credential from the environment, and fails at request time."""
     monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
     from the_one.llm.anthropic_plan_provider import AnthropicPlanProvider
 
     provider = AnthropicPlanProvider(model="claude-sonnet-4-6")
-    assert provider.client.auth_token is None
+    assert provider.client.auth_token == NO_CREDENTIAL_PLACEHOLDER
     assert provider.client.api_key is None
     assert provider.provider_config_id is None
 
@@ -1505,18 +1506,20 @@ async def test_plan_without_token_or_config_id_raises_reauth(monkeypatch):
 
 
 async def test_complete_typeerror_strips_kwarg_and_retries(monkeypatch):
-    """A TypeError naming a kwarg we sent (temperature) triggers a single retry
+    """A TypeError naming a kwarg we sent (stop_sequences) triggers a single retry
     with that kwarg stripped; complete() returns the message without raising."""
-    type_err = TypeError("AsyncMessages.stream() got an unexpected keyword argument 'temperature'")
+    type_err = TypeError(
+        "AsyncMessages.stream() got an unexpected keyword argument 'stop_sequences'"
+    )
     rec = _CreateRecorder(side_effects=[type_err], default_response=_StubResponse())
-    prov = _provider_with_create(monkeypatch, rec)
+    prov = _provider_with_create_config(monkeypatch, rec, {"stop": ["</s>"]})
 
     msg = await prov.complete(_user_msg())
 
     assert msg is not None
     assert len(rec.calls) == 2
-    assert "temperature" in rec.calls[0]  # first attempt sent it
-    assert "temperature" not in rec.calls[1]  # stripped before retry
+    assert "stop_sequences" in rec.calls[0]  # first attempt sent it
+    assert "stop_sequences" not in rec.calls[1]  # stripped before retry
 
 
 async def test_complete_typeerror_unrelated_reraised(monkeypatch):
@@ -1534,9 +1537,11 @@ async def test_complete_typeerror_unrelated_reraised(monkeypatch):
 
 
 async def test_stream_typeerror_strips_kwarg_and_retries(monkeypatch):
-    """A submission-time TypeError naming temperature in stream() triggers the
-    retry (temperature popped); the retried stream yields chunks without raising."""
-    type_err = TypeError("AsyncMessages.stream() got an unexpected keyword argument 'temperature'")
+    """A submission-time TypeError naming stop_sequences in stream() triggers the
+    retry (the key popped); the retried stream yields chunks without raising."""
+    type_err = TypeError(
+        "AsyncMessages.stream() got an unexpected keyword argument 'stop_sequences'"
+    )
     final = _StubResponse(content=[_StubContentBlock("text", text="ok")], usage=None)
     rec = _StreamRecorder(
         [
@@ -1545,13 +1550,14 @@ async def test_stream_typeerror_strips_kwarg_and_retries(monkeypatch):
         ]
     )
     prov = _provider_with_stream(monkeypatch, rec)
+    prov._stop_config = ["</s>"]
 
     chunks = [c async for c in prov.stream(_user_msg())]
 
     assert any("ok" in c.content for c in chunks if not c.is_final)
     assert len(rec.calls) == 2
-    assert "temperature" in rec.calls[0]
-    assert "temperature" not in rec.calls[1]
+    assert "stop_sequences" in rec.calls[0]
+    assert "stop_sequences" not in rec.calls[1]
 
 
 async def test_stream_typeerror_unrelated_reraised(monkeypatch):
@@ -1573,14 +1579,14 @@ async def test_stream_typeerror_unrelated_reraised(monkeypatch):
 # Sortie 03: anthropic-plan-token provider + plan error translation (DD1, DD10)
 # --------------------------------------------------------------------------
 
-import httpx  # noqa: E402
+import httpx2  # noqa: E402
 
 _SYNTH_TOKEN = "sk-ant-oat01-test-synthetic"
 
 
 def _status_error(cls, status: int, body: Any, message: str = "boom"):
-    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
-    return cls(message, response=httpx.Response(status, request=request), body=body)
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    return cls(message, response=httpx2.Response(status, request=request), body=body)
 
 
 def _bare_429():

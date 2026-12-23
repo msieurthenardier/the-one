@@ -315,20 +315,14 @@ _LLM_PROVIDER_MODULES: tuple[str, ...] = (
 
 
 def _probe_llm_providers() -> ProbeResult:
-    """Import every lazily-loaded LLM provider module as a smoke check.
+    """Import every lazily-loaded LLM provider module, then send through each SDK.
 
-    This is the gate for the M16 frozen-provider regression: provider modules
-    are loaded via a string ``__import__`` in ``registry.py`` that PyInstaller's
-    static analysis can't follow, so a missing hiddenimports entry silently
-    tree-shakes them out of the bundle. The failure only surfaced at runtime
-    when a user created an agent — ``get_provider()`` raised ``ModuleNotFoundError``,
-    the WS handler crashed, and the chat dropped silently.
+    The gate for the M16 frozen-provider regression: ``registry.py`` loads providers
+    by string ``__import__``, which PyInstaller cannot follow. The SDKs also import
+    modules only at first use (``the_one/llm/_sdk_probe.py``, sortie 33 DD10).
 
-    - **Frozen**: all provider modules MUST import (the freeze installs
-      ``[all-llms]`` and bundles ``the_one.llm``), so any failure is a hard gate
-      → ``ok=False`` (``RESULT: FAIL``). The CI packaged-smoke reads this exit code.
-    - **Not frozen** (dev host): optional SDK extras (openai/anthropic) may be
-      absent, so import failures are informational only → ``ok=True``.
+    - **Frozen**: any failure is a hard gate → ``ok=False`` (``RESULT: FAIL``).
+    - **Not frozen** (dev host): SDK extras may be absent → informational, ``ok=True``.
 
     Never raises — all exceptions are caught.
     """
@@ -342,23 +336,24 @@ def _probe_llm_providers() -> ProbeResult:
             failures.append(f"{mod} ({exc.__class__.__name__}: {exc})")
 
     if not failures:
-        return ProbeResult(
-            "llm providers",
-            True,
-            f"all {len(_LLM_PROVIDER_MODULES)} provider modules importable",
-        )
+        try:
+            importlib.import_module("the_one.llm._sdk_probe").exercise_sdks()
+            ok = f"all {len(_LLM_PROVIDER_MODULES)} provider modules importable; SDK requests ok"
+            return ProbeResult("llm providers", True, ok)
+        except Exception as exc:  # noqa: BLE001 — report, never crash doctor
+            failures.append(f"SDK request ({exc.__class__.__name__}: {exc})")
     detail = "; ".join(failures)
     if is_frozen():
         return ProbeResult(
             "llm providers",
             False,
-            f"provider module(s) missing from frozen bundle "
+            f"frozen bundle is missing a provider module or an SDK piece "
             f"(add to the-one.spec hiddenimports): {detail}",
         )
     return ProbeResult(
         "llm providers",
         True,
-        f"skipped (extras not installed in dev): {detail}",
+        f"skipped (extras not installed in dev, or the SDK check failed): {detail}",
     )
 
 

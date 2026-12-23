@@ -1,0 +1,114 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "sortie/33-current-claude-and-openai-sdks"
+  },
+  "run": {
+    "id": "20261223t162525z-eb7a13a8",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "c79bbc3c07b81998fe24e2d59411a4933784e057",
+  "tree": "82d6c61141e8a05c7eb4efbe9314453d20327bbd",
+  "target": "main",
+  "target_source": "config",
+  "base": "c79bbc3c07b81998fe24e2d59411a4933784e057",
+  "created": "2026-12-23T16:25:25Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "2effb6b265297172297e3459f7769bb9d27d5899e82b4512d45e069d665fb53f",
+      "counts": {
+        "cases": 14829,
+        "passed": 14812,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "4c2182aaefb46bddae99e65b20980df429b1c34dba9572d74866e5b848182f8e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "fa5945e86bd34ba27d1374998dd8ef7fe8511e26",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "fa5945e86bd34ba27d1374998dd8ef7fe8511e26",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/_sdk_wire.py",
+      "tests/conftest.py",
+      "tests/fixtures/scripted_transport.py",
+      "tests/fixtures/tool_schemas.py",
+      "the_one/diagnostics.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/llm/_openai_errors.py",
+      "the_one/llm/_sdk_clients.py",
+      "the_one/llm/_sdk_probe.py",
+      "the_one/llm/anthropic_plan_provider.py",
+      "the_one/llm/anthropic_provider.py",
+      "the_one/llm/model_listing.py",
+      "the_one/llm/openai_provider.py",
+      "the_one/llm/openrouter_provider.py",
+      "tests/test_anthropic_prompt_caching.py",
+      "tests/test_anthropic_thinking_model.py",
+      "tests/test_doctor.py",
+      "tests/test_empty_assistant.py",
+      "tests/test_evals_freeze.py",
+      "tests/test_evals_models.py",
+      "tests/test_evals_outcomes.py",
+      "tests/test_gleepglorp_proposals_continuation.py",
+      "tests/test_history_repair.py",
+      "tests/test_image_providers.py",
+      "tests/test_image_wire.py",
+      "tests/test_llm_provider_cross_provider_conformance.py",
+      "tests/test_model_catalog_integration.py",
+      "tests/test_openai_provider.py",
+      "tests/test_openrouter_provider.py",
+      "tests/test_openrouter_wire_level.py",
+      "tests/test_operator_port_guard.py",
+      "tests/test_output_limits.py"
+    ],
+    "total": 46,
+    "unlisted": 14,
+    "withheld": 3
+  }
+}

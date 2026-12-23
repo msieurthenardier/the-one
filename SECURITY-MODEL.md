@@ -794,15 +794,18 @@ reconnecting on secrets decrypted before a rotation).
 ## MCP client transport: trust store, redirects and issuers (Mission 29)
 
 The MCP client runs on the `mcp` 2.x SDK, which is built on `httpx2` (a separate
-package from the `httpx` the rest of the app uses). Three security-relevant
-consequences, all deliberate:
+package from the `httpx` much of the app uses). The Claude, OpenAI and OpenRouter
+SDK clients run on `httpx2` too (sortie 33), so the trust-store point below covers
+their traffic. Three security-relevant consequences, all deliberate:
 
 - **TLS trust store.** `httpx2` verifies TLS against the **operating system's
-  trust store** (through `truststore`), where `httpx` (web fetch, LLM SDKs, the
-  rest of the app) uses the bundled `certifi` roots. A root the OS trusts but
-  `certifi` does not (an enterprise CA, a locally installed development root)
-  therefore works for MCP servers and not for the rest of the app, and the
-  reverse. Setting `SSL_CERT_FILE` or `SSL_CERT_DIR` overrides the choice for
+  trust store** (through `truststore`), where `httpx` (web fetch, the Ollama
+  client, the OpenRouter model catalogue and the rest of the app) uses the bundled
+  `certifi` roots. A root the OS trusts but `certifi` does not (an enterprise CA,
+  a locally installed development root) therefore works for MCP servers and the
+  Claude, OpenAI and OpenRouter SDK calls and not for the rest of the app, and the
+  reverse. A TLS-inspecting proxy's root installed in the OS is now trusted for
+  LLM traffic. Setting `SSL_CERT_FILE` or `SSL_CERT_DIR` overrides the choice for
   `httpx2` (it then uses that file or directory), the same variables operators
   already use for other Python HTTP clients. Tests that touch TLS or trust
   settings clear both variables explicitly. Accepted by the operator
