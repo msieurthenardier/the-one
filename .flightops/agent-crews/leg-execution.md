@@ -129,8 +129,9 @@ A release closes on `make gate-release` before the tag.
 The operator's standing preference (Mission 31, Flights 4-6): the autonomous legs
 run in planned batches with a checkpoint commit at each batch end, and one HAT
 closes the flight.
-1. Each leg's Developer runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before signalling; `make
-   test-unit` plus a hand-picked lane is allowed only for quick iteration before it.
+1. Each leg's Developer runs `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (standard) before
+   signalling; `THE_ONE_TEST_NETNS=1 make test-unit` plus a hand-picked lane is allowed only for
+   quick iteration before it.
 2. At each batch end, grep `tests/`, `scripts/`, `docs/` and `tests/behavior/` for every
    deleted selector, class, testid and moved path, and for exact pins of any response
    shape the batch changed, then run the owning lane of each hit.
@@ -200,9 +201,13 @@ action: implement
 
 Read leg artifact. Update leg status to in-flight. Implement to acceptance criteria.
 
-Run tests host-native via the repo venv: `PYTHON=.venv/bin/python bash
-scripts/run-tests.sh <files> -x --timeout 30` (or `make test-unit` for the whole
-unit suite). Always pass `-x --timeout 30` (or higher per-test timeout) for
+Run tests host-native via the repo venv: `THE_ONE_TEST_NETNS=1 PYTHON=.venv/bin/python
+bash scripts/run-tests.sh <files> -x --timeout 30` (or `THE_ONE_TEST_NETNS=1 make
+test-unit` for the whole unit suite). On this WSL host every test run, unit files and
+falsification runs included, uses `THE_ONE_TEST_NETNS=1` through `scripts/run-tests.sh`
+(a bare `pytest` ignores it): without it Chromium's network-change aborts fail browser
+tests, and the isolation is what keeps a test from reaching the operator's app or the
+internet. Always pass `-x --timeout 30` (or higher per-test timeout) for
 autonomous runs: `-x` exits on first failure before pytest-asyncio's loop
 teardown can wedge on orphaned tasks; `--timeout` prevents single-test hangs
 from eating the whole budget. Scope iterations to the test file(s) you're
@@ -210,9 +215,7 @@ changing; run the broader suite once at leg-end.
 
 A bare browser test file path (`tests/browser/<file>`) needs `-m browser` passed
 through to `scripts/run-tests.sh`; without it the `addopts` marker filter deselects
-every test and nothing is verified. On this WSL host every browser run and gate also
-needs `THE_ONE_TEST_NETNS=1` (Mission 28 finding: without it the gate shows scattered
-`wait_settled` timeouts).
+every test and nothing is verified.
 
 Gate-flake triage: re-run any failure in isolation; a known squawk flake that passes
 in isolation is recorded and accepted; anything else is a regression until an
@@ -311,8 +314,11 @@ implemented in this flight. Evaluate against:
 
 When running browser tests yourself, pass `-m browser` with a bare browser file
 path to `scripts/run-tests.sh` (else every test is deselected and nothing is
-verified), and on this WSL host set `THE_ONE_TEST_NETNS=1` for every browser run and
-gate (Mission 28 finding). Run long tests in the background and wait for their
+verified). On this WSL host every test run you start, unit files and falsification runs
+included, is `THE_ONE_TEST_NETNS=1 PYTHON=.venv/bin/python bash scripts/run-tests.sh
+<files> -x --timeout 30` or a `make` gate with the variable set (a bare `pytest` ignores
+it): it stops Chromium's network-change aborts, and no test can reach the operator's app
+or the internet. Run long tests in the background and wait for their
 completion notification; never poll with `pgrep -f <pattern>`, which matches your own
 shell command and never ends. Logs go only in the session scratchpad (squawk 0410).
 Never add CPU, memory or I/O load to the host on purpose (stress tools, CPU burners,
@@ -387,6 +393,12 @@ in this tree. Never run `git stash`, `git checkout -- <path>`, `git restore`,
 `git reset` or `git clean`; to compare against the base, use `git diff` or
 `git show <ref>:<path>`.
 
+On this WSL host every test run, unit files and falsification runs included, is
+`THE_ONE_TEST_NETNS=1 PYTHON=.venv/bin/python bash scripts/run-tests.sh <files> -x
+--timeout 30` or a `make` target that uses that script, with the variable set (a bare
+`pytest` ignores it): it stops Chromium's network-change aborts, and no test can reach
+the operator's app or the internet.
+
 Fix all blocking issues. Non-blocking issues: fix if straightforward, otherwise
 note as accepted. When a new test must be shown to fail without its fix (falsified),
 remove the fix by editing, run the test and see it fail, then put the fix back by
@@ -403,8 +415,8 @@ and update them in the same fix (Mission 36 Flight 1: a HAT fix added `cleared` 
 the provider delete response and the stale `{"status": "ok"}` pin reached the gate).
 Before signalling, write one plain-language query that says what the fix changed and
 what could break, and run `THE_ONE_TEST_NETNS=1 make gate QUERY='...'` (the standard
-gate, the query in single quotes; `make test-unit` plus a hand-picked lane is for quick
-iteration only). Copy the query and every `standard gate:` line (`capped:`, `left out:`,
+gate, the query in single quotes; `THE_ONE_TEST_NETNS=1 make test-unit` plus a hand-picked
+lane is for quick iteration only). Copy the query and every `standard gate:` line (`capped:`, `left out:`,
 `engines:`, `query:`, `ranked:` and the last line) into your flight log entry and report
 them with the result; the last line says what ran and asks for nothing more, and a `the
 selector failed` line means the gate did not pass. Record the tree fingerprint (the command in "Gate tiers" item 3) before the

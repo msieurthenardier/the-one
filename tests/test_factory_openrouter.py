@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import httpx
+import httpx2
 import pytest
 from cryptography.fernet import Fernet
 
@@ -22,6 +24,29 @@ async def test_factory_resolves_openrouter_provider(tmp_path, monkeypatch):
     via AgentFactory.create with all decrypted fields wired through."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    # No outside call (squawk 0541): the model listing (behind both the limit and
+    # the capability lookups) is stubbed, and the transports refuse and record
+    # anything else. The factory swallows lookup errors, so the record is
+    # asserted below rather than relying on the raise.
+    sent: list[str] = []
+    lookups: list[tuple[str, str | None]] = []
+
+    def refuse(transport, request):
+        sent.append(f"{request.method} {request.url}")
+        raise AssertionError(f"unexpected outside request: {sent[-1]}")
+
+    async def refuse_async(transport, request):
+        refuse(transport, request)
+
+    async def stub_list_models(base_url, api_key):
+        lookups.append((base_url, api_key))
+        return []
+
+    for library in (httpx, httpx2):
+        monkeypatch.setattr(library.HTTPTransport, "handle_request", refuse)
+        monkeypatch.setattr(library.AsyncHTTPTransport, "handle_async_request", refuse_async)
+    monkeypatch.setattr("the_one.llm.openrouter_api.list_models", stub_list_models)
 
     # Set up isolated DB + encryptor
     db_path = tmp_path / "test.db"
@@ -78,5 +103,7 @@ async def test_factory_resolves_openrouter_provider(tmp_path, monkeypatch):
     assert "openrouter.ai" in str(agent.llm.client.base_url)
     assert agent.llm.client.default_headers.get("HTTP-Referer") == _APP_URL
     assert agent.llm.client.default_headers.get("X-Title") == _APP_NAME
+    assert sent == []
+    assert set(lookups) == {("https://openrouter.ai/api/v1", "sk-stored")}
 
     await conn.close()

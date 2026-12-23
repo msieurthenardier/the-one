@@ -34,7 +34,7 @@ the-one quit
 # or "unsupported (<reason>)"; never writes from a source checkout
 the-one autostart on|off|status
 
-# Tests
+# Tests (this WSL host: not bare pytest; THE_ONE_TEST_NETNS=1 + run-tests.sh, see Testing)
 python -m pytest tests/ --tb=short -q
 python -m pytest tests/test_example.py -q          # single file
 python -m pytest tests/test_example.py::test_name   # single test
@@ -133,12 +133,12 @@ For UI-heavy flights, structure HAT steps as **state transition sequences**, not
 
 ## Testing
 
-**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests) and `make gate-release` (unit, then every browser lane in both engines; never concurrent; before a release tag only), `make test-bwrap`; ad-hoc single-file runs with `python -m pytest tests/...` in the project venv are fine. On this WSL host every browser run and gate needs `THE_ONE_TEST_NETNS=1` (see below).
+**Host-native, no Docker.** Canonical runs: `make test-unit` (unit tier), `make test-browser` (all lanes, 3 at a time), `make gate` (standard: unit, then at most 100 browser tests) and `make gate-release` (unit, then every browser lane in both engines; never concurrent; before a release tag only), `make test-bwrap`; ad-hoc single-file runs go through `PYTHON=.venv/bin/python bash scripts/run-tests.sh tests/...`. On this WSL host every test run, unit files and falsification runs included, uses `THE_ONE_TEST_NETNS=1` (see below).
 
 - **The unit tier runs in parallel** (`make test-unit` passes pytest-xdist `-n $(UNIT_WORKERS) --dist load`; `make gate` and `make gate-release` inherit it). `make test-unit UNIT_WORKERS=0` runs it serially, which is how to debug one failure without workers. Each worker gets its own `THE_ONE_DATA_DIR` (`tests/conftest.py`); `make test` and CI stay serial, and the unit tier is still never run concurrently with browser lanes.
 - **Always pass `-x` and a timeout** to autonomous pytest runs (`-x --timeout N`): pytest-asyncio loop teardown can hang after a failure, and `-x` exits before that surfaces.
 - **Browser tests MUST go through `scripts/run-tests.sh`** (that is, `make test-browser`), never bare `python -m pytest -m browser`: each test spawns a uvicorn subprocess plus a Playwright driver and Chromium, and bare pytest does not group-kill them on interruption, so they orphan and peg a CPU core, starving later tests into false timeouts. `run-tests.sh` puts pytest in its own process group and SIGKILLs it at `TEST_TIMEOUT` (default 1200 s a lane, 2400 s for `--parallel`; set `TEST_TIMEOUT=3600` for a full run under load). Always pass `PYTHON=.venv/bin/python`.
-- **`THE_ONE_TEST_NETNS=1`** (WSL2 mirrored networking): Windows' rotating IPv6 addresses make Chromium abort in-flight requests (`net::ERR_NETWORK_CHANGED`), so `run-tests.sh` runs pytest in a loopback-only network namespace (`unshare -rn`); it exits 2 rather than fall back if unavailable.
+- **`THE_ONE_TEST_NETNS=1`** (WSL2 mirrored networking): Windows' rotating IPv6 addresses make Chromium abort in-flight requests (`net::ERR_NETWORK_CHANGED`), so `run-tests.sh` runs pytest in a loopback-only network namespace (`unshare -rn`); it exits 2 rather than fall back if unavailable. The namespace also keeps any test from reaching the operator's app or the internet; a bare `pytest` ignores the variable.
 - **Reviewers and verifiers: the unit gate is `make test-unit`, NEVER `-m live`.** The AIAT lane (`-m live`, `tests/test_aiat.py`) defaults `THE_ONE_TEST_URL` to `http://localhost:8484`, the operator's production app; use browser lanes (`scripts/run-tests.sh --lane ...`) for UI verification and a dedicated dev instance for live checks.
 - **Host policy: at most 3 browser lanes at once**, the unit suite never concurrent with them, a local gate and a CI build never together; do not raise `--parallel` above 3. **Quiet-host rule (squawk 0259):** a lane budget reading counts only from a both-engine `make gate-release` (`--parallel 3`) run with no other test process on the host (1-minute load below about 1.0; check `uptime` and `ps`); never re-budget from a solo or loaded run. Budgets live in the table in `scripts/run-tests.sh` (`--help`); the re-budget history is in `the_one/agents.md`.
 - **A check under another Python version must not touch the project environment**: use `uv run --no-project ...` or a scratch `UV_PROJECT_ENVIRONMENT`, never `uv run --python 3.11 --with-editable .` (it rebuilt the repo `.venv` and produced false failures). A rebuilt venv is resynced with `uv sync --all-extras --frozen` before its results count.

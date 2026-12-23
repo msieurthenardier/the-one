@@ -1,0 +1,89 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.5.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23"
+  },
+  "run": {
+    "id": "20261223t173618z-b2e6a521",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "3274309aebf8112aae01d536eb809e6041f6d35e",
+  "tree": "229fe4a3df446480d218a2655eff60ea5a0cbfbf",
+  "target": "main",
+  "target_source": "config",
+  "base": "3274309aebf8112aae01d536eb809e6041f6d35e",
+  "created": "2026-12-23T17:36:18Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "a6413f4e2c56eac84e64008583d4450aaa7e55802ac97dbccccc570a953ac218",
+      "counts": {
+        "cases": 14822,
+        "passed": 14805,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "4c2182aaefb46bddae99e65b20980df429b1c34dba9572d74866e5b848182f8e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "d534fc1b9852da57c2cf507de754bf2296e78611",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d534fc1b9852da57c2cf507de754bf2296e78611",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "c2d57a800aaef30ca4e9a2939950aeeda8026738"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/test_factory_openrouter.py",
+      "tests/test_operator_port_guard.py",
+      ".flightops/agent-crews/leg-execution.md",
+      "CLAUDE.md",
+      "squawks/0541-a-factory-test-calls-openrouter.md",
+      "squawks/0542-port-guard-tests-can-open-real-connections.md",
+      "squawks/0543-crew-prompts-isolate-only-browser-runs.md"
+    ],
+    "total": 7,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}
