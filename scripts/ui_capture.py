@@ -18,7 +18,8 @@ inside the repo.
 ``THE_ONE_TEST_NETNS=1`` re-runs the whole script inside a loopback-only network
 namespace (``unshare -rn``, ``lo`` up) before anything starts, as
 ``scripts/run-tests.sh`` does: Chromium under WSL mirrored networking otherwise
-aborts loopback requests with ``ERR_NETWORK_CHANGED``.
+aborts loopback requests with ``ERR_NETWORK_CHANGED``. Here it stays opt-in: this is a capture
+tool, not a test run, so unlike ``run-tests.sh`` it isolates only when the variable is ``1``.
 
     THE_ONE_TEST_NETNS=1 .venv/bin/python scripts/ui_capture.py --out DIR
     .venv/bin/python scripts/ui_capture.py --list

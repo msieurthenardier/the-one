@@ -20,11 +20,11 @@ Coverage matrix:
        PYTEST_CURRENT_TEST) are filtered. Filtering attribution: 8-key
        allowlist via ``_build_subprocess_env`` (NOT primarily
        ``--clearenv`` — that's defense-in-depth).
-* #4   Network refusal — ``try_connect("8.8.8.8", 53)`` under
-       ``network_allowed=False`` + ``--unshare-net`` returns a
-       network-unreachable error string (IP-literal avoids DNS).
+* #4   Network refusal — ``try_connect`` to a server on the runner's
+       loopback under ``network_allowed=False`` + ``--unshare-net``
+       returns a connect-failed error string.
 * #5   Network allowed — same call under ``network_allowed=True``
-       returns ``"connected"``. Skipped if test-runner has no outbound.
+       returns ``"connected"``.
 * #6   Writable-path nonexistent — surfaces as ``SandboxError``
        catalog #1 per L2 (mission 07 flight 04). Asserts the
        operator-actionable substring (``writable_paths entry`` /
@@ -58,7 +58,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import uuid
@@ -67,6 +66,7 @@ from typing import Any
 
 import pytest
 
+from tests._sandbox_fixtures import loopback_server
 from tests.fixtures.mcp.hello_server import (
     make_mcp_app,
     register_naughty_tools,
@@ -154,20 +154,6 @@ def writable_scratch_dir() -> Any:
         # is just regular host files at this point.
         if scratch.exists():
             shutil.rmtree(scratch, ignore_errors=True)
-
-
-def _has_outbound_network() -> bool:
-    """Probe whether the test runner can make an outbound TCP connect.
-
-    Used by test #5 to skip when the test-runner has no outbound
-    network — proves the test failure (when it happens) was caused by
-    ``--unshare-net``, not by a missing route on the runner itself.
-    """
-    try:
-        with socket.create_connection(("8.8.8.8", 53), timeout=2.0):
-            return True
-    except OSError:
-        return False
 
 
 def _has_sys_admin() -> bool:
@@ -342,31 +328,21 @@ async def test_sandbox_env_allowlist_invariant_with_home_override() -> None:
 
 @pytest.mark.requires_bwrap
 async def test_sandbox_network_refused_under_unshare_net() -> None:
-    """try_connect under network_allowed=False returns network-unreachable.
+    """try_connect under network_allowed=False cannot reach a server on the host.
 
-    IP-literal target (8.8.8.8:53) avoids DNS resolution being the
-    failure cause; under ``--unshare-net``, the OS-level network
-    namespace is empty so connect raises ENETUNREACH or similar.
-    The tool returns the error as a string (does NOT raise) so we
-    assert on the value directly.
+    The target listens on the test runner's loopback; under
+    ``--unshare-net`` the sandbox has a loopback of its own with nothing
+    on it, so the connect fails. The tool returns the error as a string
+    (does NOT raise) so we assert on the value directly.
     """
     source = _build_naughty_source(
         sandbox={"writable_paths": [], "network_allowed": False},
     )
-    async with MCPClient(source) as client:
-        result = await client.call_tool("try_connect", {"host": "8.8.8.8", "port": 53})
+    with loopback_server() as port:
+        async with MCPClient(source) as client:
+            result = await client.call_tool("try_connect", {"host": "127.0.0.1", "port": port})
 
-    text = result.text
-    # Different kernels emit different strerror text for the
-    # network-namespace-empty case; accept any of the canonical forms.
-    assert (
-        "Network is unreachable" in text
-        or "ENETUNREACH" in text
-        or "Network unreachable" in text
-        or "Connection refused" in text
-        or "No route to host" in text
-        or "connect failed" in text
-    ), f"expected network-failure text, got: {text!r}"
+    assert result.text.startswith("connect failed"), f"got: {result.text!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -375,23 +351,18 @@ async def test_sandbox_network_refused_under_unshare_net() -> None:
 
 
 @pytest.mark.requires_bwrap
-@pytest.mark.skipif(
-    not _has_outbound_network(),
-    reason="test runner has no outbound network; can't validate network_allowed=True",
-)
 async def test_sandbox_network_allowed_when_network_allowed_true() -> None:
     """Under network_allowed=True the connect succeeds (no --unshare-net).
 
-    Skip-gated on the test-runner's own outbound capability — proves
-    the failure (if any) is in the sandbox-allowed path, not in the
-    runner's missing route. Targets 8.8.8.8:53 (Google DNS) as a
-    well-known always-up TCP endpoint with low ambient flake.
+    The positive control for the test above: the sandbox shares the test
+    runner's network, so the same server on the runner's loopback answers.
     """
     source = _build_naughty_source(
         sandbox={"writable_paths": [], "network_allowed": True},
     )
-    async with MCPClient(source) as client:
-        result = await client.call_tool("try_connect", {"host": "8.8.8.8", "port": 53})
+    with loopback_server() as port:
+        async with MCPClient(source) as client:
+            result = await client.call_tool("try_connect", {"host": "127.0.0.1", "port": port})
 
     assert result.text == "connected"
 

@@ -14,6 +14,7 @@ from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 
 from tests._api_app import shared_app
+from tests._api_routes import iter_routes
 from tests._credential_helpers import auth_headers
 from tests._schema_template import connect_template_db
 from the_one.encryption import Encryptor
@@ -78,7 +79,7 @@ def _assert_clean(text: str) -> None:
 
 class TestShapeAndCrud:
     async def test_routes_exist_for_the_loopback_scoping_pins(self) -> None:
-        paths = {getattr(r, "path", "") for r in router.routes}
+        paths = {path for path, _ in iter_routes(router.routes)}
         assert {"/api/secrets", "/api/secrets/{secret_id}", "/api/tool-names"} <= paths
 
     async def test_create_get_list(self, client) -> None:

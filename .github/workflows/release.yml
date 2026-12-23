@@ -75,7 +75,9 @@ jobs:
       - name: Export release dependency closure (runtime + installer extras)
         run: uv export --frozen --no-dev --no-emit-project --extra gui --extra all-llms --format requirements-txt > release-requirements.txt
       - name: pip-audit (release closure, fails on findings)
-        run: pip-audit --disable-pip -r release-requirements.txt
+        # --ignore-vuln: one pillow advisory with no fixed release, in
+        # ImageMath, which we do not use. Remove when a fix ships (squawk 0544).
+        run: pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940
 
   # The version gate: tag path (push + refs/tags/v) or dry-run path (dispatch). Full history, so
   # the tagged commit can be checked against origin/main.

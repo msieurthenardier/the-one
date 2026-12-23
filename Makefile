@@ -283,7 +283,7 @@ test-pixel: ## Run visual snapshot tests host-native (baselines gitignored — l
 
 .PHONY: test-bwrap
 test-bwrap: ## Run @requires_bwrap sandbox tests host-native (default-deselected; needs bwrap)
-	$(PY) -m pytest -m requires_bwrap tests/ -v --tb=short
+	PYTHON=$(PY) bash scripts/run-tests.sh tests/ -m requires_bwrap -v --tb=short
 
 .PHONY: test-live
 test-live: ## Run live-LLM tests host-native (AIAT — requires a running the-one server)

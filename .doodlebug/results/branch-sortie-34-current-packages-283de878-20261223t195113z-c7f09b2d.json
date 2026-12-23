@@ -1,0 +1,85 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/34-current-packages"
+  },
+  "run": {
+    "id": "20261223t195113z-c7f09b2d",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "tree": "824ff68d9647872216d7c7a93a0c127348121610",
+  "target": "main",
+  "target_source": "config",
+  "base": "b9079c39772b5bc8119d7777c12edfc74729648f",
+  "created": "2026-12-23T19:51:13Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "f4711962b4887bf32c3c4139e33d719c5faf42cd0c63bec86baf9e560d3c827e",
+      "counts": {
+        "cases": 14822,
+        "passed": 14805,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 559,
+        "hash": "4c2182aaefb46bddae99e65b20980df429b1c34dba9572d74866e5b848182f8e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 559,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "2f851fdb86e056ccc8c5ae6c105ff3ccdc355aae",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "2f851fdb86e056ccc8c5ae6c105ff3ccdc355aae",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "16b6ae546c7110ed0484e74b1b08311f745d0378"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "sorties/34-current-packages/flight-log.md",
+      "sorties/34-current-packages/flight.md",
+      "sorties/34-current-packages/legs/01-isolated-by-default.md"
+    ],
+    "total": 3,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

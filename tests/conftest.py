@@ -77,6 +77,7 @@ if _minted_history_dir is not None:
     atexit.register(shutil.rmtree, _minted_history_dir, ignore_errors=True)
 os.environ.setdefault("THE_ONE_TEST_MODE", "1")
 
+from tests import _net_guard  # noqa: E402
 from the_one.llm.base import LLMProvider, Message  # noqa: E402
 from the_one.platform.sandbox import SandboxProfile  # noqa: E402
 from the_one.tools.base import Tool  # noqa: E402
@@ -97,8 +98,11 @@ def pytest_configure(config: pytest.Config) -> None:
     top-level and browser-subdir conftest hooks and runs them in turn,
     so there is no conflict between the two.
     """
-    del config  # unused; signature mandated by pytest hookspec
     _daemonize_aiosqlite_worker_threads()
+    # The network guard (sortie 34). Registering runs its own pytest_configure, which installs
+    # it before any test module is imported, here and in every xdist worker.
+    if not config.pluginmanager.is_registered(_net_guard):
+        config.pluginmanager.register(_net_guard, "the-one-net-guard")
 
 
 def _daemonize_aiosqlite_worker_threads() -> None:

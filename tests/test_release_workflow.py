@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -104,6 +105,24 @@ def test_audit_job():
     ) in run
     assert "pip-audit --disable-pip -r release-requirements.txt" in run
     assert "needs" not in job
+
+
+@pytest.mark.parametrize("name", ["pr-lint.yml", "release.yml"])
+def test_the_audit_skips_exactly_one_advisory(name):
+    """Sortie 34: the one pip-audit exception (squawk 0544). Any other finding still fails."""
+    path = WORKFLOWS / name
+    commands = [
+        step["run"]
+        for job in _doc(path)["jobs"].values()
+        for step in job.get("steps", [])
+        if str(step.get("run", "")).startswith("pip-audit")
+    ]
+    assert commands == [
+        "pip-audit --disable-pip -r release-requirements.txt --ignore-vuln CVE-2026-137940"
+    ]
+    text = path.read_text(encoding="utf-8")
+    assert text.count("--ignore-vuln CVE") == 1
+    assert "squawk 0544" in text
 
 
 def test_version_job():

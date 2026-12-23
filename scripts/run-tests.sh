@@ -122,6 +122,14 @@ unit suite runs outside the concurrent set; a local gate and a CI build never
 run at the same time. Env: TEST_TIMEOUT (seconds; default 1200, or 2400 with
 --parallel, where it bounds the whole run), TEST_LANE_DIR, PYTHON, THE_ONE_TEST_NETNS, THE_ONE_REQUIRE_WEBKIT,
 THE_ONE_TEST_ENGINES.
+Network isolation (THE_ONE_TEST_NETNS) is the default: on Linux, pytest runs in a loopback-only
+network namespace (unshare -rn), and a host where that fails exits 2. Unset on another system
+runs with the host's network and says so. 1 isolates or exits 2. 0 runs with the host's network
+on purpose: for a host or CI container that refuses user namespaces, or for a live test (set
+THE_ONE_TEST_URL to a dev instance with it). Any other value, empty included, exits 2. A bare
+pytest is not isolated: it gets only the tests/conftest.py guard, which refuses non-loopback
+httpx and httpx2 requests and misses raw sockets, websockets, urllib, requests and server
+subprocesses.
 THE_ONE_TEST_ENGINES (M39 F4) is a comma list of chromium and webkit; unset means both. A
 Chromium-only run collects no WebKit params, so the contracts lanes and layout run in
 Chromium alone. Anything else (set but empty, an empty element, another name) exits 2.
@@ -231,6 +239,38 @@ parse_engines() {
 engines_list=""
 engines_webkit=1
 parse_engines
+
+# Network isolation (sortie 34): THE_ONE_TEST_NETNS is unset (isolate on Linux), 1 (isolate) or
+# 0 (run with the host's network); anything else, set but empty included, exits 2. The value is
+# checked here, with the engines; the decision is made later by decide_netns, after every mode
+# that runs no test has exited and before anything is created.
+if [[ -n ${THE_ONE_TEST_NETNS+x} && "$THE_ONE_TEST_NETNS" != "0" && "$THE_ONE_TEST_NETNS" != "1" ]]; then
+  echo "run-tests.sh: THE_ONE_TEST_NETNS='$THE_ONE_TEST_NETNS': expected 1 (isolate), 0 (use the host's network) or unset (isolate on Linux)" >&2
+  exit 2
+fi
+netns_note=""  # what decide_netns has to say when the caller left the choice to it
+# decide_netns: resolve the choice to 1 or 0, export it (a --parallel parent's children inherit
+# it), and when it is 1 require a working namespace: exit 2, never a quiet fallback.
+decide_netns() {
+  if [[ -z ${THE_ONE_TEST_NETNS+x} ]]; then
+    local system
+    system="$(uname -s)"
+    if [[ "$system" == "Linux" ]]; then
+      THE_ONE_TEST_NETNS=1
+    else
+      THE_ONE_TEST_NETNS=0
+      netns_note="run-tests.sh: network isolation needs Linux; running with the host's network"
+    fi
+  fi
+  export THE_ONE_TEST_NETNS
+  if [[ "$THE_ONE_TEST_NETNS" != "1" ]]; then return 0; fi
+  # A loopback-only namespace: it keeps a test off the network, and under WSL2 mirrored
+  # networking it stops Chromium aborting loopback requests with ERR_NETWORK_CHANGED.
+  if ! unshare -rn sh -c 'ip link set lo up' >/dev/null 2>&1; then
+    echo "run-tests.sh: network isolation is unavailable here: 'unshare -rn' + 'ip link set lo up' failed (need util-linux unshare, iproute2 ip, and unprivileged user namespaces). Set THE_ONE_TEST_NETNS=0 to run with the host's network." >&2
+    exit 2
+  fi
+}
 
 if [[ -n "$parallel" && -n "$lane" ]]; then
   echo "run-tests.sh: --parallel runs every lane; it cannot be combined with --lane" >&2
@@ -797,6 +837,16 @@ if [[ -n "$parallel" ]]; then
     exit 0
   fi
 
+  # One decision for the whole run, said here; the children inherit the exported value.
+  decide_netns
+  if [[ -n "$netns_note" ]]; then
+    echo "$netns_note" >&2
+  elif [[ "$THE_ONE_TEST_NETNS" == "1" ]]; then
+    echo "run-tests.sh: network isolation on: each lane runs in a loopback-only network namespace" >&2
+  else
+    echo "run-tests.sh: network isolation off (THE_ONE_TEST_NETNS=0)" >&2
+  fi
+
   # The parent's TEST_TIMEOUT (set above) bounds the whole run; children inherit
   # the same exported value, so the parent's watchdog is the binding cap.
 
@@ -1065,6 +1115,7 @@ if [[ -n "$lane" ]]; then
   fi
 
   echo "run-tests.sh: lane '$lane' — ${#lane_files[@]} browser test file(s)" >&2
+  decide_netns
 
   # History (M40 F1 DD5): only a top-level lane run records (a --parallel child has
   # RUN_TESTS_PARENT_PID set; the parent records for it and owns its junit path). The
@@ -1083,10 +1134,12 @@ if [[ -n "$lane" ]]; then
   if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
   set -- -m browser "${lane_files[@]}" "${pytest_args[@]}"
 else
+  decide_netns
   dbug_prepare
   if [[ "$dbug_active" -eq 1 ]]; then ensure_junit "$dbug_tmp/run.xml"; fi
   set -- "${pytest_args[@]}"
 fi
+if [[ -n "$netns_note" ]]; then echo "$netns_note" >&2; fi
 
 pgid=""
 watchdog=""
@@ -1118,24 +1171,15 @@ trap 'exit 130' INT
 
 # Launch pytest in its own session/process group. setsid makes the child a
 # process-group leader whose PID == PGID, so we can signal the whole tree.
-if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
-  # Opt-in loopback-only network namespace (WSL2 mirrored networking reflects
-  # Windows' rotating IPv6 addresses; Chromium's NetworkChangeNotifier then
-  # aborts in-flight loopback requests with ERR_NETWORK_CHANGED). Fail loudly
-  # rather than silently running un-isolated.
-  if ! unshare -rn sh -c 'ip link set lo up' >/dev/null 2>&1; then
-    echo "run-tests.sh: THE_ONE_TEST_NETNS=1 but 'unshare -rn' + 'ip link set lo up' is unavailable here (need util-linux unshare, iproute2 ip, and unprivileged user namespaces). Unset THE_ONE_TEST_NETNS to run without isolation." >&2
-    exit 2
-  fi
-fi
-
 # doodlebug records (DD9): the tested state, after the traps and the checks above (every early
 # exit has passed), right before pytest starts.
 dbug_begin "$run_junit"
 
-if [[ "${THE_ONE_TEST_NETNS:-}" == "1" ]]; then
+if [[ "$THE_ONE_TEST_NETNS" == "1" ]]; then
   echo "run-tests.sh: running pytest in an isolated loopback-only network namespace" >&2
-  setsid unshare -rn sh -c 'ip link set lo up && exec "$@"' sh \
+  # THE_ONE_TEST_IN_NETNS says pytest really is inside the namespace (tests/_net_guard.py
+  # refuses `live` items there); the caller's THE_ONE_TEST_NETNS alone does not.
+  setsid unshare -rn sh -c 'ip link set lo up && export THE_ONE_TEST_IN_NETNS=1 && exec "$@"' sh \
     "${PYTHON:-python3}" -m pytest "$@" &
 else
   setsid "${PYTHON:-python3}" -m pytest "$@" &
