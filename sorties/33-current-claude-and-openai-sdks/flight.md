@@ -1,6 +1,6 @@
 # Sortie: Current Claude and OpenAI SDKs
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
