@@ -1,9 +1,10 @@
 # Squawk 0546: On Linux, quitting while the page loads can leave the app running
 
-**Status**: open
+**Status**: completed
 **Type**: defect
 **Severity**: routine
 **Reported**: 2026-12-23
+**Completed**: 2026-12-23
 
 ## Report
 On Linux, if the app is told to quit (tray, `the-one quit` or `POST /api/window/quit`) while its page is still loading, the window and the server go away but the process can stay. `the-one quit` then says the app is not running. A new launch works. Only ending the process by hand removes the old one.
@@ -27,3 +28,8 @@ Suggested (original): once the server has drained and the logs are flushed, end 
 - `tests/test_desktop_exit_timer.py`: child processes with a leftover thread exit by themselves with the right code; they hang without the timer.
 
 Suggested (original): `gtk-smoke.sh` passes 8 of 8.
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet), twice
+**Verdict**: confirmed
+**Commit**: branch `sortie/35-a-quit-that-finishes`

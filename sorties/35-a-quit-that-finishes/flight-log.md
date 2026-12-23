@@ -106,3 +106,6 @@ All five findings taken. The counts and test names in the leg entry above are fr
 - Leg 1 risk tier: **high** (process lifecycle). The Architect has just checked the same single leg against the code, so the Developer's design check runs in the same hand-off and stops the leg only for a high or medium finding.
 - 2026-12-23: The operator approved pushing the branch and running the Windows build on it. Checkpoint commit `797cd456`; run 51460140227, `lifecycle` mode.
 - 2026-12-23: That run passed 12 of 12 rows, and I still rejected it: its app log has the timer's line on 6 of 6 ordinary quits, and `quit --wait` in the installer logs rose from 5.3 to 6.9 s to 10.3 s. The rows allow 20 s or more, so they could not see it. The timer is now armed on Linux only (DD2). I read only the pass marks first; the log had the answer.
+- 2026-12-23: Second Windows run, 51465778833 on `c302bde6`: 12 of 12 rows, no timer line, 6 of 6 clean shutdowns, `quit --wait` 4.8 s (upgrade) and 4.8 s (uninstall). No connection reset.
+- 2026-12-23: Second review (Sonnet, on the whole branch, because the timer changed after the first): confirmed. One wording fix taken in squawk 0545. Accepted as is: a few overlapping unit tests, which take milliseconds and are not worth another gate.
+- 2026-12-23: Not run on a Mac. There the server limit is new, and the quit code is unchanged.

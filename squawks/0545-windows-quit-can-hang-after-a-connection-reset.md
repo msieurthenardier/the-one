@@ -1,9 +1,10 @@
 # Squawk 0545: On Windows, quit can hang for a minute after a connection reset
 
-**Status**: open
+**Status**: completed
 **Type**: defect
 **Severity**: routine
 **Reported**: 2026-12-23
+**Completed**: 2026-12-23
 
 ## Report
 On Windows, if a browser connection was reset earlier in the session, the server can wait forever at "Shutting down". The desktop app gives up after 60 seconds (`_graceful_shutdown` in `the_one/interfaces/desktop/shell.py`) and exits without running the app's own shutdown steps. The user sees a quit or an upgrade that takes about a minute.
@@ -21,6 +22,11 @@ Found in sortie 34's Windows build. The cause was read from code, not reproduced
 Suggested (original): pass `timeout_graceful_shutdown` (for example 10 seconds) to `uvicorn.Config` in the desktop launcher. The wait then ends and the app's shutdown steps still run. Check first what it does to a reply that is still streaming when the user quits. If that needs a decision, this is not a squawk.
 
 ## Verification
-`tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced. The Windows lifecycle check passed 12 of 12 with this limit in the build (run 51460140227); its slower quits belong to the exit timer of squawk 0546, which Windows no longer uses. A Windows run without that timer is still to come.
+`tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced. The Windows lifecycle check passed 12 of 12 with this limit in the build (run 51460140227); ordinary quits were slower in that build, which also had the exit timer of squawk 0546 on Windows (cause not proven). Without that timer (run 51465778833): 12 of 12, and `quit --wait` took 4.8 s for the upgrade and for the uninstall. No connection reset happened in either run, so the limit has not been seen acting on Windows.
 
 Suggested (original): a unit test with a server whose `wait_closed()` never returns: the lifespan shutdown still runs, within the bound.
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet), twice
+**Verdict**: confirmed
+**Commit**: branch `sortie/35-a-quit-that-finishes`

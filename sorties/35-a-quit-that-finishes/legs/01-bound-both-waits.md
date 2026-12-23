@@ -1,6 +1,6 @@
 # Leg: bound-both-waits
 
-**Status**: landed
+**Status**: completed
 **Flight**: [A quit that finishes](../flight.md)
 
 ## Objective

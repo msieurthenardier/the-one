@@ -1,6 +1,6 @@
 # Sortie: A quit that finishes
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,10 @@ When the user quits the app, it is gone within seconds, on every system.
 Sortie 34's package checks found two quits that do not finish: squawk 0545 (Windows, about a minute) and squawk 0546 (Linux, the process can stay for good). Both are in the published v1.6.0. The operator asked for both to be fixed (2026-12-23).
 
 ### Success Criteria
-- [ ] **A stuck connection does not hold the quit.** With a connection the server never sees closed, the server stops waiting after 5 seconds and the app's own shutdown steps still run.
-- [ ] **A leftover thread does not keep the app alive.** (Linux only since the Windows run; see DD2.) With a window-library thread that never ends, the process is gone within 5 seconds of the server stopping.
-- [ ] **An ordinary quit is unchanged.** It takes no longer, ends with the same exit code and runs the same steps.
-- [ ] **The packaged app passes.** The Linux window check passes 12 of 12 runs, and the Windows lifecycle check passes.
+- [x] **A stuck connection does not hold the quit.** With a connection the server never sees closed, the server stops waiting after 5 seconds and the app's own shutdown steps still run.
+- [x] **A leftover thread does not keep the app alive.** (Linux only since the Windows run; see DD2.) With a window-library thread that never ends, the process is gone within 5 seconds of the server stopping.
+- [x] **An ordinary quit is unchanged.** It takes no longer, ends with the same exit code and runs the same steps.
+- [x] **The packaged app passes.** The Linux window check passes 12 of 12 runs, and the Windows lifecycle check passes.
 
 ### Constraints
 - No lost data: the shutdown steps (index flush, database close) keep the time they have today.
@@ -73,7 +73,7 @@ Checked 2026-12-23 at `03101b59`.
 
 ### Prerequisites
 - [x] The Linux build image and `m32/ubuntu-26.04:baseline` are on this host.
-- [ ] A pushed branch, for the Windows build (existing workflow, `lifecycle` mode).
+- [x] A pushed branch, for the Windows build (existing workflow, `lifecycle` mode).
 
 ---
 
@@ -86,7 +86,7 @@ No page, label or setting changes, so there is no mockup, no app guide edit and 
 
 ### Legs
 
-- [ ] `bound-both-waits` - DD1, DD2, DD3 and docs. Closes on the standard gate.
+- [x] `bound-both-waits` - DD1, DD2, DD3 and docs. Closes on the standard gate.
 
 ---
 
