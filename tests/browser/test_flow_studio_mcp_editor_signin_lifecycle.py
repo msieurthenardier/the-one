@@ -118,7 +118,7 @@ def test_status_live_region_exists_empty_before_its_first_text(app_clean: str, p
           window.__seen = [];
           new MutationObserver((muts) => {
             for (const m of muts) for (const n of m.addedNodes) {
-              if (n.nodeType === 1 && n.classList.contains('mcp-consent-status-text')) {
+              if (n.nodeType === 1 && n.matches('[data-testid="mcp-connection-result"] > [role]')) {
                 window.__seen.push({role: n.getAttribute('role'), text: n.textContent});
               }
             }
@@ -153,7 +153,10 @@ def test_success_after_sign_in_moves_focus_from_the_block_to_reconnect(
 
 
 @pytest.mark.browser
-def test_link_block_survives_status_text_and_popup_closing(app_clean: str, page: Page) -> None:
+def test_a_closed_popup_ends_the_sign_in_and_a_late_token_still_connects(
+    app_clean: str, page: Page
+) -> None:
+    """How a sign-in ends is covered in both engines by ``test_ui_mcp_connection_line.py``."""
     sid = _seed_oauth_source(app_clean, "popup-closes")
     state = _stub_signin_routes(page, app_clean, sid)
     _open_editor(page, app_clean, sid)
@@ -165,36 +168,14 @@ def test_link_block_survives_status_text_and_popup_closing(app_clean: str, page:
     status = page.locator('[data-testid="mcp-connection-result"]')
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
     page.evaluate("() => { window.__p.closed = true; }")
-    expect(status).to_contain_text("Waiting for sign-in", timeout=8000)
-    # The status text changed; the block is still there, and polling goes on
-    # well past the old 3s popup-close grace window.
-    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible()
-    polls = state["polls"]
-    page.wait_for_timeout(4000)
-    assert state["polls"] > polls + 2
-    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible()
+    expect(status).to_have_text("Sign-in was cancelled.", timeout=8000)
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_enabled()
     state["token"] = True
     expect(
         page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
     ).to_have_count(1, timeout=10000)
-
-
-@pytest.mark.browser
-def test_failed_sign_in_removes_the_block_and_offers_retry(app_clean: str, page: Page) -> None:
-    sid = _seed_oauth_source(app_clean, "signin-fails")
-    _stub_signin_routes(page, app_clean, sid)
-    _open_editor(page, app_clean, sid)
-    page.evaluate("() => { window.open = () => null; }")
-    page.locator('[data-testid="mcp-reconnect-btn"]').click()
-    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
-    page.evaluate(
-        "() => window.postMessage({type: 'mcp-oauth-result', status: 'failed',"
-        " description: 'denied'}, window.location.origin)"
-    )
-    status = page.locator('[data-testid="mcp-connection-result"]')
-    expect(status).to_contain_text("Sign-in failed: denied", timeout=8000)
-    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(0)
-    expect(page.locator('[data-testid="mcp-consent-btn"]')).to_be_visible()
+    expect(status).to_be_hidden()
+    page.unroute_all(behavior="wait")
 
 
 @pytest.mark.browser
@@ -220,7 +201,6 @@ def test_credentials_rejected_renders_plain_headline(app_clean: str, page: Page)
         "The server rejected the configured credentials. Check the headers on this MCP server.",
         timeout=8000,
     )
-    expect(page.locator('[data-testid="mcp-consent-btn"]')).to_have_count(0)
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(0)
 
 
@@ -452,8 +432,7 @@ def test_sign_out_leaves_the_editor_clean_and_focused(app_clean: str, page: Page
 
 @pytest.mark.browser
 def test_one_sign_in_poll_at_a_time(app_clean: str, page: Page) -> None:
-    """Defect 8: with a sign-in polling, Reconnect is disabled, so no second poller or
-    /test/connect starts from a click."""
+    """Defect 8: a Reconnect while a sign-in is polling replaces the poller, never adds one."""
     _install_counter(page)
     page.clock.install()
     _stub_poll_routes(page, app_clean)
@@ -464,18 +443,20 @@ def test_one_sign_in_poll_at_a_time(app_clean: str, page: Page) -> None:
     page.locator('[data-field="type"]').select_option("streamable-http")
     page.locator('[data-field="url"]').fill("https://example.com/mcp")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
-    consent_btn = page.locator('[data-testid="mcp-sign-in-btn"]')
-    expect(consent_btn).to_be_visible(timeout=8000)
-    consent_btn.click()
+    expect(page.locator('[data-testid="mcp-connection-status"]')).to_have_text(
+        "Sign-in needed", timeout=8000
+    )
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(1, timeout=8000)
 
-    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_disabled()
     sid = _list_sources(app_clean)[0]["id"]
     path = f"/api/mcp-sources/{sid}"
     connects = _count(page, "POST", f"{path}/test/connect")
-    page.locator('[data-testid="mcp-reconnect-btn"]').click(force=True)
+    with page.expect_response(re.compile(r"/test/connect$")):
+        page.locator('[data-testid="mcp-reconnect-btn"]').click()
+    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(1, timeout=8000)
     _yield_macrotasks(page)
-    assert _count(page, "POST", f"{path}/test/connect") == connects
+    assert _count(page, "POST", f"{path}/test/connect") == connects + 1
 
     base = _count(page, "GET", path)
     page.clock.run_for(2000)

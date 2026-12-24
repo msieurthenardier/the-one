@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import parse_qs, urlsplit
 
 from the_one.db.models import MCPSource
 from the_one.interfaces.web.mcp_connection_check import (
@@ -22,6 +23,7 @@ from the_one.interfaces.web.mcp_connection_check import (
 )
 from the_one.mcp._era import forget_era
 from the_one.mcp._overrides import configured_names, missing_values
+from the_one.mcp.oauth import _state as oauth_state
 from the_one.mcp.oauth.storage import without_sign_in
 
 if TYPE_CHECKING:
@@ -133,9 +135,10 @@ async def _test_mcp_connection_inner(check: ConnectionCheck) -> dict[str, Any]:
 
     Behavior:
       - {status: "ok", tools: [...]} if connect + list_tools succeed
-      - {status: "auth_required", consent_url} if creds absent or
+      - {status: "auth_required", consent_url, sign_in_id} if creds absent or
         MCPAuthRequired raised; SDK's auth flow runs as a background
-        task waiting for /oauth/callback to deliver the code
+        task waiting for /oauth/callback to deliver the code. The id names
+        this sign-in in the server record's ``cancelled_sign_in_id``
       - {status: "error", error} for other failures (transport, version
         mismatch, non-streamable-http source, consent_url_timeout)
 
@@ -408,4 +411,9 @@ async def _test_mcp_connection_inner(check: ConnectionCheck) -> dict[str, Any]:
     except Exception as e:
         return {"status": "error", "error": f"auth_flow_error: {e}"}
 
-    return {"status": "auth_required", "consent_url": consent_url}
+    state = parse_qs(urlsplit(consent_url).query).get("state", [""])[0]
+    return {
+        "status": "auth_required",
+        "consent_url": consent_url,
+        "sign_in_id": oauth_state.sign_in_id(state),
+    }

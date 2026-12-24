@@ -99,7 +99,7 @@
 
   /* === MCP source-editor: the connection line + Tools section (F6.5 L3+L4) === */
   /* M31 F5 L08b, sortie 36: the Connection section's tail: the status line (App.ui.status)
-     with Reconnect, its note, Sign in and Sign out beside it (the row wraps in a narrow
+     with Reconnect, its note and Sign out beside it (the row wraps in a narrow
      window), then the result area directly after the row. The area is empty and hidden at
      rest and after a success. */
   .area-studio .mcp-connection-state { margin-top: var(--space-3); }

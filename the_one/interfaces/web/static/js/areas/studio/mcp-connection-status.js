@@ -1,14 +1,14 @@
 // App.studio.mcpEditor.connectionStatus — the MCP source editor's connection line: the
-// status, Reconnect, Sign in and Sign out, and the result area below them (M31 F5 L08b;
-// one Reconnect button since sortie 36).
+// status, Reconnect and Sign out, and the result area below them (M31 F5 L08b; one
+// Reconnect button since sortie 36).
 //
 // create({mount, callbacks, getSource, getHold, serverInfo, setError}) builds, once
 // per mount, the tail of the Connection section:
 //   div.mcp-connection-state
 //     div.mcp-connection-status-row   the App.ui.status line, Reconnect, the "Save to
-//                                      reconnect" note, Sign in, Sign out
-//     div[data-testid=mcp-connection-result]  the reason of a failure or the sign-in
-//                                      block; empty and hidden otherwise
+//                                      reconnect" note, Sign out
+//     div[data-testid=mcp-connection-result]  the reason of a failure, the sign-in block or
+//                                      how the sign-in ended; empty and hidden otherwise
 // and returns {el, render, reconnect, sync, syncControls}.
 //
 // The line reads App.usage.mcpState(getSource()), the Library list's own derivation, so
@@ -21,8 +21,8 @@
 // reconnect({noAutoPopup, focusTok}) is the one action behind the button, a save, a create
 // and a change approved in GleepGlorp. It always starts over: it cancels a sign-in window's
 // wait and outdates a running check. RUN NUMBER: every start takes the next number, and the
-// answer, `settle` and `rerun` of a run act only while theirs is the latest. An older run can
-// therefore show nothing, release nothing and move no focus. The server refuses to record an
+// answer, `settle`, `settleSignIn` and `rerun` of a run act only while theirs is the latest.
+// An older run can therefore show nothing, release nothing and move no focus. The server refuses to record an
 // outdated answer and says `superseded`, which the page never shows.
 //
 // After every outcome and after Sign out, a guarded refetch copies _cache, oauth_active and
@@ -30,14 +30,16 @@
 // Save that replaced it meanwhile is not overwritten) and repaints. A failed refetch leaves
 // what the answer itself said.
 //
-// A sign-in that Reconnect needs opens the popup at once (mcp-oauth-consent.js). With
-// noAutoPopup there is no click behind the check, and browsers block such a popup, so the
-// line gets a Sign in button instead.
+// Reconnect is the only control that starts a sign-in, always with a fresh address: when the
+// answer asks for one, it opens the popup at once (mcp-oauth-consent.js). With noAutoPopup
+// there is no click behind the check, and browsers block such a popup: the line says
+// "Sign-in needed" and waits for Reconnect.
 //
-// getHold() -> {dirty, saving}. Reconnect is held while either is true, while a check runs
-// and while a sign-in is awaited; the controller calls syncControls() when they change. Held
-// is aria-disabled, never `disabled`: the button keeps its focus and its place in the tab
-// order, so its note is read.
+// getHold() -> {dirty, saving}. Reconnect is held while either is true and while a check runs;
+// the controller calls syncControls() when they change. It is not held while the page waits for
+// the user to sign in: the page may never learn that the user gave up (the desktop app opens
+// the system browser), and a click starts over. Held is aria-disabled, never `disabled`: the
+// button keeps its focus and its place in the tab order, so its note is read.
 // Every control is built once and then only toggled: a refetch never rebuilds a button that
 // is armed or focused (squawk 0088).
 // Exposes: create.
@@ -85,7 +87,6 @@
     var runSeq = 0; // the latest run's number
     var connecting = false;
     var requestFailed = false; // the last check got no answer from the app
-    var onSignIn = null; // what the Sign in button starts
     var latest = App.ui.util.latest();
     var shown = '';
 
@@ -105,15 +106,10 @@
     noteEl.setAttribute('data-testid', 'mcp-reconnect-note');
     noteEl.textContent = 'Save to reconnect';
     noteEl.hidden = true;
-    var signInBtn = App.ui.button({
-      variant: 'primary', label: 'Sign in', testid: 'mcp-sign-in-btn',
-      onClick: function () { if (onSignIn) onSignIn(); }
-    });
-    signInBtn.hidden = true;
     var signOutBtn = buildSignOut();
     var rowEl = document.createElement('div');
     rowEl.className = 'mcp-connection-status-row';
-    [statusCtl.el, reconnectBtn, noteEl, signInBtn, signOutBtn].forEach(function (node) {
+    [statusCtl.el, reconnectBtn, noteEl, signOutBtn].forEach(function (node) {
       rowEl.appendChild(node);
     });
     var areaEl = document.createElement('div');
@@ -156,7 +152,7 @@
 
     function syncControls() {
       var hold = getHold();
-      var held = connecting || mount.sessionActive() || hold.dirty || hold.saving;
+      var held = connecting || hold.dirty || hold.saving;
       if (held) reconnectBtn.setAttribute('aria-disabled', 'true');
       else reconnectBtn.removeAttribute('aria-disabled');
       noteEl.hidden = !hold.dirty;
@@ -166,13 +162,7 @@
       signOutBtn.disabled = hold.saving;
     }
 
-    mount.onSessionChange(syncControls);
     App.time.onChange(render, el);
-
-    function hideSignIn() {
-      onSignIn = null;
-      signInBtn.hidden = true;
-    }
 
     // ── The result area ───────────────────────────────────────────────
 
@@ -182,8 +172,10 @@
     }
 
     // live: 'none' where the line announces the same failure (buildMcpError's option).
-    function showError(raw, transport, live) {
-      var errEl = window.App.buildMcpError(raw, { transport: transport, live: live });
+    // headline: the words of a sign-in failure; a connection's are derived from `raw`.
+    function showError(raw, transport, live, headline) {
+      var errEl = window.App.buildMcpError(raw,
+        { transport: transport, live: live, headline: headline });
       errEl.setAttribute('data-testid', 'mcp-connection-error');
       areaEl.replaceChildren(errEl);
       areaEl.hidden = false;
@@ -227,6 +219,9 @@
       var now = Date.now() / 1000;
       cache.last_check = { status: status, at: now };
       if (tools) { cache.tools = tools; cache.last_updated = now; }
+      // A check that connected needs no sign-in. The page may not know the new token yet, and
+      // would show "Sign-in needed" until the refetch brings it.
+      if (status === 'ok' && !source.has_access_token) source.oauth_active = false;
       render();
     }
 
@@ -278,7 +273,6 @@
           s.has_access_token = false;
           if (s.config) delete s.config._cache;
           setError('');
-          hideSignIn();
           clearArea();
           serverInfo.setTools(null);
           serverInfo.update(null);
@@ -305,15 +299,13 @@
       var transport = source.type;
       var run = ++runSeq;
       function isCurrent() { return run === runSeq && mount.alive(); }
-      // Focus on something this start removes (the sign-in link, the Sign in button) is
-      // handed to Reconnect once the run is over.
-      var focused = document.activeElement;
-      var focusWasHere = !!focused && (areaEl.contains(focused) || focused === signInBtn);
+      // Focus in the area this start clears (the sign-in link) is handed to Reconnect once
+      // the run is over.
+      var focusWasHere = areaEl.contains(document.activeElement);
       connecting = true;
       requestFailed = false;
       latest.next(); // a refetch from before this start says nothing new
       mount.cancelSession();
-      hideSignIn();
       clearArea();
       render();
 
@@ -326,20 +318,17 @@
         if (focusWasHere && (!active || active === document.body)) reconnectBtn.focus();
       }
       // A sign-in that ended without a token: the record may still have changed.
-      function settleAndSync() {
+      // hadFocus: the focus was in the sign-in block, which is gone.
+      function settleSignIn(hadFocus) {
         if (!isCurrent()) return;
         settle();
+        if (hadFocus) reconnectBtn.focus();
         sync();
       }
-      function rerun() {
-        if (isCurrent()) reconnect({ noAutoPopup: true, focusTok: ro.focusTok });
-      }
-      function launchConsentPopup(consentUrl, takeFocus) {
-        areaEl.hidden = false;
-        window.App.studio.mcpEditor.oauthConsent.launchConsentPopup({
-          consentUrl: consentUrl, statusEl: areaEl, sourceId: sourceId, settle: settleAndSync,
-          rerun: rerun, mount: mount, takeFocus: takeFocus
-        });
+      // late: the token came after the page had said how the sign-in ended. The click is long
+      // past by then, so the focus stays where it is.
+      function rerun(late) {
+        if (isCurrent()) reconnect({ noAutoPopup: true, focusTok: late ? null : ro.focusTok });
       }
 
       fetch('/api/mcp-sources/' + encodeURIComponent(sourceId) + '/test/connect',
@@ -372,17 +361,20 @@
           } else if (data.status === 'auth_required') {
             recordLocally('auth_required');
             if (ro.noAutoPopup) {
-              onSignIn = function () {
-                var hadFocus = document.activeElement === signInBtn;
-                hideSignIn();
-                launchConsentPopup(data.consent_url, hadFocus);
-              };
-              signInBtn.hidden = false;
-              settle();
+              settle(); // the line says it; Reconnect opens the window
             } else {
-              // The Reconnect click is the gesture: open the popup now. Reconnect stays held
-              // until the sign-in ends (the mount's session), so its focus moves on.
-              launchConsentPopup(data.consent_url, document.activeElement === reconnectBtn);
+              // The Reconnect click is the gesture: open the popup now. Its focus moves on to
+              // the link, the way in when no window opened.
+              areaEl.hidden = false;
+              window.App.studio.mcpEditor.oauthConsent.launchConsentPopup({
+                consentUrl: data.consent_url, signInId: data.sign_in_id,
+                statusEl: areaEl, sourceId: sourceId,
+                mount: mount, takeFocus: document.activeElement === reconnectBtn,
+                settle: settleSignIn, rerun: rerun,
+                showError: function (headline, raw) {
+                  showError(raw, transport, 'alert', headline);
+                }
+              });
             }
           } else if (data.status === 'superseded') {
             settle(); // something else changed the server: show what is stored now

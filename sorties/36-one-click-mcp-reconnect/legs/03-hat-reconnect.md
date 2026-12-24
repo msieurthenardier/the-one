@@ -1,6 +1,6 @@
 # Leg: hat-reconnect
 
-**Status**: ready
+**Status**: completed
 **Sortie**: [One-click MCP reconnect](../flight.md)
 
 ## Objective
@@ -11,21 +11,22 @@ A scratch app on its own port with its own data directory and home, and local st
 
 ## Checklist
 **A. The open server and the local program**
-- [ ] The Library list shows the MCP logo.
-- [ ] Reconnect: "Connecting…", then "Connected" with the time, and the tools.
-- [ ] Change a value: Reconnect is held, with "Save to reconnect". Save: it connects by itself.
-- [ ] The same for the local program.
+- [x] The Library list shows the MCP logo.
+- [x] Reconnect: "Connecting…", then "Connected" with the time, and the tools.
+- [x] Change a value: Reconnect is held, with "Save to reconnect". Save: it connects by itself.
+- [x] The same for the local program.
 
 **B. The sign-in server**
-- [ ] Reconnect opens the sign-in window; after it, the line says "Connected" and Sign out appears.
-- [ ] Reconnect again: no sign-in is asked for.
-- [ ] Rename and save: still signed in.
-- [ ] Change the address and save: signed out, "Sign-in needed" with a Sign in button.
-- [ ] Sign out asks first, then the line says "Not connected".
+- [x] Reconnect opens the sign-in window; after it, the line says "Connected" and Sign out appears.
+- [x] Reconnect again: no sign-in is asked for.
+- [x] Rename and save: still signed in.
+- [x] Change the address and save: signed out, "Sign-in needed"; Reconnect opens the sign-in window (changed in the HAT).
+- [x] Cancel on the sign-in page, or close its window: "Sign-in was cancelled.", no error (added in the HAT). Cancel: passed. Closing the window: accepted; the operator finds it a little awkward.
+- [x] Sign out asks first, then the line says "Not connected".
 
 **C. A failure**
-- [ ] Stop the open server, then Reconnect: "Couldn't connect · last connected …", the reason, and the old tools still listed.
-- [ ] Start it again, then Reconnect: connected.
+- [x] Stop the open server, then Reconnect: "Couldn't connect · last connected …", the reason, and the old tools still listed.
+- [x] Start it again, then Reconnect: connected.
 
 **D. Overall**
-- [ ] Wording, spacing and speed feel right.
+- [x] Wording, spacing and speed feel right.

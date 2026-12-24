@@ -365,12 +365,12 @@ def test_create_streamable_http_connects(app_clean: str, page: Page) -> None:
 
 
 @pytest.mark.browser
-def test_create_that_needs_a_sign_in_shows_the_button_and_opens_no_popup(
+def test_create_that_needs_a_sign_in_opens_no_popup_until_reconnect(
     app_clean: str, page: Page
 ) -> None:
-    """When the check after a create answers auth_required, the line gets a "Sign in"
-    button instead of the popup: the Create click's user gesture is lost by then, and
-    popup blockers reject popups not driven by direct interaction."""
+    """When the check after a create answers auth_required, the line says so and no popup
+    opens: the Create click's user gesture is lost by then, and popup blockers reject
+    popups not driven by direct interaction."""
     stub_payload = {
         "status": "auth_required",
         "consent_url": "https://example.com/oauth/authorize?fake=1",
@@ -405,22 +405,17 @@ def test_create_that_needs_a_sign_in_shows_the_button_and_opens_no_popup(
     # Editor enters edit mode.
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
 
-    # Consent affordance surfaces.
-    consent_btn = page.locator('.mcp-connection-status-row [data-testid="mcp-sign-in-btn"]')
-    expect(consent_btn).to_be_visible(timeout=8000)
-    expect(consent_btn).to_have_text("Sign in")
     expect(page.locator('[data-testid="mcp-connection-status"]')).to_have_attribute(
-        "data-mcp-state", "signin"
+        "data-mcp-state", "signin", timeout=8000
     )
 
     # window.open was NOT called by the check.
     popup_count = page.evaluate("() => window.__popupOpens")
     assert popup_count == 0, f"the check after a create opened a popup; got {popup_count}"
 
-    # Sortie 04: clicking "Sign in" is the user gesture; it shows the link block
-    # (the stubbed window.open returns null, which is not an error) and tries
-    # window.open exactly once.
-    consent_btn.click()
+    # Clicking Reconnect is the user gesture; it shows the link block (the stubbed
+    # window.open returns null, which is not an error) and tries window.open exactly once.
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_value(
         "https://example.com/oauth/authorize?fake=1", timeout=8000
     )
@@ -428,8 +423,6 @@ def test_create_that_needs_a_sign_in_shows_the_button_and_opens_no_popup(
         "Popup blocked"
     )
     assert page.evaluate("() => window.__popupOpens") == 1
-    # The hidden button held the focus: it goes to the sign-in link, not to the body.
-    expect(consent_btn).to_be_hidden()
     expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused()
 
 

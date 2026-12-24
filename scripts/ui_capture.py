@@ -1339,7 +1339,7 @@ def _mcp_signin_after_create(ctx: Ctx) -> None:
     page.locator("#mf-type").select_option("streamable-http")
     page.locator("#mf-url").fill(f"http://127.0.0.1:{ctx.ids['mcp_dead_port']}/mcp")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
-    page.locator('[data-testid="mcp-sign-in-btn"]').wait_for(timeout=20000)
+    page.locator('[data-mcp-state="signin"]').wait_for(timeout=20000)
 
 
 MCP_TEMP_NAME = "Capture temp server"
@@ -1499,7 +1499,7 @@ SURFACES += [
     _mcp(
         "mcp-edit-signin-after-create",
         "#library/mcp/~new",
-        "MCP editor, sign-in after create: the 'Sign in' button (connect stubbed)",
+        "MCP editor, 'Sign-in needed' after a create (connect stubbed)",
         ready="#mf-type",
         prepare=_mcp_signin_after_create,
         restore=_restore_mcp_temp,

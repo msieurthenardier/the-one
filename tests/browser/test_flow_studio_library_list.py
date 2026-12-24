@@ -52,6 +52,7 @@ import time as _time
 
 import pytest
 from browser import _lists, _nav
+from browser._mcp_editor import _stub_stored_check
 from browser.seeders import (
     SeededApp,
     seed_agent_with_attachments,
@@ -1433,7 +1434,7 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
     """MCP server: save-create keeps the editor's render path and ``sync``s the
     URL to the id. Nothing tears the editor down after the create's own
     create-to-edit render: the result of the connection check a create starts (the
-    tools, or the Sign in button) survives the URL change, the announcement
+    tools, or "Sign-in needed") survives the URL change, the announcement
     and the list reload. The MCP editor has no tabs, so that result is the
     transient state checked."""
     base = app_with_agent.base_url
@@ -1455,6 +1456,8 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
             status=200, content_type="application/json", body=json.dumps(payload)
         ),
     )
+    if connect == "auth_required":
+        _stub_stored_check(page, base, connect)
     _ready(page, base, "library/mcp")
     _lists.library_add(page, "mcp")
     expect(page.locator(TITLE)).to_have_text(NEW_TITLE["mcp"], timeout=8000)
@@ -1474,7 +1477,7 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
     state = (
         page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
         if connect == "tools"
-        else page.locator('[data-testid="mcp-sign-in-btn"]')
+        else page.locator('[data-testid="mcp-connection-status"][data-mcp-state="signin"]')
     )
     if connect == "tools":
         expect(state).to_have_count(2, timeout=8000)

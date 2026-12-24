@@ -3414,7 +3414,7 @@ async def oauth_callback(
          hand the code back to the SDK's ``callback_handler`` waiting
          inside the auth flow's yield boundary. It broadcasts nothing and
          resumes nothing: ``mcp_oauth_flow`` does both once the tokens are saved.
-      3. On error, calls ``_state.fail`` with an ``OAuthFlowError``; the
+      3. On error, ``_state.refuse`` fails it with an ``OAuthFlowError``; the
          flow reports the one ``auth_failed``.
       4. Returns an HTML body for the operator's browser tab —
          ``"Login successful"`` / ``"Login failed"`` / ``"Login expired"``
@@ -3427,8 +3427,6 @@ async def oauth_callback(
     """
     import html as _html
 
-    from mcp.client.auth.exceptions import OAuthFlowError
-
     from the_one.mcp.oauth import _state as oauth_state
 
     if state is None:
@@ -3438,8 +3436,8 @@ async def oauth_callback(
         raise HTTPException(status_code=401, detail="Unknown or expired state")
 
     if error is not None:
-        oauth_state.fail(state, OAuthFlowError(error_description or error))
-        # The sign-in flow reports the denial (one ``auth_failed``): ``_state.fail`` above
+        oauth_state.refuse(state, error, error_description)
+        # The sign-in flow reports the denial (one ``auth_failed``): ``_state.refuse`` above
         # raises it inside the SDK's callback handler.
         safe_desc = _html.escape(error_description or error)
         return HTMLResponse(

@@ -518,7 +518,7 @@ def test_sign_out_appears_after_a_sign_in_without_a_reload(app_clean: str, page:
 
 
 @pytest.mark.browser
-def test_a_sign_in_holds_reconnect_and_save_stays_live(app_clean: str, page: Page) -> None:
+def test_reconnect_and_save_stay_live_while_a_sign_in_waits(app_clean: str, page: Page) -> None:
     sid = _seed_oauth_source(app_clean, "hold-signin")
     state = _stub_signin_routes(page, app_clean, sid)
     _open(page, app_clean, sid)
@@ -527,18 +527,20 @@ def test_a_sign_in_holds_reconnect_and_save_stays_live(app_clean: str, page: Pag
     button.click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
     expect(page.locator(_STATUS)).to_have_text("Sign-in needed")
-    expect(button).to_be_disabled()
-    expect(page.locator('[data-testid="mcp-sign-in-btn"]')).to_be_hidden()
+    expect(button).to_be_enabled()
     page.locator('[data-field="name"]').fill("hold-signin-edited")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_enabled()
+    expect(button).to_be_disabled()  # unsaved changes hold it, not the sign-in
     page.locator('[data-field="name"]').fill("hold-signin")
+    expect(button).to_be_enabled()
     state["token"] = True
-    expect(button).to_be_enabled(timeout=10000)
+    expect(page.locator(_STATUS)).to_contain_text("Connected", timeout=10000)
+    expect(button).to_be_enabled()
     page.unroute_all(behavior="wait")
 
 
 @pytest.mark.browser
-def test_a_failed_sign_in_releases_reconnect(app_clean: str, page: Page) -> None:
+def test_a_failed_sign_in_says_so_and_leaves_reconnect_live(app_clean: str, page: Page) -> None:
     sid = _seed_oauth_source(app_clean, "hold-cancel")
     _stub_signin_routes(page, app_clean, sid)
     _open_editor(page, app_clean, sid)
@@ -546,11 +548,10 @@ def test_a_failed_sign_in_releases_reconnect(app_clean: str, page: Page) -> None
     button = page.locator(_RECONNECT)
     button.click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
-    expect(button).to_be_disabled()
     page.evaluate(
         "() => window.postMessage({type: 'mcp-oauth-result', status: 'failed',"
         " description: 'denied'}, window.location.origin)"
     )
-    expect(button).to_be_enabled(timeout=8000)
-    expect(page.locator(_RESULT)).to_contain_text("Sign-in failed: denied")
+    expect(page.locator(_RESULT)).to_contain_text("The sign-in didn't work.")
+    expect(button).to_be_enabled()
     page.unroute_all(behavior="wait")

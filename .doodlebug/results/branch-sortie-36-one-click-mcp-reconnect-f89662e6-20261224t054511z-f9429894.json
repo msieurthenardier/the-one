@@ -1,0 +1,135 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t054511z-f9429894",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "2c47ec2d388867f9ce9cc1fc9f560210bf093381",
+  "tree": "17bd743523d7a481c2bec5b87dd1722328270d63",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T05:45:11Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3a242d16f5a5cd4dc4d69dc118835d5b8823ae4e900c451099969958b1746cfa",
+      "counts": {
+        "cases": 44,
+        "passed": 43,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "95a7d600da737cd6418c4ff7558b30a0ca08ae46d064248218b269c35d794bac",
+        "ids": [
+          "tests/browser/test_flow_studio_library_list.py",
+          "tests/browser/test_ui_mcp_connection_line.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "826d55a5e59bc4aa1314066aff9c224f501b36c6",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_studio_library_list.py",
+      "class": "tests.browser.test_flow_studio_library_list",
+      "case": "test_mcp_save_create_keeps_the_editor_and_its_connect_state[chromium-auth_required]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 9.936,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "826d55a5e59bc4aa1314066aff9c224f501b36c6",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 104,
+    "against": "base",
+    "fingerprint": "826d55a5e59bc4aa1314066aff9c224f501b36c6",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "scripts/ui_capture.py",
+      "the_one/interfaces/web/static/css/studio.css",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-connection-status.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-lifecycle.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-oauth-consent.js",
+      "the_one/interfaces/web/static/js/mcp-error.js",
+      "scripts/run-tests.sh",
+      "tests/browser/_mcp_editor.py",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/agent/_source_index.py",
+      "the_one/db/encryption_corpora.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/mcp_server.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/mcp_agent_test.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/interfaces/web/mcp_sources_api.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/js/areas/studio/library-pane.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-fill.js"
+    ],
+    "total": 104,
+    "unlisted": 82,
+    "withheld": 1
+  }
+}

@@ -1,4 +1,4 @@
-// App.mcpErrorMessage / App.buildMcpError - plain-words MCP connection errors
+// App.mcpErrorMessage / App.buildMcpError / App.buildMcpDetails - plain-words MCP connection errors
 // (M25 F6 DD19). Shared by the agent Tools tab and the Library MCP editor, so they
 // live in their own module (squawk 0128) loaded before both.
 (function () {
@@ -47,8 +47,10 @@
   }
 
   // Builds the headline-plus-details block; callers set the root's testid.
+  // opts.headline replaces the derived headline (a sign-in failure has no exception class).
   function buildMcpError(raw, opts) {
     var msg = mcpErrorMessage(raw, opts);
+    if (opts && opts.headline) msg.headline = opts.headline;
     var root = document.createElement('div');
     root.className = 'mcp-tools-error';
     // WCAG 4.1.3: announced when inserted; each build is a fresh node, so
@@ -61,23 +63,27 @@
     head.className = 'mcp-error-headline';
     head.textContent = msg.headline;
     root.appendChild(head);
-    if (msg.detail.trim()) {
-      var details = document.createElement('details');
-      details.className = 'mcp-error-details';
-      var summary = document.createElement('summary');
-      summary.textContent = 'Technical details';
-      var pre = document.createElement('pre');
-      pre.className = 'mcp-error-raw';
-      pre.setAttribute('data-testid', 'mcp-error-raw');
-      pre.textContent = msg.detail;
-      details.appendChild(summary);
-      details.appendChild(pre);
-      root.appendChild(details);
-    }
+    if (msg.detail.trim()) root.appendChild(buildMcpDetails(msg.detail));
     return root;
+  }
+
+  // The collapsed "Technical details" with a server's own words, as text.
+  function buildMcpDetails(raw) {
+    var details = document.createElement('details');
+    details.className = 'mcp-error-details';
+    var summary = document.createElement('summary');
+    summary.textContent = 'Technical details';
+    var pre = document.createElement('pre');
+    pre.className = 'mcp-error-raw';
+    pre.setAttribute('data-testid', 'mcp-error-raw');
+    pre.textContent = raw;
+    details.appendChild(summary);
+    details.appendChild(pre);
+    return details;
   }
 
   window.App = window.App || {};
   window.App.mcpErrorMessage = mcpErrorMessage;
   window.App.buildMcpError = buildMcpError;
+  window.App.buildMcpDetails = buildMcpDetails;
 })();

@@ -521,7 +521,6 @@ def test_l10_leaving_during_a_session_leaves_the_next_mount_at_rest(
     _fake_open(page)
     page.locator(_RECONNECT).click()
     expect(page.locator(_RESULT)).to_contain_text("Waiting for sign-in…", timeout=8000)
-    expect(page.locator(_RECONNECT)).to_be_disabled()
     _lists.open_item(page, "library/mcp", "hold-leave-b")
     expect(page.locator(".editor-title")).to_have_text("hold-leave-b", timeout=8000)
     _lists.open_item(page, "library/mcp", "hold-leave")

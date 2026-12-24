@@ -1,15 +1,27 @@
-// App.studio.mcpEditor.oauthConsent — the MCP source editor's OAuth sign-in
-// popup (M31 F5 L02, split out of mcp-server-editor.js's handleTestConnection,
-// moved verbatim).
+// App.studio.mcpEditor.oauthConsent — the MCP server page's sign-in: the popup, the sign-in
+// link block and the wait for the token (M31 F5 L02; the end of a sign-in rebuilt in sortie 36).
 //
-// Holds: launchConsentPopup({consentUrl, statusEl, sourceId, settle, rerun}) and
-// what it owns: the status sub-nodes (text, retry, link block), the consent
-// link, the popup, the `message` listener, the token poll and renderRetryUi.
-// `rerun` re-runs the connection test on success, so this module never calls
-// back into connectionStatus.
-// launchConsentPopup registers its session with the mount (args.mount) and
-// returns {cancel, isDone}; cancel stops the poll without closing the popup
-// (M31 F5 L03).
+// launchConsentPopup({consentUrl, signInId, statusEl, sourceId, mount, takeFocus, settle, rerun,
+// showError}) opens the popup and fills statusEl with a status text and the link block.
+//   signInId             the server's name for this sign-in (see "cancelled")
+//   takeFocus            Reconnect had the focus: hand it to the link block
+//   rerun(late)          the token is stored: check the connection again
+//   settle(hadFocus)     the sign-in ended without a token; hadFocus: the focus was in the block
+//   showError(headline, raw)  replaces statusEl's content with an error
+// It registers a session with the mount, which cancels it on a new check, a sign-out and destroy.
+//
+// How a sign-in ends:
+//   signed in   The poll of GET /api/mcp-sources/{id} sees has_access_token. The poll is the only
+//               source of truth: some sign-in pages (Cloudflare's) cut window.opener, so the
+//               callback page's message may never arrive, and a user can finish through the link.
+//   cancelled   The callback page reports access_denied, or the popup was closed: neutral text.
+//               Without a window handle (the desktop app opens the system browser) there is no
+//               message: the poll's cancelled_sign_in_id then names this sign-in.
+//   failed      Any other error the callback page reports, or no token within WAIT_MS.
+// Those cut-off pages also make popup.closed true while the user is still signing in. So a
+// closed popup counts only while this page has the focus (a real close gives it back), for
+// CLOSED_MS. And after a closed popup or a timeout the poll goes on quietly for as long as the
+// server accepts the sign-in: a late token still connects.
 // Exposes: launchConsentPopup.
 (function () {
   'use strict';
@@ -17,240 +29,171 @@
   window.App.studio = window.App.studio || {};
   window.App.studio.mcpEditor = window.App.studio.mcpEditor || {};
 
-  // F9 L1 (vibing follow-up) + F4 L3 popup-loop fix: popup-launch +
-  // close-watcher extracted so both the auto-popup branch (manual
-  // click) and the explicit "Sign in" consent-button branch (auto-run
-  // after create) share one implementation. `consentUrl` is the
-  // auth_required response's URL.
-  //
-  // Close-watcher contract (F4 L3 — fix the Cloudflare-class popup
-  // loop): the backend's /api/oauth/callback page posts a result
-  // message to `window.opener` BEFORE closing. The watcher branches
-  // on the received result rather than blindly re-POSTing /test/connect:
-  //   - 'success' → defensive re-POST with noAutoPopup=true. Phase A
-  //     should now succeed; if the token-exchange race wins we'd loop
-  //     forever without noAutoPopup, so we set it as a guard.
-  //   - 'failed' / 'expired' → render error + "Sign in" retry button.
-  //     The IdP's error_description is surfaced so the operator can
-  //     diagnose. NO re-POST.
-  //   - no message received (the postMessage was blocked, or the user
-  //     never finished) → keep polling for the token to CONSENT_WAIT_MS,
-  //     then render "Sign-in timed out" + retry button. NO re-POST.
-  // One text for the first status text and the popup-closed text (A19): the operator is
-  // waiting for the same thing in both.
   var WAITING_TEXT = 'Waiting for sign-in\u2026';
+  var CANCELLED_TEXT = 'Sign-in was cancelled.';
+  var FAILED_TEXT = "The sign-in didn't work. Choose Reconnect to try again.";
+  var LATE_TEXT = "The sign-in wasn't finished in time. Choose Reconnect to try again.";
 
-  function launchConsentPopup(args) {
-    // The free variables of the old closure inside handleTestConnection, passed
-    // in explicitly: the status panel, the source id, the caller's `settle`, and
-    // `rerun`, a closure over the caller's own arguments that re-runs Phase A (so
-    // this module never names connectionStatus).
-    var consentUrl = args.consentUrl;
-    var statusEl = args.statusEl;
-    var sourceId = args.sourceId;
-    var settle = args.settle;
-    var rerun = args.rerun;
-    // The mount owns the one live session (mcp-editor-lifecycle.js): launching
-    // cancels the previous one and disables Reconnect until this one ends (defect 8).
-    var mount = args.mount;
-    var handle = { cancel: cancel, isDone: function () { return state === 'DONE'; } };
-    if (!mount.alive()) return handle;
-    mount.setSession(handle);
+  // Long enough for a real sign-in (login, second factor, consent page).
+  var WAIT_MS = 120000;
+  var POLL_MS = 500;
+  // The callback page closes itself after a success, perhaps just before the token is stored.
+  var CLOSED_MS = 2000;
+  // The server drops a pending sign-in after 10 minutes (oauth/_state.py, _TTL_SECONDS).
+  var LATE_MS = 600000;
+  var LATE_POLL_MS = 2000;
+  // The sign-in service's own words, shown under Technical details.
+  var DETAIL_MAX = 500;
 
-    // Sortie 04 DD1/DD2: the status panel (testid mcp-connection-result, on the
-    // outer element) gets a status-text child, a retry area and the sign-in
-    // link block, so the text updates below never wipe the link. A fresh
-    // launch (including the retry "Sign in") rebuilds all three.
-    // takeFocus: the line's button that led here (Sign in, hidden now, or Reconnect, held
-    // while the sign-in is awaited) had focus.
-    var focusWasInStatus = !!args.takeFocus || !!(document.activeElement &&
-      statusEl.contains(document.activeElement));
-    statusEl.replaceChildren();
-    var textEl = document.createElement('span');
-    textEl.className = 'mcp-consent-status-text';
-    textEl.setAttribute('role', 'status');
-    var retryEl = document.createElement('span');
-    retryEl.className = 'mcp-consent-retry';
-    retryEl.setAttribute('role', 'status');
-    var blockEl = document.createElement('div');
-    blockEl.className = 'mcp-consent-block';
-    statusEl.appendChild(textEl);
-    statusEl.appendChild(retryEl);
-    statusEl.appendChild(blockEl);
-    blockEl.appendChild(App.ui.consentLink.build(consentUrl, {
-      surface: 'mcp',
-      sourceName: (document.getElementById('mf-name') || {}).value || '',
-    }));
-    if (focusWasInStatus) {
-      var landing = App.ui.consentLink.focusTarget(blockEl);
-      if (landing) landing.focus();
-    }
+  function clip(text) {
+    var s = String(text || '').trim();
+    return s.length > DETAIL_MAX ? s.slice(0, DETAIL_MAX) + '\u2026' : s;
+  }
 
-    var popupW = 600;
-    var popupH = 700;
+  function openPopup(url) {
+    if (!App.ui.consentLink.isSafeUrl(url)) return null;
+    var w = 600;
+    var h = 700;
     var parentX = window.screenX !== undefined ? window.screenX : window.screenLeft;
     var parentY = window.screenY !== undefined ? window.screenY : window.screenTop;
     var parentW = window.outerWidth || window.innerWidth || screen.width;
     var parentH = window.outerHeight || window.innerHeight || screen.height;
-    var popupLeft = parentX + Math.max(0, (parentW - popupW) / 2);
-    var popupTop = parentY + Math.max(0, (parentH - popupH) / 2);
-    var features = (
-      'width=' + popupW + ',height=' + popupH +
-      ',left=' + Math.round(popupLeft) +
-      ',top=' + Math.round(popupTop)
-    );
-    // A null from window.open is NOT a failure: the desktop webview always
-    // returns null (it hands the URL to the system browser), and a real
-    // popup blocker leaves the link block as the way in. Either way keep
-    // waiting for the token. Every use of the handle below is null-guarded.
-    var popup = App.ui.consentLink.isSafeUrl(consentUrl)
-      ? window.open(consentUrl, 'mcp-oauth-consent', features) : null;
-    function popupClosed() {
-      try { return !!popup && popup.closed; } catch (e) { return false; }
-    }
-    function closePopup() {
-      try { if (popup && !popup.closed) popup.close(); } catch (e) { /* */ }
-    }
-    // F4 L3 — postMessage-independent polling. Earlier iterations
-    // gated polling on a `success` postMessage from /oauth/callback,
-    // but Cloudflare's OAuth page sets COOP (or similar) which severs
-    // `window.opener` across the cross-origin navigation chain. By
-    // the time the popup is back on loopback, opener is null and the
-    // postMessage silently no-ops — polling never starts, popup
-    // closes, UI shows "did not complete" even though OAuth succeeded.
-    //
-    // Decoupled design: poll `GET /api/mcp-sources/{id}` for
-    // `has_access_token: true` from the moment the block shows. Polling
-    // is the source of truth for success, whether or not a popup exists
-    // or closes (sortie 04: a user can finish through the link after
-    // closing the popup). postMessage demotes to a fast-fail signal
-    // for failed/expired (short-circuits the wait to give the
-    // operator the IdP's error text immediately).
-    //
-    // States:
-    //   POLLING — checking for tokens, up to CONSENT_WAIT_MS.
-    //   DONE    — final action taken (re-POST or retry-UI). Idempotent.
-    var state = 'POLLING';
+    var popup = window.open(url, 'mcp-oauth-consent',
+      'width=' + w + ',height=' + h +
+      ',left=' + Math.round(parentX + Math.max(0, (parentW - w) / 2)) +
+      ',top=' + Math.round(parentY + Math.max(0, (parentH - h) / 2)));
+    // No window is NOT a failure: the desktop webview hands the URL to the system browser and
+    // returns null, and a popup blocker returns null or a window that is closed already. The
+    // link block is then the way in.
+    return popup && !popup.closed ? popup : null;
+  }
+
+  function launchConsentPopup(args) {
+    var statusEl = args.statusEl;
+    var mount = args.mount;
+    // WAITING: the block shows. LATE: the page said how it ended, and only the quiet poll runs.
+    // DONE: nothing runs.
+    var state = 'WAITING';
+    if (!mount.alive()) return;
+    // Launching cancels the previous session (mcp-editor-lifecycle.js).
+    mount.setSession({ cancel: cancel });
+
+    var textEl = document.createElement('span');
+    textEl.setAttribute('role', 'status');
+    var blockEl = App.ui.consentLink.build(args.consentUrl, {
+      surface: 'mcp',
+      sourceName: (document.getElementById('mf-name') || {}).value || ''
+    });
+    statusEl.replaceChildren(textEl, blockEl);
+    if (args.takeFocus) App.ui.consentLink.focusTarget(blockEl).focus();
+    // The live region is in the page empty; its first text goes in on the next tick, so
+    // assistive tech sees a change rather than a new node.
+    var textTimer = setTimeout(function () { textEl.textContent = WAITING_TEXT; }, 0);
+
+    var popup = openPopup(args.consentUrl);
+    var startedAt = Date.now();
+    var closedAt = null; // since when the popup is closed and this page has the focus
+    var approved = false; // the callback page reported a success: the token is on its way
+    var refusedBefore = false; // the previous poll already said cancelled
     var pollTimer = null;
-    var textTimer = null;
-    var pollAttempts = 0;
-    // Overall consent-wait ceiling: 2 minutes, long enough for a real
-    // sign-in (IdP login, MFA, consent screen). The server-side pending
-    // flow lives 10 minutes (_TTL_SECONDS), so this stays inside it.
-    var CONSENT_WAIT_MS = 120000;
-    var POLL_INTERVAL_MS = 500;
-    var maxPollAttempts = CONSENT_WAIT_MS / POLL_INTERVAL_MS; // 240
 
-    function cleanup() {
-      if (pollTimer) clearInterval(pollTimer);
-      if (textTimer) clearTimeout(textTimer);
-      window.removeEventListener('message', onOAuthMessage);
+    function stop() {
+      clearInterval(pollTimer);
+      clearTimeout(textTimer);
+      window.removeEventListener('message', onMessage);
     }
 
-    // Idempotent. Stops the poll, the listener and the delayed first status write,
-    // and never calls rerun, settle or a finalize writer. It does not close the
-    // popup: a sign-in the operator is finishing in the browser still lands on
-    // the server.
+    // Idempotent. It does not close the popup: a sign-in the user is finishing there still
+    // lands on the server.
     function cancel() {
-      if (state === 'DONE') return;
       state = 'DONE';
-      cleanup();
-      mount.endSession(handle);
+      stop();
     }
 
-    function finalize(action) {
-      if (state === 'DONE') return;
-      state = 'DONE';
-      cleanup();
-      mount.endSession(handle);
-      action();
+    function closePopup() {
+      if (popup && !popup.closed) popup.close();
     }
 
-    function renderRetryUi(headerText) {
-      // The link's URL is dead once the flow failed/expired/timed out.
-      var focusWasInBlock = blockEl.contains(document.activeElement);
-      blockEl.replaceChildren();
-      textEl.textContent = '';
-      retryEl.replaceChildren();
-      var msg = document.createElement('span');
-      msg.className = 'mcp-tools-error';
-      msg.textContent = headerText + ' ';
-      retryEl.appendChild(msg);
-      var retryBtn = App.ui.button({
-        label: 'Sign in', testid: 'mcp-consent-btn',
-        onClick: function () { launchConsentPopup(args); }
-      });
-      retryEl.appendChild(retryBtn);
-      if (focusWasInBlock) retryBtn.focus();
+    // The sign-in ended without a token. watch: one may still come.
+    function end(show, watch) {
+      stop();
+      state = watch ? 'LATE' : 'DONE';
+      var hadFocus = statusEl.contains(document.activeElement);
+      blockEl.remove();
+      show();
+      args.settle(hadFocus);
+      if (watch) poll(LATE_POLL_MS);
     }
 
-    function onOAuthMessage(evt) {
-      if (state === 'DONE') return;
-      if (evt.origin !== window.location.origin) return;
+    function showCancelled() { textEl.textContent = CANCELLED_TEXT; }
+
+    function onMessage(evt) {
       var d = evt.data;
-      if (!d || typeof d !== 'object') return;
-      if (d.type !== 'mcp-oauth-result') return;
-      // success status is informational only — polling owns that
-      // transition. failed/expired short-circuit to retry so the
-      // operator sees the IdP's error without waiting out the poll.
-      if (d.status === 'failed') {
-        var failMsg = d.description || d.error || 'sign-in failed';
-        finalize(function () {
-          closePopup();
-          renderRetryUi('✗ Sign-in failed: ' + failMsg + '.');
-          settle();
+      if (evt.origin !== window.location.origin || !d || d.type !== 'mcp-oauth-result') return;
+      if (d.status === 'success') {
+        approved = true;
+      } else if (d.status === 'failed' && d.error === 'access_denied') {
+        closePopup();
+        end(function () {
+          showCancelled();
+          // Some services also answer access_denied for a refusal of their own, and say why.
+          var why = clip(d.description);
+          if (why) statusEl.appendChild(window.App.buildMcpDetails(why));
+        });
+      } else if (d.status === 'failed') {
+        closePopup();
+        end(function () {
+          args.showError(FAILED_TEXT, clip([d.error, d.description].filter(Boolean).join(': ')));
         });
       } else if (d.status === 'expired') {
-        finalize(function () {
-          closePopup();
-          renderRetryUi('✗ Sign-in window expired.');
-          settle();
-        });
+        closePopup();
+        end(function () { args.showError(LATE_TEXT, ''); });
       }
     }
-    window.addEventListener('message', onOAuthMessage);
 
-    // The live region (textEl) is in the DOM empty; its first text goes in on
-    // the next tick so assistive tech sees the change rather than a new node.
-    textTimer = setTimeout(function () {
-      if (state === 'POLLING' && !textEl.textContent) textEl.textContent = WAITING_TEXT;
-    }, 0);
+    function noToken(refused) {
+      var now = Date.now();
+      // The second poll in a row: a callback page that can send its message, which also says
+      // why, has done so by then.
+      if (refused && refusedBefore) {
+        closePopup();
+        if (state === 'LATE') cancel(); // no token can come any more
+        else end(showCancelled);
+        return;
+      }
+      refusedBefore = refused;
+      if (state === 'LATE') {
+        if (now - startedAt >= LATE_MS) cancel();
+      } else if (closedAt !== null && now - closedAt >= CLOSED_MS) {
+        end(showCancelled, true);
+      } else if (now - startedAt >= WAIT_MS) {
+        end(function () { args.showError(LATE_TEXT, ''); }, true);
+      }
+    }
 
-    pollTimer = setInterval(function () {
-      if (state === 'DONE') return;
+    function poll(everyMs) {
+      pollTimer = setInterval(function () {
+        var gone = popup && popup.closed && !approved && document.hasFocus();
+        closedAt = gone ? closedAt || Date.now() : null;
+        fetch('/api/mcp-sources/' + encodeURIComponent(args.sourceId))
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (src) {
+            if (state === 'DONE') return;
+            if (!src || src.has_access_token !== true) {
+              noToken(!!(src && args.signInId && src.cancelled_sign_in_id === args.signInId));
+              return;
+            }
+            var late = state === 'LATE';
+            cancel();
+            closePopup();
+            args.rerun(late);
+          })
+          .catch(function () { /* transient fetch error; the next tick retries */ });
+      }, everyMs);
+    }
 
-      // A popup that closed while we still wait only changes the wording:
-      // the token can still land through the link.
-      if (popupClosed()) textEl.textContent = WAITING_TEXT;
-
-      pollAttempts++;
-
-      fetch('/api/mcp-sources/' + encodeURIComponent(sourceId))
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (src) {
-          if (state === 'DONE') return;
-          if (src && src.has_access_token === true) {
-            finalize(function () {
-              closePopup();
-              // Phase A re-POST (it rewrites the whole panel, so the link
-              // block goes with it). noAutoPopup defensive — if something
-              // weird leaves Phase A still failing, retry UI surfaces
-              // instead of looping.
-              rerun();
-            });
-            return;
-          }
-          if (pollAttempts >= maxPollAttempts) {
-            finalize(function () {
-              renderRetryUi('Sign-in timed out — tokens did not persist within '
-                + (CONSENT_WAIT_MS / 1000) + 's.');
-              settle();
-            });
-          }
-        })
-        .catch(function () { /* transient fetch error; next tick retries */ });
-    }, POLL_INTERVAL_MS);
-    return handle;
+    window.addEventListener('message', onMessage);
+    poll(POLL_MS);
   }
 
   window.App.studio.mcpEditor.oauthConsent = {

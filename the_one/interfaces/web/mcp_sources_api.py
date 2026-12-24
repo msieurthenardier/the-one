@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from the_one.mcp import service as mcp_service
 from the_one.mcp._era import forget_era
+from the_one.mcp.oauth import _state as oauth_state
 from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS as _OAUTH_MANAGED_SECRET_KEYS
 from the_one.self_configuration import manage as self_configuration_manage
 
@@ -116,7 +117,9 @@ async def get_mcp_source(source_id: str) -> dict[str, Any]:
         source = await repo.get(source_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"MCP source not found: {source_id}")
-    return _mcp_source_response(source)
+    # Read by the page's sign-in poll; compared with test/connect's ``sign_in_id``.
+    cancelled = oauth_state.cancelled_sign_in_id(source_id)
+    return {**_mcp_source_response(source), "cancelled_sign_in_id": cancelled}
 
 
 @router.post("/mcp-sources", status_code=201)

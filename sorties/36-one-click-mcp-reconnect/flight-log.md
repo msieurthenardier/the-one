@@ -3,7 +3,7 @@
 **Sortie**: [flight.md](flight.md)
 
 ## Summary
-Legs 1 and 2 are completed and reviewed. The review's fixes are in and the gate after them passed. Next: the HAT.
+All three legs are completed. The operator passed the HAT after one change: the Sign in buttons went, and a cancelled sign-in is no longer an error. Three gates passed. Next: the debrief.
 
 ---
 
@@ -135,6 +135,61 @@ Not in this pass, logged as squawks: 0553 (the agent Test's unguarded cache writ
 
 ---
 
+## HAT
+
+### Feedback 1: cancelling a sign-in
+The operator cancelled on the consent page and saw "Sign-in needed [Reconnect]" with a red "✗ Sign-in failed: access_denied. [Sign in]" below. "not signing in on oauth is a weird experience when you cancel. we dont need that sign in button, reconnect covers it." And: "be sure to ask the developer to remove the dead code, not just the button."
+
+**Changed** (page only, no Python):
+- Both Sign in buttons are gone. Reconnect is the only control that starts a sign-in, always with a fresh address. After a save the line says "Sign-in needed" and no window opens.
+- A cancel shows "Sign-in was cancelled." in neutral text, announced once. The line stays "Sign-in needed" and the focus goes to Reconnect.
+- **A closed sign-in window ends the same way after about 2 s.** Before, the page waited 2 minutes with Reconnect held. Some sign-in pages make the window look closed while it is open, so it counts only while this page has the focus, and never after a reported success. The page then looks for a late token every 2 s, up to the server's 10 minutes, and connects if one comes.
+- Other failures: "The sign-in didn't work. Choose Reconnect to try again.", with the code under Technical details. Expired or 2 minutes without a token: "The sign-in wasn't finished in time. ...". A late token is accepted after the 2 minutes too.
+- "Sign-in needed" is no longer written between "Connecting…" and "Connected" after a first sign-in.
+- Squawk 0554, both halves: no retry with a used address, and "Waiting for sign-in…" is written once.
+
+**Removed with the buttons**: the test ids `mcp-sign-in-btn` and `mcp-consent-btn`, the stored consent address and its click handler, the retry area and relaunch, the focus handovers, three class names nothing styled, their registry rows and test code.
+
+**Kept**: `noAutoPopup` (a check without a click must not open a window), `settle` and `rerun` (how a sign-in ends), `App.ui.consentLink` (also the chat and the provider page). The chat has its own sign-in code (`areas/chat/sign-in.js`) and the agent Tools tab its own message; neither used the changed module.
+
+**Checked against real pages** on a scratch instance: cancel, closed window, a sign-in page that cuts the tie to its window, and Chromium with its popup blocker on. The window opens when the server answers within 4 s; at 6 s Chromium blocks it, the link stays, and the sign-in works through it. Not checked in a real browser: the focus rule, because the test browser always reports focus.
+
+**Falsified** in a copy of the tree (each named test failed in both engines): the cancel, the closed window, the late token, the focus rule, the reported success, a window that is closed at once, the stale "Sign-in needed", the repeated text, the focus handover.
+
+**Limits**
+- Some services answer `access_denied` for a refusal by policy, not a cancel. The page says "cancelled" then too; since pass 2 the service's explanation is under Technical details.
+- The desktop app signs in through the system browser, so the page has no window to watch and gets no message. Pass 1 missed this: after a cancel there, Reconnect was held for 2 minutes. Pass 2 frees Reconnect and shows the cancel. Still unknown there: a browser tab that was only closed (the page waits its 2 minutes, with Reconnect usable), and the service's explanation, which only the browser tab shows.
+
+### Pass 2: the desktop app, and the reviewers' points
+The operator passed the rest of the checklist ("all good other than" the cancelled sign-in). **Python changed**: a running copy needs a restart for the desktop cancel; until then its page behaves as before that change.
+
+**Changed**
+- **Reconnect is held only while a check or a save runs, or the form has unsaved changes**, no longer while a sign-in waits. A click ends the wait and starts over with a fresh address, in the browser too. The session bookkeeping that held it is removed (`sessionActive`, `endSession`, `onSessionChange`, `isDone`).
+- **A cancel in the system browser reaches the page.** `test/connect` answers a `sign_in_id` (a digest of the sign-in's state), the callback remembers it in memory on `access_denied`, and the server record the page already polls returns it as `cancelled_sign_in_id`. No new route, nothing in the database. The cancel of an older sign-in is ignored.
+- A refusal's `error_description` is shown under Technical details, as text, at most 500 characters; no box without one. The same limit applies to other sign-in failures.
+- A token that arrives late no longer moves the focus.
+
+**Tests**: the desktop case without a window (starting over, the cancel, an older sign-in's cancel), the refusal's reason, the late focus, and the late watch stopping on Reconnect, Sign out, leaving the page and a late cancel; on the server, which sign-in the record names.
+
+**Falsified** in a copy of the tree, both engines: each of those four stops, Reconnect held again, the poll's cancel ignored, not matched to its sign-in, without the guard for a missing id, or ended by the first poll, the late focus, the length limit, the reason as markup, the empty box.
+
+**Checked on a scratch instance** with the real server and no window handle: Reconnect twice gives two addresses, a cancel of the first is ignored, a cancel of the second shows within 1 s, and the next sign-in connects. Not checked in the desktop app itself.
+
+**Seen**: `test_a_failed_reconnect_keeps_the_tools_and_survives_reopen` failed once because it ran across midnight (its "last connected" then has a date). It passed when run again; not changed.
+
+**Runs**: the connection line file 62 passed (both engines); the editor, Library list, Tools tab and GleepGlorp MCP browser files 206 passed and the one midnight failure; MCP, OAuth and guard unit files 1503 passed.
+
+**Gate after both HAT passes**: passed. Unit 14946 passed, 17 skipped; browser 100 passed; load before it 5.02. Tree fingerprint before and after: `3aecaef7500629b563b0656d757a0d043f01f44a15c2355aa2bbacc430898743`.
+- `standard gate: warning: cap: skipped 2 item(s) of ranked (ranked:32): 1 slot(s) left`
+- `standard gate: capped: 100 item(s) of at most 100 (floor 38, edited 20, ranked 42)`
+- `standard gate: left out: edited 51 function(s) over the 20 limit, ranked 236 file(s) not reached of 268`
+- `standard gate: engines: chromium,webkit (engine harness changed: pyproject.toml, scripts/run-tests.sh, uv.lock)`
+- `standard gate: query: On the MCP server page the Sign in buttons are gone and Reconnect is the only way to start a sign-in; a cancelled or closed sign-in window shows a plain message, Reconnect stays usable while a sign-in waits, and a sign-in that finishes late still connects.`
+- `standard gate: ranked: doodlebug 0.7.0 (fused), 268 files ranked, 5 without vectors`
+- `standard gate: ran 100 browser test item(s) (floor 38, edited 20, ranked 42); nothing more to run`
+
+---
+
 ## Decisions
 
 - **The access token is compared too when a refused sign-in is cleared.** DD5 leaves the sign-in out of the comparison, so an outdated check could still clear a newer sign-in on an unchanged row. In that case the check answers with an error and keeps the sign-in.
@@ -145,7 +200,7 @@ Not in this pass, logged as squawks: 0553 (the agent Test's unguarded cache writ
 - **A probe that fails on a server known to be open** goes on to the connect, whose error names the reason. Otherwise the error would be less clear than today ("connection probe failed").
 - **A changed server drops the whole `_cache`**, not a list of keys.
 - Leg 2: **the hook for a passing outage is `TheOneOAuthClientProvider`**. The library has none: it clears its tokens and asks for a sign-in whatever stopped the renewal. The provider watches the renewal's answer and the client turns a passing reason into a connection error.
-- Leg 2: **the Sign in button on the line has its own test id** (`mcp-sign-in-btn`). `mcp-consent-btn` stays the retry in the sign-in block, so no id is on the page twice.
+- Leg 2: **the Sign in button on the line has its own test id** (`mcp-sign-in-btn`). `mcp-consent-btn` stays the retry in the sign-in block, so no id is on the page twice. (Both removed in the HAT.)
 - Leg 2: **a page reopened during a check reads the record again** when the check ends. Without it the new page would keep showing the old state.
 - Leg 2: **`MCPClient.record_era` stays.** The leg's "`record_era` is gone" is about the route, which no longer decides it from a body; the check still records the protocol itself (DD5).
 
@@ -185,4 +240,9 @@ Not in this pass, logged as squawks: 0553 (the agent Test's unguarded cache writ
 - 2026-12-24: The passing outage of a sign-in server was moved from leg 1's anomalies into leg 2: a check on every save would have made it sign the user out more often.
 - 2026-12-24: Review round 2, cause: the accessibility review blocked on a failed check request that was not announced. Older faults went to squawks 0553 and 0554.
 - 2026-12-24: Both reviewers confirmed the fixes. Accepted as they are: a failed check request is heard twice (the line, then the reason); a sign-in server that answers 403 or 404 during an outage still clears the sign-in; the second gate's query did not name the held Reconnect button or Sign out's focus (both have their own tests, run in that pass).
+- 2026-12-24: HAT. Cancel passed on the first fix. The operator accepted closing the sign-in window as it is ("a little awkward, but I dont know how to make it better right now"). They had not seen pass 2, which keeps Reconnect usable during the wait.
+- 2026-12-24: The operator's "we dont need that sign in button, reconnect covers it" was about the button in the sign-in block. The Flight Director applied it to the one on the status line too, and told the operator.
+- 2026-12-24: The desktop app itself was not tried: its case (no window handle) was tested with a stub and on a scratch server.
+- 2026-12-24: The midnight failure is squawk 0555.
+- 2026-12-24: The code reviewer confirmed pass 2. Left as they are, so the tree stays the one the gate tested: a deleted server's last cancelled sign-in id stays in memory until the app restarts; a comment at `tests/browser/test_flow_studio_mcp_editor_reconnect.py:188` may still say that Reconnect is held during a sign-in (fix it with 0555).
 - 2026-12-24: Found while planning: a changed server address keeps the old server's access token and sends it to the new address (DD7).

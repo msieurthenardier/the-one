@@ -47,7 +47,6 @@ def test_http_only_rule_is_shared_by_every_open_site() -> None:
     chat = (STATIC / "js/areas/chat/sign-in.js").read_text()
     editor = (STATIC / "js/areas/studio/mcp-oauth-consent.js").read_text()
     assert chat.count("isSafeUrl(") >= 2 and chat.count("consentSafe") >= 3
-    assert "isSafeUrl(consentUrl)" in editor
-    body = editor[editor.index("function launchConsentPopup") :]
-    body = body[: body.index("function onOAuthMessage")]
-    assert "innerHTML" not in body
+    assert editor.index("isSafeUrl(url)") < editor.index("window.open(url")
+    assert editor.count("window.open(") == 1
+    assert "innerHTML" not in editor

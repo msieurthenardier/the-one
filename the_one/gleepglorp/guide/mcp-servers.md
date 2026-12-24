@@ -30,7 +30,7 @@ The app connects each time you save a server. The Connection section shows **Con
 
 - **Reconnect** connects again and loads the server's tools. With unsaved changes, save instead: that reconnects too.
 - If the server can't be reached, its last tools list stays and you stay signed in.
-- If a sign-in is needed, **Reconnect** opens a sign-in window. After a save, choose **Sign in**. If no window opens, use **Open sign-in page**.
+- If a sign-in is needed, **Reconnect** opens a sign-in window, also after a save. If no window opens, use **Open sign-in page**.
 - If the app says the server rejected the configured credentials, check the headers.
 - **Sign out** shows when you are signed in. It also clears the tools list.
 - Changing a server's address or type signs you out.

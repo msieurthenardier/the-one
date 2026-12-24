@@ -1,6 +1,6 @@
 # Sortie: One-click MCP reconnect
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,10 @@ MCP servers connect when the user saves them, one Reconnect button does the rest
 Sortie 34 held `mcp` at 2.3.0 because 2.4 stops renewing sign-ins the way we store them. While planning the update, the operator asked for a simpler page: resetting a connection takes Forget tools list and then Test, and a saved change does not connect (2026-12-24).
 
 ### Success Criteria
-- [ ] **One button.** Reconnect replaces Test, Forget tools list and Reset connection on the MCP server page. It starts fresh, connects and loads the new tools list. A sign-in, if needed, comes up in the same step.
-- [ ] **Saving connects.** Every save of an MCP server on its page reconnects it and shows the result.
-- [ ] **Current library.** The app runs on `mcp` 2.4.0. New sign-ins survive a restart and the end of their access. Connection errors are as clear as today.
-- [ ] **MCP logo.** It replaces the generic server icon where the app shows MCP servers.
+- [x] **One button.** Reconnect replaces Test, Forget tools list and Reset connection on the MCP server page. It starts fresh, connects and loads the new tools list. A sign-in, if needed, comes up in the same step.
+- [x] **Saving connects.** Every save of an MCP server on its page reconnects it and shows the result.
+- [x] **Current library.** The app runs on `mcp` 2.4.0. New sign-ins survive a restart and the end of their access. Connection errors are as clear as today.
+- [x] **MCP logo.** It replaces the generic server icon where the app shows MCP servers.
 
 ### Constraints
 - A saved sign-in is never sent to a server other than the one it was made for.
@@ -46,8 +46,9 @@ Move `mcp` to 2.4.0 with its two new sign-in fields stored, and rebuild the MCP 
 | When | The line shows |
 |---|---|
 | A save or Reconnect is running | `Connecting…`; Reconnect disabled |
-| Sign-in needed after Reconnect | the sign-in window opens |
-| Sign-in needed after a save | `Sign-in needed` and a **Sign in** button |
+| Sign-in needed after Reconnect | the sign-in window opens; Reconnect stays usable and starts over (changed in the HAT) |
+| Sign-in needed after a save | `Sign-in needed`; Reconnect opens the sign-in window (changed in the HAT: no Sign in button) |
+| Sign-in cancelled, or its window closed | `Sign-in needed`, with "Sign-in was cancelled." below (changed in the HAT) |
 | Failed | `Couldn't connect · last connected 3:42 PM`, with the reason below |
 | Unsaved changes | Reconnect disabled, with the note "Save to reconnect" |
 | Not signed in | no Sign out |
@@ -131,7 +132,7 @@ Leg 1 changes the library and the server side and leaves the page working as it 
 ### Legs
 - [x] `library-and-connect` - DD1, DD2, DD3, DD4 (except the body), DD5 server side, DD7. High risk: sign-in storage and what gets sent where.
 - [x] `one-reconnect-button` - DD4's body removal, DD5 page side, DD6, DD8, DD9, DD10. High risk: state changes on a page with overlapping requests.
-- [ ] `hat-reconnect` (chosen by the operator) - the operator walks the page on a scratch instance.
+- [x] `hat-reconnect` (chosen by the operator) - the operator walks the page on a scratch instance.
 
 ---
 

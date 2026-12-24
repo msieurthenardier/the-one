@@ -579,11 +579,10 @@ factory test id option.
 | `mcp-args-move-down` | studio | A row's Move down button, "Move argument {n} down" (sortie 18 L02) |
 | `mcp-args-remove` | studio | A row's Remove button, "Remove argument {n}" (sortie 18 L02) |
 | `mcp-args-add-row-btn` | studio | The Arguments table's "+ Add row" button (sortie 18 L02) |
-| `mcp-connection-error` | studio | The connection check's error block (plain headline, raw text under Technical details) in the result area; its headline follows the transport (M31 F5 L08b, A18) |
+| `mcp-connection-error` | studio | The connection check's error block (plain headline, raw text under Technical details) in the result area; its headline follows the transport (M31 F5 L08b, A18). Also a failed or late sign-in's (sortie 36) |
 | `mcp-connection-led` | studio | The status line's LED, decorative (`aria-hidden`); the line's words carry the state (M31 F5 L08b) |
 | `mcp-connection-status` | studio | The Connection section's status line (`App.ui.status`; `data-state` is the LED state, `data-mcp-state` is `App.usage.mcpState`'s state), with the words from `App.usage.mcpStateLabel`: "Connected · checked 3:42 PM", "Not connected", "Couldn't connect" (plus " · last connected …"), "Sign-in needed" (M31 F5 L08b, A6, A9); "Connecting…" (`data-mcp-state="connecting"`) while a check runs; the page's one live region for the connection (sortie 36) |
-| `mcp-connection-result` | studio | The area directly after the status line, in the Connection section: the reason of a failure or the sign-in block; empty and hidden at rest and after a success (M31 F5 L08b, A8; `mcp-test-status` before sortie 36) |
-| `mcp-consent-btn` | studio | The "Sign in" button in the result area that tries a failed, expired or timed-out sign-in again |
+| `mcp-connection-result` | studio | The area directly after the status line, in the Connection section: the reason of a failure, the sign-in block, or "Sign-in was cancelled."; empty and hidden at rest and after a success (M31 F5 L08b, A8; `mcp-test-status` before sortie 36) |
 | `mcp-error-raw` | studio | |
 | `mcp-empty-state` | studio | |
 | `mcp-env-headers-section` | studio | The "Environment variables" / "Headers" `App.ui.section`; hidden while a create form has no type (M31 F5 L06, L07) |
@@ -612,9 +611,8 @@ factory test id option.
 | `agent-tools-mcp-section` | studio | the Tools tab's "MCP servers" `App.ui.section` |
 | `agent-tools-mcp-host` | studio | the host div `renderMcpsTab` fills inside it |
 | `mcp-editor-subtitle` | studio | The MCP editor header's subtitle (`editorShell` `subtitleTestid`): "{type label} · {command or URL}", the type label alone without a detail, the raw type for a legacy row; absent on the create form; follows an edit Save (M31 F5 L10, A4, defect 12) |
-| `mcp-reconnect-btn` | studio | "Reconnect", on the status line of a saved stdio or streamable-HTTP server; `aria-disabled`, still focusable, while a check runs, a sign-in is awaited, a save runs or the form has unsaved changes (sortie 36) |
+| `mcp-reconnect-btn` | studio | "Reconnect", on the status line of a saved stdio or streamable-HTTP server; the only control that starts a sign-in; `aria-disabled`, still focusable, while a check or a save runs or the form has unsaved changes, not while a sign-in waits (sortie 36) |
 | `mcp-reconnect-note` | studio | "Save to reconnect", beside Reconnect and its accessible description while the form has unsaved changes (sortie 36) |
-| `mcp-sign-in-btn` | studio | "Sign in", on the status line after a check nobody clicked for (a save, a create, an approved change) found that a sign-in is needed (sortie 36) |
 | `mcp-sign-out-btn` | studio | "Sign out" (armed "Sign out?"), on the status line, only while signed in (`has_access_token`); patches in place, disabled while a save runs (sortie 36) |
 | `mcp-tool-description` | studio | A tool's full description in its body; shown only when it is longer than the summary's cut (or has line breaks, or is empty: "No description provided.") (M31 F5 L09, A15) |
 | `mcp-tool-item` | studio | One tool's bordered `App.ui.disclosure` in the Tools list (on the `<details>`) (M31 F5 L09, A15) |

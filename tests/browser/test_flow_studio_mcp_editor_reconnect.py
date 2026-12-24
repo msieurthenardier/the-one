@@ -40,7 +40,6 @@ pytestmark = pytest.mark.browser
 _NAME = '[data-field="name"]'
 _URL = '[data-field="url"]'
 _NOTE = '[data-testid="mcp-reconnect-note"]'
-_SIGN_IN = '[data-testid="mcp-sign-in-btn"]'
 _ITEMS = '[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]'
 _AUTH = {"status": "auth_required", "consent_url": _CONSENT_URL}
 _FAILED = {"status": "error", "error": "MCPConnectionError: refused"}
@@ -157,7 +156,7 @@ def test_a_refused_save_starts_no_check(app_clean: str, page: Page) -> None:
 # ── A sign-in after a save, and after Reconnect ──────────────────────
 
 
-def test_a_save_that_needs_a_sign_in_shows_the_button_and_opens_nothing(
+def test_a_save_that_needs_a_sign_in_opens_nothing_until_reconnect(
     app_clean: str, page: Page
 ) -> None:
     sid = _seed_state(app_clean, "save-signin")
@@ -168,15 +167,12 @@ def test_a_save_that_needs_a_sign_in_shows_the_button_and_opens_nothing(
     )
     page.locator(_NAME).fill("save-signin-2")
     _save_edit(page)
-    sign_in = page.locator(_SIGN_IN)
-    expect(sign_in).to_be_visible(timeout=8000)
-    expect(page.locator(_STATUS)).to_have_text("Sign-in needed")
+    expect(page.locator(_STATUS)).to_have_text("Sign-in needed", timeout=8000)
     expect(page.locator(_RECONNECT)).to_be_enabled()
     assert page.evaluate("() => window.__opens") == 0
-    sign_in.focus()
+    page.locator(_RECONNECT).focus()
     page.keyboard.press("Enter")
     expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused(timeout=8000)
-    expect(sign_in).to_be_hidden()
     assert page.evaluate("() => window.__opens") == 1
     page.unroute_all(behavior="wait")
 
@@ -191,7 +187,6 @@ def test_a_click_that_needs_a_sign_in_opens_the_window(app_clean: str, page: Pag
     page.locator(_RECONNECT).click()
     # Reconnect is held while the sign-in is awaited: its focus goes to the way in.
     expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused(timeout=8000)
-    expect(page.locator(_SIGN_IN)).to_be_hidden()
     assert page.evaluate("() => window.__opens") == 1
     page.unroute_all(behavior="wait")
 
@@ -265,7 +260,6 @@ def test_a_save_during_a_check_starts_over_and_the_old_answer_does_nothing(
     expect(page.locator(_ITEMS).first).to_contain_text("new-a")
     expect(page.locator(_STATUS)).to_contain_text("Connected · checked")
     expect(page.locator(_RESULT)).to_be_hidden()
-    expect(page.locator(_SIGN_IN)).to_be_hidden()
     expect(page.locator(_RECONNECT)).to_be_enabled()
     expect(name).to_be_focused()
     assert page.evaluate("() => window.__opens") == 0

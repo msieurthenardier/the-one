@@ -49,10 +49,12 @@ async def _clean_state():
     await _pool._clear_for_test()
     _era._clear_for_test()
     _state._pending.clear()
+    _state._cancelled.clear()
     yield
     await _pool._clear_for_test()
     _era._clear_for_test()
     _state._pending.clear()
+    _state._cancelled.clear()
 
 
 @pytest.fixture
@@ -497,6 +499,25 @@ async def test_a_change_just_before_the_sign_in_starts_none(world, monkeypatch) 
         monkeypatch.setattr(_pool, "_evict_all_for_source", closing)
         assert (await world.c.post(CHECK)).json()["status"] == "superseded"
         assert stub.registrations == [] and _state._pending == {}
+
+
+@pytest.mark.parametrize("error", ["access_denied", "server_error"])
+async def test_the_server_record_names_the_cancelled_sign_in(world, error: str) -> None:
+    """The desktop app gets no message from the callback page: the page's poll learns it here."""
+    with OAuthASStub() as stub:
+        await _seed(world, stub.base_url)
+        answers = [(await world.c.post(CHECK)).json() for _ in range(2)]
+        ids = [a["sign_in_id"] for a in answers]
+        states = [parse_qs(urlsplit(a["consent_url"]).query)["state"][0] for a in answers]
+        assert ids[0] != ids[1]
+        assert (await world.c.get(URL)).json()["cancelled_sign_in_id"] is None
+        params = {"state": states[1], "error": error, "error_description": "said no at idp.test"}
+        await world.c.get("/api/oauth/callback", params=params)
+        resp = await world.c.get(URL)
+        assert resp.json()["cancelled_sign_in_id"] == (ids[1] if error == "access_denied" else None)
+        assert not any(secret in resp.text for secret in (*states, "said no"))
+        _state.fail_for_source(SID, RuntimeError)
+        await _flows_done()
 
 
 async def test_a_newer_sign_in_is_not_cleared_by_a_check_of_the_old_one(world) -> None:
