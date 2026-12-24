@@ -1,6 +1,6 @@
 # Sortie: A quit that finishes
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
