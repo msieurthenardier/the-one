@@ -231,9 +231,16 @@ function Get-QuitCallSeconds([string]$InnoText) {
 
 # Why a quit fails (squawk 0551). $Seconds is the measured quit ($null = not measured, which
 # fails), $Bound the limit, $AppText the app log written around that quit: an `exit timer:` line
-# that names no leftover thread means the process outlived its grace for no reason.
-function Get-QuitFailures($Seconds, [double]$Bound, [string]$AppText) {
+# that names no leftover thread means the process outlived its grace for no reason. When that
+# text says the server's connection wait ran out (squawk 0545: a reset connection on Windows),
+# the bound is raised by that wait, and $Row (when given) gets an INFO line.
+$script:ConnectionWaitSeconds = 5  # CONNECTION_WAIT_SECONDS in the_one/interfaces/server_limits.py
+function Get-QuitFailures($Seconds, [double]$Bound, [string]$AppText, [string]$Row = '') {
     $out = New-Object System.Collections.Generic.List[string]
+    if ($AppText -match 'timeout graceful shutdown exceeded') {
+        $Bound += $script:ConnectionWaitSeconds
+        if ($Row) { Add-Info $Row "the server's connection wait ran out during this quit: bound raised by $($script:ConnectionWaitSeconds) s to $Bound s" }
+    }
     if ($null -eq $Seconds) { $out.Add('the quit was not timed') }
     elseif ([double]$Seconds -gt $Bound) { $out.Add("the quit took $Seconds s (bound $Bound s)") }
     if ($AppText -match 'exit timer: [^\r\n]*leftover threads: none;') { $out.Add('the exit timer fired with no leftover thread') }
@@ -829,6 +836,14 @@ function Invoke-LibSelfTest([string]$Scratch, [string[]]$AstPaths) {
     & $check (@(Get-QuitFailures 4.8 9 $named).Count -eq 0) 'quit timing: a timer line that names a thread passes'
     & $check ($null -eq (Get-QuitCallSeconds 'setup quit-call: the-one.exe does not exist')) 'quit timing: no quit call is not timed'
     & $check (@(Get-QuitFailures $null 9 '').Count -eq 1) 'quit timing: an untimed quit fails'
+    # extracts of hosted run 51482727430: L8's quit met a reset connection and took 10.8 s
+    $resetApp = "INFO:     Shutting down`r`nERROR:    Cancel 0 running task(s), timeout graceful shutdown exceeded`r`nINFO:     Finished server process [2564]"
+    $plainApp = "INFO:     Shutting down`r`nINFO:     Finished server process [2564]"
+    & $check (@(Get-QuitFailures 10.8 10 $resetApp).Count -eq 0) 'quit timing: 10.8 s with the connection wait line passes'
+    & $check (@(Get-QuitFailures 10.8 10 $plainApp).Count -eq 1) 'quit timing: 10.8 s without it fails'
+    & $check (@(Get-QuitFailures 15.5 10 $resetApp).Count -eq 1) 'quit timing: 15.5 s with it fails'
+    & $check (@(Get-QuitFailures $null 10 $resetApp).Count -eq 1) 'quit timing: an untimed quit with it fails'
+    & $check (@(Get-QuitFailures 10.8 10 "$resetApp`r`n$slowApp").Count -eq 1) 'quit timing: with it, an idle timer line still fails'
 
     # geometry
     $e = @{ X = 100; Y = 100; W = 1000; H = 700 }

@@ -1,9 +1,10 @@
 # Squawk 0550: Update playwright
 
-**Status**: in-progress
+**Status**: completed
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-23
+**Completed**: 2026-12-23
 
 ## Report
 `playwright` is pinned at 1.64.0; 1.66.1 is the newest version that is at least 5 days old. Sortie 34 left it out because it brings new Chromium and WebKit builds, which can change browser test results on their own.
@@ -51,4 +52,9 @@ Local pixel baselines were not regenerated.
 
 Standard gate (`make gate`, both engines): the first run failed on the `about:blank` abort, the second on the raw-`goto` guard, the third passed: unit 14,911 passed, 17 skipped; 100 browser items (floor 38, edited 13, ranked 49; 229 of 266 ranked files not reached). Tree fingerprint `c392edd814ba62ee6152a1c2399259b4c1424899c85ca47aa1753c4e01ef460d`, the same before and after.
 
-Three of the files run needed a change or an isolation-probe fix, so more may be found in the files not run. Suggested: `make test-browser` in both engines before the next release tag (`make gate-release` covers it).
+Three of the files run needed a change or an isolation-probe fix, so more may be found in the files not run. Suggested: `make test-browser` in both engines before the next release tag (`make gate-release` covers it). The Reviewer read the browser tests that were not run and found no other comparison the `flow-*` spelling would break, and no other file that uses `--site-per-process`.
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet)
+**Verdict**: confirmed, with the full browser run skipped by the operator
+**Commit**: branch `squawk/turnaround-2026-12-23-b`

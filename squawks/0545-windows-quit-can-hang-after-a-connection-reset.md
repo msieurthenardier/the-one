@@ -24,6 +24,8 @@ Suggested (original): pass `timeout_graceful_shutdown` (for example 10 seconds) 
 ## Verification
 `tests/test_server_limits.py`: a real desktop session and server with asyncio's connection count stuck above zero runs its lifespan shutdown and ends; it fails without the setting. Both call sites are checked. The Windows reset itself was not reproduced. The Windows lifecycle check passed 12 of 12 with this limit in the build (run 51460140227); ordinary quits were slower in that build, which also had the exit timer of squawk 0546 on Windows (cause not proven). Without that timer (run 51465778833): 12 of 12, and `quit --wait` took 4.8 s for the upgrade and for the uninstall. No connection reset happened in either run, so the limit has not been seen acting on Windows.
 
+Later (run 51482727430 at `b74fc144`): the reset was seen on a hosted run with the fix in, and the quit finished in 10.8 s.
+
 Suggested (original): a unit test with a server whose `wait_closed()` never returns: the lifespan shutdown still runs, within the bound.
 
 ## Sign-Off

@@ -331,7 +331,7 @@ function Test-RowL6 {
     if (-not $gone) { $fails.Add('processes remained after quit --wait') }
     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit") }
     Add-Info 'L6' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
-    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text 'L6')) { $fails.Add($f) }
 
     $statePath = Join-Path $script:DataDir 'window-state.json'
     $saved = $null
@@ -380,7 +380,7 @@ function Test-RowL7 {
     Save-Text 'L7-inno-key-lines.txt' ($lines -join "`r`n")
     Save-Text 'L7-app-log-new-bytes.txt' $r.AppText
     Add-Info 'L7' "the quit call took $($r.QuitSeconds) s (bound $($script:InstallerQuitBound))"
-    foreach ($f in @(Get-QuitFailures $r.QuitSeconds $script:InstallerQuitBound $r.AppText)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures $r.QuitSeconds $script:InstallerQuitBound $r.AppText 'L7')) { $fails.Add($f) }
     $seq = @('setup quit-call: ExecAsOriginalUser', 'setup quit-check: present', 'setup quit-check: gone', 'setup quit-check: nothing left','setup quit-killrunning: calling', 'Dest filename:')
     $ord = Test-LogOrder $r.InnoText $seq
     if (-not $ord.Ok) { $fails.Add("the /LOG sequence quit, present, gone, nothing left, KillRunning, first copy failed: $($ord.Why)") }
@@ -415,7 +415,7 @@ function Test-RowL8 {
     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit") }
     if (-not $gone) { $fails.Add("processes left: $((@(Get-AppPids)) -join ',')") }
     Add-Info 'L8' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
-    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text 'L8')) { $fails.Add($f) }
     if ($fails.Count -eq 0) { Set-Row 'L8' 'PASS' "quit --wait exit 0, drain line for pid $appPid, no process left" }
     else { Set-Row 'L8' 'FAIL' ($fails -join '; ') }
 }
@@ -427,7 +427,7 @@ function Test-RowL10 {
     $appPid = Start-App 'L10'
     if (-not $appPid) { Set-Row 'L10' 'FAIL' 'precondition: the app did not start'; return }
     # no ready wait: the quit goes in as soon as /api/live answers, while the window is still booting
-    $off = $script:LogOffset
+    $off = Get-FileLen $script:AppLog  # from the quit on, not from the app's start
     $q = Invoke-QuitCli 'L10'
     $gone = Wait-Until { @(Get-AppPids).Count -eq 0 } 20 250 'L10 processes gone'
     $drained = Wait-Until { (Read-NewBytes $script:AppLog $off).Text -match "Finished server process \[$appPid\]" } 10 250 'L10 drain line'
@@ -435,7 +435,7 @@ function Test-RowL10 {
     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit during boot") }
     if (-not $gone) { $fails.Add("processes left: $((@(Get-AppPids)) -join ',')") }
     Add-Info 'L10' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
-    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text 'L10')) { $fails.Add($f) }
     if ($fails.Count -eq 0) { Set-Row 'L10' 'PASS' "quit --wait during boot exit 0, drain line for pid $appPid, no process left" }
     else { Set-Row 'L10' 'FAIL' ($fails -join '; ') }
 }
@@ -542,7 +542,7 @@ function Test-RowL11 {
         Add-Info 'L11' "the quit call took $(Get-QuitCallSeconds $text) s (INFO)"
     }
     # L11 has no time bound: passing 0 leaves only the exit timer line to fail it
-    foreach ($f in @(Get-QuitFailures 0 $script:InstallerQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures 0 $script:InstallerQuitBound (Read-NewBytes $script:AppLog $off).Text 'L11')) { $fails.Add($f) }
 
     # the new app: the "Launch" box was left ticked, so it should be up; start it if not (INFO)
     $live = Wait-Until { (Invoke-Api GET '/api/live' -NoAuth -TimeoutSec 3).Status -eq 200 } 60 1000 'L11 launched by Finish'
@@ -569,7 +569,7 @@ function Test-RowL9 {
     $appPid = Start-App 'L9'
     if (-not $appPid) { Set-Row 'L9' 'FAIL' 'precondition: the app did not start'; return }
     if (-not (Wait-AppReady 60 'L9 ready')) { Set-Row 'L9' 'FAIL' 'precondition: the main window is not natively visible'; return }
-    $appOff = $script:LogOffset
+    $appOff = Get-FileLen $script:AppLog  # from the uninstall on, not from the app's start
     $unins = Join-Path $script:InstallDir 'unins000.exe'
     if (-not (Test-Path -LiteralPath $unins)) { Set-Row 'L9' 'FAIL' "$unins does not exist"; return }
     $logPath = Join-Path $script:Out 'inno-uninstall.log'
@@ -590,7 +590,7 @@ function Test-RowL9 {
     Save-Text 'L9-app-log-new-bytes.txt' $appText
     $quitSecs = Get-QuitCallSeconds $innoText
     Add-Info 'L9' "the quit call took $quitSecs s (bound $($script:InstallerQuitBound))"
-    foreach ($f in @(Get-QuitFailures $quitSecs $script:InstallerQuitBound $appText)) { $fails.Add($f) }
+    foreach ($f in @(Get-QuitFailures $quitSecs $script:InstallerQuitBound $appText 'L9')) { $fails.Add($f) }
     Add-Info 'L9' "uninstaller pid $($p.Id) has exited=$($p.HasExited); /LOG final line seen=$logClosed; key lines (first 14 of $($lines.Count)): $(($lines | Select-Object -First 14) -join ' || ')"
     $seq = @('uninstall quit-call: Exec ', 'uninstall quit-check: present', 'uninstall quit-check: gone', 'uninstall quit-check: nothing left', 'uninstall quit-killrunning: calling')
     $ord = Test-LogOrder $innoText $seq

@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from the_one.interfaces.server_limits import CONNECTION_WAIT_SECONDS
+
 ROOT = Path(__file__).resolve().parent.parent
 WIN = ROOT / "packaging" / "windows"
 ISS = (WIN / "the-one.iss").read_text(encoding="utf-8")
@@ -326,6 +328,12 @@ def test_every_set_row_call_passes_a_known_id_and_status_apart():
     assert calls
     bad = [LIFECYCLE[i : i + 40] for i in calls if not good.match(LIFECYCLE, i)]
     assert not bad, bad
+
+
+def test_quit_bound_allowance_is_the_servers_connection_wait():
+    """squawk 0551: the PowerShell copy of the number cannot drift from the server's."""
+    found = re.findall(r"^\$script:ConnectionWaitSeconds = (\d+)\b", LIB, re.M)
+    assert found == [str(CONNECTION_WAIT_SECONDS)]
 
 
 def test_ps1_files_are_ascii_and_self_testable():

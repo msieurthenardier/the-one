@@ -283,7 +283,8 @@ line is present and no row line starts with `FAIL`.
 Quits are timed and bounded (squawk 0551). L7 and L9 fail when the installer's quit call took more
 than 9 s (read from its `/LOG`); L6, L8 and L10 fail when `quit --wait` took more than 10 s; L11
 and L12 record the time only. L6 to L11 also fail on an `exit timer:` line that names no leftover
-thread.
+thread. A quit whose own app log says `timeout graceful shutdown exceeded` (squawk 0545) gets 5 s
+more, the server's connection wait, and an INFO line on its row.
 
 What the runner cannot prove, and the guide does not claim: the Windows 11 tinted title bar (the
 runner is Server 2022 and reports "dark mode only"), the UAC prompt (the runner's administrator

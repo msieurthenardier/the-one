@@ -1,9 +1,10 @@
 # Squawk 0547: The chats browser lane is almost at its time budget
 
-**Status**: in-progress
+**Status**: completed
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-23
+**Completed**: 2026-12-23
 
 ## Report
 The `chats` lane took 525 of its 540 seconds in sortie 34's release gate. The next few tests added to it will put it over.
@@ -20,3 +21,8 @@ Files: `scripts/run-tests.sh` (lane list, canonical lanes, budgets, help comment
 
 ## Verification
 The lane tests pass with the capped-run and Windows packaging tests (120 passed), and `--parallel 3 --plan` lists the new lane. The two budgets are NOT confirmed by a quiet run (operator: no timing runs for this batch).
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet)
+**Verdict**: confirmed
+**Commit**: branch `squawk/turnaround-2026-12-23-b`
