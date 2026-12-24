@@ -645,6 +645,18 @@ def _reset_desktop_session_state():
     state.reset()
 
 
+@pytest.fixture(autouse=True)
+def armed_exit_timers(monkeypatch) -> list[int]:
+    """On Linux ``the-one app`` arms a timer that ends the process (sortie 35, DD2). In a
+    test that process is the pytest worker, so starting it only records the exit code here.
+    The real timer runs in child processes (``tests/test_desktop_exit_timer.py``)."""
+    from the_one.interfaces.desktop import exit_timer
+
+    codes: list[int] = []
+    monkeypatch.setattr(exit_timer, "_start", codes.append)
+    return codes
+
+
 @pytest.fixture
 def frozen_clock(request, monkeypatch):
     """Freeze the time-zone module's clock and system zone (M28 F1 L1).

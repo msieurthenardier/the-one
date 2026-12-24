@@ -80,6 +80,8 @@ class BootPolicy:
     # browserDelegate on Cocoa) once the main window has loaded, so no widget frame
     # can reach them (Mission 35 F2 L8, DD13). Windows keeps a regression probe.
     removes_native_bridge: bool
+    # Linux: a timer ends the process when a leftover thread keeps it alive (exit_timer).
+    arms_exit_timer: bool
 
 
 _NO_TRAY = TrayPlan(skip=True, detect=False, records_tray_mode=False)
@@ -108,6 +110,7 @@ WINDOWS = BootPolicy(
     quit_via_dock_terminate=False,
     focus_via_dock=False,
     removes_native_bridge=False,
+    arms_exit_timer=False,
 )
 
 LINUX = BootPolicy(
@@ -132,6 +135,7 @@ LINUX = BootPolicy(
     quit_via_dock_terminate=False,
     focus_via_dock=False,
     removes_native_bridge=True,
+    arms_exit_timer=True,
 )
 
 MACOS = BootPolicy(
@@ -156,6 +160,7 @@ MACOS = BootPolicy(
     quit_via_dock_terminate=True,
     focus_via_dock=True,
     removes_native_bridge=True,
+    arms_exit_timer=False,
 )
 
 # Any other platform reproduces the old fall-through exactly: the gi probe, a
@@ -184,6 +189,7 @@ OTHER = BootPolicy(
     quit_via_dock_terminate=False,
     focus_via_dock=False,
     removes_native_bridge=False,
+    arms_exit_timer=False,
 )
 
 

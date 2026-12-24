@@ -21,6 +21,7 @@ import httpx
 import uvicorn
 
 from the_one.config import settings
+from the_one.interfaces import server_limits
 from the_one.interfaces.desktop import (
     chrome,
     hidden_start,
@@ -646,10 +647,19 @@ class DesktopSession:
         # we always start our own server on the selected port.
         from the_one.interfaces.web.app import app
 
-        server = uvicorn.Server(uvicorn.Config(app, host=host, port=sel_port, log_level="info"))
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host=host,
+                port=sel_port,
+                log_level="info",
+                timeout_graceful_shutdown=server_limits.CONNECTION_WAIT_SECONDS,
+            )
+        )
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         state.server, state.thread = server, thread
+        state.server_unfinished = True
         try:
             if _webview_available():
                 try:
@@ -1119,6 +1129,7 @@ class DesktopSession:
             state.clear_booting()
             state.release_browser_server()
             _graceful_shutdown(server, thread)  # no-op when server is None (case b)
+            state.server_unfinished = thread.is_alive()  # the join above can time out
             state.server = state.thread = None
             if state.session is self:
                 state.session = None
