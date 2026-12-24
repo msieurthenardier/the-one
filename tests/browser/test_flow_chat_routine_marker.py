@@ -90,7 +90,9 @@ def test_replayed_routine_message_is_the_routines(app_with_agent: SeededApp, pag
     expect(attr).to_contain_text("Morning brief")
     expect(attr).not_to_contain_text("You")
     assert "ui-message-attribution--you" in (attr.get_attribute("class") or "")
-    assert bubble.evaluate("el => getComputedStyle(el).alignSelf") == "flex-end"
+    # Chromium 161 reports computed flex-end as flow-end.
+    align = bubble.evaluate("el => getComputedStyle(el).alignSelf.replace('flow-', 'flex-')")
+    assert align == "flex-end"
 
 
 def test_live_routine_frame_marks_the_chat_in_flight(app_with_agent: SeededApp, page: Page) -> None:

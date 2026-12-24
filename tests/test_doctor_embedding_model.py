@@ -95,6 +95,18 @@ class TestRealLoad:
         weights = _packaged_model_dir() / embeddings_local.EMBEDDING_WEIGHTS_FILENAME
         assert weights.stat().st_size < 100 * 1024 * 1024
 
+    def test_long_text_embeds_and_counts_as_truncated(self) -> None:
+        """Squawk 0548: text over ``MAX_TOKENS`` characters takes the second
+        ``tokenize`` pass, which only the real library can break (model2vec 0.10
+        removed its ``max_length``; stubs keep accepting it)."""
+        long_text = "knowledge search " * 500
+
+        result = embeddings_local.LocalStaticBackend.load().embed([long_text])
+
+        assert result.vectors.shape == (1, EMBEDDING_DIM)
+        assert float((result.vectors[0] ** 2).sum()) == pytest.approx(1.0, abs=1e-3)
+        assert result.truncated == 1
+
 
 class TestOfflineInvariant:
     """DD-5: the probe must be INCAPABLE of passing by download.

@@ -48,7 +48,7 @@ factory's call to `original(...)` does not recurse through the patched symbol.
 ```python
 def _install_mock(monkeypatch, handler):
     transport = httpx.MockTransport(handler)
-    original = httpx.AsyncClient   # capture before patch
+    original = httpx.AsyncClient  # capture before patch
 
     def factory(*args, **kwargs):
         kwargs.pop("transport", None)
@@ -60,6 +60,7 @@ def _install_mock(monkeypatch, handler):
 async def test_http_get_200(monkeypatch):
     def handler(req):
         return httpx.Response(200, text="hello")
+
     _install_mock(monkeypatch, handler)
     result = await HttpRequestTool().execute(method="GET", url="https://x.test/")
     assert result.startswith("[200]") and "hello" in result
@@ -75,6 +76,7 @@ sleep. Use `time.monotonic()` deltas, not framework timers.
 
 ```python
 import time
+
 
 async def test_shell_timeout_kills_fast(monkeypatch):
     start = time.monotonic()

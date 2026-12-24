@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install ruff
-        run: pip install ruff==0.15.15
+        run: pip install ruff==0.17.8
       - name: Ruff check
         run: ruff check the_one/ tests/ scripts/ evals/
       - name: Ruff format check

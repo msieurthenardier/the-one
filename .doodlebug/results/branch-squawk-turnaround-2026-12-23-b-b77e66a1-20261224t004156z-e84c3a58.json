@@ -1,0 +1,148 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23-b"
+  },
+  "run": {
+    "id": "20261224t004156z-e84c3a58",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "tree": "e6cad79661476cdee12caa049183e92d268eb7b7",
+  "target": "main",
+  "target_source": "config",
+  "base": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "created": "2026-12-24T00:41:56Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "6ba81faef900983e238a13e7e856331bbbe70188a137c204354c0d7c0f24f300",
+      "counts": {
+        "cases": 11,
+        "passed": 8,
+        "failed": 3,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "0e68effc5849fab027b232061a29dd24868d8bb2b7cfe5cdcb245d85877ed2e4",
+        "ids": [
+          "tests/test_run_tests_lanes.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "e3e87823df427e5ebc093cb437953e7750f89059",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_run_tests_lanes.py",
+      "class": "tests.test_run_tests_lanes",
+      "case": "test_gleepglorp_alias_is_not_scheduled_in_parallel",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.045,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_run_tests_lanes.py",
+      "class": "tests.test_run_tests_lanes",
+      "case": "test_parallel_argument_errors_exit_2",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 1.324,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_run_tests_lanes.py",
+      "class": "tests.test_run_tests_lanes",
+      "case": "test_plan_marks_webkit_required_on_exactly_the_contracts_lanes_and_layout",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 1.406,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "e3e87823df427e5ebc093cb437953e7750f89059",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "a5abe7373f61e4d2ee7c00500e4f13755ae6a7060ca180b0ecdd18aba746f8d2",
+    "bytes": 55129,
+    "files": 20,
+    "withheld": 1,
+    "cut": 1,
+    "against": "base",
+    "fingerprint": "e3e87823df427e5ebc093cb437953e7750f89059",
+    "fill": "tiers-shares/1",
+    "manifest": "645c0a2f613bd639d2cc2e02fb0cd97c620655b2780920022d6ff314c9c372a1",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

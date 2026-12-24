@@ -211,6 +211,7 @@ lazily, via attribute access on the package module:
 
 ```python
 from the_one import mcp as the_one_mcp
+
 if timeout_seconds is _DEFAULT:
     timeout_seconds = the_one_mcp.MCP_DEFAULT_TIMEOUT_SECONDS
 ```
@@ -229,6 +230,7 @@ monkeypatch contract.
 
 ```python
 from the_one import mcp as the_one_mcp
+
 offer = the_one_mcp._HANDSHAKE_OFFER_VERSION
 ```
 

@@ -1,0 +1,113 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23-b"
+  },
+  "run": {
+    "id": "20261224t005040z-c30e5370",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "tree": "e6cad79661476cdee12caa049183e92d268eb7b7",
+  "target": "main",
+  "target_source": "config",
+  "base": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "created": "2026-12-24T00:50:40Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "06f4e50642a90598083173e28af8d0379220bdf061f7cd5f026594ee3be079e4",
+      "counts": {
+        "cases": 34,
+        "passed": 33,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 6,
+        "hash": "c1a366f2e2b7e8680b268bc5f08dc83e21622e84ee0fdb39ef50da64b20d1245",
+        "ids": [
+          "tests/browser/test_flow_chats_subagent_tool_line.py",
+          "tests/browser/test_flow_chats_subagent_view.py",
+          "tests/browser/test_flow_chats_subagents.py",
+          "tests/browser/test_flow_chats_subagents_background.py",
+          "tests/browser/test_flow_chats_subagents_dock.py",
+          "tests/browser/test_flow_chats_subagents_wake_frames.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "d6a789e72239ce99d417d5d83800a684d7318207",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "class": "tests.browser.test_flow_chats_subagents_wake_frames",
+      "case": "test_a_returned_frame_names_one_run_with_an_open_button[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.96,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "d6a789e72239ce99d417d5d83800a684d7318207",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "9e44eb1b6ba93b7af81d7d5f3a0510f32295f403c75298afcccffef8c21376ab",
+    "bytes": 64164,
+    "files": 23,
+    "withheld": 1,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "d6a789e72239ce99d417d5d83800a684d7318207",
+    "fill": "tiers-shares/1",
+    "manifest": "d6be4d271bf20517984bdf3904f08fd4361e57756eecd68a802ea7704097a3ce",
+    "truncated": 1,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

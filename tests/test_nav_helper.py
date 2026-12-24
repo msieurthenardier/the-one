@@ -445,6 +445,7 @@ def test_settings_providers_guard_self_test():
 RAW_GOTO_ALLOWANCE: dict[str, tuple[int, str]] = {
     "_ui_engines.py": (2, "engine smoke page (about:blank) and a url-or-blank styling harness"),
     "test_smoke.py": (1, "data: URL, no app"),
+    "test_flow_chat_widgets_isolated.py": (1, "isolation probe page served by page.route, no app"),
     "test_router_popstate_engines.py": (2, "static PAGE_URL fixture served by page.route, no app"),
     "test_flow_oauth_callback_cross_site.py": (
         3,

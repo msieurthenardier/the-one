@@ -215,6 +215,38 @@ function Get-KeyLines([string]$Text, [string]$Regex) {
     return $out
 }
 
+# Seconds the installer or uninstaller waited on `the-one.exe quit --wait`, from its /LOG (or
+# Setup log) lines `quit-call: ExecAsOriginalUser|Exec ...` and `quit-call: returned`. $null when
+# either line is missing (no quit was made).
+function Get-QuitCallSeconds([string]$InnoText) {
+    $stamp = '(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+(?:setup|uninstall) quit-call: '
+    $from = [regex]::Match($InnoText, $stamp + '(?:ExecAsOriginalUser|Exec) ')
+    $to = [regex]::Match($InnoText, $stamp + 'returned')
+    if (-not $from.Success -or -not $to.Success) { return $null }
+    $ci = [Globalization.CultureInfo]::InvariantCulture
+    $f = 'yyyy-MM-dd HH:mm:ss.fff'
+    $span = [datetime]::ParseExact($to.Groups[1].Value, $f, $ci) - [datetime]::ParseExact($from.Groups[1].Value, $f, $ci)
+    return [Math]::Round($span.TotalSeconds, 3)
+}
+
+# Why a quit fails (squawk 0551). $Seconds is the measured quit ($null = not measured, which
+# fails), $Bound the limit, $AppText the app log written around that quit: an `exit timer:` line
+# that names no leftover thread means the process outlived its grace for no reason. When that
+# text says the server's connection wait ran out (squawk 0545: a reset connection on Windows),
+# the bound is raised by that wait, and $Row (when given) gets an INFO line.
+$script:ConnectionWaitSeconds = 5  # CONNECTION_WAIT_SECONDS in the_one/interfaces/server_limits.py
+function Get-QuitFailures($Seconds, [double]$Bound, [string]$AppText, [string]$Row = '') {
+    $out = New-Object System.Collections.Generic.List[string]
+    if ($AppText -match 'timeout graceful shutdown exceeded') {
+        $Bound += $script:ConnectionWaitSeconds
+        if ($Row) { Add-Info $Row "the server's connection wait ran out during this quit: bound raised by $($script:ConnectionWaitSeconds) s to $Bound s" }
+    }
+    if ($null -eq $Seconds) { $out.Add('the quit was not timed') }
+    elseif ([double]$Seconds -gt $Bound) { $out.Add("the quit took $Seconds s (bound $Bound s)") }
+    if ($AppText -match 'exit timer: [^\r\n]*leftover threads: none;') { $out.Add('the exit timer fired with no leftover thread') }
+    return $out
+}
+
 function Get-FileLen([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
     try {
@@ -533,14 +565,16 @@ function Stop-App([string]$Tag) {
     $null = Wait-Until { @(Get-AppPids).Count -eq 0 } 15 500 "Stop-App($Tag) processes gone"
 }
 
-# `the-one.exe quit --wait`, bounded. Returns @{ ExitCode; Finished; Output }.
+# `the-one.exe quit --wait`, bounded. Returns @{ ExitCode; Finished; Output; Seconds }.
 function Invoke-QuitCli([string]$Tag) {
     $exe = Join-Path $script:InstallDir 'the-one.exe'
     $qOut = Join-Path $script:Out "quit-$Tag.txt"
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $qp = Start-Process -FilePath $exe -ArgumentList @('quit', '--wait') -PassThru -NoNewWindow -RedirectStandardOutput $qOut
     $null = $qp.Handle
     $null = $script:Pids.Add($qp.Id)
     $done = $qp.WaitForExit(100000)
+    $secs = [Math]::Round($watch.Elapsed.TotalSeconds, 1)
     if (-not $done) {
         Write-Log "quit($Tag) did not finish in 100 s; killing recorded pid $($qp.Id)"
         Stop-Process -Id $qp.Id -Force -ErrorAction SilentlyContinue
@@ -548,8 +582,8 @@ function Invoke-QuitCli([string]$Tag) {
     $code = $null
     if ($done) { try { $code = $qp.ExitCode } catch { $code = $null } }
     $txt = ((Get-Content -LiteralPath $qOut -ErrorAction SilentlyContinue) -join ' / ')
-    Write-Log "quit($Tag): finished=$done exit=$code output='$txt'"
-    return [pscustomobject]@{ ExitCode = $code; Finished = $done; Output = $txt }
+    Write-Log "quit($Tag): finished=$done exit=$code seconds=$secs output='$txt'"
+    return [pscustomobject]@{ ExitCode = $code; Finished = $done; Output = $txt; Seconds = $secs }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -652,8 +686,10 @@ function Invoke-Installer([string]$Installer, [string]$Name, [int]$TimeoutSec, [
     $code = $null
     try { $code = $p.ExitCode } catch { $code = $null }
     Write-Log "installer($Name): exit code $code timedOut=$timedOut"
+    $quitSecs = Get-QuitCallSeconds $innoText
+    if ($null -ne $quitSecs) { Write-Log "installer($Name): quit-call took $quitSecs s" }
     Save-Text "events-$Name.txt" (($events.GetEnumerator() | Sort-Object Value | ForEach-Object { "{0,8} ms  {1}" -f $_.Value, $_.Name }) -join "`r`n")
-    return [pscustomobject]@{ ExitCode = $code; TimedOut = $timedOut; Pid = $p.Id; Log = $logPath; Events = $events; InnoText = $innoText; AppText = $appText }
+    return [pscustomobject]@{ ExitCode = $code; TimedOut = $timedOut; Pid = $p.Id; Log = $logPath; Events = $events; InnoText = $innoText; AppText = $appText; QuitSeconds = $quitSecs }
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -775,6 +811,39 @@ function Invoke-LibSelfTest([string]$Scratch, [string[]]$AstPaths) {
     & $check (-not (Test-LogOrder $late $seq).Ok) 'Test-LogOrder rejects a first copy before the quit'
     & $check ((Test-LogOrder $late $seq).Why -match 'out of order') 'Test-LogOrder names what is out of order'
     & $check ((Test-LogOrder '' $seq).Why -match 'missing') 'Test-LogOrder names what is missing'
+
+    # quit timing (squawk 0551): extracts of the /LOG and app log of hosted run 51460140227
+    # (slow, 12 of 12 rows passed) and run 51465778833 (the fix)
+    $slowUp = "2026-12-23 23:15:30.745   setup quit-call: ExecAsOriginalUser the-one.exe quit --wait`r`n2026-12-23 23:15:41.028   setup quit-call: returned, RC=0"
+    $slowUn = "2026-12-23 23:17:15.079   uninstall quit-call: Exec the-one.exe quit --wait`r`n2026-12-23 23:17:25.362   uninstall quit-call: returned, RC=0"
+    $fastUp = "2026-12-23 23:49:38.938   setup quit-call: ExecAsOriginalUser the-one.exe quit --wait`r`n2026-12-23 23:49:43.752   setup quit-call: returned, RC=0"
+    $fastUn = "2026-12-23 23:51:05.712   uninstall quit-call: Exec the-one.exe quit --wait`r`n2026-12-23 23:51:10.489   uninstall quit-call: returned, RC=0"
+    $slowApp = "INFO:     Finished server process [3332]`r`n2026-12-23 23:17:25,127 WARNING the_one.interfaces.desktop.exit_timer: exit timer: still running 3.0s after the session ended; leftover threads: none; ending the process with code 0"
+    $fastApp = 'INFO:     Finished server process [5584]'
+    foreach ($case in @(@($slowUp, 'slow upgrade'), @($slowUn, 'slow uninstall'))) {
+        $secs = Get-QuitCallSeconds $case[0]
+        & $check ($secs -eq 10.283) "quit timing: the $($case[1]) took 10.283 s"
+        & $check (@(Get-QuitFailures $secs 9 $slowApp).Count -eq 2) "quit timing: the $($case[1]) fails on its time and on the timer line"
+        & $check (@(Get-QuitFailures $secs 9 $fastApp).Count -eq 1) "quit timing: the $($case[1]) fails on its time alone"
+    }
+    foreach ($case in @(@($fastUp, 'final upgrade', 4.814), @($fastUn, 'final uninstall', 4.777))) {
+        $secs = Get-QuitCallSeconds $case[0]
+        & $check ($secs -eq $case[2]) "quit timing: the $($case[1]) took $($case[2]) s"
+        & $check (@(Get-QuitFailures $secs 9 $fastApp).Count -eq 0) "quit timing: the $($case[1]) passes"
+    }
+    & $check (@(Get-QuitFailures 4.8 9 $slowApp).Count -eq 1) 'quit timing: a quick quit still fails on the timer line'
+    $named = $slowApp -replace 'leftover threads: none;', 'leftover threads: Thread-7;'
+    & $check (@(Get-QuitFailures 4.8 9 $named).Count -eq 0) 'quit timing: a timer line that names a thread passes'
+    & $check ($null -eq (Get-QuitCallSeconds 'setup quit-call: the-one.exe does not exist')) 'quit timing: no quit call is not timed'
+    & $check (@(Get-QuitFailures $null 9 '').Count -eq 1) 'quit timing: an untimed quit fails'
+    # extracts of hosted run 51482727430: L8's quit met a reset connection and took 10.8 s
+    $resetApp = "INFO:     Shutting down`r`nERROR:    Cancel 0 running task(s), timeout graceful shutdown exceeded`r`nINFO:     Finished server process [2564]"
+    $plainApp = "INFO:     Shutting down`r`nINFO:     Finished server process [2564]"
+    & $check (@(Get-QuitFailures 10.8 10 $resetApp).Count -eq 0) 'quit timing: 10.8 s with the connection wait line passes'
+    & $check (@(Get-QuitFailures 10.8 10 $plainApp).Count -eq 1) 'quit timing: 10.8 s without it fails'
+    & $check (@(Get-QuitFailures 15.5 10 $resetApp).Count -eq 1) 'quit timing: 15.5 s with it fails'
+    & $check (@(Get-QuitFailures $null 10 $resetApp).Count -eq 1) 'quit timing: an untimed quit with it fails'
+    & $check (@(Get-QuitFailures 10.8 10 "$resetApp`r`n$slowApp").Count -eq 1) 'quit timing: with it, an idle timer line still fails'
 
     # geometry
     $e = @{ X = 100; Y = 100; W = 1000; H = 700 }

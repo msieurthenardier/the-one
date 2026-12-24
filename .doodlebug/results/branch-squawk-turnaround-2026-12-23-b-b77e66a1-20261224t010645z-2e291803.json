@@ -1,0 +1,141 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23-b"
+  },
+  "run": {
+    "id": "20261224t010645z-2e291803",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "tree": "e6cad79661476cdee12caa049183e92d268eb7b7",
+  "target": "main",
+  "target_source": "config",
+  "base": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "created": "2026-12-24T01:06:45Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "cb6b01f79a32b86eb1866c290bde15c722c4b5567762d8a84cae06f2427e4abb",
+      "counts": {
+        "cases": 1,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "dfe10c0e3c074e126be9a3b9d48634a4382c13c59d9845b542d2e6a6dc48a35b",
+        "ids": [
+          "tests/browser/test_flow_chat_widgets_isolated.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "5fcbb7b17bee241ecb0adb76a2d6d3d0f2a20bce",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chat_widgets_isolated.py",
+      "class": "tests.browser.test_flow_chat_widgets_isolated",
+      "case": "test_canvas_sized_from_offsetwidth_paints_and_survives_restart[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 1.104,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "5fcbb7b17bee241ecb0adb76a2d6d3d0f2a20bce",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 29,
+    "against": "base",
+    "fingerprint": "5fcbb7b17bee241ecb0adb76a2d6d3d0f2a20bce",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "packaging/linux/checks/gtk-smoke-inner.sh",
+      "packaging/macos/lifecycle.sh",
+      "packaging/windows/lib.ps1",
+      "packaging/windows/lifecycle.ps1",
+      "scripts/run-tests.sh",
+      "tests/browser/test_flow_chat_composer.py",
+      "tests/browser/test_flow_chat_peer_attribution.py",
+      "tests/browser/test_flow_chat_routine_marker.py",
+      "tests/browser/test_flow_chats_subagent_tool_line.py",
+      "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "tests/browser/test_ui_message_contract.py",
+      "tests/test_doctor_embedding_model.py",
+      "tests/test_run_tests_lanes.py",
+      ".github/workflows/lint.yml",
+      ".github/workflows/pr-lint.yml",
+      ".pre-commit-config.yaml",
+      "CLAUDE.md",
+      "ci/README.md",
+      "packaging/macos/README.md",
+      "packaging/windows/README.md",
+      "pyproject.toml",
+      "squawks/0547-chats-lane-is-almost-at-its-budget.md",
+      "squawks/0548-no-test-embeds-long-text-with-the-real-model.md",
+      "squawks/0549-update-ruff.md",
+      "squawks/0550-update-playwright.md",
+      "squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md",
+      "tests/CONVENTIONS.md",
+      "the_one/mcp/README.md",
+      "uv.lock"
+    ],
+    "total": 29,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

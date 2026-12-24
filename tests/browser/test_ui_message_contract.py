@@ -78,7 +78,8 @@ def test_roles_have_distinct_alignment_and_the_old_look(engine_page: Page) -> No
     for role in ("user", "assistant", "tool", "system"):
         _msg(page, {"role": role, "text": "Hi"})
         out[role] = page.evaluate(
-            "() => { const s = getComputedStyle(__m.el); return [s.alignSelf, s.maxWidth, s.whiteSpace, s.fontFamily.toLowerCase().includes('mono')]; }"
+            # Chromium 161 reports computed flex-start/-end as flow-start/-end.
+            "() => { const s = getComputedStyle(__m.el); return [s.alignSelf.replace('flow-', 'flex-'), s.maxWidth, s.whiteSpace, s.fontFamily.toLowerCase().includes('mono')]; }"
         )
         page.evaluate("() => __m.el.remove()")
     assert out["user"][0] == "flex-end" and out["user"][1] == "85%"
@@ -118,7 +119,8 @@ def test_peer_bubble_is_left_aligned_with_a_visually_hidden_label(engine_page: P
     _load(page)
     _msg(page, {"role": "user", "peerName": "Dana", "text": "Hello there"})
     assert _cls(page) == "ui-message ui-message--user ui-message--peer"
-    assert page.evaluate("() => getComputedStyle(__m.el).alignSelf") == "flex-start"
+    align = page.evaluate("() => getComputedStyle(__m.el).alignSelf.replace('flow-', 'flex-')")
+    assert align == "flex-start"
     label = page.locator(".ui-message-peer-label")
     expect(label).to_have_text("From Dana: ")
     assert (
@@ -261,7 +263,7 @@ def test_attribution_sides_time_label_and_degenerate_inputs(engine_page: Page) -
             cls: [you.el.className, agent.el.className, peer.el.className],
             text: [you.el.textContent, agent.el.textContent, peer.el.textContent],
             tsAttr: ts(you).getAttribute('data-ts'), agentTs: ts(agent), peerTs: ts(peer),
-            align: [getComputedStyle(you.el).alignSelf, getComputedStyle(agent.el).alignSelf, getComputedStyle(peer.el).alignSelf],
+            align: [you, agent, peer].map(n => getComputedStyle(n.el).alignSelf.replace('flow-', 'flex-')),
             err: (() => { try { App.ui.message.attribution({side: 'x'}); return null; } catch (e) { return e.message; } })(),
           };
         }"""
@@ -455,7 +457,8 @@ def test_context_is_a_quiet_sibling_line_set_with_textcontent(engine_page: Page)
     # Right-aligned like a user bubble (a flex-end item of the column).
     assert (
         page.evaluate(
-            "() => getComputedStyle(document.querySelector('.ui-message-context')).alignSelf"
+            "() => getComputedStyle(document.querySelector('.ui-message-context'))"
+            ".alignSelf.replace('flow-', 'flex-')"
         )
         == "flex-end"
     )

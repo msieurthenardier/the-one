@@ -192,7 +192,7 @@ gui = [
 # NOT in the runtime closure). Closes PYSEC-2026-142, PYSEC-2026-141.
 # ruff and playwright are pinned exactly: a new version changes lint and format
 # rules, or the browser builds the tests run on, so each moves in its own squawk.
-dev = ["pytest>=8.0", "pytest-asyncio>=1.5", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.15.15", "pre-commit>=3", "playwright==1.64.0", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
+dev = ["pytest>=8.0", "pytest-asyncio>=1.5", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.17.8", "pre-commit>=3", "playwright==1.66.1", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
 
 [project.scripts]
 the-one = "the_one.main:cli_entry"

@@ -1,0 +1,763 @@
+diff --git a/packaging/linux/checks/gtk-smoke-inner.sh b/packaging/linux/checks/gtk-smoke-inner.sh
+index fd77961a..ac8dcb1a 100755
+--- a/packaging/linux/checks/gtk-smoke-inner.sh
++++ b/packaging/linux/checks/gtk-smoke-inner.sh
+@@ -47,6 +47,13 @@ launch() { # $1 = tag ; sets APPPG (a session leader started with setsid)
+ wait_live() { local i; for i in $(seq 1 "$1"); do curl -fsS -m 2 "http://127.0.0.1:$PORT/api/live" > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+ cred() { tr -d '[:space:]' < "$DATA/api-credential" 2>/dev/null; }
+ api() { curl -sS -m 5 -H "Authorization: Bearer $(cred)" "$@"; }
++# squawk 0551: a quit must end the server's own run, not only the processes
++drained() { # $1 check name, $2 launch tag
++  grep -q 'Finished server process' "$EV/app-$2.log" 2> /dev/null && check "$1" 1 "app-$2.log" || check "$1" 0 "no 'Finished server process' in app-$2.log"; }
++# an exit timer that found no leftover thread means a quit sat out its grace
++no_idle_exit_timer() {
++  local hit; hit=$(grep -h -E 'exit timer: .*leftover threads: none;' "$EV"/app-*.log 2> /dev/null | head -1)
++  [ -z "$hit" ] && check exit-timer 1 "no timer line without a leftover thread" || check exit-timer 0 "$(echo "$hit" | head -c 160)"; }
+ toplevel() { DISPLAY=:99 xwininfo -root -tree 2> /dev/null | grep -E ' "GleepGlorp AI"' | head -1 | awk '{print $1}'; }
+ mapstate() { DISPLAY=:99 xwininfo -id "$1" 2> /dev/null | sed -n 's/.*Map State: //p'; }
+ xsize() { DISPLAY=:99 xwininfo -id "$1" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w"x"h}'; }
+@@ -118,7 +125,9 @@ if [ -n "${OLD:-}" ]; then
+     cli tq quit --wait
+     APPPG=$NEWPG
+     wait_exit 15 && check takeover-new-quits 1 "the-one quit ended the new instance" || { check takeover-new-quits 0 "still running"; stop_group "$NEWPG"; }
++    drained takeover-new-drained n
+   fi
++  no_idle_exit_timer
+   kill "$XPID" 2> /dev/null
+   [ "$FAILS" = 0 ] && echo "OVERALL PASS (takeover)" >> "$RES" || echo "OVERALL FAIL ($FAILS)" >> "$RES"
+   exit 0
+@@ -199,6 +208,7 @@ if group_gone "$RELAUNCH" 15; then check step3-relaunch-exits 1 "second launch e
+ T0=$(date +%s); cli q quit
+ APPPG=$PRIMARY
+ if wait_exit 15; then check step3-cli-quit-exits 1 "gone in $(( $(date +%s) - T0 ))s; cli: $(head -c 80 "$EV/cli-q.txt")"; else check step3-cli-quit-exits 0 "still running after 15s; cli: $(head -c 80 "$EV/cli-q.txt")"; stop_group "$PRIMARY"; fi
++drained step3-cli-quit-drained a
+ [ "$(cat "$EV/cli-q.rc")" = 0 ] && check step3-cli-rc 1 "rc=0" || check step3-cli-rc 0 "rc=$(cat "$EV/cli-q.rc")"
+ cli n quit
+ grep -q 'not running' "$EV/cli-n.txt" && check step3-cli-not-running 1 "$(head -c 60 "$EV/cli-n.txt")" || check step3-cli-not-running 0 "$(head -c 80 "$EV/cli-n.txt")"
+@@ -218,6 +228,8 @@ sizecycle() { # $1 tag ; echoes X size
+ }
+ log "step 4"
+ S1=$(sizecycle b); S2=$(sizecycle c)
++# checked here, not inside sizecycle: its subshell would lose the FAILS count
++drained step4-quit-drained-b b; drained step4-quit-drained-c c
+ [ -n "$S1" ] && [ "$S1" = "$S2" ] && check step4-size-stable 1 "S1=$S1 S2=$S2" || check step4-size-stable 0 "S1=$S1 S2=$S2"
+ D2=$(python3 -c "import json;d=json.load(open('$EV/window-state-b.json'));print(d['width'],d['height'])" 2>/dev/null)
+ D3=$(python3 -c "import json;d=json.load(open('$EV/window-state-c.json'));print(d['width'],d['height'])" 2>/dev/null)
+@@ -233,6 +245,8 @@ Q=$(api -X POST "http://127.0.0.1:$PORT/api/window/quit"); echo "$Q" > "$EV/quit
+ QP=$(echo "$Q" | sed -n 's/.*"pid": *\([0-9]*\).*/\1/p')
+ case "$Q" in *'"quit": true'*|*'"quit":true'*) [ -n "$QP" ] && [ "$QP" = "$PIDD" ] && check step5-quit-reply 1 "$Q" || check step5-quit-reply 0 "$Q pid state=$PIDD";; *) check step5-quit-reply 0 "$Q";; esac
+ if wait_exit 15; then check step5-quit-exits 1 "group gone within 15s"; else check step5-quit-exits 0 "still running"; stop_group "$APPPG"; fi
++drained step5-quit-drained d
++no_idle_exit_timer
+ 
+ kill "$XPID" 2> /dev/null
+ [ "$FAILS" = 0 ] && echo "OVERALL PASS" >> "$RES" || echo "OVERALL FAIL ($FAILS)" >> "$RES"
+diff --git a/packaging/macos/lifecycle.sh b/packaging/macos/lifecycle.sh
+index 1f3c1248..5a91c26b 100644
+--- a/packaging/macos/lifecycle.sh
++++ b/packaging/macos/lifecycle.sh
+@@ -58,6 +58,9 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+ 
+ # ---- bounds (seconds) -------------------------------------------------------------------
+ T_OPEN=20; T_SHOT=10; T_OSA=15; T_LSAPP=10; T_QUIT=30; T_CLI=90; T_DITTO=120
++# how long the app may still be alive once its quit was sent (squawk 0551): hosted runs
++# recorded 0.0 to 0.3 s, the Linux rehearsal 1.1 s
++T_EXIT=5
+ # step caps (the table in README.md; the sum plus the install is the worst case)
+ # (M32_CAP_Ln overrides one, for the rehearsal of a cap firing)
+ CAP_L1="${M32_CAP_L1:-110}"; CAP_L2="${M32_CAP_L2:-50}"; CAP_L3="${M32_CAP_L3:-70}"
+@@ -297,9 +300,9 @@ cmd_q() { # $1 = out file  $2 = pid: raise the app and press Cmd-Q through Syste
+ }
+ drain_checks() { # $1 = log offset  $2 = pid  $3 = tag: the path-T quit asserts of steps 6-8
+   local seg="$SD/$3.log" rc crash
+-  wait_exit "$2" 70
++  wait_exit "$2" "$T_EXIT"
+   rc=$?
+-  chk "exited within 70 s ($(exit_note))" "$rc"
++  chk "exited within $T_EXIT s ($(exit_note))" "$rc"
+   sleep_s 3
+   log_seg "$1" "$seg"
+   seg_order "$seg" "$T_RECV" "$T_DSTART" "$T_DDONE" "$T_REPLY"
+@@ -486,7 +489,7 @@ l5() {
+     crash_list > "$SD/crash-before.txt"
+     cmd_q "$SD/cmd-q.txt" "$pid"
+     chk "Cmd-Q keystroke ($(rcnote "$RC" "$SD/cmd-q.txt"))" "$RC"
+-    wait_exit "$pid" 70; rc=$?
++    wait_exit "$pid" "$T_EXIT"; rc=$?
+     chk "exited after Cmd-Q ($(exit_note))" "$rc"
+     sleep_s 3
+     cksum "$DATA_DIR/window-state.json" > "$SD/window-state.after" 2> /dev/null || echo absent > "$SD/window-state.after"
+@@ -557,8 +560,11 @@ l7() {
+   if [ -n "$pid" ]; then
+     mark="$(log_size)"
+     crash_list > "$SD/crash-before.txt"
++    local t0
++    t0="$(now)"
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/cli.txt" 2>&1
+     rc=$?
++    inf "quit --wait took $(fsub "$t0" "$(now)") s"
+     echo "rc=$rc" >> "$SD/cli.txt"
+     chk "the-one quit --wait ($(rcnote "$rc" "$SD/cli.txt"))" "$rc"
+     drain_checks "$mark" "$pid" quit-cli
+@@ -616,7 +622,7 @@ for p in json.load(sys.stdin):
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-n.txt" 2>&1
+     rc=$?
+     chk "quit N ($(rcnote "$rc" "$SD/quit-n.txt"))" "$rc"
+-    wait_exit "$pid" 70; rc=$?
++    wait_exit "$pid" "$T_EXIT"; rc=$?
+     chk "N exited ($(exit_note))" "$rc"
+     sleep_s 3
+     # replacing the app while it runs crashes the old copy (DD5): N is gone before this point
+@@ -667,7 +673,7 @@ l9b() {
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-n1.txt" 2>&1
+     rc=$?
+     chk "quit N+1 on the product port ($(rcnote "$rc" "$SD/quit-n1.txt"))" "$rc"
+-    wait_exit "$old_pid" 70; rc=$?
++    wait_exit "$old_pid" "$T_EXIT"; rc=$?
+     chk "N+1 exited ($(exit_note))" "$rc"
+     alive "$old_pid" && stop_pid "$old_pid"
+   else
+@@ -733,7 +739,7 @@ l9b() {
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-l9b.txt" 2>&1
+     rc=$?
+     chk "quit the step's instance ($(rcnote "$rc" "$SD/quit-l9b.txt"))" "$rc"
+-    wait_exit "$pid" 70; rc=$?
++    wait_exit "$pid" "$T_EXIT"; rc=$?
+     chk "the step's instance exited ($(exit_note))" "$rc"
+     alive "$pid" && stop_pid "$pid"
+   fi
+@@ -779,7 +785,7 @@ l9c() {
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-before.txt" 2>&1
+     rc=$?
+     chk "quit the running app first ($(rcnote "$rc" "$SD/quit-before.txt"))" "$rc"
+-    wait_exit "$old_pid" 70
++    wait_exit "$old_pid" "$T_EXIT"
+     alive "$old_pid" && stop_pid "$old_pid"
+   fi
+   chk "no listener on $PORT before the agent loads ($(listeners))" "$(yes0 test -z "$(listeners)")"
+@@ -816,7 +822,7 @@ l9c() {
+       cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-after.txt" 2>&1
+       rc=$?
+       chk "quit the app ($(rcnote "$rc" "$SD/quit-after.txt"))" "$rc"
+-      wait_exit "$pid" 70; rc=$?
++      wait_exit "$pid" "$T_EXIT"; rc=$?
+       chk "the app exited ($(exit_note))" "$rc"
+       alive "$pid" && stop_pid "$pid"
+     fi
+@@ -839,7 +845,7 @@ l10() {
+     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit.txt" 2>&1
+     rc=$?
+     chk "quit ($(rcnote "$rc" "$SD/quit.txt"))" "$rc"
+-    wait_exit "$pid" 70; rc=$?
++    wait_exit "$pid" "$T_EXIT"; rc=$?
+     chk "exited ($(exit_note))" "$rc"
+     sleep_s 2
+   fi
+@@ -946,6 +952,12 @@ stop_all
+ sleep_s 1
+ left="$(listeners)"
+ if [ -n "$left" ]; then emit FAIL LEND "a listener is left on $PORT: pid $left"; else emit PASS LEND "no process or listener left"; fi
++# squawk 0551: an exit timer that found no leftover thread means a quit sat out its grace
++if grep -E 'exit timer: .*leftover threads: none;' "$APP_LOG" > "$OUT/exit-timer.txt" 2> /dev/null; then
++  emit FAIL LTIMER "the exit timer fired with no leftover thread: $(head -n 1 "$OUT/exit-timer.txt")"
++else
++  emit PASS LTIMER "no exit timer line without a leftover thread in the app log"
++fi
+ cp "$APP_LOG" "$OUT/app.log" 2> /dev/null || true
+ crash_list > "$OUT/crash-reports.txt"
+ echo "== done in $SECONDS s: $(grep -c '^PASS ' "$SUMMARY") PASS, $(grep -c '^FAIL ' "$SUMMARY") FAIL" | tee -a "$SUMMARY"
+diff --git a/packaging/windows/lib.ps1 b/packaging/windows/lib.ps1
+index dbb46d67..437b47ed 100644
+--- a/packaging/windows/lib.ps1
++++ b/packaging/windows/lib.ps1
+@@ -215,6 +215,31 @@ function Get-KeyLines([string]$Text, [string]$Regex) {
+     return $out
+ }
+ 
++# Seconds the installer or uninstaller waited on `the-one.exe quit --wait`, from its /LOG (or
++# Setup log) lines `quit-call: ExecAsOriginalUser|Exec ...` and `quit-call: returned`. $null when
++# either line is missing (no quit was made).
++function Get-QuitCallSeconds([string]$InnoText) {
++    $stamp = '(?m)^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+(?:setup|uninstall) quit-call: '
++    $from = [regex]::Match($InnoText, $stamp + '(?:ExecAsOriginalUser|Exec) ')
++    $to = [regex]::Match($InnoText, $stamp + 'returned')
++    if (-not $from.Success -or -not $to.Success) { return $null }
++    $ci = [Globalization.CultureInfo]::InvariantCulture
++    $f = 'yyyy-MM-dd HH:mm:ss.fff'
++    $span = [datetime]::ParseExact($to.Groups[1].Value, $f, $ci) - [datetime]::ParseExact($from.Groups[1].Value, $f, $ci)
++    return [Math]::Round($span.TotalSeconds, 3)
++}
++
++# Why a quit fails (squawk 0551). $Seconds is the measured quit ($null = not measured, which
++# fails), $Bound the limit, $AppText the app log written around that quit: an `exit timer:` line
++# that names no leftover thread means the process outlived its grace for no reason.
++function Get-QuitFailures($Seconds, [double]$Bound, [string]$AppText) {
++    $out = New-Object System.Collections.Generic.List[string]
++    if ($null -eq $Seconds) { $out.Add('the quit was not timed') }
++    elseif ([double]$Seconds -gt $Bound) { $out.Add("the quit took $Seconds s (bound $Bound s)") }
++    if ($AppText -match 'exit timer: [^\r\n]*leftover threads: none;') { $out.Add('the exit timer fired with no leftover thread') }
++    return $out
++}
++
+ function Get-FileLen([string]$Path) {
+     if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
+     try {
+@@ -533,14 +558,16 @@ function Stop-App([string]$Tag) {
+     $null = Wait-Until { @(Get-AppPids).Count -eq 0 } 15 500 "Stop-App($Tag) processes gone"
+ }
+ 
+-# `the-one.exe quit --wait`, bounded. Returns @{ ExitCode; Finished; Output }.
++# `the-one.exe quit --wait`, bounded. Returns @{ ExitCode; Finished; Output; Seconds }.
+ function Invoke-QuitCli([string]$Tag) {
+     $exe = Join-Path $script:InstallDir 'the-one.exe'
+     $qOut = Join-Path $script:Out "quit-$Tag.txt"
++    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+     $qp = Start-Process -FilePath $exe -ArgumentList @('quit', '--wait') -PassThru -NoNewWindow -RedirectStandardOutput $qOut
+     $null = $qp.Handle
+     $null = $script:Pids.Add($qp.Id)
+     $done = $qp.WaitForExit(100000)
++    $secs = [Math]::Round($watch.Elapsed.TotalSeconds, 1)
+     if (-not $done) {
+         Write-Log "quit($Tag) did not finish in 100 s; killing recorded pid $($qp.Id)"
+         Stop-Process -Id $qp.Id -Force -ErrorAction SilentlyContinue
+@@ -548,8 +575,8 @@ function Invoke-QuitCli([string]$Tag) {
+     $code = $null
+     if ($done) { try { $code = $qp.ExitCode } catch { $code = $null } }
+     $txt = ((Get-Content -LiteralPath $qOut -ErrorAction SilentlyContinue) -join ' / ')
+-    Write-Log "quit($Tag): finished=$done exit=$code output='$txt'"
+-    return [pscustomobject]@{ ExitCode = $code; Finished = $done; Output = $txt }
++    Write-Log "quit($Tag): finished=$done exit=$code seconds=$secs output='$txt'"
++    return [pscustomobject]@{ ExitCode = $code; Finished = $done; Output = $txt; Seconds = $secs }
+ }
+ 
+ # ---------------------------------------------------------------------------------------------
+@@ -652,8 +679,10 @@ function Invoke-Installer([string]$Installer, [string]$Name, [int]$TimeoutSec, [
+     $code = $null
+     try { $code = $p.ExitCode } catch { $code = $null }
+     Write-Log "installer($Name): exit code $code timedOut=$timedOut"
++    $quitSecs = Get-QuitCallSeconds $innoText
++    if ($null -ne $quitSecs) { Write-Log "installer($Name): quit-call took $quitSecs s" }
+     Save-Text "events-$Name.txt" (($events.GetEnumerator() | Sort-Object Value | ForEach-Object { "{0,8} ms  {1}" -f $_.Value, $_.Name }) -join "`r`n")
+-    return [pscustomobject]@{ ExitCode = $code; TimedOut = $timedOut; Pid = $p.Id; Log = $logPath; Events = $events; InnoText = $innoText; AppText = $appText }
++    return [pscustomobject]@{ ExitCode = $code; TimedOut = $timedOut; Pid = $p.Id; Log = $logPath; Events = $events; InnoText = $innoText; AppText = $appText; QuitSeconds = $quitSecs }
+ }
+ 
+ # ---------------------------------------------------------------------------------------------
+@@ -776,6 +805,31 @@ function Invoke-LibSelfTest([string]$Scratch, [string[]]$AstPaths) {
+     & $check ((Test-LogOrder $late $seq).Why -match 'out of order') 'Test-LogOrder names what is out of order'
+     & $check ((Test-LogOrder '' $seq).Why -match 'missing') 'Test-LogOrder names what is missing'
+ 
++    # quit timing (squawk 0551): extracts of the /LOG and app log of hosted run 51460140227
++    # (slow, 12 of 12 rows passed) and run 51465778833 (the fix)
++    $slowUp = "2026-12-23 23:15:30.745   setup quit-call: ExecAsOriginalUser the-one.exe quit --wait`r`n2026-12-23 23:15:41.028   setup quit-call: returned, RC=0"
++    $slowUn = "2026-12-23 23:17:15.079   uninstall quit-call: Exec the-one.exe quit --wait`r`n2026-12-23 23:17:25.362   uninstall quit-call: returned, RC=0"
++    $fastUp = "2026-12-23 23:49:38.938   setup quit-call: ExecAsOriginalUser the-one.exe quit --wait`r`n2026-12-23 23:49:43.752   setup quit-call: returned, RC=0"
++    $fastUn = "2026-12-23 23:51:05.712   uninstall quit-call: Exec the-one.exe quit --wait`r`n2026-12-23 23:51:10.489   uninstall quit-call: returned, RC=0"
++    $slowApp = "INFO:     Finished server process [3332]`r`n2026-12-23 23:17:25,127 WARNING the_one.interfaces.desktop.exit_timer: exit timer: still running 3.0s after the session ended; leftover threads: none; ending the process with code 0"
++    $fastApp = 'INFO:     Finished server process [5584]'
++    foreach ($case in @(@($slowUp, 'slow upgrade'), @($slowUn, 'slow uninstall'))) {
++        $secs = Get-QuitCallSeconds $case[0]
++        & $check ($secs -eq 10.283) "quit timing: the $($case[1]) took 10.283 s"
++        & $check (@(Get-QuitFailures $secs 9 $slowApp).Count -eq 2) "quit timing: the $($case[1]) fails on its time and on the timer line"
++        & $check (@(Get-QuitFailures $secs 9 $fastApp).Count -eq 1) "quit timing: the $($case[1]) fails on its time alone"
++    }
++    foreach ($case in @(@($fastUp, 'final upgrade', 4.814), @($fastUn, 'final uninstall', 4.777))) {
++        $secs = Get-QuitCallSeconds $case[0]
++        & $check ($secs -eq $case[2]) "quit timing: the $($case[1]) took $($case[2]) s"
++        & $check (@(Get-QuitFailures $secs 9 $fastApp).Count -eq 0) "quit timing: the $($case[1]) passes"
++    }
++    & $check (@(Get-QuitFailures 4.8 9 $slowApp).Count -eq 1) 'quit timing: a quick quit still fails on the timer line'
++    $named = $slowApp -replace 'leftover threads: none;', 'leftover threads: Thread-7;'
++    & $check (@(Get-QuitFailures 4.8 9 $named).Count -eq 0) 'quit timing: a timer line that names a thread passes'
++    & $check ($null -eq (Get-QuitCallSeconds 'setup quit-call: the-one.exe does not exist')) 'quit timing: no quit call is not timed'
++    & $check (@(Get-QuitFailures $null 9 '').Count -eq 1) 'quit timing: an untimed quit fails'
++
+     # geometry
+     $e = @{ X = 100; Y = 100; W = 1000; H = 700 }
+     & $check (Test-GeometryClose $e @{ X = 116; Y = 84; W = 1016; H = 684 } 16) 'geometry: exactly 16 px off is within the tolerance'
+diff --git a/packaging/windows/lifecycle.ps1 b/packaging/windows/lifecycle.ps1
+index c97ddba9..28bc93da 100644
+--- a/packaging/windows/lifecycle.ps1
++++ b/packaging/windows/lifecycle.ps1
+@@ -59,6 +59,11 @@ $script:MarkerAgent = 'lifecycle-marker'
+ $script:MarkerFileName = 'lifecycle-marker.txt'
+ $script:RowIds = @('L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8', 'L10', 'L11', 'L9', 'L12')
+ $script:Tolerance = 16
++# Quit bounds in seconds (squawk 0551), from hosted runs. Upgrade and uninstall (L7, L9), as the
++# installer's /LOG times them: 6.9 before, 4.8 with the fix, 10.3 slow. L6, L8, L10, `quit --wait`
++# (L10 during boot): at most 8.3 good, about 11 slow.
++$script:InstallerQuitBound = 9
++$script:CliQuitBound = 10
+ 
+ # ---------------------------------------------------------------------------------------------
+ # Header
+@@ -325,6 +330,8 @@ function Test-RowL6 {
+     if (-not $q.Finished -or $q.ExitCode -ne 0) { $fails.Add("quit --wait did not exit 0 (finished=$($q.Finished), exit=$($q.ExitCode))") }
+     if (-not $gone) { $fails.Add('processes remained after quit --wait') }
+     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit") }
++    Add-Info 'L6' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
++    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+ 
+     $statePath = Join-Path $script:DataDir 'window-state.json'
+     $saved = $null
+@@ -372,6 +379,8 @@ function Test-RowL7 {
+     $lines = Get-KeyLines $r.InnoText 'quit-call|quit-check|quit-killrunning|Dest filename:|taskkill'
+     Save-Text 'L7-inno-key-lines.txt' ($lines -join "`r`n")
+     Save-Text 'L7-app-log-new-bytes.txt' $r.AppText
++    Add-Info 'L7' "the quit call took $($r.QuitSeconds) s (bound $($script:InstallerQuitBound))"
++    foreach ($f in @(Get-QuitFailures $r.QuitSeconds $script:InstallerQuitBound $r.AppText)) { $fails.Add($f) }
+     $seq = @('setup quit-call: ExecAsOriginalUser', 'setup quit-check: present', 'setup quit-check: gone', 'setup quit-check: nothing left','setup quit-killrunning: calling', 'Dest filename:')
+     $ord = Test-LogOrder $r.InnoText $seq
+     if (-not $ord.Ok) { $fails.Add("the /LOG sequence quit, present, gone, nothing left, KillRunning, first copy failed: $($ord.Why)") }
+@@ -405,7 +414,9 @@ function Test-RowL8 {
+     if (-not $q.Finished -or $q.ExitCode -ne 0) { $fails.Add("quit --wait did not exit 0 (finished=$($q.Finished), exit=$($q.ExitCode))") }
+     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit") }
+     if (-not $gone) { $fails.Add("processes left: $((@(Get-AppPids)) -join ',')") }
+-    if ($fails.Count -eq 0) { Set-Row 'L8' 'PASS' "quit --wait exit 0, drain line for pid $appPid, no process left" }
++    Add-Info 'L8' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
++    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
++    if ($fails.Count -eq 0) { Set-Row 'L8''PASS' "quit --wait exit 0, drain line for pid $appPid, no process left" }
+     else { Set-Row 'L8' 'FAIL' ($fails -join '; ') }
+ }
+ 
+@@ -423,7 +434,9 @@ function Test-RowL10 {
+     if (-not $q.Finished -or $q.ExitCode -ne 0) { $fails.Add("quit --wait during boot did not exit 0 within the bound (finished=$($q.Finished), exit=$($q.ExitCode))") }
+     if (-not $drained) { $fails.Add("no 'Finished server process [$appPid]' line after the quit during boot") }
+     if (-not $gone) { $fails.Add("processes left: $((@(Get-AppPids)) -join ',')") }
+-    if ($fails.Count -eq 0) { Set-Row 'L10' 'PASS' "quit --wait during boot exit 0, drain line for pid $appPid, no process left" }
++    Add-Info 'L10' "quit --wait took $($q.Seconds) s (bound $($script:CliQuitBound))"
++    foreach ($f in @(Get-QuitFailures $q.Seconds $script:CliQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
++    if ($fails.Count -eq 0) { Set-Row 'L10''PASS' "quit --wait during boot exit 0, drain line for pid $appPid, no process left" }
+     else { Set-Row 'L10' 'FAIL' ($fails -join '; ') }
+ }
+ 
+@@ -526,7 +539,10 @@ function Test-RowL11 {
+         Save-Text 'L11-setup-log-key-lines.txt' ((Get-KeyLines $text 'quit-call|quit-check|quit-killrunning|Dest filename:|taskkill') -join "`r`n")
+         $ord = Test-LogOrder $text @('setup quit-call:', 'setup quit-check: nothing left','setup quit-killrunning: calling', 'Dest filename:')
+         if (-not $ord.Ok) { $fails.Add("the Setup log sequence quit, nothing left, KillRunning, first copy failed: $($ord.Why)") }
++        Add-Info 'L11' "the quit call took $(Get-QuitCallSeconds $text) s (INFO)"
+     }
++    # L11 has no time bound: passing 0 leaves only the exit timer line to fail it
++    foreach ($f in @(Get-QuitFailures 0 $script:InstallerQuitBound (Read-NewBytes $script:AppLog $off).Text)) { $fails.Add($f) }
+ 
+     # the new app: the "Launch" box was left ticked, so it should be up; start it if not (INFO)
+     $live = Wait-Until { (Invoke-Api GET '/api/live' -NoAuth -TimeoutSec 3).Status -eq 200 } 60 1000 'L11 launched by Finish'
+@@ -572,6 +588,9 @@ function Test-RowL9 {
+     Save-Text 'L9-inno-key-lines.txt' ($lines -join "`r`n")
+     $appText = (Read-NewBytes $script:AppLog $appOff).Text
+     Save-Text 'L9-app-log-new-bytes.txt' $appText
++    $quitSecs = Get-QuitCallSeconds $innoText
++    Add-Info 'L9' "the quit call took $quitSecs s (bound $($script:InstallerQuitBound))"
++    foreach ($f in @(Get-QuitFailures $quitSecs $script:InstallerQuitBound $appText)) { $fails.Add($f) }
+     Add-Info 'L9' "uninstaller pid $($p.Id) has exited=$($p.HasExited); /LOG final line seen=$logClosed; key lines (first 14 of $($lines.Count)): $(($lines | Select-Object -First 14) -join ' || ')"
+     $seq = @('uninstall quit-call: Exec ', 'uninstall quit-check: present', 'uninstall quit-check: gone', 'uninstall quit-check: nothing left', 'uninstall quit-killrunning: calling')
+     $ord = Test-LogOrder $innoText $seq
+@@ -616,7 +635,7 @@ function Invoke-L12Upgrade([string]$Name, [string[]]$Extra, $Fails) {
+     $r = Invoke-Installer $InstallerN $Name 300 @{} 0 $Extra
+     if ($r.ExitCode -ne 0 -or $r.TimedOut) { $Fails.Add("the install $Name exit code was $($r.ExitCode) (timedOut=$($r.TimedOut))") }
+     $v = Get-AutostartRunValue
+-    Add-Info 'L12' "after install ${Name}: Run value='$v'"
++    Add-Info 'L12' "after install ${Name}: Run value='$v'; quit call took $($r.QuitSeconds) s"
+     return $v
+ }
+ 
+diff --git a/scripts/run-tests.sh b/scripts/run-tests.sh
+index a8d63691..80877461 100755
+--- a/scripts/run-tests.sh
++++ b/scripts/run-tests.sh
+@@ -20,9 +20,9 @@ set -euo pipefail
+ 
+ # --- Per-area browser test lanes (F5; re-mapped to destinations in M25 F2) ---
+ # `--lane <lane>` runs just one slice of the browser suite. The canonical lanes
+-# are chats, chats-transcript, chats-widgets, chats-list, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, connectors, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
++# are chats, chats-transcript, chats-widgets, chats-list, chats-subagents, gleepglorp-chat, gleepglorp-fill, gleepglorp-kinds, agents, agent-tabs, agent-routines, library, connectors, knowledge, mcp, mcp-connection, routing, settings, settings-tools, providers, contracts-overlay, contracts-chat, contracts-widget, contracts-widget-lifecycle, contracts-controls, layout and shared.
+ # Aliases (kept for muscle memory and older docs):
+-#   chat = chats + chats-transcript + chats-widgets + chats-list + gleepglorp-chat, studio = agents + agent-tabs + agent-routines + library + knowledge + mcp + mcp-connection,
++#   chat = chats + chats-transcript + chats-widgets + chats-list + chats-subagents + gleepglorp-chat, studio = agents + agent-tabs + agent-routines + library + knowledge + mcp + mcp-connection,
+ #   system = settings + settings-tools + providers, gleepglorp = gleepglorp-chat + gleepglorp-fill + gleepglorp-kinds,
+ #   contracts = contracts-overlay + contracts-chat + contracts-widget + contracts-widget-lifecycle + contracts-controls.
+ # chats/agents/agent-tabs/library/mcp/settings-tools/providers are basename-glob buckets or explicit file
+@@ -56,8 +56,8 @@ set -euo pipefail
+ # parent SIGKILLed before its first child has started its watchdog (well under a
+ # second) can leak that one child's pytest group.
+ 
+-LANE_LIST="chats|chats-transcript|chats-widgets|chats-list|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
+-CANON_LANES=(chats chats-transcript chats-widgets chats-list gleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library connectors knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
++LANE_LIST="chats|chats-transcript|chats-widgets|chats-list|chats-subagents|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
++CANON_LANES=(chats chats-transcript chats-widgets chats-list chats-subagentsgleepglorp-chat gleepglorp-fill gleepglorp-kinds agents agent-tabs agent-routines library connectors knowledge mcp mcp-connection routing settings settings-tools providers contracts-overlay contracts-chat contracts-widget contracts-widget-lifecycle contracts-controls layout shared)
+ 
+ # Per-lane wall-clock budgets in seconds (M35 F1 L1: contracts-chat re-budgeted 90 to 120 s when the two chart contract files joined it, measured 83 s solo on a host at load 1.2-2.4, not a quiet --parallel 3 reading, so M35's closing gate re-measures it; earlier: M33 F3 leg 8 --parallel 3 run, start load 1.11, total 1885 s, 17 lanes: routing 720 and agents 630 re-budgeted for headroom; others within 15%; earlier: re-measured in the M31 F6 L09b --parallel 3 run (start load 0.94, total 1763 s, 16 lanes): chats 329 s, chats-transcript 191 s, contracts-controls 463 s, contracts-overlay 241 s, contracts-chat 71 s (budgeted purely from this run); every other lane moved under 15% and kept its budget; earlier rows from the M31 F6 L01 run 2 after the chats and mcp splits;  earlier rows from the M31 F5 L12 --parallel 3 run after moving the library-list file from mcp to library, and from the M31 F4 L11 run; earlier rows from the M31 F3 L09 and M31 F2 L11 --parallel 3
+ # gate run, plus about 25% headroom, rounded up to 30 s). Over budget is a warning, not a failure.
+@@ -65,10 +65,11 @@ CANON_LANES=(chats chats-transcript chats-widgets chats-list gleepglorp-chat gle
+ # other test process on the host (no other lanes, no unit suite, no other session's tests); a solo
+ # `--lane` run or a loaded host measures something else and must not move a budget.
+ declare -A BUDGET=(
+-  [chats]=540   # M36 F4 L8, 2026-11-23, wall 427 s, quiet --parallel 3 (was 420)
++  [chats]=450   # squawk 0547 PROVISIONAL, not confirmed by a quiet run (was 540): sortie 34's release gate, 525 s less the 165 s of sub-agent cases
+   [chats-transcript]=540   # M35 F1 closing gate quiet-host: measured 430 s
+   [chats-widgets]=240   # M35 F2 L6 provisional (widgets in chat flow tests); re-measured at the closing gate
+   [chats-list]=480   # M38 F2 L4 PROVISIONAL (was 300): four more files (search, filters, mark read, one 1,000-chat restart test); re-measure at the quiet-host gate (squawk 0470)
++  [chats-subagents]=240   # squawk 0547 PROVISIONAL, not confirmed by a quiet run: its cases took 165 s in sortie 34's release gate, when they were in `chats`
+   [gleepglorp-chat]=330  # M36 F5 closing gate, 2026-11-24, wall 243 s, quiet --parallel 3 (provisional 330 confirmed)
+   [gleepglorp-fill]=210   # M36 F5 closing gate, 2026-11-24, wall 145 s, quiet --parallel 3 (provisional 210 confirmed)
+   [gleepglorp-kinds]=450   # M36 F5 closing gate, 2026-11-24, wall 352 s, quiet --parallel 3 (was 210 provisional)
+@@ -358,6 +359,9 @@ chats_widgets_pat=('test_flow_chat_widgets.py' 'test_flow_chat_widgets_scroll.py
+ # without an edit. It matches `chats_pat` (test_flow_chat*), so `chats` subtracts it; the `chat`
+ # alias still expands `chats_pat` and so runs it.
+ chats_list_pat=('test_flow_chats_list_*.py')
++# Chats-subagents (squawk 0547, split from `chats` when it sat at 525 s of 540 s): the sub-agent
++# flows in the Chats page, a glob like `chats-list`, subtracted from `chats` the same way.
++chats_subagents_pat=('test_flow_chats_subagent*.py')
+ # Library-owned files (explicit): connectors, library focus, and the
+ # smaller MCP files. Each name also matches a studio glob, so it runs in this
+ # lane only (agents = studio minus library and mcp).
+@@ -446,7 +450,7 @@ agents_files() {
+ # Files matching the chats globs minus the chats-transcript list, sorted.
+ chats_files() {
+   comm -23 <(expand_lane "${chats_pat[@]}" | sort -u) \
+-           <(expand_lane "${chats_transcript_pat[@]}" "${chats_widgets_pat[@]}" "${chats_list_pat[@]}" "${gleepglorp_pat[@]}" | sort -u)
++           <(expand_lane "${chats_transcript_pat[@]}" "${chats_widgets_pat[@]}" "${chats_list_pat[@]}" "${chats_subagents_pat[@]}" "${gleepglorp_pat[@]}" | sort -u)
+ }
+ 
+ # Files matching the settings globs minus the settings-tools list, sorted.
+@@ -469,6 +473,7 @@ resolve_lane() {
+     chats-transcript) mapfile -t lane_files < <(expand_lane "${chats_transcript_pat[@]}" | sort -u) ;;
+     chats-widgets) mapfile -t lane_files < <(expand_lane "${chats_widgets_pat[@]}" | sort -u) ;;
+     chats-list)    mapfile -t lane_files < <(expand_lane "${chats_list_pat[@]}" | sort -u) ;;
++    chats-subagents) mapfile -t lane_files < <(expand_lane "${chats_subagents_pat[@]}" | sort -u) ;;
+     gleepglorp-chat) mapfile -t lane_files < <(expand_lane "${gleepglorp_chat_pat[@]}" | sort -u) ;;
+     gleepglorp-fill) mapfile -t lane_files < <(expand_lane "${gleepglorp_fill_pat[@]}" | sort -u) ;;
+     gleepglorp-kinds) mapfile -t lane_files < <(expand_lane "${gleepglorp_kinds_pat[@]}" | sort -u) ;;
+diff --git a/tests/test_doctor_embedding_model.py b/tests/test_doctor_embedding_model.py
+index 823bdead..4ec8bbf5 100644
+--- a/tests/test_doctor_embedding_model.py
++++ b/tests/test_doctor_embedding_model.py
+@@ -95,6 +95,18 @@ class TestRealLoad:
+         weights = _packaged_model_dir() / embeddings_local.EMBEDDING_WEIGHTS_FILENAME
+         assert weights.stat().st_size < 100 * 1024 * 1024
+ 
++    def test_long_text_embeds_and_counts_as_truncated(self) -> None:
++        """Squawk 0548: text over ``MAX_TOKENS`` characters takes the second
++        ``tokenize`` pass, which only the real library can break (model2vec 0.10
++        removed its ``max_length``; stubs keep accepting it)."""
++        long_text = "knowledge search " * 500
++
++        result = embeddings_local.LocalStaticBackend.load().embed([long_text])
++
++        assert result.vectors.shape == (1, EMBEDDING_DIM)
++        assert float((result.vectors[0] ** 2).sum()) == pytest.approx(1.0, abs=1e-3)
++        assert result.truncated == 1
++
+ 
+ class TestOfflineInvariant:
+     """DD-5: the probe must be INCAPABLE of passing by download.
+diff --git a/tests/test_run_tests_lanes.py b/tests/test_run_tests_lanes.py
+index f9811bf9..7ad58e9d 100644
+--- a/tests/test_run_tests_lanes.py
++++ b/tests/test_run_tests_lanes.py
+@@ -47,6 +47,7 @@ LANES = (
+     "chats-transcript",
+     "chats-widgets",
+     "chats-list",
++    "chats-subagents",
+     "gleepglorp-chat",
+     "gleepglorp-fill",
+     "gleepglorp-kinds",
+@@ -224,6 +225,13 @@ def test_chats_lanes_are_the_transcript_files_and_the_rest(lanes: dict[str, set[
+     assert "tests/browser/test_flow_chats_list_unread.py" in chats_list
+     assert all(f.startswith("tests/browser/test_flow_chats_list_") for f in chats_list)
+     assert not (chats_list & (lanes["chats"] | transcript | widgets | lanes["shared"]))
++    # Squawk 0547: the sub-agent flows are `chats-subagents`, a glob split from `chats`; the
++    # `chat` alias still runs them.
++    subagents = lanes["chats-subagents"]
++    assert "tests/browser/test_flow_chats_subagents.py" in subagents
++    assert "tests/browser/test_flow_chats_subagent_view.py" in subagents
++    assert all(f.startswith("tests/browser/test_flow_chats_subagent") for f in subagents)
++    assert not (subagents & (lanes["chats"] | chats_list | lanes["shared"]))
+     # M36 F4 L1b: the two GleepGlorp chat files left `chats-transcript` for `gleepglorp`, but
+     # the `chat` alias keeps the `chats_pat` pattern, so it still expands them.
+     gg_chat = {
+@@ -231,7 +239,9 @@ def test_chats_lanes_are_the_transcript_files_and_the_rest(lanes: dict[str, set[
+         "tests/browser/test_flow_chat_proposals.py",
+     }
+     assert gg_chat <= lanes["gleepglorp-chat"] and not (gg_chat & (transcript | lanes["chats"]))
+-    assert _lane_files("chat") == lanes["chats"] | transcript | widgets | gg_chat | chats_list
++    assert _lane_files("chat") == (
++        lanes["chats"] | transcript | widgets | gg_chat | chats_list | subagents
++    )
+ 
+ 
+ def test_gleepglorp_lanes_are_chat_fill_and_kinds(lanes: dict[str, set[str]]) -> None:
+@@ -349,7 +359,7 @@ def test_list_with_unknown_lane_exits_2_naming_every_lane() -> None:
+     proc = _list("--lane", "no-such-lane", "--list")
+     assert proc.returncode == 2
+     lanes = (
+-        "chats|chats-transcript|chats-widgets|chats-list|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|"
++        "chats|chats-transcript|chats-widgets|chats-list|chats-subagents|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|"
+         "settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
+     )
+     assert lanes in proc.stderr
+diff --git a/.github/workflows/lint.yml b/.github/workflows/lint.yml
+index 0a4a16ea..7bbee749 100644
+--- a/.github/workflows/lint.yml
++++ b/.github/workflows/lint.yml
+@@ -22,7 +22,7 @@ jobs:
+         with:
+           python-version: "3.12"
+       - name: Install ruff
+-        run: pip install ruff==0.15.15
++        run: pip install ruff==0.17.8
+       - name: Ruff check
+         run: ruff check the_one/ tests/ scripts/ evals/
+       - name: Ruff format check
+diff --git a/.github/workflows/pr-lint.yml b/.github/workflows/pr-lint.yml
+index f79ec6b6..2ea36a8b 100644
+--- a/.github/workflows/pr-lint.yml
++++ b/.github/workflows/pr-lint.yml
+@@ -47,7 +47,7 @@ jobs:
+         with:
+           python-version: "3.12"
+       - name: Install ruff
+-        run: pip install ruff==0.15.15
++        run: pip install ruff==0.17.8
+       - name: Ruff check
+         run: ruff check the_one/ tests/ scripts/ evals/
+       - name: Ruff format check
+diff --git a/.pre-commit-config.yaml b/.pre-commit-config.yaml
+index 140427d7..337c450d 100644
+--- a/.pre-commit-config.yaml
++++ b/.pre-commit-config.yaml
+@@ -4,7 +4,7 @@
+ # Activate once with `pre-commit install` (see CLAUDE.md ## Commands).
+ repos:
+   - repo: https://github.com/astral-sh/ruff-pre-commit
+-    rev: v0.15.15
++    rev: v0.17.8
+     hooks:
+       - id: ruff
+         args: [--fix]
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 73727cda..f5de58ad 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -153,7 +153,7 @@ For UI-heavy flights, structure HAT steps as **state transition sequences**, not
+ 
+ ### Per-area browser test lanes
+ 
+-`scripts/run-tests.sh --lane <lane>` runs one slice (`--list` prints its files; `--help` the lanes, budgets and policy; `--parallel N [--plan]` schedules every canonical lane N at a time). Canonical lanes: `chats`, `chats-transcript`, `chats-widgets`, `chats-list` (globs `test_flow_chats_list_*.py`: the unread and viewing two-window flows, M38), `gleepglorp-chat` (drawer and proposal-card flows), `gleepglorp-fill` (fill and kinds), `gleepglorp-kinds` (globs `test_flow_gleepglorp_fill_*.py` and `_follow_*.py`, so a new kind's files join without an edit), `agents`, `agent-tabs`, `agent-routines`, `library`, `connectors` (globs `test_flow_connectors_*.py`: the Library connector lists and the agent Connectors section, sortie 23), `knowledge`, `mcp`, `mcp-connection`, `routing`, `settings`, `settings-tools`, `providers`, `contracts-overlay`, `contracts-chat`, `contracts-widget`, `contracts-widget-lifecycle`, `contracts-controls`, `layout` (globs `test_flow_narrow_*.py`: the narrow-window shell, sortie 21) and `shared` (the complement of the rest, so no file is orphaned); aliases `chat`, `studio`, `system`, `contracts`, `gleepglorp` (the three GleepGlorp lanes). The contracts lanes and `layout` run with `THE_ONE_REQUIRE_WEBKIT=1`: `run-tests.sh --parallel` sets it for them (a caller's own export, any value, wins); a bare `--lane` run of one still needs the caller to set it. A new `tests/browser/test_*.py` lands in `shared` until it is given a glob (or, for an explicit-list lane, added to its pattern) in `scripts/run-tests.sh`; `tests/test_run_tests_lanes.py` pins the partition. Lane definitions, the budget history, skip-count detail and the `requires_bwrap` set are in `the_one/agents.md` "Browser test lanes, budgets and run policy" and "Parallel test runner contract (`scripts/run-tests.sh --parallel N`)".
++`scripts/run-tests.sh --lane <lane>` runs one slice (`--list` prints its files; `--help` the lanes, budgets and policy; `--parallel N [--plan]` schedules every canonical lane N at a time). Canonical lanes: `chats`, `chats-transcript`, `chats-widgets`, `chats-list` (globs `test_flow_chats_list_*.py`: the unread and viewing two-window flows, M38), `chats-subagents` (globs `test_flow_chats_subagent*.py`), `gleepglorp-chat` (drawer and proposal-card flows), `gleepglorp-fill` (fill and kinds), `gleepglorp-kinds` (globs `test_flow_gleepglorp_fill_*.py` and `_follow_*.py`, so a new kind's files join without an edit), `agents`, `agent-tabs`, `agent-routines`, `library`, `connectors` (globs `test_flow_connectors_*.py`: the Library connector lists and the agent Connectors section, sortie 23), `knowledge`, `mcp`, `mcp-connection`, `routing`, `settings`, `settings-tools`, `providers`, `contracts-overlay`, `contracts-chat`, `contracts-widget`, `contracts-widget-lifecycle`, `contracts-controls`, `layout` (globs `test_flow_narrow_*.py`: the narrow-window shell, sortie 21) and `shared` (the complement of the rest, so no file is orphaned); aliases `chat`, `studio`, `system`, `contracts`, `gleepglorp` (the three GleepGlorp lanes). The contracts lanes and `layout` run with `THE_ONE_REQUIRE_WEBKIT=1`: `run-tests.sh --parallel` sets it for them (a caller's own export, any value, wins); a bare `--lane` run of one still needs the caller to set it. A new `tests/browser/test_*.py` lands in `shared` until it is given a glob (or, for an explicit-list lane, added to its pattern) in `scripts/run-tests.sh`; `tests/test_run_tests_lanes.py` pins the partition. Lane definitions, the budget history, skip-count detail and the `requires_bwrap` set are in `the_one/agents.md` "Browser test lanes, budgets and run policy" and "Parallel test runner contract (`scripts/run-tests.sh --parallel N`)".
+ 
+ ## Behavior-test credential convention
+ 
+diff --git a/ci/README.md b/ci/README.md
+index dabde9d8..7ecc8d0f 100644
+--- a/ci/README.md
++++ b/ci/README.md
+@@ -119,7 +119,7 @@ post-merge build is its measurement.
+ runs two jobs, both fail-on-nonzero:
+ 
+ - **lint** — `ruff check the_one/ tests/ scripts/ evals/` + `ruff format --check the_one/ tests/ scripts/ evals/`,
+-  pinned to the same `ruff==0.15.15` version as `ci/tasks/lint.yml` (parity with the
++  pinned to the same `ruff==0.17.8` version as `ci/tasks/lint.yml` (parity with the
+   Concourse lane).
+ - **pip-audit** — audits the **release dependency closure**: `uv export --no-dev
+   --no-emit-project --extra gui --extra all-llms --format requirements-txt` (the
+diff --git a/packaging/macos/README.md b/packaging/macos/README.md
+index d216efe8..85f6355d 100644
+--- a/packaging/macos/README.md
++++ b/packaging/macos/README.md
+@@ -96,7 +96,7 @@ It reads leg 4's observables: the log `~/Library/Logs/GleepGlorp AI/app.log` by
+ | L3 | `open -a` again; then Cmd-W (information only) | `visible: true`, same pid, `lsappinfo front` is the app, `reopen: decision=show` | 70 |
+ | L4 | `open -n -a` | frontmost is the app, one listener (the first pid), the second process (if seen) exits | 50 |
+ | L5 | resize through System Events, Cmd-Q, relaunch | `window-state.json` written and changed; System Events frame vs System Events frame: size +-2 px, position +-40 px | 200 |
+-| L6 | `tell application id "<APP_ID>" to quit`, after asserting no build-directory copy runs | received, drain started, drain done, reply sending (in order); exits within 70 s; `/api/live` refused; no new `.ips` | 130 |
++| L6 | `tell application id "<APP_ID>" to quit`, after asserting no build-directory copy runs | received, drain started, drain done, reply sending (in order); exits within 5 s of the quit being sent (`T_EXIT`, every quit in the run); `/api/live` refused; no new `.ips` | 130 |
+ | L7 | `the-one quit --wait` | the same lines, exit 0 | 120 |
+ | L8 | Cmd-Q keystroke | the same lines | 130 |
+ | L9 | seed a provider, agent and chat; quit; remove and `ditto` N+1; launch | `/api/info` version N+1, seeded rows present, credential `loc_<id>` prefix unchanged | 190 |
+@@ -104,6 +104,10 @@ It reads leg 4's observables: the log `~/Library/Logs/GleepGlorp AI/app.log` by
+ | L9c | (sortie 27) `the-one autostart on` from the installed bundle, then `status`; quit the app if it runs (`open -a` onto a running app is a reopen, which would show its window); `launchctl bootstrap gui/<uid> <plist>`; wait for the app to answer; `launchctl bootout`, `the-one quit --wait`; then `off` (the CLI itself never calls `launchctl`) | the launch agent `~/Library/LaunchAgents/<app id>.login.plist` exists and `plutil -lint` accepts it; `status` prints `on`; after the bootstrap `/api/window/state` reports `visible: false` and the process runs (INFO: whether the app became the active app, accepted per DD4); the app quits; after `off` the file is gone (a cap hit boots the agent out and removes it too) | 140 |
+ | L10 | quit; remove the app | `the-one.db` and `api-credential` still there | 70 |
+ 
++A last row, `LTIMER`, fails on an `exit timer:` line in the app log that names no leftover thread
++(squawk 0551). L7 also records how long `quit --wait` took (information only: no run had recorded
++it).
++
+ The driver skips a step once `M32_BUDGET` seconds have passed (`FAIL Ln skipped`; default 850; the workflow
+ passes the step's bound minus 200 s, so up to 1250 s since L9b; the 850 default is only the rehearsal's). No step's cap exceeds 200 s, so a step that starts runs out before the
+ bound. The port is `M32_PRODUCT_PORT` (default 8484) and the data directory `M32_DATA_DIR` (default the user's),
+diff --git a/packaging/windows/README.md b/packaging/windows/README.md
+index 765615d1..fc230bf3 100644
+--- a/packaging/windows/README.md
++++ b/packaging/windows/README.md
+@@ -280,6 +280,11 @@ line is present and no row line starts with `FAIL`.
+ | L9 | silent uninstall while the app runs: the same quit sequence in the `/LOG`, `{app}` and the key gone, data dir and marker kept |
+ | L12 | start at sign-in (sortie 27), after L9 so the first install is fresh: the box starts checked (Run value names the installed exe, Desktop shortcut exists); silent upgrades then follow the current setting (`autostart off` then an upgrade leaves it off, `on` then an upgrade leaves it on, each after an install that recorded the opposite box), a `DisplayVersion` set to `1.3.0` is switched on, `/TASKS=desktopicon` wins and switches it off, and an uninstall removes the value |
+ 
++Quits are timed and bounded (squawk 0551). L7 and L9 fail when the installer's quit call took more
++than 9 s (read from its `/LOG`); L6, L8 and L10 fail when `quit --wait` took more than 10 s; L11
++and L12 record the time only. L6 to L11 also fail on an `exit timer:` line that names no leftover
++thread.
++
+ What the runner cannot prove, and the guide does not claim: the Windows 11 tinted title bar (the
+ runner is Server 2022 and reports "dark mode only"), the UAC prompt (the runner's administrator
+ elevates silently), and a standard-user or other-account upgrade. Those are field checks.
+diff --git a/pyproject.toml b/pyproject.toml
+index dc83d279..6cc7a88b 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -192,7 +192,7 @@ gui = [
+ # NOT in the runtime closure). Closes PYSEC-2026-142, PYSEC-2026-141.
+ # ruff and playwright are pinned exactly: a new version changes lint and format
+ # rules, or the browser builds the tests run on, so each moves in its own squawk.
+-dev = ["pytest>=8.0", "pytest-asyncio>=1.5", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.15.15", "pre-commit>=3", "playwright==1.64.0", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
++dev = ["pytest>=8.0", "pytest-asyncio>=1.5", "pytest-timeout>=2.4", "pytest-xdist>=3.6", "ruff==0.17.8", "pre-commit>=3", "playwright==1.64.0", "pytest-playwright>=0.5", "pixelmatch>=0.3", "asgi-lifespan>=2.0", "pip-audit>=2.7", "urllib3>=2.8.0"]
+ 
+ [project.scripts]
+ the-one = "the_one.main:cli_entry"
+diff --git a/squawks/0548-no-test-embeds-long-text-with-the-real-model.md b/squawks/0548-no-test-embeds-long-text-with-the-real-model.md
+index 6b05076c..19bbfd72 100644
+--- a/squawks/0548-no-test-embeds-long-text-with-the-real-model.md
++++ b/squawks/0548-no-test-embeds-long-text-with-the-real-model.md
+@@ -1,6 +1,6 @@
+ # Squawk 0548: No test embeds long text with the real model
+ 
+-**Status**: open
++**Status**: in-progress
+ **Type**: defect
+ **Severity**: routine
+ **Reported**: 2026-12-23
+@@ -13,9 +13,7 @@
+ - Sortie 34's trial: the unit tier passed on `model2vec` 0.12.1 while a direct call with long text raised `TypeError`.
+ 
+ ## Corrective Action
+-*(written at completion)*
+-Suggested: one test that embeds a text of well over 512 characters with the bundled model and checks the vector and the truncation count. About ten lines and one model load.
++Added `TestRealLoad::test_long_text_embeds_and_counts_as_truncated` to `tests/test_doctor_embedding_model.py` (the module already allowed to load the real model): 8,500 characters, checks the vector shape, unit norm and `truncated == 1`. Only file touched besides this one.
+ 
+ ## Verification
+-*(written at completion)*
+-Suggested: the test fails when `tokenize` refuses `max_length`, and passes on the locked version.
++Falsified: with `StaticModel.tokenize` temporarily replaced by one that takes no `max_length` (the 0.10 signature), the test fails with `TypeError` at `the_one/embeddings/local.py:178`. With that removed, the module's 11 tests pass on `model2vec` 0.9.0.
+diff --git a/squawks/0549-update-ruff.md b/squawks/0549-update-ruff.md
+index 918e4efe..402dcc0d 100644
+--- a/squawks/0549-update-ruff.md
++++ b/squawks/0549-update-ruff.md
+@@ -1,6 +1,6 @@
+ # Squawk 0549: Update ruff
+ 
+-**Status**: open
++**Status**: in-progress
+ **Type**: servicing
+ **Severity**: routine
+ **Reported**: 2026-12-23
+@@ -13,9 +13,11 @@
+ - Reformatting can change files whose digest a test pins, for example `evals/judge.py` (`tests/test_evals_freeze.py`).
+ 
+ ## Corrective Action
+-*(written at completion)*
+-Suggested: move all five pins, run the formatter, and keep any reformatting separate in the diff. If a pinned file changes, stop: that needs a decision.
++ruff 0.15.15 -> 0.17.8 (uploaded 2026-12-17, not yanked, the newest release at least 5 days old on 2026-12-24 UTC).
++
++Pins and lock: `pyproject.toml`, `.github/workflows/lint.yml`, `.github/workflows/pr-lint.yml`, `.pre-commit-config.yaml`, `ci/README.md`, `uv.lock` (ruff only). `ci/tasks/lint.yml` installs from the lock and needed no change. The "Held packages" row in `the_one/agents.md` names no version and was left as it is.
++
++Reformatted (ruff 0.17 also formats Python blocks in Markdown; comment spacing and blank lines only): `tests/CONVENTIONS.md`, `the_one/agents.md` (two lines in the `StreamChunk` block), `the_one/mcp/README.md`. No `.py` file, digest-pinned file or platform prompt text changed.
+ 
+ ## Verification
+-*(written at completion)*
+-Suggested: `ruff check` and `ruff format --check` pass, and so does the standard gate.
++`ruff check` and `ruff format --check` on `the_one/ tests/ scripts/ evals/` pass with 0.17.8. The `v0.17.8` tag of `ruff-pre-commit` was checked on GitHub; the hook itself was not run. The unit tier result is in the batch report.
+diff --git a/squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md b/squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md
+index 44991e0c..46bbf951 100644
+--- a/squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md
++++ b/squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md
+@@ -1,6 +1,6 @@
+ # Squawk 0551: The packaged checks do not notice a slow quit
+ 
+-**Status**: open
++**Status**: in-progress
+ **Type**: servicing
+ **Severity**: routine
+ **Reported**: 2026-12-23
+@@ -15,15 +15,23 @@ The Windows lifecycle check passed 12 of 12 while ordinary quits had gone from 5
+ - `packaging/linux/checks/gtk-smoke-inner.sh` allows 15 s, and never checks that the server finished ("Finished server process").
+ 
+ ## Corrective Action
+-*(written at completion)*
+-Suggested:
+-- on every system, fail on an `exit timer:` line that names no leftover thread;
+-- Windows: log the duration of every quit, and fail L7 and L9 above 9 seconds;
+-- macOS: a tighter limit, taken from the times past runs recorded;
+-- Linux: check for "Finished server process" after the quit.
++Windows (`packaging/windows/lib.ps1`, `lifecycle.ps1`, `README.md`):
++- Every quit is timed: `quit --wait` in `Invoke-QuitCli`, the installer's and uninstaller's quit call from their `/LOG` (`Get-QuitCallSeconds`).
++- L7 and L9 fail above 9 s (6.9 before, 4.8 with the fix, 10.3 slow).
++- L6, L8 and L10 fail above 10 s. From the logs: L6 8.3 before, 4.8 final, 10.9 slow; L10 about 8.1, 6.3, 11.1 (from the live line to the quit's end); L8 at most about 7.5, 5.8, 11.2 (the section also holds a ready wait). L11 and L12 record the time only.
++- L6, L7, L8, L9, L10 and L11 fail on an `exit timer:` line that names no leftover thread.
+ 
+-The Windows baseline is a few quits on one kind of runner, so confirm the 9 seconds against one more run.
++macOS (`packaging/macos/lifecycle.sh`, `README.md`):
++- Every wait for the app to exit after a quit allows 5 s instead of 70 (recorded: 0.0 to 0.3 s on the runner, 1.1 s in the Linux rehearsal).
++- A new row, `LTIMER`, fails on an idle exit timer line in the app log.
++- L7 records how long `quit --wait` took, with no bound: no past run recorded it, so a slow CLI quit is caught only through the exit waits after Cmd-Q and the Apple event.
++
++Linux (`packaging/linux/checks/gtk-smoke-inner.sh`):
++- "Finished server process" is required after the step 3, 4, 5 and takeover quits.
++- A new `exit-timer` check fails on an idle exit timer line in any launch's log.
+ 
+ ## Verification
+-*(written at completion)*
+-Suggested: the new checks fail on the logs of run 51460140227 and pass on those of run 51465778833. Those logs expire on GitHub, so copy the few lines needed into a test.
++- `lib.ps1 -SelfTest` and `lifecycle.ps1 -SelfTest` pass in the `mcr.microsoft.com/powershell` container. New checks use short extracts of the `/LOG` and app log of runs 51460140227 and 51465778833; falsified: with the time comparison loosened, four of them fail.
++- Run on the full logs on disk: the run before (6.86 s, 6.88 s) passes, the slow run (10.283 s, 10.283 s) fails on time and timer, the final run (4.81 s, 4.78 s) passes.
++- The Linux functions were run by hand on the slow and final log lines (slow fails, final passes). `bash -n` passes on both shell scripts.
++- Not yet run: the Windows and macOS builds (the operator starts them), and the GTK smoke test itself. No GitHub workflow runs `gtk-smoke.sh`, so the Linux check takes effect at its next manual run.
+diff --git a/tests/CONVENTIONS.md b/tests/CONVENTIONS.md
+index 6d4c0836..a8cf028b 100644
+--- a/tests/CONVENTIONS.md
++++ b/tests/CONVENTIONS.md
+@@ -48,7 +48,7 @@ factory's call to `original(...)` does not recurse through the patched symbol.
+ ```python
+ def _install_mock(monkeypatch, handler):
+     transport = httpx.MockTransport(handler)
+-    original = httpx.AsyncClient   # capture before patch
++    original = httpx.AsyncClient  # capture before patch
+ 
+     def factory(*args, **kwargs):
+         kwargs.pop("transport", None)
+@@ -60,6 +60,7 @@ def _install_mock(monkeypatch, handler):
+ async def test_http_get_200(monkeypatch):
+     def handler(req):
+         return httpx.Response(200, text="hello")
++
+     _install_mock(monkeypatch, handler)
+     result = await HttpRequestTool().execute(method="GET", url="https://x.test/")
+     assert result.startswith("[200]") and "hello" in result
+@@ -76,6 +77,7 @@ sleep. Use `time.monotonic()` deltas, not framework timers.
+ ```python
+ import time
+ 
++
+ async def test_shell_timeout_kills_fast(monkeypatch):
+     start = time.monotonic()
+     result = await ShellTool().execute(command="sleep 5", timeout_seconds=0.5)
+diff --git a/the_one/mcp/README.md b/the_one/mcp/README.md
+index ded8b894..557b9ca8 100644
+--- a/the_one/mcp/README.md
++++ b/the_one/mcp/README.md
+@@ -211,6 +211,7 @@ lazily, via attribute access on the package module:
+ 
+ ```python
+ from the_one import mcp as the_one_mcp
++
+ if timeout_seconds is _DEFAULT:
+     timeout_seconds = the_one_mcp.MCP_DEFAULT_TIMEOUT_SECONDS
+ ```
+@@ -229,6 +230,7 @@ monkeypatch contract.
+ 
+ ```python
+ from the_one import mcp as the_one_mcp
++
+ offer = the_one_mcp._HANDSHAKE_OFFER_VERSION
+ ```
+ 

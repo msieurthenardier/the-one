@@ -229,7 +229,9 @@ def test_chat_renders_peer_attribution(
 
     # Assertion 6: computed style on the peer bubble — the source-order
     # CSS override should flip align-self to flex-start.
-    peer_align = first_peer.evaluate("el => getComputedStyle(el).alignSelf")
+    # Chromium 161 reports computed flex-start/-end as flow-start/-end.
+    computed = "el => getComputedStyle(el).alignSelf.replace('flow-', 'flex-')"
+    peer_align = first_peer.evaluate(computed)
     assert peer_align == "flex-start", (
         f"peer bubble align-self should be 'flex-start' (CSS source-order "
         f"override after .ui-message--user), got {peer_align!r}"
@@ -237,7 +239,7 @@ def test_chat_renders_peer_attribution(
 
     # Assertion 7: computed style on the operator-typed user bubble —
     # the base .ui-message--user rule should still apply, keeping flex-end.
-    op_align = op_user.evaluate("el => getComputedStyle(el).alignSelf")
+    op_align = op_user.evaluate(computed)
     assert op_align == "flex-end", (
         f"operator-typed user bubble align-self should be 'flex-end', got {op_align!r}"
     )

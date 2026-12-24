@@ -95,7 +95,8 @@ def test_a_returned_frame_names_one_run_with_an_open_button(
           return {
             pad: s.paddingLeft, border: s.borderTopWidth, bg: s.backgroundColor,
             size: s.fontSize === l.fontSize, color: s.color === l.color,
-            weight: s.fontWeight === l.fontWeight, align: l.alignSelf,
+            weight: s.fontWeight === l.fontWeight,
+            align: l.alignSelf.replace('flow-', 'flex-'),  // Chromium 161: flow-start
           };
         }"""
     )

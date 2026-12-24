@@ -47,6 +47,13 @@ launch() { # $1 = tag ; sets APPPG (a session leader started with setsid)
 wait_live() { local i; for i in $(seq 1 "$1"); do curl -fsS -m 2 "http://127.0.0.1:$PORT/api/live" > /dev/null 2>&1 && return 0; sleep 1; done; return 1; }
 cred() { tr -d '[:space:]' < "$DATA/api-credential" 2>/dev/null; }
 api() { curl -sS -m 5 -H "Authorization: Bearer $(cred)" "$@"; }
+# squawk 0551: a quit must end the server's own run, not only the processes
+drained() { # $1 check name, $2 launch tag
+  grep -q 'Finished server process' "$EV/app-$2.log" 2> /dev/null && check "$1" 1 "app-$2.log" || check "$1" 0 "no 'Finished server process' in app-$2.log"; }
+# an exit timer that found no leftover thread means a quit sat out its grace
+no_idle_exit_timer() {
+  local hit; hit=$(grep -h -E 'exit timer: .*leftover threads: none;' "$EV"/app-*.log 2> /dev/null | head -1)
+  [ -z "$hit" ] && check exit-timer 1 "no timer line without a leftover thread" || check exit-timer 0 "$(echo "$hit" | head -c 160)"; }
 toplevel() { DISPLAY=:99 xwininfo -root -tree 2> /dev/null | grep -E ' "GleepGlorp AI"' | head -1 | awk '{print $1}'; }
 mapstate() { DISPLAY=:99 xwininfo -id "$1" 2> /dev/null | sed -n 's/.*Map State: //p'; }
 xsize() { DISPLAY=:99 xwininfo -id "$1" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w"x"h}'; }
@@ -118,7 +125,9 @@ if [ -n "${OLD:-}" ]; then
     cli tq quit --wait
     APPPG=$NEWPG
     wait_exit 15 && check takeover-new-quits 1 "the-one quit ended the new instance" || { check takeover-new-quits 0 "still running"; stop_group "$NEWPG"; }
+    drained takeover-new-drained n
   fi
+  no_idle_exit_timer
   kill "$XPID" 2> /dev/null
   [ "$FAILS" = 0 ] && echo "OVERALL PASS (takeover)" >> "$RES" || echo "OVERALL FAIL ($FAILS)" >> "$RES"
   exit 0
@@ -199,6 +208,7 @@ if group_gone "$RELAUNCH" 15; then check step3-relaunch-exits 1 "second launch e
 T0=$(date +%s); cli q quit
 APPPG=$PRIMARY
 if wait_exit 15; then check step3-cli-quit-exits 1 "gone in $(( $(date +%s) - T0 ))s; cli: $(head -c 80 "$EV/cli-q.txt")"; else check step3-cli-quit-exits 0 "still running after 15s; cli: $(head -c 80 "$EV/cli-q.txt")"; stop_group "$PRIMARY"; fi
+drained step3-cli-quit-drained a
 [ "$(cat "$EV/cli-q.rc")" = 0 ] && check step3-cli-rc 1 "rc=0" || check step3-cli-rc 0 "rc=$(cat "$EV/cli-q.rc")"
 cli n quit
 grep -q 'not running' "$EV/cli-n.txt" && check step3-cli-not-running 1 "$(head -c 60 "$EV/cli-n.txt")" || check step3-cli-not-running 0 "$(head -c 80 "$EV/cli-n.txt")"
@@ -218,6 +228,8 @@ sizecycle() { # $1 tag ; echoes X size
 }
 log "step 4"
 S1=$(sizecycle b); S2=$(sizecycle c)
+# checked here, not inside sizecycle: its subshell would lose the FAILS count
+drained step4-quit-drained-b b; drained step4-quit-drained-c c
 [ -n "$S1" ] && [ "$S1" = "$S2" ] && check step4-size-stable 1 "S1=$S1 S2=$S2" || check step4-size-stable 0 "S1=$S1 S2=$S2"
 D2=$(python3 -c "import json;d=json.load(open('$EV/window-state-b.json'));print(d['width'],d['height'])" 2>/dev/null)
 D3=$(python3 -c "import json;d=json.load(open('$EV/window-state-c.json'));print(d['width'],d['height'])" 2>/dev/null)
@@ -233,6 +245,8 @@ Q=$(api -X POST "http://127.0.0.1:$PORT/api/window/quit"); echo "$Q" > "$EV/quit
 QP=$(echo "$Q" | sed -n 's/.*"pid": *\([0-9]*\).*/\1/p')
 case "$Q" in *'"quit": true'*|*'"quit":true'*) [ -n "$QP" ] && [ "$QP" = "$PIDD" ] && check step5-quit-reply 1 "$Q" || check step5-quit-reply 0 "$Q pid state=$PIDD";; *) check step5-quit-reply 0 "$Q";; esac
 if wait_exit 15; then check step5-quit-exits 1 "group gone within 15s"; else check step5-quit-exits 0 "still running"; stop_group "$APPPG"; fi
+drained step5-quit-drained d
+no_idle_exit_timer
 
 kill "$XPID" 2> /dev/null
 [ "$FAILS" = 0 ] && echo "OVERALL PASS" >> "$RES" || echo "OVERALL FAIL ($FAILS)" >> "$RES"

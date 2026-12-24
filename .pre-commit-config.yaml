@@ -4,7 +4,7 @@
 # Activate once with `pre-commit install` (see CLAUDE.md ## Commands).
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.15
+    rev: v0.17.8
     hooks:
       - id: ruff
         args: [--fix]

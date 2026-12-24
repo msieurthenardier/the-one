@@ -1,0 +1,99 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23-b"
+  },
+  "run": {
+    "id": "20261224t004717z-beb4a5fa",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "tree": "e6cad79661476cdee12caa049183e92d268eb7b7",
+  "target": "main",
+  "target_source": "config",
+  "base": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "created": "2026-12-24T00:47:17Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "6bbde9c00a4d1a5aca5cc37239e97d95f204e602e5a59d6066895e17dec5f8f3",
+      "counts": {
+        "cases": 158,
+        "passed": 156,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 2,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 5,
+        "hash": "53b0c0e2acb9af7481bc3aa3936189fca93002108093d8203c173c8fd6771c9a",
+        "ids": [
+          "tests/browser/test_ui_widget_card_contract.py",
+          "tests/browser/test_ui_widget_frame_contract.py",
+          "tests/browser/test_ui_widget_frame_focus.py",
+          "tests/browser/test_ui_widget_frame_links.py",
+          "tests/browser/test_ui_widget_frame_pause.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "d6a789e72239ce99d417d5d83800a684d7318207",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d6a789e72239ce99d417d5d83800a684d7318207",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "packaging/linux/checks/gtk-smoke-inner.sh",
+      "packaging/macos/lifecycle.sh",
+      "packaging/windows/lib.ps1",
+      "packaging/windows/lifecycle.ps1",
+      "scripts/run-tests.sh",
+      "tests/test_doctor_embedding_model.py",
+      "tests/test_run_tests_lanes.py",
+      ".github/workflows/lint.yml",
+      ".github/workflows/pr-lint.yml",
+      ".pre-commit-config.yaml",
+      "CLAUDE.md",
+      "ci/README.md",
+      "packaging/macos/README.md",
+      "packaging/windows/README.md",
+      "pyproject.toml",
+      "squawks/0547-chats-lane-is-almost-at-its-budget.md",
+      "squawks/0548-no-test-embeds-long-text-with-the-real-model.md",
+      "squawks/0549-update-ruff.md",
+      "squawks/0550-update-playwright.md",
+      "squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md",
+      "tests/CONVENTIONS.md",
+      "the_one/mcp/README.md",
+      "uv.lock"
+    ],
+    "total": 23,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}
