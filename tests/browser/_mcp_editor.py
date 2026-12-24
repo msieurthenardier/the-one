@@ -274,16 +274,20 @@ _RECONNECT = '[data-testid="mcp-reconnect-btn"]'
 _SIGN_OUT = '[data-testid="mcp-sign-out-btn"]'
 
 
-def _stub_connect(page: Page, base_url: str, sid: str, reply: dict) -> list:
+def _stub_connect(
+    page: Page, base_url: str, sid: str, reply: dict, *, at: float | None = None
+) -> list:
     """Answer the connection check with *reply* and the editor's refetch with what the server
-    would have stored for it. Returns the (live) list of request bodies (None = no body)."""
+    would have stored for it, stamped *at* (else the time of the check). A test that pins the
+    page's clock passes that instant. Returns the (live) list of request bodies
+    (None = no body)."""
     bodies: list = []
     real = _get_source(base_url, sid)
     stored = dict(real["config"].get("_cache") or {})
 
     def connect(route):
         bodies.append(route.request.post_data)
-        now = __import__("time").time()
+        now = at if at is not None else __import__("time").time()
         stored["last_check"] = {"status": reply["status"], "at": now}
         if reply["status"] == "ok":
             stored.update(tools=reply["tools"], last_updated=now)

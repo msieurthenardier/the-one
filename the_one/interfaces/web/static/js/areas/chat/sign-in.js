@@ -315,8 +315,17 @@
     }
 
     function onAuthFailed(data) {
-      var failMsg = 'OAuth failed: ' + (data.description || data.error || 'unknown error');
-      ctx.transcript.addMsg('system', failMsg);
+      if (data.error === 'access_denied') {
+        var msg = ctx.transcript.addMsg('system', App.SIGN_IN_CANCELLED_TEXT);
+        // Some services also answer access_denied for a refusal of their own, and say why.
+        if (data.description && data.description !== data.error) {
+          msg.appendChild(App.buildMcpDetails(data.description));
+          ctx.transcript.scrollToBottomIfPinned();
+        }
+      } else {
+        ctx.transcript.addMsg('system',
+          'OAuth failed: ' + (data.description || data.error || 'unknown error'));
+      }
       // The consent URL is dead: drop the link block and offer "Sign in" again.
       resetLoginGroups(data.source_id);
     }

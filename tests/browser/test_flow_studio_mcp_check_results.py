@@ -1,8 +1,7 @@
 """Browser tests for what a connection check puts in the Server and Tools sections of the MCP
 server editor: the announced capabilities and each tool's input schema.
 
-The Reconnect button itself is in ``test_flow_studio_mcp_editor_status.py`` (it replaced the
-Test button this file is named after, sortie 36).
+The Reconnect button itself is in ``test_flow_studio_mcp_editor_status.py``.
 
 ``page.route()`` answers ``/api/mcp-sources/{id}/test/connect`` with a synthetic payload, so the
 page renders without a real MCP server.

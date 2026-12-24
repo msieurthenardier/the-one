@@ -491,6 +491,9 @@
   .chat-instance .chat-proposal-warning { flex-basis: 100%; margin: 0; color: var(--fg-secondary); }
   .chat-instance .chat-proposal-wait { flex-basis: 100%; margin: 0; color: var(--fg-tertiary); }
   .chat-instance .chat-proposal-block { margin: 8px 0; }
+  /* A cancelled sign-in's "Technical details": a service's long words wrap. */
+  .chat-instance .mcp-error-details > summary { cursor: pointer; }
+  .chat-instance .mcp-error-raw { white-space: pre-wrap; overflow-wrap: anywhere; }
   .chat-instance .chat-proposal-line {
     display: flex;
     flex-wrap: wrap;

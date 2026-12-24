@@ -48,12 +48,12 @@ async def test_factory_returns_none_when_dcr_credentials_absent(repo_with_source
     """
     repo, source = repo_with_source
     # Empty secrets
-    result = build_oauth_provider_for_source(source, repo, "csid-1")
+    result = build_oauth_provider_for_source(source, repo, "csid-1", sign_in_number=0)
     assert result is None
 
     # dcr_credentials present but missing client_id
     source.secrets["dcr_credentials"] = {}
-    result = build_oauth_provider_for_source(source, repo, "csid-1")
+    result = build_oauth_provider_for_source(source, repo, "csid-1", sign_in_number=0)
     assert result is None
 
 
@@ -63,7 +63,9 @@ async def test_factory_returns_oauth_client_provider_for_dcr(repo_with_source) -
     source.secrets["dcr_credentials"] = {
         "client_id": "dcr-cid-1",
     }
-    result = build_oauth_provider_for_source(source, repo, "csid-1", source_id="src-factory-1")
+    result = build_oauth_provider_for_source(
+        source, repo, "csid-1", source_id="src-factory-1", sign_in_number=0
+    )
     assert result is not None
     # The DCR path returns the standard SDK provider.
     assert isinstance(result, OAuthClientProvider)
@@ -82,7 +84,9 @@ async def test_factory_wires_client_metadata_with_loopback_redirect(repo_with_so
     source.secrets["dcr_credentials"] = {
         "client_id": "any-cid",
     }
-    result = build_oauth_provider_for_source(source, repo, "csid-1", source_id="src-factory-1")
+    result = build_oauth_provider_for_source(
+        source, repo, "csid-1", source_id="src-factory-1", sign_in_number=0
+    )
     assert result is not None
     cm = result.context.client_metadata
     assert cm.client_name == "the-one"
@@ -111,7 +115,9 @@ async def test_factory_with_allow_dcr_bootstrap_constructs_provider_for_unregist
     # Negative control — same call without the bootstrap flag returns None
     # because ``dcr_credentials`` is absent. Documents the boundary in one
     # test.
-    no_bootstrap = build_oauth_provider_for_source(source, repo, "test:src-factory-1")
+    no_bootstrap = build_oauth_provider_for_source(
+        source, repo, "test:src-factory-1", sign_in_number=0
+    )
     assert no_bootstrap is None
 
     # Bootstrap path — non-None ``OAuthClientProvider`` is returned even
@@ -124,6 +130,7 @@ async def test_factory_with_allow_dcr_bootstrap_constructs_provider_for_unregist
         "test:src-factory-1",
         source_id="src-factory-1",
         allow_dcr_bootstrap=True,
+        sign_in_number=0,
     )
     assert result is not None
     assert isinstance(result, OAuthClientProvider)
@@ -146,6 +153,7 @@ async def test_factory_threads_consent_url_future(repo_with_source) -> None:
         "test:src-factory-1",
         source_id="src-factory-1",
         consent_url_future=consent_url_future,
+        sign_in_number=0,
     )
     assert provider is not None
     assert isinstance(provider, OAuthClientProvider)

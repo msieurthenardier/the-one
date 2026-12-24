@@ -134,7 +134,8 @@ async def test_stored_credentials_write_the_per_agent_row_and_never_the_shared_c
         body = resp.json()
         assert body["status"] == "ok"
         assert {t["name"] for t in body["tools"]} == {"echo", "add"}
-        assert calls[0]["cache_write"] == "none" and "check" not in calls[0]
+        assert calls[0]["cache_write"] == "none"
+        assert calls[0]["check"].remember_protocol is False
         assert calls[0]["classify"] is True and calls[0]["from_fallthrough"] is True
         row = await w.cache.get("a", SID)
         assert {t["name"] for t in row["tools"]} == {"echo", "add"}
@@ -247,6 +248,7 @@ async def test_stdio_sources_use_the_stdio_helper_in_each_mode(world_):
             )
         assert resp.json()["status"] == "ok"
         assert seen[0][0] == {"API_KEY": "stdio-secret-1"}
+        assert seen[0][1].pop("check").source_id == "std"
         assert seen[0][1] == {"cache_write": "none"}
         assert (await w.cache.get("s", "std"))["tools"] == [{"name": "t"}]
 
@@ -286,6 +288,7 @@ async def test_live_tokens_run_phase_a_against_the_effective_source(world_, monk
         assert resp.json()["status"] == "ok"
         secrets, kw = seen[0]
         assert secrets["access_token"] == "tok-aaaa-bbbb" and secrets["X-Extra"] == "extra-val-1"
+        assert kw.pop("check").source_id == SID
         assert kw == {"cache_write": "none"}
         assert (await w.cache.get("a", SID))["tools"] == [{"name": "t"}]
 
@@ -313,6 +316,86 @@ async def test_live_tokens_run_phase_a_against_the_effective_source(world_, monk
         resp = await _post(w, "a")
         assert resp.json()["status"] == "error"
         assert (await w.repo.get(SID)).secrets.get("access_token") == "tok-aaaa-bbbb"
+
+
+# --- squawk 0553: a server changed while the test ran ------------------------------------
+
+
+def _after_listing(monkeypatch, change):
+    """Run ``change()`` once, after the server has answered ``tools/list``."""
+    from the_one.mcp.client import MCPClient
+
+    real = MCPClient.list_tools
+    done = []
+
+    async def list_tools(self):
+        tools = await real(self)
+        if not done:
+            done.append(True)
+            await change()
+        return tools
+
+    monkeypatch.setattr(MCPClient, "list_tools", list_tools)
+
+
+async def _move_server(w) -> None:
+    resp = await w.api.put(
+        f"/api/mcp-sources/{SID}", json={"config": {"url": "http://localhost:9/mcp"}}
+    )
+    assert resp.status_code == 200, resp.text
+
+
+async def test_a_server_moved_during_the_test_gets_no_shared_tool_list(tmp_path, monkeypatch):
+    async with world(tmp_path, monkeypatch, library_headers={"X-Api-Key": KEY1}) as w:
+        await w.save_agent("plain")
+        _after_listing(monkeypatch, lambda: _move_server(w))
+        resp = await _post(w, "plain")
+        assert resp.json()["status"] == "superseded"
+        assert "tools" not in resp.json()
+        assert "tools" not in _cache_of(await w.repo.get(SID))
+
+
+@pytest.mark.parametrize("when", ["during the listing", "as the row is written"])
+async def test_a_server_moved_during_the_test_gets_no_agent_tool_list(world_, monkeypatch, when):
+    from the_one.db.repositories import AgentMcpToolCacheRepository
+
+    async with world_ as w:
+        await w.save_agent("a", KEY2)
+        if when == "during the listing":
+            _after_listing(monkeypatch, lambda: _move_server(w))
+        else:
+            real = AgentMcpToolCacheRepository.put_if_unchanged
+
+            async def put(self, *args):
+                await _move_server(w)
+                return await real(self, *args)
+
+            monkeypatch.setattr(AgentMcpToolCacheRepository, "put_if_unchanged", put)
+        resp = await _post(w, "a")
+        assert resp.json()["status"] == "superseded"
+        assert await w.cache.get("a", SID) is None
+
+
+async def test_a_sign_out_between_the_read_and_the_connection_counts(tmp_path, monkeypatch):
+    """The sign-in number is taken before the row is read (``sign_ins``, "Ordering")."""
+    from the_one.db.repositories import MCPSourceRepository
+    from the_one.mcp.oauth.sign_ins import raise_number
+
+    async with world(tmp_path, monkeypatch, library_headers={"X-Api-Key": KEY1}) as w:
+        real = MCPSourceRepository.get
+        done = []
+
+        async def get(self, source_id):
+            row = await real(self, source_id)
+            if not done:
+                done.append(True)
+                raise_number(source_id)
+            return row
+
+        monkeypatch.setattr(MCPSourceRepository, "get", get)
+        resp = await _post(w, None)
+        assert resp.json()["status"] == "superseded"
+        assert "tools" not in _cache_of(await w.repo.get(SID))
 
 
 # --- AC12: no value in any response or log -------------------------------------------------

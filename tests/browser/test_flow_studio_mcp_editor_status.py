@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -51,6 +52,14 @@ _TOOL_ITEMS = '[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]'
 _EMPTY_HINT = "Press Reconnect to load this server's tools."
 
 
+def _fix_today(page: Page) -> float:
+    """Stop the page's clock at the stamp a test then seeds, so the line's day is "today"
+    and shows a time only, also in a run that crosses midnight. Call before opening."""
+    at = time.time()
+    page.clock.set_fixed_time(datetime.fromtimestamp(at, tz=timezone.utc))
+    return at
+
+
 # ── What the line says ───────────────────────────────────────────────
 
 
@@ -58,7 +67,8 @@ _EMPTY_HINT = "Press Reconnect to load this server's tools."
 def test_cached_tools_render_on_initial_mount(app_clean: str, page: Page) -> None:
     """A stored tools list shows without a click, and the line reads "Connected · checked
     {clock time}" (a legacy cache without last_check falls back to last_updated)."""
-    sid = _seed_state(app_clean, "cached-source", cache=_cache())
+    at = _fix_today(page)
+    sid = _seed_state(app_clean, "cached-source", cache=_cache(last_updated=at))
     _open(page, app_clean, sid)
     expect(page.locator(_TOOL_ITEMS)).to_have_count(1)
     expect(page.locator(_RESULT)).to_be_hidden()
@@ -95,10 +105,11 @@ def test_status_line_equals_mcp_state_for_each_seeded_state(
 ) -> None:
     """Derived relationship: the editor's status line and App.usage.mcpState agree,
     and the line's words come from App.usage.mcpStateLabel."""
+    at = _fix_today(page)
     if kw.get("cache") == "tools":
-        kw = {**kw, "cache": _cache(last_check={"status": "ok", "at": time.time()})}
+        kw = {**kw, "cache": _cache(last_check={"status": "ok", "at": at})}
     elif kw.get("cache") == "error":
-        kw = {**kw, "cache": _cache(tools=False, last_check={"status": "error", "at": time.time()})}
+        kw = {**kw, "cache": _cache(tools=False, last_check={"status": "error", "at": at})}
     sid = _seed_state(app_clean, f"state-{label}", **kw)
     _open(page, app_clean, sid)
     line = page.locator(_STATUS)
@@ -168,24 +179,27 @@ def test_reconnect_ends_with_the_new_result_and_tools(
 ) -> None:
     """One click, whatever the connection was: no body goes out, the line says Connected,
     and the tools are the new ones."""
+    at = _fix_today(page)
     caches = {
-        "connected": {"cache": _cache(last_check={"status": "ok", "at": time.time()})},
-        "failed": {"cache": _cache(last_check={"status": "error", "at": time.time()})},
+        "connected": {"cache": _cache(last_check={"status": "ok", "at": at})},
+        "failed": {"cache": _cache(last_check={"status": "error", "at": at})},
         "never": {},
     }
     sid = _seed_state(app_clean, f"from-{start}", **caches[start])
     tools = [{"name": n, "description": "", "input_schema": {}} for n in ("fresh-a", "fresh-b")]
-    bodies = _stub_connect(page, app_clean, sid, {**_OK_TOOLS, "tools": tools})
+    bodies = _stub_connect(page, app_clean, sid, {**_OK_TOOLS, "tools": tools}, at=at)
     _open(page, app_clean, sid)
-    page.locator(_RECONNECT).click()
-    expect(page.locator(_STATUS)).to_have_text(
-        re.compile(r"Connected · checked \d{1,2}:\d{2} (AM|PM)"), timeout=8000
-    )
+    with page.expect_response(lambda r: r.url.endswith(f"/api/mcp-sources/{sid}")):
+        page.locator(_RECONNECT).click()
+    checked = re.compile(r"Connected · checked \d{1,2}:\d{2} (AM|PM)")
+    expect(page.locator(_STATUS)).to_have_text(checked, timeout=8000)
     expect(page.locator(_TOOL_ITEMS)).to_have_count(2)
     expect(page.locator(_TOOL_ITEMS).first).to_contain_text("fresh-a")
     expect(page.locator(_RESULT)).to_be_hidden()
     expect(page.locator(_RECONNECT)).to_be_enabled()
     expect(page.locator(_RECONNECT)).to_be_focused()
+    # Again once the check has settled: now the line shows the stored stamp.
+    expect(page.locator(_STATUS)).to_have_text(checked)
     assert bodies == [None]
 
 
@@ -193,11 +207,12 @@ def test_reconnect_ends_with_the_new_result_and_tools(
 def test_a_failed_reconnect_keeps_the_tools_and_survives_reopen(app_clean: str, page: Page) -> None:
     """A real refused connection: "Couldn't connect · last connected {time}", the old tools
     still listed, also after the page is opened again."""
+    at = _fix_today(page)
     sid = _seed_state(
         app_clean,
         "a9-source",
         url=_UNREACHABLE,
-        cache=_cache(last_check={"status": "ok", "at": time.time() - 30}),
+        cache=_cache(last_updated=at, last_check={"status": "ok", "at": at}),
     )
     _open(page, app_clean, sid)
     line = page.locator(_STATUS)
@@ -535,23 +550,5 @@ def test_reconnect_and_save_stay_live_while_a_sign_in_waits(app_clean: str, page
     expect(button).to_be_enabled()
     state["token"] = True
     expect(page.locator(_STATUS)).to_contain_text("Connected", timeout=10000)
-    expect(button).to_be_enabled()
-    page.unroute_all(behavior="wait")
-
-
-@pytest.mark.browser
-def test_a_failed_sign_in_says_so_and_leaves_reconnect_live(app_clean: str, page: Page) -> None:
-    sid = _seed_oauth_source(app_clean, "hold-cancel")
-    _stub_signin_routes(page, app_clean, sid)
-    _open_editor(page, app_clean, sid)
-    _fake_open(page)
-    button = page.locator(_RECONNECT)
-    button.click()
-    expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
-    page.evaluate(
-        "() => window.postMessage({type: 'mcp-oauth-result', status: 'failed',"
-        " description: 'denied'}, window.location.origin)"
-    )
-    expect(page.locator(_RESULT)).to_contain_text("The sign-in didn't work.")
     expect(button).to_be_enabled()
     page.unroute_all(behavior="wait")

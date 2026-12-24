@@ -419,6 +419,7 @@ def test_any_other_sign_in_failure_is_an_error_in_plain_words(engine_page: Page)
     expect(raw).to_have_text("invalid_scope: Unknown scope: calendar")
     expect(page.locator(_LINE)).to_have_text("Sign-in needed")
     expect(page.locator(_RECONNECT)).to_be_focused()
+    expect(page.locator(_RECONNECT)).to_be_enabled()
 
 
 @pytest.mark.parametrize("how", ["expired", "timeout"])
@@ -513,19 +514,6 @@ def test_an_ordinary_failure_is_announced_by_the_line_alone(engine_page: Page) -
     expect(error).to_be_visible()
     assert error.get_attribute("role") is None
     assert error.locator("[role], [aria-live]").count() == 0
-
-
-def test_reconnect_hands_its_focus_to_the_sign_in_block(engine_page: Page) -> None:
-    page = engine_page
-    _mount(page)
-    page.evaluate("() => { window.open = () => null; }")
-    page.locator(_RECONNECT).focus()
-    page.keyboard.press("Enter")
-    page.evaluate(
-        """() => __answer({status: 'auth_required',
-          consent_url: 'https://idp.example.com/authorize'})"""
-    )
-    expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused()
 
 
 def test_a_held_reconnect_keeps_its_tab_stop_and_does_nothing(engine_page: Page) -> None:

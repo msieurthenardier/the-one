@@ -15,6 +15,7 @@ from the_one.mcp.errors import MCPAuthRequired, MCPClientError  # noqa: F401
 
 __all__ = [
     "MCPAuthRequired",
+    "SignInCancelled",
     "SignInNotAvailable",
     "SignInSuperseded",
     "MCPOAuthError",
@@ -75,6 +76,11 @@ class SignInNotAvailable(OAuthFlowError):  # noqa: N818  (names the condition; s
     ``MCPAuthRequired``. A logging filter (``the_one.mcp.oauth._log_filter``)
     drops the SDK's own "OAuth flow error" record for exactly this class.
     """
+
+
+class SignInCancelled(OAuthFlowError):  # noqa: N818  (names the condition; subclass of the SDK's OAuthFlowError)
+    """The sign-in service redirected back with ``access_denied``: the user cancelled, or the
+    service refused. The chat's ``auth_failed`` says so in its ``error``."""
 
 
 class SignInSuperseded(OAuthFlowError):  # noqa: N818  (names the condition; subclass of the SDK's OAuthFlowError)

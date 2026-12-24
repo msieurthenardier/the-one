@@ -14,7 +14,8 @@ Completion rule (the SDK saves before it retries the original request, so
   even if the retried request then raised or answered non-2xx; or the final response is
   2xx with no save (a valid stored token).
 * **Failed**: an exception before any save, or a non-2xx final response with no save.
-  ``auth_failed`` carries ``str(exc)``, or :data:`START_FAILED_DESCRIPTION` for a response.
+  ``auth_failed`` carries ``str(exc)``, or :data:`START_FAILED_DESCRIPTION` for a response;
+  its ``error`` is ``access_denied`` for a cancelled sign-in, else ``start_failed``.
 
 Exactly once: :func:`_schedule_resume` checks the paused state, claims the session id in a
 module-level set and creates the task with no await in between; the task's done-callback
@@ -46,6 +47,7 @@ from typing import Any
 import httpx2
 
 from the_one.interfaces.web._subagents_wake import wake_recheck
+from the_one.mcp.oauth.errors import SignInCancelled
 
 logger = logging.getLogger(__name__)
 
@@ -118,7 +120,7 @@ async def _report_resolved(
 
 
 async def _report_failed(
-    flow: _Flow, chat_session_id: str, source_id: str, description: str
+    flow: _Flow, chat_session_id: str, source_id: str, description: str, error: str = "start_failed"
 ) -> None:
     flows = _flows.get(flow.key, [])
     superseded = (flows and flows[-1] is not flow) or (
@@ -131,7 +133,7 @@ async def _report_failed(
         {
             "type": "auth_failed",
             "source_id": source_id,
-            "error": "start_failed",
+            "error": error,
             "description": description,
         },
     )
@@ -167,6 +169,7 @@ async def _drive(
             return
         _wrap_redirect_handler(provider, storage)
         failure: str | None = None
+        error = "start_failed"
         try:
             async with httpx2.AsyncClient(auth=provider, timeout=30.0) as client:
                 # ``initialize`` returns 401 when no token is present; the provider's
@@ -198,11 +201,13 @@ async def _drive(
         except Exception as exc:
             if not getattr(storage, "tokens_saved", False):
                 failure = str(exc) or type(exc).__name__
+                if isinstance(exc, SignInCancelled):
+                    error = "access_denied"
                 logger.info("chat sign-in flow for %s failed: %s", source_id, failure)
         if failure is None:
             await _report_resolved(flow, chat_session_id, source_id, tool_call_id)
         else:
-            await _report_failed(flow, chat_session_id, source_id, failure)
+            await _report_failed(flow, chat_session_id, source_id, failure, error)
     finally:
         flows = _flows.get(flow.key)
         if flows is not None:

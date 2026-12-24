@@ -20,6 +20,7 @@ from the_one.db.models import MCPSource
 from the_one.db.repositories import MCPSourceRepository, SecretRepository, SQLiteAgentStore
 from the_one.encryption import get_encryptor
 from the_one.mcp import service as svc
+from the_one.mcp.oauth.sign_ins import sign_in_number
 from the_one.mcp.oauth.storage import MCPSourceTokenStorage
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -193,7 +194,7 @@ async def test_update_in_txn_rereads_so_the_cache_and_oauth_tokens_survive(world
     await world.repo.merge_cache("h1", {"last_check": {"status": "ok"}, "tools": [{"name": "t"}]})
     from mcp.shared.auth import OAuthToken
 
-    await MCPSourceTokenStorage(world.repo, stale).set_tokens(
+    await MCPSourceTokenStorage(world.repo, stale, number=sign_in_number("h1")).set_tokens(
         OAuthToken(access_token="fresh-access", token_type="Bearer", refresh_token="fresh-refresh")
     )
     assert "access_token" not in stale.secrets

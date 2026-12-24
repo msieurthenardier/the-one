@@ -37,6 +37,7 @@ from the_one.llm.base import Message, ToolCall
 from the_one.mcp import _pool
 from the_one.mcp.errors import MCPAuthRequired
 from the_one.mcp.oauth import _state
+from the_one.mcp.oauth.sign_ins import sign_in_number
 from the_one.mcp.oauth.storage import MCPSourceTokenStorage
 from the_one.tools.base import Tool, ToolRegistry
 
@@ -283,7 +284,23 @@ async def test_idp_denial_reports_exactly_one_failure_with_the_idp_text(api_and_
         failed = rig.of("auth_failed")
         assert len(failed) == 1
         assert failed[0]["description"] == str(OAuthFlowError("no thanks")) == "no thanks"
+        assert failed[0]["error"] == "access_denied"
         assert rig.of("auth_resolved") == [] and rig.resumes == 0
+
+
+async def test_another_idp_error_is_a_failure_and_not_a_cancel(api_and_repo, monkeypatch):
+    client, repo = api_and_repo
+    with OAuthASStub() as stub:
+        await _seed(repo, stub.base_url)
+        rig = Rig(monkeypatch, repo)
+        await rig.pause()
+        await _start(client)
+        consent = await rig.consent_url()
+        state = dict(p.split("=", 1) for p in urlsplit(consent).query.split("&"))["state"]
+        await client.get("/api/oauth/callback", params={"state": state, "error": "server_error"})
+        failed = await rig.wait_for("auth_failed")
+        await _settle()
+        assert (failed["error"], failed["description"]) == ("start_failed", "server_error")
 
 
 async def test_idp_denial_without_description_reports_the_error_code(api_and_repo, monkeypatch):
@@ -298,7 +315,7 @@ async def test_idp_denial_without_description_reports_the_error_code(api_and_rep
         await client.get("/api/oauth/callback", params={"state": state, "error": "access_denied"})
         failed = await rig.wait_for("auth_failed")
         await _settle()
-        assert failed["description"] == "access_denied"
+        assert failed["description"] == failed["error"] == "access_denied"
         assert len(rig.of("auth_failed")) == 1
 
 
@@ -561,7 +578,7 @@ async def test_completing_the_older_flow_resumes_once_and_cancels_the_newer(flow
 
 async def test_storage_flag_stays_false_when_the_write_fails(repo_for_storage):
     repo, sid = repo_for_storage
-    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid), number=sign_in_number(sid))
     assert storage.tokens_saved is False
     from mcp.shared.auth import OAuthToken
 

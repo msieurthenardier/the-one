@@ -50,7 +50,7 @@ async def _connect_with_tokens(
     repo: MCPSourceRepository,
     *,
     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
-    check: ConnectionCheck | None = None,
+    check: ConnectionCheck,
 ) -> dict[str, Any]:
     """Run:func:`_connect_with_tokens_inner` on its OWN task (sortie 22).
 
@@ -73,7 +73,7 @@ async def _connect_with_tokens_inner(
     repo: MCPSourceRepository,
     *,
     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
-    check: ConnectionCheck | None = None,
+    check: ConnectionCheck,
 ) -> dict[str, Any]:
     """Phase A of the Library Test, shared with the per-agent test route (sortie 09 DD6).
 
@@ -94,8 +94,8 @@ async def _connect_with_tokens_inner(
     Phase B; the per-agent route reports them and never touches tokens. The
     imports stay function-local because tests patch ``the_one.mcp.client.MCPClient``.
 
-    ``check`` (sortie 36; the Library Test only) guards the write and learns the token
-    storage, so a refused sign-in is cleared only while it is still the stored one.
+    ``check`` (sortie 36) guards the write, gives the storage its sign-in number and learns
+    the storage, so a refused sign-in is cleared only while it is still the stored one.
     """
     from the_one.mcp.client import MCPClient
     from the_one.mcp.oauth import build_oauth_provider_for_source
@@ -109,10 +109,9 @@ async def _connect_with_tokens_inner(
         resource_metadata_url=None,
         consent_url_future=None,  # Phase A doesn't kick a flow
         interactive=False,  # a dead refresh token falls through to Phase B at once
-        **({"sign_in_number": check.sign_in_number} if check is not None else {}),
+        sign_in_number=check.sign_in_number,
     )
-    if check is not None:
-        check.storage = getattr(getattr(provider_a, "context", None), "storage", None)
+    check.storage = getattr(getattr(provider_a, "context", None), "storage", None)
     async with MCPClient(
         source=source,
         auth_provider=provider_a,

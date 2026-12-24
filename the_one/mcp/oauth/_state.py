@@ -37,6 +37,8 @@ from typing import Awaitable
 from mcp.client.auth.exceptions import OAuthFlowError
 from mcp.shared.auth import AuthorizationCodeResult
 
+from the_one.mcp.oauth.errors import SignInCancelled
+
 # 10-minute TTL per F5 §9.
 _TTL_SECONDS: float = 600.0
 
@@ -166,9 +168,12 @@ def refuse(state: str, error: str, description: str | None) -> bool:
     the MCP server page learns of the cancel from its next read of the server.
     """
     entry = _pending.get(state)
-    if entry is not None and error == "access_denied":
-        _cancelled[entry.source_id] = sign_in_id(state)
-    return fail(state, OAuthFlowError(description or error))
+    kind = OAuthFlowError
+    if error == "access_denied":
+        kind = SignInCancelled
+        if entry is not None:
+            _cancelled[entry.source_id] = sign_in_id(state)
+    return fail(state, kind(description or error))
 
 
 def cancelled_sign_in_id(source_id: str) -> str | None:

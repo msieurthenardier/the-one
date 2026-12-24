@@ -1,0 +1,105 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-24"
+  },
+  "run": {
+    "id": "20261224t144923z-b73f070f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "84ac1a36f1c8dc8d3108ae3be9767de7438b1c37",
+  "tree": "377a3b3184668fe7ff39708672565cb1b3609b57",
+  "target": "main",
+  "target_source": "config",
+  "base": "84ac1a36f1c8dc8d3108ae3be9767de7438b1c37",
+  "created": "2026-12-24T14:49:23Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "e291642e8841772285f902086f997448bb80cd1fc04fb95d00592ddd4b91602a",
+      "counts": {
+        "cases": 14969,
+        "passed": 14952,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 565,
+        "hash": "8d96ec85187a071e6082d8c97ac1e145ae184ddb0472092f0e2b63b6f2e237a4",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 565,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "69176a7177017eb82c5b77c9ae29e95377fe405c",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "69176a7177017eb82c5b77c9ae29e95377fe405c",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/run-tests.sh",
+      "tests/browser/_mcp_editor.py",
+      "tests/browser/test_mcp_test_connection_button.py",
+      "the_one/interfaces/web/mcp_agent_test.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/css/chat.css",
+      "the_one/interfaces/web/static/js/areas/chat/proposal-cards.js",
+      "the_one/interfaces/web/static/js/areas/chat/sign-in.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-oauth-consent.js",
+      "the_one/interfaces/web/static/js/mcp-error.js",
+      "the_one/mcp/oauth/_state.py",
+      "the_one/mcp/oauth/errors.py",
+      "the_one/mcp/oauth/provider_factory.py",
+      "the_one/mcp/oauth/storage.py",
+      "tests/browser/test_flow_provider_plan_signin.py",
+      "tests/browser/test_flow_studio_mcp_check_results.py",
+      "tests/browser/test_flow_studio_mcp_editor_reconnect.py",
+      "tests/browser/test_flow_studio_mcp_editor_status.py",
+      "tests/browser/test_oauth_modal_flow.py",
+      "tests/browser/test_ui_mcp_connection_line.py"
+    ],
+    "total": 38,
+    "unlisted": 15,
+    "withheld": 1
+  }
+}

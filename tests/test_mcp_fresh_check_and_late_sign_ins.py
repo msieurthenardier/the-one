@@ -35,6 +35,7 @@ from the_one.mcp import _era, _pool
 from the_one.mcp.client import MCPClient
 from the_one.mcp.errors import MCPAuthRequired, MCPConnectionError
 from the_one.mcp.oauth import _state, build_oauth_provider_for_source
+from the_one.mcp.oauth.sign_ins import sign_in_number
 from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS, MCPSourceTokenStorage
 
 SID = "src-fresh"
@@ -155,7 +156,9 @@ async def _expire(world, *, drop=()) -> MCPSource:
 
 async def _connect_like_the_pool(world, source: MCPSource) -> None:
     """A fresh provider that can't ask the user, as after a restart."""
-    provider = build_oauth_provider_for_source(source, world.repo, "chat-1", interactive=False)
+    provider = build_oauth_provider_for_source(
+        source, world.repo, "chat-1", interactive=False, sign_in_number=sign_in_number(SID)
+    )
 
     async def run() -> None:
         async with MCPClient(source, auth_provider=provider) as client:
@@ -527,7 +530,8 @@ async def test_a_newer_sign_in_is_not_cleared_by_a_check_of_the_old_one(world) -
         source = await _seed(world, stub.base_url, secrets=_sign_in(stub.base_url))
         async with _held_check(world, gate) as running:
             newer = OAuthToken(access_token="newer-access", token_type="Bearer")
-            await MCPSourceTokenStorage(world.repo, source).set_tokens(newer)
+            storage = MCPSourceTokenStorage(world.repo, source, number=sign_in_number(SID))
+            await storage.set_tokens(newer)
         body = (await running).json()
         assert body["status"] == "error" and "sign-in changed" in body["error"], body
         assert (await world.repo.get(SID)).secrets["access_token"] == "newer-access"

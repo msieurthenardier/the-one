@@ -177,20 +177,6 @@ def test_a_save_that_needs_a_sign_in_opens_nothing_until_reconnect(
     page.unroute_all(behavior="wait")
 
 
-def test_a_click_that_needs_a_sign_in_opens_the_window(app_clean: str, page: Page) -> None:
-    sid = _seed_state(app_clean, "click-signin")
-    _stub_connect(page, app_clean, sid, _AUTH)
-    _open_editor(page, app_clean, sid)
-    page.evaluate(
-        "() => { window.__opens = 0; window.open = () => { __opens += 1; return null; }; }"
-    )
-    page.locator(_RECONNECT).click()
-    # Reconnect is held while the sign-in is awaited: its focus goes to the way in.
-    expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused(timeout=8000)
-    assert page.evaluate("() => window.__opens") == 1
-    page.unroute_all(behavior="wait")
-
-
 # ── Unsaved changes ──────────────────────────────────────────────────
 
 

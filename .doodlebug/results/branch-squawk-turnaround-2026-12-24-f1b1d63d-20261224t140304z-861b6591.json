@@ -1,0 +1,169 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-24"
+  },
+  "run": {
+    "id": "20261224t140304z-861b6591",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "84ac1a36f1c8dc8d3108ae3be9767de7438b1c37",
+  "tree": "377a3b3184668fe7ff39708672565cb1b3609b57",
+  "target": "main",
+  "target_source": "config",
+  "base": "84ac1a36f1c8dc8d3108ae3be9767de7438b1c37",
+  "created": "2026-12-24T14:03:04Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "8aea65994a0f2b297de906e9548d133465f8e0b28e6bd3192615c8f4f3344473",
+      "counts": {
+        "cases": 4,
+        "passed": 0,
+        "failed": 4,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "046ca5082386eafa4bf7a056431f3e841070a3c8f93fcca6bb65cb7e2559cd11",
+        "ids": [
+          "tests/test_mcp_agent_test_route.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "ea7e9b8b11a19c4dea969ae82c1b0cb3e7dfb003",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_mcp_agent_test_route.py",
+      "class": "tests.test_mcp_agent_test_route",
+      "case": "test_a_server_moved_during_the_test_gets_no_agent_tool_list[as the row is written]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.11,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_agent_test_route.py",
+      "class": "tests.test_mcp_agent_test_route",
+      "case": "test_a_server_moved_during_the_test_gets_no_agent_tool_list[during the listing]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.099,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_agent_test_route.py",
+      "class": "tests.test_mcp_agent_test_route",
+      "case": "test_a_server_moved_during_the_test_gets_no_shared_tool_list",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 7.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_agent_test_route.py",
+      "class": "tests.test_mcp_agent_test_route",
+      "case": "test_a_sign_out_between_the_read_and_the_connection_counts",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.081,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "ea7e9b8b11a19c4dea969ae82c1b0cb3e7dfb003",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "c7ae5496f937f4421cc9a524c7dce7ca24b19cf07e3bd4788e1a13014ded7896",
+    "bytes": 19140,
+    "files": 2,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "ea7e9b8b11a19c4dea969ae82c1b0cb3e7dfb003",
+    "fill": "tiers-shares/1",
+    "manifest": "6d6d78e00c6198e24a7bc9bf63c38afa4972ae21eafd7f95bc8f3c15d5c334c8",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

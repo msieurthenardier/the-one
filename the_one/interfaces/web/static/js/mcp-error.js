@@ -83,6 +83,8 @@
   }
 
   window.App = window.App || {};
+  // A cancelled sign-in is not an error: the MCP server page and the chat say the same.
+  window.App.SIGN_IN_CANCELLED_TEXT = 'Sign-in was cancelled.';
   window.App.mcpErrorMessage = mcpErrorMessage;
   window.App.buildMcpError = buildMcpError;
   window.App.buildMcpDetails = buildMcpDetails;
