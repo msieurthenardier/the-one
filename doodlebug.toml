@@ -1,11 +1,17 @@
 version = 1
 
 # Results records: stored changes are diffed against the merge base with `main`.
-# Needs doodlebug 0.4.0 or later.
+# The [train] table below needs doodlebug 0.7.0 or later: older versions refuse this file.
 [results]
 target = "main"
 # Evals (their harness and fixture pages) never go into stored changes.
 exclude = ["evals/**"]
+
+# A test run or a search may start one low-priority background training of the search model on the
+# recorded failures (Linux only, never under CI): when the machine is idle, at most once a day.
+# `DOODLEBUG_AUTO_TRAIN=0` turns it off on one machine.
+[train]
+auto = true
 
 # Browser tests (Playwright, run through scripts/run-tests.sh): costly to run.
 [[tests]]
