@@ -13,6 +13,8 @@ Found in sortie 36's debrief by reading; not reproduced.
 - `the_one/interfaces/web/static/js/areas/chat/sign-in.js` `onAuthFailed` — `'OAuth failed: ' + (data.description || data.error || 'unknown error')`
 - The page's wording to match: `the_one/interfaces/web/static/js/mcp-error.js`
 
+With it, a stale comment in `the_one/interfaces/web/static/js/areas/chat/proposal-cards.js:318`: it still says that a saved sign-in follows a changed address.
+
 ## Corrective Action
 
 ## Verification

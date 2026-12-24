@@ -1,0 +1,79 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "release/v1.7.0"
+  },
+  "run": {
+    "id": "20261224t074259z-99269218",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "dcb4128ec6106e5b45175ca8b77c6f9919636573",
+  "tree": "3a289168a625f527bff9540c97e32210e5037888",
+  "target": "main",
+  "target_source": "config",
+  "base": "16f0573df3af69249ad75aa3f605e8127b1a065b",
+  "created": "2026-12-24T07:42:59Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "ff8422d1cd769e3c49eec7f07eadcef023d510243ffa1e67b3c1f63a84696cb6",
+      "counts": {
+        "cases": 85,
+        "passed": 85,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 4,
+        "hash": "ce747e7ff197f89c74b5770feb0a6d24fb42d0890a6384a035f87f47a0aa09fb",
+        "ids": [
+          "tests/browser/test_flow_chat_gleepglorp.py",
+          "tests/browser/test_flow_chat_proposals.py",
+          "tests/browser/test_flow_gleepglorp_drawer_chat.py",
+          "tests/browser/test_flow_gleepglorp_drawer_shell.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": true,
+        "partial": []
+      },
+      "fingerprint": "95dee08aa5fb904ce47dae62600e9b9208149c3b",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "95dee08aa5fb904ce47dae62600e9b9208149c3b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "tests/browser/test_flow_chat_proposals.py",
+      "docs/ui-testid-registry.md",
+      "docs/releases/v1.7.0.md"
+    ],
+    "total": 4,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}
