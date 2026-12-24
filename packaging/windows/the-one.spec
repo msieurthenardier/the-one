@@ -81,7 +81,7 @@ print(f"[the-one.spec] freezing {APP_NAME} v{APP_VERSION} from {_STAGE} (one-dir
 # plus the optional uvloop/httptools/websockets accelerators ([standard] extra).
 uvicorn_datas, uvicorn_bins, uvicorn_hidden = collect_all("uvicorn")
 
-# mcp (model-context-protocol SDK, pinned 2.3.0): submodules cover its
+# mcp (model-context-protocol SDK, pinned in pyproject.toml): submodules cover its
 # dynamically-dispatched transports/handlers.
 #
 # Exclude the optional `mcp.cli` subpackage: its __init__ imports `typer` (the

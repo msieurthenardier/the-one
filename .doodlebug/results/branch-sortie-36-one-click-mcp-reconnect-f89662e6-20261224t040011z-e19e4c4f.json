@@ -1,0 +1,137 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t040011z-e19e4c4f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "tree": "1f7f3ec45bcdb95e482b920ba2a7f7f50269c017",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T04:00:11Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "10731a1ebad6a9e28ef0307710cb57f3f0eeb8412b6009b8aa7b3ff6a98f6a32",
+      "counts": {
+        "cases": 104,
+        "passed": 103,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 3,
+        "hash": "2daf95b7841f0da479bbd1547dd142756fb37ed5fbdbf13cf5c79b24e8771b2e",
+        "ids": [
+          "tests/browser/test_flow_studio_mcp_editor_create.py",
+          "tests/browser/test_flow_studio_mcp_editor_fields.py",
+          "tests/browser/test_flow_studio_mcp_editor_kv_chips.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": true,
+        "partial": []
+      },
+      "fingerprint": "8c3614fcd5767c0efa10ef66f72a41039609f845",
+      "changed": true
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_studio_mcp_editor_create.py",
+      "class": "tests.browser.test_flow_studio_mcp_editor_create",
+      "case": "test_create_that_needs_a_sign_in_shows_the_button_and_opens_no_popup[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 6.999,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "8c3614fcd5767c0efa10ef66f72a41039609f845",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "d6c5a06a9b58ec85f96519ed617f50ba0401036e"
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 88,
+    "against": "base",
+    "fingerprint": "8c3614fcd5767c0efa10ef66f72a41039609f845",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "scripts/run-tests.sh",
+      "tests/browser/_mcp_editor.py",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/encryption_corpora.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/mcp_server.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/mcp_agent_test.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/css/studio.css",
+      "the_one/interfaces/web/static/js/areas/studio/library-pane.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-connection-status.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-lifecycle.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-shared.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-glue.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-oauth-consent.js"
+    ],
+    "total": 88,
+    "unlisted": 67,
+    "withheld": 1
+  }
+}

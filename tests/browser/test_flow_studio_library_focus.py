@@ -3,7 +3,7 @@
 MCP server, connector and knowledge-base editors, keyboard-driven (focus on the
 button, then Enter): an edit-mode Save or Cancel leaves focus on the editor's
 `.editor-title`; an MCP or connector Create lands on the new editor's title; the
-MCP Test returns focus to its own button once it re-enables. Knowledge-base
+MCP Reconnect returns focus to its own button once it re-enables. Knowledge-base
 create keeps focusing its folder-path input (squawk 0101), pinned in
 `test_flow_studio_library_list.py`.
 """
@@ -51,7 +51,7 @@ def _seed_mcp(base: str, name: str = "focus-mcp") -> str:
 
 
 @pytest.mark.floor("area", "library")
-def test_mcp_save_cancel_and_test(app_clean: str, page: Page) -> None:
+def test_mcp_save_cancel_and_reconnect(app_clean: str, page: Page) -> None:
     sid = _seed_mcp(app_clean)
     page.route(
         f"**/api/mcp-sources/{sid}/test/connect",
@@ -79,14 +79,14 @@ def test_mcp_save_cancel_and_test(app_clean: str, page: Page) -> None:
     _press(page, "save-mcp-source-btn")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_disabled(timeout=8000)
     expect(page.locator(TITLE)).to_be_focused(timeout=8000)
-    # Test connection
-    btn = page.locator('[data-testid="mcp-test-connection"]')
+    # The save connected by itself, and took no focus.
+    btn = page.locator('[data-testid="mcp-reconnect-btn"]')
+    expect(btn).to_be_enabled(timeout=8000)
+    expect(page.locator(TITLE)).to_be_focused()
+    # Reconnect
     btn.focus()
     page.keyboard.press("Enter")
-    expect(page.locator('[data-testid="mcp-test-status"]')).not_to_have_text(
-        "Testing connection…", timeout=8000
-    )
-    expect(btn).to_be_enabled()
+    expect(btn).to_be_enabled(timeout=8000)
     expect(btn).to_be_focused(timeout=8000)
 
 
@@ -110,8 +110,8 @@ def test_mcp_create_lands_on_the_new_title(app_clean: str, page: Page) -> None:
     expect(page.locator(TITLE)).to_be_focused(timeout=8000)
 
 
-def test_mcp_http_create_survives_the_auto_run_refresh(app_clean: str, page: Page) -> None:
-    """A streamable-http create auto-runs Refresh; that no-token click must not
+def test_mcp_http_create_survives_its_own_connection_check(app_clean: str, page: Page) -> None:
+    """A create connects by itself; that check has no focus token and must not
     supersede the create's parked focus restore."""
     page.route(
         "**/api/mcp-sources/*/test/connect",
@@ -128,9 +128,7 @@ def test_mcp_http_create_survives_the_auto_run_refresh(app_clean: str, page: Pag
     page.locator('[data-field="url"]').fill("https://example.com/mcp")
     _press(page, "save-mcp-source-btn")
     expect(page.locator(TITLE)).to_have_text("created-http-mcp", timeout=8000)
-    expect(page.locator('[data-testid="mcp-test-status"]')).not_to_have_text(
-        "Testing connection…", timeout=8000
-    )
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_enabled(timeout=8000)
     expect(page.locator(TITLE)).to_be_focused(timeout=8000)
 
 

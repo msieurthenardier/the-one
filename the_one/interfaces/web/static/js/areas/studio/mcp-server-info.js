@@ -14,7 +14,7 @@
 //   toolsEl   App.ui.section "Tools" (testid mcp-tools-section) holding the empty hint
 //             and [data-testid=mcp-tools-list], one bordered disclosure per tool.
 // update(cache) repaints the Server section in place (squawk 0102); setTools(tools|null)
-// reconciles the tool list by name, so an open tool panel stays open across a Test that
+// reconciles the tool list by name, so an open tool panel stays open across a check that
 // returns the same tools (null = no tools loaded: the hint shows).
 //
 // Everything the server supplied (titles, versions, instructions, tool names and
@@ -130,7 +130,7 @@
     var fallbackNote = App.ui.banner({
       tone: 'warning', role: 'note', hidden: true, testid: 'mcp-server-protocol-fallback',
       text: 'This server did not answer the newer-protocol check in time, so this ' +
-        'connection uses an older protocol and may offer fewer tools. Press Test again ' +
+        'connection uses an older protocol and may offer fewer tools. Press Reconnect ' +
         'once the server has started.'
     });
 
@@ -222,7 +222,7 @@
     var tools = App.ui.section({
       title: 'Tools', layout: 'stack', testid: 'mcp-tools-section'
     });
-    var hintEl = el('p', 'mcp-tools-empty', "Press Test to load this server's tools.");
+    var hintEl = el('p', 'mcp-tools-empty', "Press Reconnect to load this server's tools.");
     hintEl.setAttribute('data-testid', 'mcp-tools-empty');
     var listEl = el('div', 'mcp-tools-list');
     listEl.setAttribute('data-testid', 'mcp-tools-list');

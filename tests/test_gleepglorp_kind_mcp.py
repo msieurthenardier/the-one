@@ -410,13 +410,19 @@ async def view_of(world, pid):
     return await proposal_view(world.conn, await world.repo.get(pid))
 
 
-async def test_a_url_change_warns_when_sensitive_headers_or_tokens_are_stored(world) -> None:
+async def test_a_url_change_warns_when_sensitive_headers_are_stored(world) -> None:
     pid = await make(world, "change", {"url": "https://elsewhere.test/mcp"}, H)
     assert (await view_of(world, pid))["warnings"] == [mcp_server.WARN_URL]
     # the same URL: no change, no warning
     src = await world.deps.mcp_repo.get(H)
     pid2 = await make(world, "change", {"url": src.config["url"]}, H, session="s2")
     assert (await view_of(world, pid2))["warnings"] == []
+    # a sign-in alone is no reason to warn: a changed address drops it (sortie 36)
+    assert "sign" not in mcp_server.WARN_URL
+    src.secrets = {"access_token": "t", "dcr_credentials": {"client_id": "c"}}
+    await world.deps.mcp_repo.update(src)
+    pid3 = await make(world, "change", {"url": "https://third.test/mcp"}, H, session="s3")
+    assert (await view_of(world, pid3))["warnings"] == []
 
 
 async def test_a_command_or_args_change_warns_when_sensitive_env_is_stored(world) -> None:

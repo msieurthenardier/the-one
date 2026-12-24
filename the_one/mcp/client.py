@@ -23,7 +23,7 @@ import httpx2
 from jsonschema import ValidationError
 from jsonschema import validate as jsonschema_validate
 from mcp.client.auth.exceptions import OAuthFlowError, OAuthTokenError
-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
+from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
 from mcp.types import (
     SERVER_INFO_META_KEY,
     UNSUPPORTED_PROTOCOL_VERSION,
@@ -44,7 +44,6 @@ from the_one.mcp._signin_record import (
     saw_401_since,
 )
 from the_one.mcp.errors import (
-    TOKEN_FAILURE_MARKERS,
     MCPArgumentError,
     MCPAuthRequired,
     MCPCallError,
@@ -72,33 +71,18 @@ _UNSUPPORTED_VERSION_RE = re.compile(r"Unsupported protocol version from the ser
 # in depth — F2 only mandates _HANDSHAKE_OFFER_VERSION read-at-call-time).
 _DEFAULT = object()
 
-_SESSION_TERMINATED_MESSAGE = "Session terminated"
-"""The SDK's synthetic error message for "this session no longer exists".
-
-``mcp.client.streamable_http`` (2.x) answers a 404 on a request-carrying POST
-for which the server HAD issued an ``Mcp-Session-Id`` by fabricating a
-JSON-RPC ``INVALID_REQUEST`` error with this exact message (built inline in
-``StreamableHTTPTransport._handle_post_request``) rather than surfacing a
-transport exception. It means the server has forgotten our session — a DEAD
-CONNECTION, not a tool that failed. (A 404 with NO session id issued reads
-``METHOD_NOT_FOUND "Not Found"`` instead; for a stateless server that is its
-whole connection lifetime, so there is no self-heal there — Mission 29 DD12.3.)
-Servers reach this state by
-their own session GC, a restart, or by treating a dropped SSE stream as a client
-disconnect.
-
-Matching on the message is the only signal available: the 404 is swallowed
-inside the SDK and the accompanying code (32600) is generic.
-``TestSessionTerminatedRecovery`` in ``tests/test_mcp_client.py`` pins the
-string against the SDK (by driving a real 404 with a session id set) so a
-rename in a future SDK release fails loudly here rather than silently
-reverting the self-heal to the old wedge-until-manual-reset behaviour.
-"""
-
 
 def _is_session_terminated(exc: MCPError) -> bool:
-    """True when ``exc`` is the SDK's synthetic session-is-gone error."""
-    return getattr(getattr(exc, "error", None), "message", None) == _SESSION_TERMINATED_MESSAGE
+    """True when the server has forgotten our session: a DEAD CONNECTION, not a failed tool.
+
+    mcp 2.4 raises ``SessionNotFoundError`` for every 404 on a request that carried an
+    ``Mcp-Session-Id``, also when the server answers with its own JSON error (whose code
+    and message vary, so neither is matched). Servers reach this state by their own
+    session GC, a restart, or by treating a dropped SSE stream as a client disconnect.
+    A 404 with NO session id is an ordinary error (Mission 29 DD12.3). Pinned against the
+    SDK by ``TestSessionTerminatedRecovery`` in ``tests/test_mcp_client.py``.
+    """
+    return isinstance(exc, SessionNotFoundError)
 
 
 _SSE_CAP_PREFIX = "SSE stream failed:"
@@ -228,9 +212,9 @@ class MCPClient:
         # the passthrough seam.
         auth_provider: httpx2.Auth | None = None,
         # Mission 29 F2 (DD2): ``fresh_negotiation`` ignores the remembered era
-        # (a Test connection always re-discovers); ``record_era=False`` suppresses
-        # BOTH remember_era and forget_era (a Test run against a body-override
-        # config must not touch the saved source's memory).
+        # (a connection check always re-discovers); ``record_era=False`` suppresses
+        # BOTH remember_era and forget_era (a check records the era itself, once its
+        # answer was stored; an agent's own Test must not touch the source's memory).
         fresh_negotiation: bool = False,
         record_era: bool = True,
     ) -> None:
@@ -412,6 +396,9 @@ class MCPClient:
                     source_name=self.source.name,
                     missing=missing_values(self.source, self.source),
                 )
+        interrupted = self._renewal_interrupted()
+        if interrupted is not None:
+            return interrupted
         return MCPAuthRequired(
             source_id=self.source.id,
             source_name=self.source.name,
@@ -424,10 +411,25 @@ class MCPClient:
         ``_owner_task is None`` (never connected / after disconnect) is "not owner"."""
         return self._owner_task is not None and asyncio.current_task() is self._owner_task
 
-    def _oauth_flow_auth_required(self) -> MCPAuthRequired:
+    def _renewal_interrupted(self) -> MCPConnectionError | None:
+        """A connection error when the sign-in could not be renewed for a passing reason
+        (``TheOneOAuthClientProvider.renewal_interrupted``): the server did not refuse it, so
+        nobody is asked to sign in again and nothing clears it (sortie 36)."""
+        if getattr(self._auth_provider, "renewal_interrupted", False) is not True:
+            return None
+        return MCPConnectionError(
+            "The sign-in could not be renewed because the sign-in server did not answer or "
+            "is having a problem. The sign-in is kept. Try again later."
+        )
+
+    def _oauth_flow_auth_required(self) -> MCPClientError:
         """The MCPAuthRequired the three ``except* (OAuthFlowError, OAuthTokenError)``
         blocks raise: the auth flow failed before any challenge surfaced, so there
-        is no resource-metadata URL and no consent URL."""
+        is no resource-metadata URL and no consent URL. A renewal that failed for a
+        passing reason is a connection error instead."""
+        interrupted = self._renewal_interrupted()
+        if interrupted is not None:
+            return interrupted
         return MCPAuthRequired(
             source_id=self.source.id,
             source_name=self.source.name,
@@ -650,14 +652,14 @@ class MCPClient:
             if auth_required is not None:
                 raise auth_required from None
             raise MCPConnectionError(
-                f"MCP server {TOKEN_FAILURE_MARKERS[0]} within {self.timeout_seconds} "
+                f"MCP server did not respond within {self.timeout_seconds} "
                 f"seconds during initialize."
             ) from None
         except (MCPClientError, NotImplementedError):
             await self._cleanup_after_failed_connect()
             raise
         except asyncio.CancelledError as e:
-            # DD1: in 2.3.0 an auth-flow failure raised inside the transport's
+            # DD1: in mcp 2.x an auth-flow failure raised inside the transport's
             # task group can surface as a bare CancelledError; the 401 record
             # (read BEFORE the session reference is dropped) is the signal.
             auth_required = self._auth_required_since(auth_rec, 0)
@@ -680,7 +682,7 @@ class MCPClient:
             self._transport_stack = None
             self._session = None
             raise MCPConnectionError(
-                f"MCP connect failed: {TOKEN_FAILURE_MARKERS[1]} "
+                f"MCP connect failed: cancelled during initialize "
                 f"(cross-task cleanup deadlock; original cause likely "
                 f"transport error or malformed initial response): {e}"
             ) from e
@@ -977,7 +979,7 @@ class MCPClient:
             if isinstance(e, asyncio.CancelledError) and not self._on_owner_task():
                 raise
             # Anything else after the request was sent: a 401 as the last
-            # response still means sign-in (a 2.3.0 auth-flow failure can reach
+            # response still means sign-in (an mcp 2.x auth-flow failure can reach
             # here as a CancelledError); otherwise propagate unchanged.
             classified = self._classify_failure(
                 e, op="list_tools", baseline=baseline, record=auth_rec

@@ -579,11 +579,11 @@ factory test id option.
 | `mcp-args-move-down` | studio | A row's Move down button, "Move argument {n} down" (sortie 18 L02) |
 | `mcp-args-remove` | studio | A row's Remove button, "Remove argument {n}" (sortie 18 L02) |
 | `mcp-args-add-row-btn` | studio | The Arguments table's "+ Add row" button (sortie 18 L02) |
-| `mcp-connection-error` | studio | The Test error block (plain headline, raw text under Technical details) in the result area; its headline follows the transport (M31 F5 L08b, A18) |
+| `mcp-connection-error` | studio | The connection check's error block (plain headline, raw text under Technical details) in the result area; its headline follows the transport (M31 F5 L08b, A18) |
 | `mcp-connection-led` | studio | The status line's LED, decorative (`aria-hidden`); the line's words carry the state (M31 F5 L08b) |
-| `mcp-connection-status` | studio | The Connection section's status line (`App.ui.status`; `data-state` is the LED state, `data-mcp-state` is `App.usage.mcpState`'s state), with the words from `App.usage.mcpStateLabel`: "Connected · checked 3:42 PM", "Not connected", "Couldn't connect" (plus " · last connected …"), "Sign-in needed" (M31 F5 L08b, A6, A9) |
-| `mcp-consent-btn` | studio | The "Sign in" button in the Test result area (the auto-run after create, and the retry after a failed sign-in) |
-| `forget-mcp-connection-btn` | studio | "Forget tools list" (armed "Forget tools list?"), beside the status line, for a cached streamable-HTTP server without a sign-in, and (sortie 19) for a local-command server with a stored tools list; disabled during a consent session (M31 F5 L08b, A7, DD6) |
+| `mcp-connection-status` | studio | The Connection section's status line (`App.ui.status`; `data-state` is the LED state, `data-mcp-state` is `App.usage.mcpState`'s state), with the words from `App.usage.mcpStateLabel`: "Connected · checked 3:42 PM", "Not connected", "Couldn't connect" (plus " · last connected …"), "Sign-in needed" (M31 F5 L08b, A6, A9); "Connecting…" (`data-mcp-state="connecting"`) while a check runs; the page's one live region for the connection (sortie 36) |
+| `mcp-connection-result` | studio | The area directly after the status line, in the Connection section: the reason of a failure or the sign-in block; empty and hidden at rest and after a success (M31 F5 L08b, A8; `mcp-test-status` before sortie 36) |
+| `mcp-consent-btn` | studio | The "Sign in" button in the result area that tries a failed, expired or timed-out sign-in again |
 | `mcp-error-raw` | studio | |
 | `mcp-empty-state` | studio | |
 | `mcp-env-headers-section` | studio | The "Environment variables" / "Headers" `App.ui.section`; hidden while a create form has no type (M31 F5 L06, L07) |
@@ -612,13 +612,14 @@ factory test id option.
 | `agent-tools-mcp-section` | studio | the Tools tab's "MCP servers" `App.ui.section` |
 | `agent-tools-mcp-host` | studio | the host div `renderMcpsTab` fills inside it |
 | `mcp-editor-subtitle` | studio | The MCP editor header's subtitle (`editorShell` `subtitleTestid`): "{type label} · {command or URL}", the type label alone without a detail, the raw type for a legacy row; absent on the create form; follows an edit Save (M31 F5 L10, A4, defect 12) |
-| `mcp-test-connection` | studio | The header's Test button (`editorShell` `actions.test`, M31 F5 L10), built only for an edit-mode stdio or streamable-HTTP mount; its state has one writer, `syncTestHold`; reads "Waiting for sign-in…" and is disabled while a consent session runs (M31 F5 L08b, B2) |
-| `mcp-test-status` | studio | The Test result area directly after the status line, in the Connection section; empty and hidden at rest and after a success (M31 F5 L08b, A8) |
-| `mcp-test-live` | studio | The editor's one persistent polite live region (visually hidden, created at mount, after the result area); its text is set to announce "Testing connection…" and the sign-in prompt (M31 F5 B4, WCAG 4.1.3) |
+| `mcp-reconnect-btn` | studio | "Reconnect", on the status line of a saved stdio or streamable-HTTP server; `aria-disabled`, still focusable, while a check runs, a sign-in is awaited, a save runs or the form has unsaved changes (sortie 36) |
+| `mcp-reconnect-note` | studio | "Save to reconnect", beside Reconnect and its accessible description while the form has unsaved changes (sortie 36) |
+| `mcp-sign-in-btn` | studio | "Sign in", on the status line after a check nobody clicked for (a save, a create, an approved change) found that a sign-in is needed (sortie 36) |
+| `mcp-sign-out-btn` | studio | "Sign out" (armed "Sign out?"), on the status line, only while signed in (`has_access_token`); patches in place, disabled while a save runs (sortie 36) |
 | `mcp-tool-description` | studio | A tool's full description in its body; shown only when it is longer than the summary's cut (or has line breaks, or is empty: "No description provided.") (M31 F5 L09, A15) |
 | `mcp-tool-item` | studio | One tool's bordered `App.ui.disclosure` in the Tools list (on the `<details>`) (M31 F5 L09, A15) |
 | `mcp-tool-schema` | studio | A tool's input schema `App.ui.codeBlock`; absent for an empty schema (the body says "No input schema.") (M31 F5 L09) |
-| `mcp-tools-empty` | studio | "Press Test to load this server's tools." while no tools are loaded (M31 F5 L09) |
+| `mcp-tools-empty` | studio | "Press Reconnect to load this server's tools." while no tools are loaded (M31 F5 L09) |
 | `mcp-tools-list` | studio | The tool disclosures, reconciled by name in place; hidden until tools are loaded (M31 F5 L09) |
 | `mcp-tools-section` | studio | The "Tools" `App.ui.section` (M31 F5 L09) |
 | `message` | chat | A transcript bubble (`App.ui.message`, roles `ui-message--user|assistant|tool|system`); browser tests name it through `tests/browser/_chats.py` `message_sel` / `messages` (M31 F6 L05c) |
@@ -674,7 +675,6 @@ factory test id option.
 | `provider-card` | studio | A Library list row in the first group, "Model providers" (`<a href="#library/providers/{id}">` with the name, a type badge and "{n} agents" meta; the list pane marks the open one selected). Sortie 02: the Settings tile's name link (an `admin` row) retired with the Providers page |
 | `purge-history-btn` | studio | |
 | `rail-jump-to` | shell | The rail footer's **Jump to** control (`App.ui.button` ghost icon-only, the `search` icon, 44px, `aria-label="Jump to (Ctrl K)"` with `aria-keyshortcuts="Control+K"`, or "Jump to (⌘ K)" / `Meta+K` on macOS), set by `js/app.js` through `App.ui.rail`'s `footer`; a click opens the palette (`jump-to`) with it as the opener (M25 F4 L7, DD9). A literal beside the `rail-` destination family |
-| `reset-mcp-connection-btn` | studio | "Reset connection" (armed "Reset connection?"), beside the status line, only for a signed-in server (`oauth_active`); patches in place, disabled during a consent session (M31 F5 L08b, A7) |
 | `revision-approve-btn` | studio | Self-configuration pending-revision card approve (M21 F02 L02) |
 | `revision-base` | studio | Self-configuration pending-revision card current/base value (M21 F02 L02) |
 | `revision-card` | studio | Self-configuration pending-revision card (M21 F02 L02) |
@@ -959,6 +959,11 @@ again. A retired id cannot come back.
 | `mcp-agent-cred-input-` | studio | Sortie 09 L06 — a row's secret value input; the table's Value input |
 | `mcp-agent-cred-row-` | studio | Sortie 09 L06 — a `role=group` row (also covers the retired `-row-error-`); rows are `tr[data-rid]` in `mcp-agent-cred-table-{id}` |
 | `mcp-agent-cred-empty-` | studio | Sortie 09 L06 — the "This server sets no headers." note |
+| `mcp-test-connection` | studio | Sortie 36 — the MCP editor's header Test button; `mcp-reconnect-btn` on the status line |
+| `mcp-test-status` | studio | Sortie 36 — renamed `mcp-connection-result` |
+| `mcp-test-live` | studio | Sortie 36 — the hidden live region; the status line itself announces |
+| `reset-mcp-connection-btn` | studio | Sortie 36 — "Reset connection"; Reconnect starts fresh, and `mcp-sign-out-btn` signs out |
+| `forget-mcp-connection-btn` | studio | Sortie 36 — "Forget tools list"; a successful Reconnect replaces the list |
 | `mcp-refresh-tools-btn-` | studio | Sortie 09 L06 — the tile's Refresh button; Test (`mcp-agent-cred-test-`) does a fresh per-agent listing |
 | `routines-default-agent` | studio | Mission 36 F1 L02 — the Routines tab's "Routines need a named agent." note for an agent named `default`; the name is reserved and no such agent can exist |
 | `self-config-routines-default-agent` | studio | Mission 36 F1 L02 — the Routines item's same note on the Self-configuration tab |

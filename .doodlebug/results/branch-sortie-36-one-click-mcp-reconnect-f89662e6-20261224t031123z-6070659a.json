@@ -1,0 +1,815 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t031123z-6070659a",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "tree": "1f7f3ec45bcdb95e482b920ba2a7f7f50269c017",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T03:11:23Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "fc75f9ca989a83bd473c7a846144fd0c12d1d5165df3904376b6678289ce0656",
+      "counts": {
+        "cases": 1244,
+        "passed": 1212,
+        "failed": 31,
+        "errors": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 1,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 59,
+        "hash": "1812f032c9720fe6400e70febf8d7fb780c5a01315591b167c3d92d95a749024",
+        "ids": [
+          "tests/test_agent_mcp_tool_cache.py",
+          "tests/test_gleepglorp_kind_mcp.py",
+          "tests/test_gleepglorp_proposals_guard.py",
+          "tests/test_mcp_agent_build_oauth_refusal.py",
+          "tests/test_mcp_agent_credentials.py",
+          "tests/test_mcp_agent_test_route.py",
+          "tests/test_mcp_arg_coerce.py",
+          "tests/test_mcp_cache_cleanup.py",
+          "tests/test_mcp_client.py",
+          "tests/test_mcp_connection_reset.py",
+          "tests/test_mcp_era.py",
+          "tests/test_mcp_error_classes_pinned.py",
+          "tests/test_mcp_httpx_guard.py",
+          "tests/test_mcp_integration.py",
+          "tests/test_mcp_key_server.py",
+          "tests/test_mcp_last_check.py",
+          "tests/test_mcp_library_test_missing_values.py",
+          "tests/test_mcp_negotiate.py",
+          "tests/test_mcp_negotiation_fallback.py",
+          "tests/test_mcp_oauth_chat_sign_in_completion.py",
+          "tests/test_mcp_oauth_errors.py",
+          "tests/test_mcp_oauth_integration.py",
+          "tests/test_mcp_oauth_non_interactive.py",
+          "tests/test_mcp_oauth_stored_token_refresh.py",
+          "tests/test_mcp_overrides.py",
+          "tests/test_mcp_plain_names.py",
+          "tests/test_mcp_pool.py",
+          "tests/test_mcp_pool_resolve.py",
+          "tests/test_mcp_pool_teardown_cancel.py",
+          "tests/test_mcp_sandbox_integration.py",
+          "tests/test_mcp_service.py",
+          "tests/test_mcp_signin_detection.py",
+          "tests/test_mcp_state_words_static.py",
+          "tests/test_mcp_stdio_error_translation.py",
+          "tests/test_mcp_stdio_sandbox.py",
+          "tests/test_mcp_stdio_test_connect.py",
+          "tests/test_mcp_test_connection_negotiation.py",
+          "tests/test_mcp_test_connection_stale_tokens.py",
+          "tests/test_mcp_tool_provider.py",
+          "tests/test_mcp_transport_timeouts.py",
+          "tests/test_mcp_wire_shapes.py",
+          "tests/test_oauth_callback_gate.py",
+          "tests/test_oauth_callback_page_static.py",
+          "tests/test_oauth_callback_route.py",
+          "tests/test_oauth_handlers.py",
+          "tests/test_oauth_provider_factory.py",
+          "tests/test_oauth_secrets_api.py",
+          "tests/test_oauth_start_endpoint.py",
+          "tests/test_oauth_state.py",
+          "tests/test_oauth_storage.py",
+          "tests/test_oauth_test_connection_endpoint.py",
+          "tests/test_python_module_size.py",
+          "tests/test_self_configuration_agent_writes.py",
+          "tests/test_self_configuration_api.py",
+          "tests/test_self_configuration_external.py",
+          "tests/test_self_configuration_projection.py",
+          "tests/test_self_configuration_surface.py",
+          "tests/test_self_configuration_write.py",
+          "tests/test_subagents_mcp_probe.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "aff9d4401dd8618414aff67b057f0807a96ba70e",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": null,
+      "class": null,
+      "case": "tests.test_mcp_failure_matrix",
+      "file": null,
+      "expensive": null,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 0.0,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": null
+    },
+    {
+      "id": "tests/test_mcp_client.py",
+      "class": "tests.test_mcp_client.TestSessionTerminatedRecovery",
+      "case": "test_call_tool_session_terminated_marks_client_dead",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_client.py",
+      "class": "tests.test_mcp_client.TestSessionTerminatedRecovery",
+      "case": "test_call_tool_session_terminated_raises_connection_error",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.004,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_client.py",
+      "class": "tests.test_mcp_client.TestSessionTerminatedRecovery",
+      "case": "test_list_tools_session_terminated_marks_client_dead",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_client.py",
+      "class": "tests.test_mcp_client.TestSessionTerminatedRecovery",
+      "case": "test_sentinel_still_matches_what_the_sdk_emits",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_connection_reset.py",
+      "class": "tests.test_mcp_connection_reset",
+      "case": "test_phase_0_cached_hint_skips_probe",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.076,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_posture_helpers_use_merge_and_keep_other_keys",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.022,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_put_operator_supplied_cache_is_ignored",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.051,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_put_server_change_drops_the_protocol_fallback_note",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.058,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_put_type_change_drops_check_and_posture",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.03,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_put_url_change_drops_check_and_posture_keeps_tools",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.195,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_last_check.py",
+      "class": "tests.test_mcp_last_check",
+      "case": "test_sequence_keeps_every_key_then_reset_drops_all",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.055,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_library_test_missing_values.py",
+      "class": "tests.test_mcp_library_test_missing_values",
+      "case": "test_a_stdio_source_with_a_blank_env_value_takes_no_special_path",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.037,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "class": "tests.test_mcp_oauth_chat_sign_in_completion",
+      "case": "test_storage_flag_stays_false_when_the_write_fails",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.023,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_oauth_stored_token_refresh.py",
+      "class": "tests.test_mcp_oauth_stored_token_refresh",
+      "case": "test_expired_stored_token_is_refreshed_not_sent",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.047,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_oauth_stored_token_refresh.py",
+      "class": "tests.test_mcp_oauth_stored_token_refresh",
+      "case": "test_failed_refresh_falls_through_to_interactive_authorization",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.046,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_a_stdio_command_or_args_change_prunes_the_old_servers_cache[args-change]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.038,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_a_stdio_command_or_args_change_prunes_the_old_servers_cache[args-put]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.045,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_a_stdio_command_or_args_change_prunes_the_old_servers_cache[command-change]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.035,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_a_stdio_command_or_args_change_prunes_the_old_servers_cache[command-put]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.045,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_a_url_change_prunes_the_old_servers_cache_keys",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.03,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_replace_is_the_put_semantics",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.028,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_service.py",
+      "class": "tests.test_mcp_service",
+      "case": "test_update_in_txn_rereads_so_the_cache_and_oauth_tokens_survive",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.024,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_signin_detection.py",
+      "class": "tests.test_mcp_signin_detection",
+      "case": "test_a_registration_stored_by_1x_without_an_issuer_still_loads",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_test_connection_negotiation.py",
+      "class": "tests.test_mcp_test_connection_negotiation",
+      "case": "test_self_configuration_loopback_401_reads_rejected_and_stays_no_auth",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.033,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_test_connection_negotiation.py",
+      "class": "tests.test_mcp_test_connection_negotiation",
+      "case": "test_stdio_helper_receives_record_era_gate",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.026,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_mcp_test_connection_stale_tokens.py",
+      "class": "tests.test_mcp_test_connection_stale_tokens",
+      "case": "test_override_url_is_not_persisted_by_the_clear_and_phase_b_targets_it",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.09,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_oauth_storage.py",
+      "class": "tests.test_oauth_storage",
+      "case": "test_client_info_round_trip",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.018,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_oauth_storage.py",
+      "class": "tests.test_oauth_storage",
+      "case": "test_set_tokens_writes_only_managed_secret_keys",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_oauth_storage.py",
+      "class": "tests.test_oauth_storage",
+      "case": "test_token_storage_full_contract",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.016,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_oauth_test_connection_endpoint.py",
+      "class": "tests.test_oauth_test_connection_endpoint",
+      "case": "test_test_connect_uses_override_payload_url",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.063,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_python_module_size.py",
+      "class": "tests.test_python_module_size",
+      "case": "test_every_allowance_entry_has_a_comment",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "aff9d4401dd8618414aff67b057f0807a96ba70e",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "a9aff3e9e179c503c6ed3dabb5db440d26248c6613f1627f295472658f00f6fd",
+    "bytes": 65492,
+    "files": 25,
+    "withheld": 0,
+    "cut": 3,
+    "against": "base",
+    "fingerprint": "aff9d4401dd8618414aff67b057f0807a96ba70e",
+    "fill": "tiers-shares/1",
+    "manifest": "9d53e36ddbf5f349549454b99e4000f04ab6a71454e53011eaecb90b6d9ccda6",
+    "truncated": 6,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

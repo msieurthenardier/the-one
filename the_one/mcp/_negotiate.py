@@ -1,11 +1,12 @@
 """Connect-time protocol negotiation (Mission 29 Flight 2, DD1).
 
 ``negotiate`` replaces the bare ``session.initialize()`` in ``MCPClient.connect``.
-It re-implements mcp 2.3.0's private SDK function ``negotiate_auto`` on
-the PUBLIC ``ClientSession`` API (``send_discover`` / ``initialize`` / ``adopt``),
-so the-one depends on no private SDK module. Branch map (SDK line = the branch in
-``negotiate_auto`` this mirrors; ``tests/test_mcp_negotiate.py`` names its parity
-cases after these, and a drift test runs both against the same scripted sessions):
+It re-implements mcp 2.4.0's private SDK function ``negotiate_auto`` on the PUBLIC
+``ClientSession`` API (``send_discover`` / ``initialize`` / ``adopt``), all but its re-raise
+of a network error on discover, so the-one depends on no private SDK module.
+Branch map (SDK line = the branch in ``negotiate_auto`` this mirrors;
+``tests/test_mcp_negotiate.py`` names its parity cases after these, and a drift test runs
+both against the same scripted sessions):
 
 ==============================  ==============================================
 this module                     SDK ``negotiate_auto``

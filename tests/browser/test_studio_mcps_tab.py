@@ -427,7 +427,7 @@ def test_auth_required_inline_notice_no_popup(app_clean: str, page: Page) -> Non
 
     notice = page.locator(f'[data-testid="mcp-auth-required-notice-{sid}"]')
     expect(notice).to_be_visible(timeout=6000)
-    expect(notice).to_contain_text("needs Test/auth")
+    expect(notice).to_contain_text("needs you to sign in on its page in the Library")
     # F9 L5: notice must show the human-readable source name, not the DB id.
     expect(notice).to_contain_text("auth-required-source")
     notice_text = notice.text_content() or ""
@@ -644,8 +644,8 @@ def test_mcp_error_text_is_one_size_in_the_tab_and_the_editor(app_clean: str, pa
     tab_size = tab_err.evaluate(probe)
 
     _nav.goto(page, app_clean, f"library/mcp/{_nav.seg(sid)}")
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_visible(timeout=8000)
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_visible(timeout=8000)
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     editor_err = page.locator('[data-testid="mcp-connection-error"]')
     expect(editor_err).to_be_visible(timeout=8000)
     assert editor_err.evaluate(probe) == tab_size == 12.0

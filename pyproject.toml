@@ -38,11 +38,9 @@ dependencies = [
     # 14-day dependency soak for 2.3.0 (2026-10-12), so no soak caps are
     # placed on httpx2/httpcore2/truststore/opentelemetry-api. 2.x closes the
     # PYSEC-2026-3481/3482/3483 advisories that 1.28.1 fixed.
-    # Held at 2.3.0 (sortie 34): 2.4 makes users sign in to MCP servers again,
-    # renames an error we match and changes tool schemas that models see.
-    "mcp==2.3.0",
+    "mcp==2.4.0",
     # mcp 2.x runs on httpx2 (a separate package from httpx); floor mirrors
-    # mcp 2.3.0's own requirement. Everything under the_one/mcp/ uses it.
+    # mcp 2.4.0's own requirement. Everything under the_one/mcp/ uses it.
     "httpx2>=2.10.0",
     # anthropic 2.x requires truststore>=0.10.5 on macOS and Windows; the floor
     # here keeps every platform on one version (sortie 33).

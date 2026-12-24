@@ -333,7 +333,7 @@
     function authNotice(source) {
       var name = source.name || source.id;
       var status = ui.status({ testid: 'mcp-auth-required-notice-' + source.id });
-      status.set('warning', '“' + name + '” needs Test/auth on the source-edit page first.');
+      status.set('warning', '“' + name + '” needs you to sign in on its page in the Library first.');
       var link = document.createElement('a');
       link.href = App.router.href({ destination: 'library', section: 'mcp', id: source.id });
       link.textContent = 'Go to source settings';

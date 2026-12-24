@@ -510,14 +510,12 @@ fill_extras = id_fill_extras(card_extras, stale_fn=fill_stale)
 # --- warnings -----------------------------------------------------------------------------
 
 
-WARN_URL = (
-    "This server holds saved sign-in details or Sensitive headers. They will be sent to the "
-    "new address."
-)
+# Not the sign-in: a changed address drops it (mcp/service.py, sortie 36 DD7).
+WARN_URL = "This server holds Sensitive headers. They will be sent to the new address."
 WARN_COMMAND = "This server has Sensitive environment values. The new command will receive them."
 WARN_DOWNLOAD = (
-    "The first run downloads the package. If Test fails, you may need to allow network in the "
-    "server's sandbox settings, which only you can change."
+    "The first run downloads the package. If the server can't connect, you may need to allow "
+    "network in its sandbox settings, which only you can change."
 )
 
 
@@ -543,9 +541,8 @@ async def warnings(
     if source is None:
         return out
     held = {k for k in source.secrets if k not in OAUTH_MANAGED_SECRET_KEYS}
-    signed_in = any(k in source.secrets for k in OAUTH_MANAGED_SECRET_KEYS)
     cfg = source.config or {}
-    if "url" in changes and changes["url"] != cfg.get("url") and (held or signed_in):
+    if "url" in changes and changes["url"] != cfg.get("url") and held:
         out.append(WARN_URL)
     if source.type == "stdio" and held:
         if ("command" in changes and changes["command"] != cfg.get("command")) or (

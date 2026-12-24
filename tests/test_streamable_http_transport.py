@@ -31,6 +31,8 @@ _SECRET_VALUE_BY_KEY: dict[str, object] = {
     "token_expires_at": 1234567890.0,
     "token_type": "Bearer",
     "scope": "openid profile",
+    "bound_issuer": "https://example.com",
+    "bound_client_id": "test",
     "dcr_credentials": {"client_id": "test", "issuer": "https://example.com"},
 }
 

@@ -25,6 +25,9 @@
         'Check the headers on this MCP server.';
     } else if (cls === 'MCPConnectionError' && /did not respond within/.test(text)) {
       headline = "The server didn't respond in time. Check that it's running, then try again.";
+    } else if (cls === 'MCPConnectionError' && /sign-in could not be renewed/.test(text)) {
+      headline = "The server's sign-in service isn't answering. You are still signed in; " +
+        'try again later.';
     } else if (cls === 'MCPConnectionError' && stdio) {
       headline = "The server's command didn't start or stopped. " +
         'Open Technical details for its output.';

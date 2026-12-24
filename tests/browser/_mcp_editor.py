@@ -79,11 +79,16 @@ def _stub_signin_routes(page: Page, base_url: str, sid: str) -> dict:
         if route.request.method != "GET":
             return route.continue_()
         state["polls"] += 1
-        route.fulfill(
-            status=200,
-            content_type="application/json",
-            body=json.dumps({**real, "has_access_token": state["token"]}),
-        )
+        # What the server stores for the answers above, as the page reads it back.
+        cache = {**(real["config"].get("_cache") or {})}
+        if state["connects"]:
+            ok = state["connects"] > 1
+            now = __import__("time").time()
+            cache["last_check"] = {"status": "ok" if ok else "auth_required", "at": now}
+            if ok:
+                cache.update(tools=_OK_TOOLS["tools"], last_updated=now)
+        config = {**real["config"], **({"_cache": cache} if cache else {})}
+        route.fulfill(json={**real, "config": config, "has_access_token": state["token"]})
 
     page.route(f"**/api/mcp-sources/{sid}/test/connect", handle_connect)
     page.route(re.compile(rf".*/api/mcp-sources/{re.escape(sid)}$"), handle_get)
@@ -92,7 +97,7 @@ def _stub_signin_routes(page: Page, base_url: str, sid: str) -> dict:
 
 def _open_editor(page: Page, base_url: str, sid: str) -> None:
     _nav.goto_settled(page, base_url, f"library/mcp/{_nav.seg(sid)}")
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_visible(timeout=8000)
+    expect(page.locator(_RECONNECT)).to_be_visible(timeout=8000)
 
 
 _COUNTER_JS = """() => {
@@ -236,7 +241,8 @@ def _open_source(page: Page, base_url: str, sid: str) -> None:
 
 
 def _save_edit(page: Page) -> None:
-    """Click Save on an edit-mode editor and wait for the saved flash."""
+    """Click Save on an edit-mode editor and wait for the saved flash. The save also starts a
+    connection check, which this does not wait for."""
     page.locator(".app-flash").evaluate_all("els => els.forEach(e => e.remove())")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
     expect(page.locator(".app-flash")).to_be_visible(timeout=8000)
@@ -256,7 +262,56 @@ def _http_source(name: str, headers: dict | None = None, secrets: dict | None = 
     }
 
 
-_RESULT = '[data-testid="mcp-test-status"]'
+_RESULT = '[data-testid="mcp-connection-result"]'
+
+
+_STATUS = '[data-testid="mcp-connection-status"]'
+
+
+_RECONNECT = '[data-testid="mcp-reconnect-btn"]'
+
+
+_SIGN_OUT = '[data-testid="mcp-sign-out-btn"]'
+
+
+def _stub_connect(page: Page, base_url: str, sid: str, reply: dict) -> list:
+    """Answer the connection check with *reply* and the editor's refetch with what the server
+    would have stored for it. Returns the (live) list of request bodies (None = no body)."""
+    bodies: list = []
+    real = _get_source(base_url, sid)
+    stored = dict(real["config"].get("_cache") or {})
+
+    def connect(route):
+        bodies.append(route.request.post_data)
+        now = __import__("time").time()
+        stored["last_check"] = {"status": reply["status"], "at": now}
+        if reply["status"] == "ok":
+            stored.update(tools=reply["tools"], last_updated=now)
+        route.fulfill(json=reply)
+
+    def get(route):
+        if route.request.method != "GET":
+            return route.fallback()
+        route.fulfill(json={**real, "config": {**real["config"], "_cache": stored}})
+
+    page.route(re.compile(rf".*/api/mcp-sources/{re.escape(sid)}$"), get)
+    page.route(f"**/api/mcp-sources/{sid}/test/connect", connect)
+    return bodies
+
+
+def _stub_stored_check(page: Page, base_url: str, status: str) -> None:
+    """Answer the page's refetch of a server with its real row plus the check result the
+    server would have stored, for a test whose stubbed check never reached the server."""
+
+    def get(route):
+        if route.request.method != "GET":
+            return route.fallback()
+        row = _get_source(base_url, route.request.url.rsplit("/", 1)[1])
+        check = {"status": status, "at": __import__("time").time()}
+        cache = {**(row["config"].get("_cache") or {}), "last_check": check}
+        route.fulfill(json={**row, "config": {**row["config"], "_cache": cache}})
+
+    page.route(re.compile(r".*/api/mcp-sources/[0-9a-f]+$"), get)
 
 
 def _cache(tools: bool = True, **extra) -> dict:  # noqa: ANN003

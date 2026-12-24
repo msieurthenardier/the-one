@@ -1516,22 +1516,27 @@ class MCPSourceRepository:
         source_id: str,
         fields: dict[str, Any],
         delete: Iterable[str] = (),
-    ) -> None:
+        *,
+        expect: Callable[[MCPSource], bool] | None = None,
+    ) -> bool:
         """Merge ``fields`` into ``config["_cache"]``, then drop the keys in ``delete``.
 
         Config-only write: no other column and not ``updated_at`` changes (nothing reads
         it for MCP sources, and a connection check is not an edit). A ``None`` value in
         ``fields`` is stored as null, never treated as a delete. The read and the write
-        share one write transaction. Raises ``KeyError`` for an unknown id.
+        share one write transaction. Raises ``KeyError`` for an unknown id. With ``expect``
+        (sync, sees the stored row) a false answer writes nothing and returns ``False``.
         """
         async with write_transaction(self.conn):
             async with self.conn.execute(
-                "SELECT config FROM mcp_sources WHERE id = ?", (source_id,)
+                "SELECT * FROM mcp_sources WHERE id = ?", (source_id,)
             ) as cur:
                 row = await cur.fetchone()
             if row is None:
                 raise KeyError(f"MCP source not found: {source_id}")
-            config = json.loads(row[0]) if row[0] else {}
+            if expect is not None and not expect(self._row_to_model(row)):
+                return False
+            config = json.loads(row["config"]) if row["config"] else {}
             cache = {**(config.get("_cache") or {}), **fields}
             for key in delete:
                 cache.pop(key, None)
@@ -1539,6 +1544,7 @@ class MCPSourceRepository:
             await self.conn.execute(
                 "UPDATE mcp_sources SET config=? WHERE id=?", (json.dumps(config), source_id)
             )
+        return True
 
     async def delete(self, source_id: str) -> None:
         async with self.conn.execute("SELECT 1 FROM mcp_sources WHERE id = ?", (source_id,)) as cur:

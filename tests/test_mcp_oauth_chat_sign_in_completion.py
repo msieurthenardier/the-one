@@ -561,11 +561,11 @@ async def test_completing_the_older_flow_resumes_once_and_cancels_the_newer(flow
 
 async def test_storage_flag_stays_false_when_the_write_fails(repo_for_storage):
     repo, sid = repo_for_storage
-    storage = MCPSourceTokenStorage(repo, sid)
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
     assert storage.tokens_saved is False
     from mcp.shared.auth import OAuthToken
 
-    with patch.object(repo, "update", AsyncMock(side_effect=RuntimeError("disk"))):
+    with patch.object(repo, "update_in_txn", AsyncMock(side_effect=RuntimeError("disk"))):
         with pytest.raises(RuntimeError):
             await storage.set_tokens(OAuthToken(access_token="a", token_type="Bearer"))
     assert storage.tokens_saved is False

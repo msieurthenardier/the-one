@@ -36,8 +36,8 @@
   //   - no message received (the postMessage was blocked, or the user
   //     never finished) → keep polling for the token to CONSENT_WAIT_MS,
   //     then render "Sign-in timed out" + retry button. NO re-POST.
-  // One text for the Test button's hold, the first status text and the popup-closed
-  // text (A19): the operator is waiting for the same thing in all three.
+  // One text for the first status text and the popup-closed text (A19): the operator is
+  // waiting for the same thing in both.
   var WAITING_TEXT = 'Waiting for sign-in\u2026';
 
   function launchConsentPopup(args) {
@@ -51,17 +51,19 @@
     var settle = args.settle;
     var rerun = args.rerun;
     // The mount owns the one live session (mcp-editor-lifecycle.js): launching
-    // cancels the previous one and disables Test until this one ends (defect 8).
+    // cancels the previous one and disables Reconnect until this one ends (defect 8).
     var mount = args.mount;
     var handle = { cancel: cancel, isDone: function () { return state === 'DONE'; } };
     if (!mount.alive()) return handle;
     mount.setSession(handle);
 
-    // Sortie 04 DD1/DD2: the status panel (testid mcp-test-status, kept on the
+    // Sortie 04 DD1/DD2: the status panel (testid mcp-connection-result, on the
     // outer element) gets a status-text child, a retry area and the sign-in
     // link block, so the text updates below never wipe the link. A fresh
     // launch (including the retry "Sign in") rebuilds all three.
-    var focusWasInStatus = !!(document.activeElement &&
+    // takeFocus: the line's button that led here (Sign in, hidden now, or Reconnect, held
+    // while the sign-in is awaited) had focus.
+    var focusWasInStatus = !!args.takeFocus || !!(document.activeElement &&
       statusEl.contains(document.activeElement));
     statusEl.replaceChildren();
     var textEl = document.createElement('span');

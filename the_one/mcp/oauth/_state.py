@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Awaitable
 
@@ -148,6 +149,16 @@ def fail(state: str, error: Exception) -> bool:
         entry.code_future.set_exception(error)
         return True
     return False
+
+
+def fail_for_source(source_id: str, make_error: Callable[[], Exception]) -> int:
+    """Fail every pending flow of ``source_id``, each with its own ``make_error()``.
+
+    Used when the server was signed out or moved to another address (sortie 36). The
+    callback route then refuses the code instead of reporting success. Returns the count.
+    """
+    states = [state for state, entry in _pending.items() if entry.source_id == source_id]
+    return sum(fail(state, make_error()) for state in states)
 
 
 async def _sweep_expired() -> int:

@@ -61,8 +61,8 @@ def _mcp_source_response(source: MCPSource) -> dict[str, Any]:
     data = source.model_dump()
     visible = {k: v for k, v in source.secrets.items() if k not in _OAUTH_MANAGED_SECRET_KEYS}
     data["secrets"] = _api._mask_secrets(visible)
-    # F9 L1 (vibing): expose a presence-only flag so the editor can decide
-    # whether to render the "Reset connection" Danger-Zone button without
+    # F9 L1 (vibing): expose a presence-only flag, so the page can say that a
+    # sign-in was started (`App.usage.mcpState`'s "Sign-in needed") without
     # leaking the OAuth-managed secret values themselves. True iff ANY
     # OAuth-managed key is present in the persisted row's secrets.
     data["oauth_active"] = any(k in source.secrets for k in _OAUTH_MANAGED_SECRET_KEYS)

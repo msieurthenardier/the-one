@@ -187,8 +187,9 @@ def count_items_with_secrets(c: Corpora) -> int:
     )
 
 
-# Keys of an OAuth blob that are not secret (a token's type and scopes, the public client id).
-_PUBLIC_BLOB_KEYS = frozenset({"token_type", "scope", "scopes"})
+# Keys of an OAuth blob that are not secret (a token's type and scopes, its issuer's address,
+# the public client id).
+_PUBLIC_BLOB_KEYS = frozenset({"token_type", "scope", "scopes", "bound_issuer", "bound_client_id"})
 
 
 def _blob_strings(value: Any, *, parent: str | None = None) -> list[str]:

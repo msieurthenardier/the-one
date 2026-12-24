@@ -20,13 +20,19 @@ import pytest
 from browser import _nav
 from browser._credential_registry import auth_headers_for
 from browser._mcp_editor import (
+    _OK_TOOLS,
+    _RECONNECT,
+    _count,
     _get_source,
     _hold_requests,
     _install_counter,
     _kv_rows,
     _kv_val,
+    _list_sources,
     _seed_mcp_source,
+    _stub_connect,
     _wait_held,
+    _yield_macrotasks,
 )
 from playwright.sync_api import Page, expect
 
@@ -135,6 +141,46 @@ def test_an_approved_change_lands_in_a_clean_editor_without_a_reload_and_says_so
     page.locator('[data-testid="cancel-mcp-source-btn"]').click()
     expect(page.locator(NAME)).to_have_value("Docs")
     expect(page.locator(NOTE)).to_have_count(0)
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["clean", "unsaved-edits"])
+def test_an_approved_change_reconnects_the_open_page_unless_it_has_unsaved_edits(
+    app_with_data_dir: tuple[str, Any], page: Page, edited: bool
+) -> None:
+    """Sortie 36: an approved change connects like a save; with unsaved edits Reconnect waits
+    for the operator's own Save."""
+    base, _data = app_with_data_dir
+    _install_counter(page)
+    sid = _seed(base)
+    _approve(base, sid, url="https://approved.test/mcp")
+    _stub_connect(page, base, sid, _OK_TOOLS)
+    # The page opens on the old row; the stub answers its refetches with the approved one.
+    page.route(
+        "**/api/mcp-sources",
+        lambda route: route.fulfill(
+            json=[
+                {**s, "config": {**s["config"], "url": "https://example.com/mcp"}}
+                for s in _list_sources(base)
+            ]
+        ),
+        times=1,
+    )
+    _open(page, base, sid)
+    if edited:
+        page.locator(NAME).fill("Mine")
+    _signal(page, sid, ["url"])
+    expect(page.locator(NOTE)).to_have_count(1, timeout=8000)
+    connect = f"/api/mcp-sources/{sid}/test/connect"
+    if edited:
+        _yield_macrotasks(page)
+        assert _count(page, "POST", connect) == 0
+        expect(page.locator(_RECONNECT)).to_be_disabled()
+    else:
+        expect(page.locator('[data-testid="mcp-connection-status"]')).to_contain_text(
+            "Connected · checked", timeout=8000
+        )
+        assert _count(page, "POST", connect) == 1
+        expect(page.locator(NOTE)).to_have_count(1)
 
 
 def test_an_unsaved_edit_is_kept_stays_dirty_and_a_later_save_keeps_the_approved_change(

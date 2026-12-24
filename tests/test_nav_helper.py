@@ -680,6 +680,12 @@ RETIRED_SELECTORS = (
     "mcp-agent-cred-row-",
     "mcp-agent-cred-empty-",
     "mcp-refresh-tools-btn-",
+    # Sortie 36: one Reconnect button on the MCP server page.
+    "mcp-test-connection",
+    "mcp-test-status",
+    "mcp-test-live",
+    "reset-mcp-connection-btn",
+    "forget-mcp-connection-btn",
     # M36 F1 HAT: notes are deleted, never edited, in the UI (`notes-row-edit` itself is in
     # RETIRED_EXACT: it is a prefix of the live `notes-row-edited`).
     "notes-row-edit-count",

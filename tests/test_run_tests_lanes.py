@@ -309,14 +309,14 @@ def test_a_new_kinds_file_joins_without_a_pattern_edit() -> None:
 
 def test_mcp_lanes_are_the_split_editor_files(lanes: dict[str, set[str]]) -> None:
     """M31 F6 L01 (squawk 0271): the MCP editor test file was split by concern. `mcp` is create,
-    fields, chip lists and key/value; `mcp-connection` is sign-in and lifecycle, status, the
-    Server section and the controller tests. None of them falls into `agents`, and the
-    `studio` alias still covers every one."""
+    fields, chip lists and key/value; `mcp-connection` is sign-in and lifecycle, status,
+    reconnecting on a save, the Server section and the controller tests. None of them falls
+    into `agents`, and the `studio` alias still covers every one."""
     editor = {
         f"tests/browser/{p.name}"
         for p in (REPO / "tests" / "browser").glob("test_flow_studio_mcp_editor_*.py")
     }
-    assert len(editor) == 7
+    assert len(editor) == 8
     assert lanes["mcp"] | lanes["mcp-connection"] == editor
     assert not (lanes["mcp"] & lanes["mcp-connection"])
     assert "tests/browser/test_flow_studio_mcp_editor_create.py" in lanes["mcp"]

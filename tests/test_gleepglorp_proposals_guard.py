@@ -41,6 +41,7 @@ OVERRIDE_AUTH = "grey-override-authorization"
 OVERRIDE_TOOL_SECRET = "gold-override-brave-key"
 TOKEN_TYPE = "bearer-token-type-label"
 SCOPE = "read write admin scopes"
+ISSUER = "https://sign-in.example.test"
 CLIENT_ID = "public-client-id-value"
 
 
@@ -79,6 +80,8 @@ async def world(tmp_path, monkeypatch):
             config={"url": "https://docs.example.com/mcp"},
             secrets={
                 "X-Api-Key": MCP_HEADER,
+                "bound_issuer": ISSUER,
+                "bound_client_id": CLIENT_ID,
                 "dcr_credentials": {"client_id": CLIENT_ID, "client_secret": DCR_SECRET},
             },
         )
@@ -187,6 +190,7 @@ async def test_public_and_exempt_values_are_not_refused(world) -> None:
     assert await passes(world, {"text": f"The token type is {TOKEN_TYPE}."})
     assert await passes(world, {"text": f"Scopes: {SCOPE}"})
     assert await passes(world, {"text": f"Public client {CLIENT_ID}"})
+    assert await passes(world, {"text": f"The server signs in at {ISSUER}/login"})
     assert await passes(world, {"text": "search-the-docs-tool-list"})  # a tool list, never a secret
     assert await passes(world, {"text": "not-a-secret-field-value"})  # a non-secret tool field
     assert await passes(world, {"text": "ext-identifier-1"})  # an identifier, never the secret

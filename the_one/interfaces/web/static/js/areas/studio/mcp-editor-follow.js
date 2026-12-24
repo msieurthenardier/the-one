@@ -12,7 +12,8 @@
 // and the editor rebased by the controller (a clean field and a clean row take the stored value;
 // a dirty one keeps the operator's value while its baseline moves; a row only the stored side has
 // is added). A Save in flight defers the rebase until it ends, and the row is fetched again
-// then. A Test in flight writes only the cache and does not block.
+// then. A form left without unsaved edits then reconnects, as after a save (sortie 36); with
+// unsaved edits it waits for the operator's own Save.
 // The follow note (the approval line with its time and an Open chat link) sits under the
 // editor's header, and Save or Cancel clears it.
 (function () {
@@ -37,6 +38,7 @@
           App.router.sync('studio', ctx.self.serializeState(), { name: src.name });
           ctx.syncSelection(true);
         }
+        if (!ctl.isDirty()) ctl.reconnect();
       });
   }
 

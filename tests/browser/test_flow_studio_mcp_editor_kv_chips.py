@@ -687,37 +687,20 @@ def test_payload_7_secret_saved_in_edit_mode_is_remasked(app_clean: str, page: P
 
 
 @pytest.mark.browser
-def test_payload_8_test_body_carries_the_sentinel_never_the_mask(
-    app_clean: str, page: Page
-) -> None:
+def test_payload_8_a_save_carries_the_sentinel_never_the_mask(app_clean: str, page: Page) -> None:
     sid = _seed_mcp_source(
         app_clean,
         _http_source(
             "payload-8", headers={"X-Plain": "p"}, secrets={"Authorization": "Bearer-test-9999"}
         ),
     )
-    bodies: list[str] = []
-
-    def handle(route):
-        bodies.append(route.request.post_data or "")
-        route.fulfill(
-            status=200,
-            content_type="application/json",
-            body=json.dumps({"status": "ok", "tools": [], "capabilities": {}}),
-        )
-
-    page.route(f"**/api/mcp-sources/{sid}/test/connect", handle)
     _open_source(page, app_clean, sid)
-    _kv_val(_kv_row_by_key(page, "X-Plain")).fill("changed")  # a dirty form
-    page.locator('[data-testid="mcp-test-connection"]').click()
-    for _ in range(40):
-        if bodies:
-            break
-        page.wait_for_timeout(100)
-    assert bodies, "no test/connect request seen"
-    body = json.loads(bodies[0])
-    assert body["secrets"] == {"Authorization": "__MASKED__"}
-    assert "***" not in bodies[0]
+    _kv_val(_kv_row_by_key(page, "X-Plain")).fill("changed")
+    with page.expect_request(lambda r: r.method == "PUT") as put:
+        _save_edit(page)
+    sent = put.value.post_data or ""
+    assert json.loads(sent)["secrets"] == {"Authorization": "__MASKED__"}
+    assert "***" not in sent
 
 
 @pytest.mark.browser

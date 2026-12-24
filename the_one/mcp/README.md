@@ -267,10 +267,11 @@ read from the `ClientSession` properties (`protocol_version`, `server_capabiliti
 in memory only and per source id, the revision a source last negotiated. A remembered
 handshake revision skips `server/discover` and calls `initialize()` directly (falling back
 to the full policy in the same call if that fails without a 401). It is forgotten on a
-failed connect, a mid-use `-32022`, and on source update, delete and Reset connection. Test
-connection passes `fresh_negotiation=True` (always re-negotiate) and `record_era=False` when
-the form body changed the server under test (`type` or `config` differs from the saved row),
-so a what-if Test never poisons the saved source's era. A modern connection has no session
+failed connect, a mid-use `-32022`, on source update, delete and `DELETE .../connection`, and
+at the start of a connection check (sortie 36). The check's client runs with
+`fresh_negotiation=True` (always re-negotiate) and `record_era=False`; the check records the
+era itself after its guarded write succeeded (an agent's own test never does). The check
+takes no body: it is always the saved server's. A modern connection has no session
 id: its 404s read "Not Found" and never self-heal. The modern `serverInfo` carries
 `version: ''`. The 1 MiB SSE cap applies only to SSE responses (the handshake era in
 practice).
@@ -282,7 +283,7 @@ re-sends the probe at the same version until the connect limit less that reserve
 default 30 s), then takes the handshake path as before; an instant -32001 (under
 `PROBE_NO_ANSWER_FLOOR_SECONDS`, 1 s) is an ordinary error, not "no answer". A connect that
 ends on the handshake because the probe got no answer is exposed as
-`MCPClient.negotiation_fallback == "no_answer"`, stored by Test as `_cache.protocol_fallback`
+`MCPClient.negotiation_fallback == "no_answer"`, stored by a connection check as `_cache.protocol_fallback`
 (deleted by every other writer), and remembered in the era map only the second time in a row
 (`_era.record_result`; `forget_era` clears the count). HTTP servers are unchanged. See
 `the_one/agents.md` "MCP F2 Client Foundation".
@@ -292,6 +293,12 @@ verdicts: `no_auth` (200), `oauth` (401), `unexpected_status` (any other HTTP st
 `error` (transport failure or timeout; fails fast). On `unexpected_status` the route runs the
 negotiating no-auth path, so a server that speaks only 2026-07-28 and 400s a bare
 `initialize` still connects; a 401 there persists `auth_posture: "oauth"` and starts sign-in.
+The probe runs on every check without a live sign-in (sortie 36); a stored `no_auth` only
+decides that a bare 401 to configured headers is a rejected key. A sign-in belongs to one
+address and one sign-in number (`oauth/sign_ins.py`), and only a refused one is cleared: a
+renewal that met no answer, a 429 or a 5xx (`TheOneOAuthClientProvider.renewal_interrupted`) is a
+connection error and keeps the sign-in. That needs a refresh token, and a discovery address
+that fails counts only while no other one worked.
 The two OAuth flow drivers send `MCP-Protocol-Version: <_HANDSHAKE_OFFER_VERSION>` with their
 `initialize` (a discover body with the modern header on that fall-through sign-in), which
 keeps the RFC 8707 `resource` parameter consistent with the SDK path. Details:

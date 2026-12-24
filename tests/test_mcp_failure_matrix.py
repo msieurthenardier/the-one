@@ -10,7 +10,7 @@ import anyio
 import httpx2
 import pytest
 from mcp import types as mcp_types
-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
+from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
 
 from tests.test_mcp_client import (
     _make_call_tool_result,
@@ -26,7 +26,6 @@ from the_one.mcp import _signin_record as sh
 from the_one.mcp import client as client_mod
 from the_one.mcp.client import MCPClient
 from the_one.mcp.errors import (
-    TOKEN_FAILURE_MARKERS,
     MCPAuthRequired,
     MCPCallError,
     MCPConnectionError,
@@ -37,7 +36,7 @@ SRC = "src-1"
 NO_SHARED = {"supported": ["2099-01-01"], "requested": "2025-11-25"}
 SHARED = {"supported": ["2025-11-25"], "requested": "2026-07-28"}
 SSE_CAP = MCPError(-32000, "SSE stream failed: event exceeded the byte limit")
-TERMINATED = MCPError(-32600, "Session terminated")
+TERMINATED = SessionNotFoundError(-32600, "gone")
 
 
 def _session() -> MagicMock:
@@ -268,19 +267,11 @@ async def test_row5_session_terminated(sess) -> None:
     assert c2.is_alive is False
 
 
-# --- AC4: the contract strings Test connection matches on -------------------
+# --- AC4: what the user reads when a server does not answer -------------------
 
 
-def test_token_failure_markers_are_pinned() -> None:
-    assert TOKEN_FAILURE_MARKERS == ("did not respond", "cancelled during initialize")
-
-
-async def test_contract_strings_come_from_the_real_code_paths(sess) -> None:
-    """The same case-insensitive ``in`` test ``api.py`` uses matches both messages."""
-
-    def looks_like_token_failure(e: Exception) -> bool:
-        msg = str(e).lower()
-        return any(m in msg for m in TOKEN_FAILURE_MARKERS)
+async def test_a_timeout_and_a_cancelled_connect_say_what_happened(sess) -> None:
+    """Text only: since sortie 36 no code decides from these sentences."""
 
     async def _hang(*a, **k):
         await asyncio.sleep(5)
@@ -289,13 +280,11 @@ async def test_contract_strings_come_from_the_real_code_paths(sess) -> None:
     with pytest.raises(MCPConnectionError) as ei:
         await MCPClient(_stdio_source(source_id=SRC), timeout_seconds=0.05).connect()
     assert "did not respond" in str(ei.value)
-    assert looks_like_token_failure(ei.value)
 
     sess.initialize = AsyncMock(side_effect=asyncio.CancelledError())
     with pytest.raises(MCPConnectionError) as ei:
         await MCPClient(_stdio_source(source_id=SRC)).connect()
     assert "cancelled during initialize" in str(ei.value)
-    assert looks_like_token_failure(ei.value)
 
 
 # --- AC5: owner-task cancellation rule --------------------------------------

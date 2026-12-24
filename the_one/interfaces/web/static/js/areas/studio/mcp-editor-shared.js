@@ -1,13 +1,12 @@
 // App.studio.mcpEditor.shared — the MCP source editor's shared constants and
 // pure helpers (M31 F5 L02, split out of mcp-server-editor.js, moved verbatim).
 //
-// Holds: the per-key __MASKED__ sentinel, hasOAuthState (the Reset-connection
-// visibility test), the spec capability keys and the stdio runtime dropdown table with its three
+// Holds: the per-key __MASKED__ sentinel, isSignedIn (whether Sign out shows), the spec capability keys and the stdio runtime dropdown table with its three
 // lookup helpers, and (sortie 09 L06) the Headers / Environment variables table builder
 // shared with the agent tile. A stateless function namespace: no network, no state; the
 // table builder uses App.ui lazily, when it is called.
 // Exposes: SENSITIVE_INFO, titleFor, hintFor, rowsFromSource, tableColumns, MASKED_SENTINEL,
-// hasOAuthState, SPEC_CAPABILITY_KEYS,
+// isSignedIn, SPEC_CAPABILITY_KEYS,
 // STDIO_CUSTOM_SENTINEL, STDIO_RUNTIME_OPTIONS, findStdioRuntimeOption,
 // deriveStdioRuntimeSelection, lookupStdioRuntimeHint, uniqueStrings.
 (function () {
@@ -18,13 +17,12 @@
 
   var MASKED_SENTINEL = '__MASKED__';
 
-  // True iff a streamable-http source holds a sign-in: the server's own `oauth_active`
-  // flag (the masked GET strips the managed secrets, so this flag is the only signal).
-  // The Reset connection button shows on exactly this (M31 F5 L08b, DD6); there is no
-  // cache-presence fallback, because a failed Test now records `_cache.last_check` and
-  // would have shown Reset on every failed server.
-  function hasOAuthState(source) {
-    return !!(source && source.type === 'streamable-http' && source.oauth_active === true);
+  // True iff a streamable-http source is signed in: the server's own `has_access_token`
+  // flag (the masked GET strips the managed secrets, so a flag is the only signal). Sign out
+  // shows on exactly this. `oauth_active` is wider: it is also true for a client registration
+  // whose sign-in was never finished.
+  function isSignedIn(source) {
+    return !!(source && source.type === 'streamable-http' && source.has_access_token === true);
   }
 
   // ── F8 L2: Capability flags ─────────────────────────────────────────
@@ -257,7 +255,7 @@
     tableColumns: tableColumns,
     uniqueStrings: uniqueStrings,
     MASKED_SENTINEL: MASKED_SENTINEL,
-    hasOAuthState: hasOAuthState,
+    isSignedIn: isSignedIn,
     SPEC_CAPABILITY_KEYS: SPEC_CAPABILITY_KEYS,
     STDIO_CUSTOM_SENTINEL: STDIO_CUSTOM_SENTINEL,
     STDIO_RUNTIME_OPTIONS: STDIO_RUNTIME_OPTIONS,

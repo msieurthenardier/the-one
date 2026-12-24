@@ -189,13 +189,13 @@ async def _entry_worker(
     # by ``Agent._execute_tool`` for tcid).
     #
     # F6.5 L4 (HAT fix): when csid is None AND the source has persisted
-    # OAuth tokens (operator already ran the Test connection button or
+    # OAuth tokens (operator already signed in on the server's page or
     # completed a chat-path lazy-OAuth in a prior session), we MUST still
     # build the provider so the cached tokens get applied. Without this,
     # agent build via REST/CLI/tests connects auth-less, the server 401s,
     # and the source graceful-skips even though valid tokens are sitting
-    # in the DB. The flight's "Test button establishes tokens; subsequent
-    # agent builds register real tools" promise depends on this path.
+    # in the DB. "The page's sign-in establishes tokens; subsequent agent
+    # builds register real tools" depends on this path.
     #
     # Synthetic csid ``f"agent_build:{source.id}"`` is unique per source
     # so multi-tab broadcasts can't misroute (the F5-retired bug). With
@@ -211,10 +211,15 @@ async def _entry_worker(
     # so a chat tool call pauses, a routine ends "Needs a sign-in" and an
     # agent build skips the source with no connect-timeout wait (squawks 0422
     # and 0444). The operator signs in through ``/api/oauth/start`` (which
-    # builds its own interactive provider) or Library's Test connection.
+    # builds its own interactive provider) or the server's Library page.
     from the_one.agent._context import current_chat_session_id, current_tool_call_id
     from the_one.mcp.oauth import build_oauth_provider_for_source
     from the_one.mcp.oauth.handlers import agent_build_csid
+    from the_one.mcp.oauth.sign_ins import sign_in_number
+
+    # Sortie 36: taken before the row is read below, so a sign-out or an address change
+    # from here on makes this connection's token renewal refuse to store anything.
+    number = sign_in_number(source.id)
 
     # Construction must run INSIDE the try: an exception from the resolver, the
     # OAuth-provider build (DB reads) or MCPClient.__init__ (e.g. a future
@@ -253,6 +258,7 @@ async def _entry_worker(
                 source_id=source.id,
                 tool_call_id=tcid,
                 interactive=False,
+                sign_in_number=number,
             )
         client = MCPClient(source, auth_provider=auth_provider)
         await client.connect()
@@ -550,7 +556,7 @@ async def acquire(
     broke) is evicted and rebuilt HERE rather than handed back. Without this
     the pool would keep serving the dead client forever: the idle reaper
     can't reclaim it because every failing ``call_tool`` calls
-    ``_touch_activity()`` first, so only an operator hitting Reset connection
+    ``_touch_activity()`` first, so only an operator hitting Reconnect
     (``_evict_all_for_source``) ever cleared it.
 
     F6 L2: ``source_override`` lets ``MCPToolProvider`` apply per-agent

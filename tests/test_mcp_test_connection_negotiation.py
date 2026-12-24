@@ -293,6 +293,28 @@ async def test_unreachable_url_fails_fast_without_constructing_a_client(
     assert constructed == []
 
 
+@pytest.mark.parametrize("known", ["no sign-in", "a value is missing"])
+async def test_a_stopped_server_is_an_error_answer_not_a_500(client_and_repo, known) -> None:
+    """These two paths connect without the probe's say. With the real SDK client, a refused
+    connection used to cancel the route's own task: no answer, and a 500 to the page."""
+    c, repo = client_and_repo
+    config: dict = {"url": "http://127.0.0.1:1/mcp", "headers": {}}
+    if known == "no sign-in":
+        config["_cache"] = {"auth_posture": "no_auth", "tools": [{"name": "kept"}]}
+    else:
+        config["headers"] = {"X-Api-Key": ""}
+    src = await repo.get(SID)
+    await repo.update(src.model_copy(update={"config": config, "secrets": {}}))
+    resp = await c.post(f"/api/mcp-sources/{SID}/test/connect")
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "error", resp.json()
+    assert "MCPConnectionError" in resp.json()["error"]
+    stored = (await repo.get(SID)).config["_cache"]
+    assert stored["last_check"]["status"] == "error"
+    if known == "no sign-in":
+        assert stored["tools"] == [{"name": "kept"}]
+
+
 # --- AC4: era cleared on update / delete / reset --------------------------------
 
 
@@ -334,60 +356,25 @@ async def test_reset_connection_clears_era(client_and_repo) -> None:
     assert _era.era_for(SID) is None
 
 
-# --- AC5: an override Test does not record the era ------------------------------
+# --- a check records the era, an agent's own test does not ----------------------
 
 
-async def test_plain_test_records_era_but_override_test_does_not(
+async def test_a_check_records_the_era_and_an_agent_test_does_not(
     client_and_repo, monkeypatch
 ) -> None:
     c, _repo = client_and_repo
     async with serve_asgi(monkeypatch, make_http_app()):
         with _probe("no_auth"):
-            # The editor sends its (unchanged) form body on every Test: not an override.
-            resp = await c.post(
-                f"/api/mcp-sources/{SID}/test/connect",
-                json={"type": "streamable-http", "config": {"url": URL, "headers": {}}},
-            )
+            resp = await c.post(f"/api/mcp-sources/{SID}/test/connect")
             assert resp.json()["status"] == "ok", resp.json()
             assert _era.era_for(SID) == "2026-07-28"
 
             _era.forget_era(SID)
-            # A different server under test (another header set): override applied.
             resp = await c.post(
-                f"/api/mcp-sources/{SID}/test/connect",
-                json={
-                    "type": "streamable-http",
-                    "config": {"url": URL, "headers": {"X-Other": "1"}},
-                },
+                f"/api/mcp-sources/{SID}/test/agent", json={"agent": None, "overrides": None}
             )
             assert resp.json()["status"] == "ok", resp.json()
     assert _era.era_for(SID) is None
-
-
-async def test_stdio_helper_receives_record_era_gate(client_and_repo) -> None:
-    """AC5: the stdio helper gets ``record_era=False`` only when the Test's body
-    changes the type or config (secrets alone do not count)."""
-    c, repo = client_and_repo
-    stdio_cfg = {"command": "echo", "args": []}
-    src = await repo.get(SID)
-    await repo.update(src.model_copy(update={"type": "stdio", "config": dict(stdio_cfg)}))
-    seen: list[bool] = []
-
-    async def _fake(source, source_id, repo_, *, record_era=True):
-        seen.append(record_era)
-        return {"status": "ok", "tools": [], "capabilities": {}}
-
-    with patch("the_one.interfaces.web.mcp_connection_api._build_and_test_stdio_mcp", _fake):
-        await c.post(f"/api/mcp-sources/{SID}/test/connect", json={"config": dict(stdio_cfg)})
-        await c.post(
-            f"/api/mcp-sources/{SID}/test/connect",
-            json={"config": dict(stdio_cfg), "secrets": {"K": "v"}},
-        )
-        await c.post(
-            f"/api/mcp-sources/{SID}/test/connect",
-            json={"config": {"command": "other", "args": []}},
-        )
-    assert seen == [True, True, False]
 
 
 # --- Sortie 04 DD4: a rejected operator key is "credentials rejected" -----------
@@ -550,11 +537,8 @@ async def test_path_c_not_applied_when_phase_b_entered_from_stale_token_fallthro
     assert not body.get("error", "").startswith("MCPCredentialsRejected"), body
 
 
-async def test_self_configuration_loopback_401_reads_rejected_and_stays_no_auth(
-    client_and_repo, monkeypatch
-) -> None:
-    """AC8: the loopback source carries ``secrets["Authorization"]`` (its minted
-    credential) and is cached ``no_auth``; a 401 from it is a rejection, not a login."""
+async def test_self_configuration_rows_are_refused(client_and_repo) -> None:
+    """Sortie 36, DD4: the row belongs to the Self-configuration tab, as for ``test/agent``."""
     c, repo = client_and_repo
     src = await repo.get(SID)
     await repo.update(
@@ -569,10 +553,7 @@ async def test_self_configuration_loopback_401_reads_rejected_and_stays_no_auth(
             }
         )
     )
-    wrapper = Auth401Wrapper(
-        make_http_app(), fail_methods={"server/discover", "initialize"}, resource_metadata=None
-    )
-    async with serve_asgi(monkeypatch, wrapper):
-        resp = await c.post(f"/api/mcp-sources/{SID}/test/connect")
-    assert resp.json() == {"status": "error", "error": _expected_envelope()}
-    assert (await repo.get(SID)).config["_cache"]["auth_posture"] == "no_auth"
+    resp = await c.post(f"/api/mcp-sources/{SID}/test/connect")
+    assert resp.status_code == 422
+    assert resp.json()["detail"][0]["loc"] == ["source_id"]
+    assert (await repo.get(SID)).config["_cache"] == {"auth_posture": "no_auth"}

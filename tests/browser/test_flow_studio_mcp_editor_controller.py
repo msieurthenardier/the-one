@@ -14,6 +14,7 @@ from browser import _lists, _nav
 from browser._mcp_editor import (
     _ED,
     _OK_TOOLS,
+    _RECONNECT,
     _RESULT,
     _cache,
     _count,
@@ -47,9 +48,6 @@ _SAVE = '[data-testid="save-mcp-source-btn"]'
 
 
 _CANCEL = '[data-testid="cancel-mcp-source-btn"]'
-
-
-_TEST = '[data-testid="mcp-test-connection"]'
 
 
 _ERROR = ".editor-header .editor-error"
@@ -111,35 +109,6 @@ def test_malformed_cached_tools_render_without_error(app_clean: str, page: Page)
     expect(items).to_have_count(3)
     expect(items.nth(0)).to_contain_text("12345")
     assert errors == []
-
-
-@pytest.mark.browser
-def test_test_result_uses_one_persistent_live_region(app_clean: str, page: Page) -> None:
-    """WCAG 4.1.3: the announcer node is created at mount, kept across a Test (same
-    element), holds the transient text, and a failed Test's error block carries no
-    assertive role."""
-    sid = _seed_state(app_clean, "live-region")
-    _install_counter(page)
-    held = _hold_requests(page, re.compile(rf".*/api/mcp-sources/{sid}/test/connect$"), "POST")
-    _open(page, app_clean, sid)
-    live = '[data-testid="mcp-test-live"]'
-    expect(page.locator(live)).to_have_attribute("role", "status")
-    page.evaluate(f"() => {{ document.querySelector('{live}').__ident = 7; }}")
-    page.locator('[data-testid="mcp-test-connection"]').click()
-    _wait_held(page, held, "POST", f"/api/mcp-sources/{sid}/test/connect")
-    expect(page.locator(live)).to_have_text("Testing connection…")
-    held[0].fulfill(
-        status=200,
-        content_type="application/json",
-        body=json.dumps({"status": "error", "error": "MCPConnectionError: refused"}),
-    )
-    err = page.locator('[data-testid="mcp-connection-error"]')
-    expect(err).to_be_visible()
-    assert page.evaluate(f"() => document.querySelector('{live}').__ident") == 7
-    assert err.get_attribute("role") is None
-    # The result area has no alert of its own (the shell's editor error is a separate,
-    # empty role=alert region in the header).
-    expect(page.locator(f'{_RESULT} [role="alert"]')).to_have_count(0)
 
 
 @pytest.mark.browser
@@ -250,23 +219,23 @@ def test_l10_double_click_on_create_sends_one_post(app_clean: str, page: Page) -
 
 
 @pytest.mark.browser
-def test_l10_save_cancel_and_test_are_busy_while_an_edit_save_is_held(
+def test_l10_save_cancel_and_reconnect_are_busy_while_an_edit_save_is_held(
     app_clean: str, page: Page
 ) -> None:
-    """Defect 5 (row 33): Save, Cancel and Test are disabled while a PUT is in flight."""
+    """Defect 5 (row 33): Save, Cancel and Reconnect are disabled while a PUT is in flight."""
     sid = _seed_state(app_clean, "d5-edit")
     held = _mock_if_held(page, sid)
     _open_source(page, app_clean, sid)
     page.locator(_NAME).fill("d5-edit-2")
     page.locator(_SAVE).click()
     _wait_held(page, held, "PUT", f"/api/mcp-sources/{sid}")
-    for sel in (_SAVE, _CANCEL, _TEST):
+    for sel in (_SAVE, _CANCEL, _RECONNECT):
         expect(page.locator(sel)).to_be_disabled()
     # The fields stay editable during a Save.
     expect(page.locator(_NAME)).to_be_editable()
     held[0].continue_()
     expect(page.locator(".app-flash")).to_be_visible(timeout=8000)
-    expect(page.locator(_TEST)).to_be_enabled()
+    expect(page.locator(_RECONNECT)).to_be_enabled(timeout=20000)  # once the save's check ends
     _expect_clean(page)
 
 
@@ -486,30 +455,34 @@ def test_l10_delete_error_shows_in_the_editor_error_and_reverts(app_clean: str, 
 
 
 @pytest.mark.browser
-def test_l10_typing_during_a_running_test_keeps_test_disabled(app_clean: str, page: Page) -> None:
-    """One Test-hold writer: a keystroke (a dirty change) must not re-enable a running Test."""
+def test_l10_undoing_an_edit_during_a_check_keeps_reconnect_disabled(
+    app_clean: str, page: Page
+) -> None:
+    """A dirty form and its undo must not re-enable Reconnect while a check runs."""
     sid = _seed_state(app_clean, "hold-typing")
     held = _hold_requests(page, f"**/api/mcp-sources/{sid}/test/connect", "POST")
     _install_counter(page)
     _open_source(page, app_clean, sid)
-    page.locator(_TEST).click()
+    page.locator(_RECONNECT).click()
     _wait_held(page, held, "POST", f"/api/mcp-sources/{sid}/test/connect")
-    expect(page.locator(_TEST)).to_be_disabled()
-    expect(page.locator(_TEST)).to_have_text("Test")
-    page.locator(_NAME).press_sequentially("xyz")
+    expect(page.locator(_RECONNECT)).to_be_disabled()
+    page.locator(_NAME).press("End")
+    page.locator(_NAME).press_sequentially("x")
     expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("Unsaved changes")
-    expect(page.locator(_TEST)).to_be_disabled()
+    page.locator(_NAME).press("Backspace")
+    expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("")
+    expect(page.locator(_RECONNECT)).to_be_disabled()
     held[0].fulfill(status=200, content_type="application/json", body=json.dumps(_OK_TOOLS))
-    expect(page.locator(_TEST)).to_be_enabled(timeout=8000)
+    expect(page.locator(_RECONNECT)).to_be_enabled(timeout=8000)
 
 
 @pytest.mark.browser
-def test_l10_mounts_without_a_test_button_throw_nothing(app_clean: str, page: Page) -> None:
-    """Create mode and a legacy-type mount have no Test; runTest is a quiet no-op."""
+def test_l10_mounts_without_a_connection_throw_nothing(app_clean: str, page: Page) -> None:
+    """Create mode and a legacy-type mount have no connection line; reconnect is a quiet no-op."""
     _nav.goto_settled(page, app_clean, "library/mcp/~new")
     expect(page.locator(_SAVE)).to_be_visible(timeout=8000)
-    expect(page.locator(_TEST)).to_have_count(0)
-    page.evaluate(f"() => {{ {_ED}.runTest({{}}); {_ED}.runTest({{autoRun: true}}); }}")
+    expect(page.locator(_RECONNECT)).to_have_count(0)
+    page.evaluate(f"() => {{ {_ED}.reconnect(); {_ED}.syncConnection(); }}")
     result = page.evaluate(
         """() => {
           const host = document.createElement('div');
@@ -520,11 +493,11 @@ def test_l10_mounts_without_a_test_button_throw_nothing(app_clean: str, page: Pa
             ctl = App.studio.renderMcpSourceEditor(
               host, {id: 'legacy-1', name: 'leg', type: 'weird', config: {command: 'x'}},
               types, {});
-            ctl.runTest({});
+            ctl.reconnect();
           } catch (e) { error = String(e); }
           const out = {
             error: error,
-            tests: host.querySelectorAll('[data-testid="mcp-test-connection"]').length,
+            lines: host.querySelectorAll('[data-testid="mcp-reconnect-btn"]').length,
             subtitle: (host.querySelector('.editor-subtitle') || {}).textContent
           };
           if (ctl) ctl.destroy();
@@ -532,28 +505,29 @@ def test_l10_mounts_without_a_test_button_throw_nothing(app_clean: str, page: Pa
           return out;
         }"""
     )
-    assert result == {"error": None, "tests": 0, "subtitle": "weird"}
+    assert result == {"error": None, "lines": 0, "subtitle": "weird"}
 
 
 @pytest.mark.browser
-def test_l10_leaving_during_a_session_leaves_the_next_mount_with_a_plain_test(
+def test_l10_leaving_during_a_session_leaves_the_next_mount_at_rest(
     app_clean: str, page: Page
 ) -> None:
-    """After a session on a mount that is then destroyed, the NEXT mount's Test reads
-    "Test" and is enabled (a dead mount's button is no longer rewritten)."""
+    """After a session on a mount that is then destroyed, the NEXT mount's Reconnect is
+    enabled and shows no sign-in."""
     sid = _seed_oauth_source(app_clean, "hold-leave")
     other = _seed_stdio(app_clean, "hold-leave-b")
     _stub_signin_routes(page, app_clean, sid)
     _open_editor(page, app_clean, sid)
     _fake_open(page)
-    page.locator(_TEST).click()
-    expect(page.locator(_TEST)).to_have_text("Waiting for sign-in…", timeout=8000)
+    page.locator(_RECONNECT).click()
+    expect(page.locator(_RESULT)).to_contain_text("Waiting for sign-in…", timeout=8000)
+    expect(page.locator(_RECONNECT)).to_be_disabled()
     _lists.open_item(page, "library/mcp", "hold-leave-b")
     expect(page.locator(".editor-title")).to_have_text("hold-leave-b", timeout=8000)
     _lists.open_item(page, "library/mcp", "hold-leave")
     expect(page.locator(".editor-title")).to_have_text("hold-leave", timeout=8000)
-    expect(page.locator(_TEST)).to_have_text("Test")
-    expect(page.locator(_TEST)).to_be_enabled()
+    expect(page.locator(_RESULT)).to_be_hidden()
+    expect(page.locator(_RECONNECT)).to_be_enabled()
     assert other
 
 

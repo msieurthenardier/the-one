@@ -40,7 +40,8 @@ from pydantic import ValidationError
 from the_one.db.models import MCPSource
 from the_one.db.repositories import AgentMcpToolCacheRepository, MCPSourceRepository
 from the_one.mcp._era import forget_era
-from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS
+from the_one.mcp.oauth.sign_ins import address_of, end_pending, raise_number
+from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS, without_sign_in
 from the_one.naming import NameRuleError, check_name, name_rule_detail
 from the_one.secret_mask import looks_masked
 from the_one.self_configuration.constants import SURFACE_ROW_NAME, is_surface_row
@@ -79,7 +80,6 @@ SECRET_KEY_SEGMENTS = frozenset(
 _SECRET_PAIRS = (("api", "key"), ("private", "key"))
 _CAMEL_SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
-_CACHE_KEYS_DROPPED_ON_SERVER_CHANGE = ("last_check", "auth_posture", "protocol_fallback")
 _ABSENT = object()
 
 
@@ -306,29 +306,59 @@ async def drop_source_agent_tool_cache(mcp_repo: MCPSourceRepository, source_id:
         logger.warning("could not clear agent tool lists for %r", source_id, exc_info=False)
 
 
-def _prune_cache_on_server_change(before: MCPSource, after: MCPSource) -> MCPSource:
-    """The row may now point at a different server: drop the old server's last check, auth
-    posture and protocol fallback from ``_cache`` (every other key stays); an emptied
-    ``_cache`` is removed (absence is the "never checked" state)."""
+def _drop_old_server_state(before: MCPSource, after: MCPSource) -> MCPSource:
+    """The row may now point at a different server: drop what belongs to the old one.
+
+    A changed type or URL (any part of it) drops the sign-in: a token is made for one
+    address and must never reach another (sortie 36, DD7). The headers and keys the user
+    entered stay. A changed type, URL, command or arguments drops the whole ``_cache``
+    (tools, server info, last check, posture); its absence is the "never checked" state.
+    """
+    moved = address_of(after) != address_of(before)
+    if moved:
+        after = after.model_copy(update={"secrets": without_sign_in(after.secrets)})
     before_cfg = before.config or {}
     after_cfg = after.config or {}
-    server_changed = after.type != before.type or after_cfg.get("url") != before_cfg.get("url")
-    if not server_changed and before.type == after.type == "stdio":
-        # A local-command server's identity is its command and arguments (squawk 0382);
-        # env and sandbox are not part of it.
-        server_changed = after_cfg.get("command") != before_cfg.get("command") or (
-            after_cfg.get("args") or []
-        ) != (before_cfg.get("args") or [])
-    if server_changed and isinstance((after.config or {}).get("_cache"), dict):
-        kept = {
-            k: v
-            for k, v in after.config["_cache"].items()
-            if k not in _CACHE_KEYS_DROPPED_ON_SERVER_CHANGE
-        }
-        new_config = {k: v for k, v in after.config.items() if k != "_cache"}
-        if kept:
-            new_config["_cache"] = kept
-        return after.model_copy(update={"config": new_config})
+    # A local-command server's identity is its command and arguments (squawk 0382);
+    # env and sandbox are not part of it.
+    if (
+        moved
+        or after_cfg.get("command") != before_cfg.get("command")
+        or (after_cfg.get("args") or []) != (before_cfg.get("args") or [])
+    ):
+        return after.model_copy(update={"config": config_without_cache(after)})
+    return after
+
+
+async def _write_row(
+    deps: McpWriteDeps,
+    source_id: str,
+    mutate: Callable[[MCPSource], MCPSource],
+    on_commit: OnCommit | None = None,
+) -> MCPSource:
+    """Run ``mutate`` on the fresh row, drop the old server's state and apply the side
+    effects. The one way a save or an approved change reaches a stored row."""
+    moved = False
+
+    def change(current: MCPSource) -> MCPSource:
+        nonlocal moved
+        after = mutate(current)
+        moved = address_of(after) != address_of(current)
+        return _drop_old_server_state(current, after)
+
+    async def committing(conn: aiosqlite.Connection) -> None:
+        if on_commit is not None:
+            await on_commit(conn)
+        if moved:  # inside the transaction: a late token write can't slip in between
+            raise_number(source_id)
+
+    try:
+        before, after = await deps.repo.update_in_txn(source_id, change, on_commit=committing)
+    except KeyError:
+        raise McpSourceNotFound(source_id) from None
+    if moved:
+        end_pending(source_id)
+    await _after_write(deps, before, after)
     return after
 
 
@@ -473,14 +503,9 @@ async def replace_mcp_source(deps: McpWriteDeps, source_id: str, data: dict[str,
             raise McpWriteError(422, validation_detail(e)) from None
         reject_reserved_surface_name(updated)
         validate_mcp_source_config(updated)
-        return _prune_cache_on_server_change(existing, updated)
+        return updated
 
-    try:
-        before, after = await deps.repo.update_in_txn(source_id, mutate)
-    except KeyError:
-        raise McpSourceNotFound(source_id) from None
-    await _after_write(deps, before, after)
-    return after
+    return await _write_row(deps, source_id, mutate)
 
 
 # ── Change (a proposal) ──────────────────────────────────────────────────
@@ -620,7 +645,7 @@ def _apply_change(
         raise McpWriteError(422, validation_detail(e)) from None
     reject_reserved_surface_name(candidate)
     validate_mcp_source_config(candidate)
-    return _prune_cache_on_server_change(current, candidate)
+    return candidate
 
 
 async def change_mcp_source(
@@ -645,9 +670,4 @@ async def change_mcp_source(
     def mutate(current: MCPSource) -> MCPSource:
         return _apply_change(current, changes, base, override)
 
-    try:
-        before, after = await deps.repo.update_in_txn(source_id, mutate, on_commit=on_commit)
-    except KeyError:
-        raise McpSourceNotFound(source_id) from None
-    await _after_write(deps, before, after)
-    return after
+    return await _write_row(deps, source_id, mutate, on_commit)

@@ -366,7 +366,7 @@ async def test_a_library_edit_or_reset_deletes_every_agents_row(world_):
         src["config"] = dict(src["config"], headers={"X-Api-Key": "", "X-New": ""})
         assert (await w.api.put(f"/api/mcp-sources/{SID}", json=src)).status_code == 200
         assert await w.cache.get("a", SID) is None and await w.cache.get("b", SID) is None
-        # Reset connection drops them too
+        # Sign out drops them too
         for n in ("a", "b"):
             await _seed_row(w, n)
         assert (await w.api.delete(f"/api/mcp-sources/{SID}/connection")).status_code == 200

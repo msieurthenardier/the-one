@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import pytest
 from cryptography.fernet import Fernet
@@ -13,6 +13,7 @@ from tests._schema_template import connect_template_db
 from the_one.db.models import MCPSource
 from the_one.db.repositories import MCPSourceRepository
 from the_one.encryption import Encryptor
+from the_one.mcp.oauth.errors import SignInSuperseded
 from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS, MCPSourceTokenStorage
 
 
@@ -56,7 +57,7 @@ async def test_token_storage_full_contract(repo_with_source, monkeypatch) -> Non
       ``refresh_token=None``.
     """
     repo, sid = repo_with_source
-    storage = MCPSourceTokenStorage(repo, sid)
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
 
     assert await storage.get_tokens() is None
 
@@ -120,6 +121,43 @@ async def test_token_storage_full_contract(repo_with_source, monkeypatch) -> Non
     assert loaded.expires_in is None
 
 
+async def test_set_tokens_leaves_nothing_of_the_earlier_set(repo_with_source) -> None:
+    """Sortie 36, DD1: an old refresh token beside a new issuer would go to the wrong server."""
+    repo, sid = repo_with_source
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+    first = OAuthToken(
+        access_token="a1",
+        refresh_token="r1",
+        scope="read",
+        expires_in=60,
+        bound_issuer="https://one.example",
+        bound_client_id="c1",
+    )
+    await storage.set_tokens(first)
+    loaded = await storage.get_tokens()
+    assert (loaded.bound_issuer, loaded.bound_client_id) == ("https://one.example", "c1")
+    await storage.set_tokens(OAuthToken(access_token="a2"))
+    assert (await repo.get(sid)).secrets == {"access_token": "a2", "token_type": "Bearer"}
+
+
+async def test_a_storage_of_another_address_reads_and_writes_nothing(repo_with_source) -> None:
+    repo, sid = repo_with_source
+    old = MCPSourceTokenStorage(repo, await repo.get(sid))
+    row = await repo.get(sid)
+    row.config = {"url": "https://api.example.com/mcp?tenant=2"}
+    row.secrets = {"access_token": "new", "dcr_credentials": {"client_id": "x"}}
+    await repo.update(row)
+    assert await old.get_tokens() is None and await old.get_client_info() is None
+    with pytest.raises(SignInSuperseded):
+        await old.set_tokens(OAuthToken(access_token="late"))
+    with pytest.raises(SignInSuperseded):
+        await old.set_client_info(
+            OAuthClientInformationFull(client_id="c", redirect_uris=["http://127.0.0.1:1/cb"])
+        )
+    assert (await repo.get(sid)).secrets == row.secrets
+    assert old.tokens_saved is False
+
+
 async def test_client_info_round_trip(repo_with_source) -> None:
     """A2 — get/set OAuthClientInformationFull through ``dcr_credentials``.
 
@@ -127,7 +165,7 @@ async def test_client_info_round_trip(repo_with_source) -> None:
     payload and get_client_info returns an equal value.
     """
     repo, sid = repo_with_source
-    storage = MCPSourceTokenStorage(repo, sid)
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
 
     assert await storage.get_client_info() is None
 
@@ -166,26 +204,28 @@ async def test_set_tokens_writes_only_managed_secret_keys() -> None:
         secrets={},
     )
 
-    # Recording-stub repo: get returns the seeded src; update captures the
+    # Recording-stub repo: update_in_txn applies the change and keeps the
     # post-write secrets dict for assertion.
     repo = MagicMock()
-    repo.get = AsyncMock(return_value=src)
     written: dict = {}
 
-    async def _capture_update(updated):
-        written.update(updated.secrets)
+    async def _capture(source_id, mutate):
+        written.update(mutate(src).secrets)
 
-    repo.update = AsyncMock(side_effect=_capture_update)
+    repo.update_in_txn = _capture
 
-    storage = MCPSourceTokenStorage(repo, source_id=src.id)
+    storage = MCPSourceTokenStorage(repo, src)
     token = OAuthToken(
         access_token="at",
         token_type="Bearer",
         expires_in=3600,
         refresh_token="rt",
         scope="scope1 scope2",
+        bound_issuer="https://as.example.test",
+        bound_client_id="cid",
     )
     await storage.set_tokens(token)
+    assert set(written) == OAUTH_MANAGED_SECRET_KEYS - {"dcr_credentials"}
 
     extra_keys = set(written.keys()) - OAUTH_MANAGED_SECRET_KEYS
     assert not extra_keys, (

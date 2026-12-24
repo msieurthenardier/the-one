@@ -8,14 +8,13 @@
 //                  It does NOT call App.focusAfter.cancel() (global: it would wipe
 //                  the create -> edit restore the glue flushes); it aborts no request
 //   setSession(s)  one consent session per mount: cancels the previous one, stores
-//                  the new one and notifies the listeners. The controller's single
-//                  onSessionChange listener (syncTestHold) holds Test through the shell
-//                  (M31 F5 L10); this module never touches a button
+//                  the new one and notifies the listeners; this module never touches a
+//                  button
 //   endSession(s)  called by a session as it finalizes or is cancelled; notifies the
 //                  listeners (a destroyed mount notifies nobody and writes nothing)
+//   cancelSession() cancels the live session, if there is one (a new check, a sign-out)
 //   sessionActive() whether a session is live
-//   onSessionChange(fn)  fn(active) after every hold and release (Reset and Forget
-//                  follow it)
+//   onSessionChange(fn)  fn(active) after every hold and release (Reconnect follows it)
 //   onDestroy(fn)  registers a disposer run once by destroy (the field modules' destroy)
 //   handles        the per-mount object the controller keeps its module handles on
 // A session is {cancel(), isDone()}; cancel() never closes the popup.
@@ -55,6 +54,7 @@
       if (session !== s) return;
       if (!dead) notify();
     };
+    mount.cancelSession = function () { if (session) session.cancel(); };
     mount.onSessionChange = function (fn) { listeners.push(fn); };
     mount.onDestroy = function (fn) { disposers.push(fn); };
     mount.destroy = function () {

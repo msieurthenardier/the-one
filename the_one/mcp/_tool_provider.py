@@ -359,8 +359,8 @@ class MCPToolProvider:
         # Failure classes #2 and #4 + #1 sub-case handled here.
         #
         # F10 Path B (cache-first agent build, 2026-05-10):
-        # If the source's _cache.tools is populated (operator refreshed on
-        # source-edit page), hydrate MCPTool dataclasses directly from the
+        # If the source's _cache.tools is populated (a connection check on
+        # its page succeeded), hydrate MCPTool dataclasses directly from the
         # cache and SKIP acquire() + list_tools(). This makes agent builds
         # sub-100ms regardless of server reachability — the eager connect is
         # the dominant cost when a server is unreachable (~30s SDK timeout).
@@ -408,8 +408,8 @@ class MCPToolProvider:
                 ]
             else:
                 # Path A fallback: acquire + list_tools (failure class #2 —
-                # covers connect AND list_tools). Used when operator has never
-                # refreshed the source-edit page.
+                # covers connect AND list_tools). Used when no connection
+                # check has succeeded yet.
                 # Lazy import (NOT module-top): `the_one.mcp.__init__` eagerly imports
                 # this module (`_tool_provider`), so a top-level SandboxError import
                 # re-opens the mcp/__init__ eager-load cycle. Keep it function-local.

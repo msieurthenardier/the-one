@@ -37,17 +37,17 @@ def _leave_confirm(page: Page) -> None:
     expect(page.locator(".modal-overlay")).to_have_count(0)
 
 
-def _stub_poll_routes(page: Page, sid_re: str = r"[0-9a-f]{8,}") -> None:
+def _stub_poll_routes(page: Page, base_url: str, sid_re: str = r"[0-9a-f]{8,}") -> None:
     """Per-id GET answers with ``has_access_token`` false; ``/test/connect`` answers
     auth_required. Both are what a pending sign-in looks like."""
 
     def handle_get(route):
         if route.request.method != "GET":
             return route.fallback()
-        resp = route.fetch()
-        body = resp.json()
-        body["has_access_token"] = False
-        route.fulfill(response=resp, json=body)
+        sid = route.request.url.rsplit("/", 1)[-1]
+        # Read through the API client, not route.fetch(): a poll that is still being
+        # answered when the test ends would find its response disposed.
+        route.fulfill(json={**_get_source(base_url, sid), "has_access_token": False})
 
     def handle_connect(route):
         route.fulfill(
@@ -61,12 +61,12 @@ def _stub_poll_routes(page: Page, sid_re: str = r"[0-9a-f]{8,}") -> None:
 
 
 def _start_poll(page: Page, sid: str) -> None:
-    """Click Test on an editor whose connect answers auth_required, and let at
+    """Click Reconnect on an editor whose connect answers auth_required, and let at
     least one poll GET land (the positive control)."""
     _fake_open(page)
     path = f"/api/mcp-sources/{sid}"
     before = _count(page, "GET", path)
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(1, timeout=8000)
     page.clock.run_for(1600)
     assert _count(page, "GET", path) > before, "the sign-in poll never ran"
@@ -85,14 +85,14 @@ def test_null_popup_shows_link_block_keeps_polling_and_lists_tools(
         "() => { window.__opens = []; window.open = (u) => { __opens.push(u); return null; }; }"
     )
 
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     url_input = page.locator('[data-testid="mcp-consent-link-url"]')
     expect(url_input).to_have_value(_CONSENT_URL, timeout=8000)
     anchor = page.locator('[data-testid="mcp-consent-link-open"]')
     expect(anchor).to_have_attribute("href", _CONSENT_URL)
     expect(anchor).to_have_attribute("target", "_blank")
     expect(anchor).to_have_attribute("rel", "noopener noreferrer")
-    status = page.locator('[data-testid="mcp-test-status"]')
+    status = page.locator('[data-testid="mcp-connection-result"]')
     expect(status).not_to_contain_text("Popup blocked")
     expect(status).to_contain_text("Waiting for sign-in")
     assert page.evaluate("() => window.__opens") == [_CONSENT_URL]
@@ -125,22 +125,22 @@ def test_status_live_region_exists_empty_before_its_first_text(app_clean: str, p
           }).observe(document.body, {childList: true, subtree: true});
         }"""
     )
-    page.locator('[data-testid="mcp-test-connection"]').click()
-    status = page.locator('[data-testid="mcp-test-status"]')
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
+    status = page.locator('[data-testid="mcp-connection-result"]')
     expect(status).to_contain_text("Waiting for sign-in", timeout=8000)
     seen = page.evaluate("() => window.__seen")
     assert seen and seen[0] == {"role": "status", "text": ""}
 
 
 @pytest.mark.browser
-def test_success_after_sign_in_moves_focus_from_the_block_to_refresh(
+def test_success_after_sign_in_moves_focus_from_the_block_to_reconnect(
     app_clean: str, page: Page
 ) -> None:
     sid = _seed_oauth_source(app_clean, "focus-success")
     state = _stub_signin_routes(page, app_clean, sid)
     _open_editor(page, app_clean, sid)
     page.evaluate("() => { window.open = () => null; }")
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     anchor = page.locator('[data-testid="mcp-consent-link-open"]')
     expect(anchor).to_be_visible(timeout=8000)
     anchor.focus()
@@ -149,7 +149,7 @@ def test_success_after_sign_in_moves_focus_from_the_block_to_refresh(
     expect(
         page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
     ).to_have_count(1, timeout=10000)
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_focused()
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_focused()
 
 
 @pytest.mark.browser
@@ -161,8 +161,8 @@ def test_link_block_survives_status_text_and_popup_closing(app_clean: str, page:
         "() => { window.__p = { closed: false, close() { this.closed = true; } };"
         " window.open = () => window.__p; }"
     )
-    page.locator('[data-testid="mcp-test-connection"]').click()
-    status = page.locator('[data-testid="mcp-test-status"]')
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
+    status = page.locator('[data-testid="mcp-connection-result"]')
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
     page.evaluate("() => { window.__p.closed = true; }")
     expect(status).to_contain_text("Waiting for sign-in", timeout=8000)
@@ -185,13 +185,13 @@ def test_failed_sign_in_removes_the_block_and_offers_retry(app_clean: str, page:
     _stub_signin_routes(page, app_clean, sid)
     _open_editor(page, app_clean, sid)
     page.evaluate("() => { window.open = () => null; }")
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_be_visible(timeout=8000)
     page.evaluate(
         "() => window.postMessage({type: 'mcp-oauth-result', status: 'failed',"
         " description: 'denied'}, window.location.origin)"
     )
-    status = page.locator('[data-testid="mcp-test-status"]')
+    status = page.locator('[data-testid="mcp-connection-result"]')
     expect(status).to_contain_text("Sign-in failed: denied", timeout=8000)
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(0)
     expect(page.locator('[data-testid="mcp-consent-btn"]')).to_be_visible()
@@ -214,7 +214,7 @@ def test_credentials_rejected_renders_plain_headline(app_clean: str, page: Page)
         ),
     )
     _open_editor(page, app_clean, sid)
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     err = page.locator('[data-testid="mcp-connection-error"]')
     expect(err).to_contain_text(
         "The server rejected the configured credentials. Check the headers on this MCP server.",
@@ -239,7 +239,7 @@ def test_non_web_consent_url_opens_nothing_and_renders_no_link(app_clean: str, p
     page.evaluate(
         "() => { window.__opens = []; window.open = (u) => { __opens.push(u); return null; }; }"
     )
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator(".consent-link-unsafe")).to_be_visible(timeout=8000)
     expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_have_count(0)
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(0)
@@ -315,20 +315,20 @@ def test_late_delete_never_closes_the_next_editor(app_clean: str, page: Page) ->
 
 @pytest.mark.browser
 def test_late_test_connection_never_paints_the_next_editor(app_clean: str, page: Page) -> None:
-    """Defect 1 (Test): A's connect answers after B opened. B's status line, Server section
-    and Reset presence are unchanged, and no Reset carries A's name."""
+    """Defect 1: A's connect answers after B opened. B's status line, Server section and
+    Sign out are unchanged."""
     a = _seed_http(app_clean, "late-test-a")
     _seed_http(app_clean, "late-test-b")
     real_a = _get_source(app_clean, a)
     _install_counter(page)
-    # A's per-id GET carries oauth_active, so the old Reset injection would show.
+    # A's per-id GET says signed in, so a refetch painted into B would show Sign out.
     page.route(
         re.compile(rf".*/api/mcp-sources/{re.escape(a)}$"),
         lambda route: (
             route.fulfill(
                 status=200,
                 content_type="application/json",
-                body=json.dumps({**real_a, "oauth_active": True}),
+                body=json.dumps({**real_a, "oauth_active": True, "has_access_token": True}),
             )
             if route.request.method == "GET"
             else route.fallback()
@@ -337,8 +337,8 @@ def test_late_test_connection_never_paints_the_next_editor(app_clean: str, page:
     connect_path = f"/api/mcp-sources/{a}/test/connect"
     held = _hold_requests(page, re.compile(rf".*{re.escape(connect_path)}$"), "POST")
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(a)}")
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_visible(timeout=8000)
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_visible(timeout=8000)
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     _wait_held(page, held, "POST", connect_path)
 
     _lists.open_item(page, "library/mcp", "late-test-b")
@@ -348,9 +348,9 @@ def test_late_test_connection_never_paints_the_next_editor(app_clean: str, page:
       state: (document.querySelector('[data-testid="mcp-connection-status"]') || {}).dataset
         && document.querySelector('[data-testid="mcp-connection-status"]').dataset.state,
       line: (document.querySelector('[data-testid="mcp-connection-status"]') || {}).textContent,
-      area: (document.querySelector('[data-testid="mcp-test-status"]') || {}).hidden,
+      area: (document.querySelector('[data-testid="mcp-connection-result"]') || {}).hidden,
       server: document.querySelectorAll('[data-testid="mcp-server-info-section"]:not([hidden])').length,
-      reset: document.querySelectorAll('[data-testid="reset-mcp-connection-btn"]').length,
+      signOut: document.querySelectorAll('[data-testid="mcp-sign-out-btn"]:not([hidden])').length,
     })"""
     before = page.evaluate(probe)
 
@@ -365,14 +365,7 @@ def test_late_test_connection_never_paints_the_next_editor(app_clean: str, page:
     _yield_macrotasks(page)
 
     assert page.evaluate(probe) == before
-    assert before["reset"] == 0
-    assert (
-        page.evaluate(
-            "() => Array.from(document.querySelectorAll('[data-testid=\"reset-mcp-connection-btn\"]'))"
-            ".some(b => b.dataset.name === 'late-test-a')"
-        )
-        is False
-    )
+    assert before["signOut"] == 0
 
 
 @pytest.mark.browser
@@ -383,9 +376,9 @@ def test_leaving_the_editor_stops_the_sign_in_poll(app_clean: str, page: Page, l
     _seed_stdio(app_clean, "poll-b")
     _install_counter(page)
     page.clock.install()
-    _stub_poll_routes(page)
+    _stub_poll_routes(page, app_clean)
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(a)}")
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_visible(timeout=8000)
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_visible(timeout=8000)
     _start_poll(page, a)
 
     if leave == "other-item":
@@ -409,8 +402,8 @@ def test_leaving_the_editor_stops_the_sign_in_poll(app_clean: str, page: Page, l
 
 
 @pytest.mark.browser
-def test_reset_leaves_the_editor_clean_and_focused(app_clean: str, page: Page) -> None:
-    """Defect 6 (leg 08b): Reset patches the SAME editor in place (no re-mount), keeps the
+def test_sign_out_leaves_the_editor_clean_and_focused(app_clean: str, page: Page) -> None:
+    """Defect 6 (leg 08b): Sign out patches the SAME editor in place (no re-mount), keeps the
     operator's unsaved edit and its caption, keeps focus off body, and the mount still
     owns its poll."""
     sid = _seed_http(
@@ -421,17 +414,15 @@ def test_reset_leaves_the_editor_clean_and_focused(app_clean: str, page: Page) -
     _install_counter(page)
     page.clock.install()
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(sid)}")
-    reset_btn = page.locator('[data-testid="reset-mcp-connection-btn"]')
-    expect(reset_btn).to_be_visible(timeout=8000)
+    sign_out = page.locator('[data-testid="mcp-sign-out-btn"]')
+    expect(sign_out).to_be_visible(timeout=8000)
     page.locator('[data-field="name"]').fill("reset-clean-edited")
     expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("Unsaved changes")
     page.evaluate("() => { window.__ed0 = " + _ED + "; }")
 
-    reset_btn.click()
-    reset_btn.click()
-    expect(page.locator('[data-testid="reset-mcp-connection-btn"]:not([hidden])')).to_have_count(
-        0, timeout=8000
-    )
+    sign_out.click()
+    sign_out.click()
+    expect(sign_out).to_be_hidden(timeout=8000)
     # In place: the edit and its caption survive, and the controller is the same one.
     expect(page.locator('[data-field="name"]')).to_have_value("reset-clean-edited")
     expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("Unsaved changes")
@@ -441,12 +432,12 @@ def test_reset_leaves_the_editor_clean_and_focused(app_clean: str, page: Page) -
         "() => { const a = document.activeElement; return a && a !== document.body "
         "? (a.dataset.testid || a.className) : null; }"
     )
-    assert active in ("mcp-test-connection", "editor-title"), active
+    assert active == "mcp-reconnect-btn", active  # held by the unsaved edit, still focusable
 
     # The mount owns its poll: leaving stops it. Revert the edit so leaving is clean.
     page.locator('[data-field="name"]').fill("reset-clean")
     expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("")
-    _stub_poll_routes(page)
+    _stub_poll_routes(page, app_clean)
     _start_poll(page, sid)
     _lists.close_item(page)
     expect(page.locator(".modal-overlay")).to_have_count(0)
@@ -461,11 +452,11 @@ def test_reset_leaves_the_editor_clean_and_focused(app_clean: str, page: Page) -
 
 @pytest.mark.browser
 def test_one_sign_in_poll_at_a_time(app_clean: str, page: Page) -> None:
-    """Defect 8: with a sign-in polling, Test is disabled and runTest is a no-op, so
-    no second poller or /test/connect starts."""
+    """Defect 8: with a sign-in polling, Reconnect is disabled, so no second poller or
+    /test/connect starts from a click."""
     _install_counter(page)
     page.clock.install()
-    _stub_poll_routes(page)
+    _stub_poll_routes(page, app_clean)
     _nav.goto_settled(page, app_clean, "library/mcp/~new")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_visible(timeout=8000)
     _fake_open(page)
@@ -473,16 +464,16 @@ def test_one_sign_in_poll_at_a_time(app_clean: str, page: Page) -> None:
     page.locator('[data-field="type"]').select_option("streamable-http")
     page.locator('[data-field="url"]').fill("https://example.com/mcp")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
-    consent_btn = page.locator('[data-testid="mcp-consent-btn"]')
+    consent_btn = page.locator('[data-testid="mcp-sign-in-btn"]')
     expect(consent_btn).to_be_visible(timeout=8000)
     consent_btn.click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_count(1, timeout=8000)
 
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_be_disabled()
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_disabled()
     sid = _list_sources(app_clean)[0]["id"]
     path = f"/api/mcp-sources/{sid}"
     connects = _count(page, "POST", f"{path}/test/connect")
-    page.evaluate("() => " + _ED + ".runTest()")
+    page.locator('[data-testid="mcp-reconnect-btn"]').click(force=True)
     _yield_macrotasks(page)
     assert _count(page, "POST", f"{path}/test/connect") == connects
 
@@ -513,21 +504,18 @@ def test_destroy_is_idempotent(app_clean: str, page: Page) -> None:
     )
     # The original four, then the handles a GleepGlorp fill and an approval's follow use (M36 F4 L4b).
     assert result == [
-        "alive", "baseline", "checkDirty", "destroy", "el", "fill", "id", "isCreate", "key",
-        "onIdle", "placeFollowNote", "placeNote", "placeTableNote", "ready", "rebase", "rowKind",
-        "rowState", "runTest", "saving", "setBusy", "setError", "setField", "setRows", "setType",
-        "storedCommand", "values",
+        "alive", "baseline", "checkDirty", "destroy", "el", "fill", "id", "isCreate", "isDirty",
+        "key", "onIdle", "placeFollowNote", "placeNote", "placeTableNote", "ready", "rebase",
+        "reconnect", "rowKind", "rowState", "saving", "setBusy", "setError", "setField", "setRows",
+        "setType", "storedCommand", "syncConnection", "values",
     ]  # fmt: skip
     assert errors == []
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize(("kind", "expected"), [("streamable-http", 1), ("stdio", 0)])
-def test_auto_run_after_create_fires_once_for_http_and_never_for_stdio(
-    app_clean: str, page: Page, kind: str, expected: int
-) -> None:
-    """The auto-run goes through runTest: one /test/connect after a streamable-http
-    create, none after a stdio create."""
+@pytest.mark.parametrize("kind", ["streamable-http", "stdio"])
+def test_a_create_checks_the_connection_once(app_clean: str, page: Page, kind: str) -> None:
+    """One /test/connect, on the saved server's page, with nothing sent in its body."""
     _install_counter(page)
     page.route(
         re.compile(r".*/api/mcp-sources/[^/]+/test/connect$"),
@@ -546,10 +534,9 @@ def test_auto_run_after_create_fires_once_for_http_and_never_for_stdio(
         page.locator('[data-field="url"]').fill("https://example.com/mcp")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
-    if expected:
-        expect(
-            page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
-        ).to_have_count(1, timeout=8000)
+    expect(
+        page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
+    ).to_have_count(1, timeout=8000)
     _yield_macrotasks(page)
     n = page.evaluate("() => window.__reqs.filter(r => /\\/test\\/connect$/.test(r.p)).length")
-    assert n == expected
+    assert n == 1

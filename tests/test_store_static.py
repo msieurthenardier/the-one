@@ -281,28 +281,27 @@ def test_library_fetch_sites_read_through_the_store() -> None:
 
 
 def test_mcp_list_stale_callback_follows_the_non_save_invalidations() -> None:
-    """M25 F3 L4a: a connect success and Reset connection invalidate
-    'mcp-sources' and then tell the studio (``onListStale``) to reload the list,
-    so the row's tool count follows a Refresh."""
-    # M31 F5 L08b: the Test flow and Reset / Forget live in mcp-connection-status.js; the
-    # controller no longer has a success hook (every outcome tells the studio itself).
+    """M25 F3 L4a: a connection check and Sign out invalidate 'mcp-sources' and then tell
+    the studio (``onListStale``) to reload the list, so the row follows."""
     status = _src("areas/studio/mcp-connection-status.js")
-    # Leg 08a/08b: EVERY outcome (an error / auth_required Test recorded last_check)
+    # Leg 08a/08b: EVERY outcome (an error or a needed sign-in is recorded too)
     # invalidates and tells the studio once, before the torn-down return.
-    outcome = _window(status, "App.store.invalidate('mcp-sources');", "if (data.status === 'ok') {")
-    assert outcome.index("callbacks.onListStale()") < outcome.index("if (!mount.alive()) return;")
-    reset = _window(
+    check = status[status.index("'/test/connect',") :]
+    outcome = _window(check, "App.store.invalidate('mcp-sources');", "if (data.status === 'ok') {")
+    assert outcome.index("callbacks.onListStale({ id: sourceId, live: alive })") < outcome.index(
+        "if (!alive) return;"
+    )
+    sign_out = _window(
         status,
         "'/connection', { method: 'DELETE' })",
-        "if (!mount.alive() || !getSource() || getSource().id !== id) return;",
+        "if (!alive || !getSource() || getSource().id !== id) return;",
     )
-    assert reset.index("App.store.invalidate('mcp-sources')") < reset.index(
-        "callbacks.onListStale()"
+    assert sign_out.index("App.store.invalidate('mcp-sources')") < sign_out.index(
+        "callbacks.onListStale({ id: id, live: alive })"
     )
-    # M31 F2 L02b: the MCP section glue moved to mcp-glue.js (which keeps the
-    # local ``reloadLibrary`` alias, so the literal is unchanged).
     studio = _src("areas/studio/mcp-glue.js")
-    assert "onListStale: function () { reloadLibrary('mcp-sources'); }" in studio
+    stale = _window(studio, "onListStale: function (info) {", "current.syncConnection();")
+    assert "reloadLibrary('mcp-sources');" in stale
 
 
 def test_oauth_and_provider_mutations_invalidate_providers() -> None:
@@ -318,7 +317,7 @@ def test_oauth_and_provider_mutations_invalidate_providers() -> None:
 def test_cross_collection_mutations_invalidate_agents() -> None:
     for rel, minimum in (
         ("areas/studio/knowledge-detail.js", 2),  # M31 F3 L02: rename and delete
-        # M31 F5 L02: the Delete site stays in the controller, Reset moved out.
+        # M31 F5 L02: the Delete site stays in the controller, Sign out is its own.
         ("areas/studio/mcp-server-editor.js", 1),
         ("areas/studio/mcp-connection-status.js", 1),
         # M31 F2 L02a: the self-configuration refresh site moved to agent-data (1);
@@ -375,15 +374,15 @@ INVALIDATION_ROWS = (
         "callbacks.onDeleteSuccess()",
         ("mcp-sources", "agents"),
     ),
-    (  # MCP source: connection delete (Reset and Forget; M31 F5 L08b: patched in place)
+    (  # MCP source: connection delete (Sign out; patched in place)
         "areas/studio/mcp-connection-status.js",  # M31 F5 L02
         "'/connection', { method: 'DELETE' })",
-        "if (!mount.alive() || !getSource() || getSource().id !== id) return;",
+        "if (!alive || !getSource() || getSource().id !== id) return;",
         ("mcp-sources", "agents"),
     ),
-    (  # MCP source: Refresh tools / test-connect success (writes config._cache)
+    (  # MCP source: a connection check (writes config._cache)
         "areas/studio/mcp-connection-status.js",  # M31 F5 L02
-        "'/test/connect', fetchOpts)",
+        "'/test/connect',",
         # Leg 08a: the end anchor sits BEFORE the ok check, so this pins the
         # every-outcome invalidation (error / auth_required record last_check).
         "if (data.status === 'ok') {",

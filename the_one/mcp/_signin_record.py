@@ -15,7 +15,7 @@ from typing import Any
 MAX_SSE_EVENT_BYTES = 1024 * 1024
 """The 1 MiB cap on one server-sent event (Mission 29, DD8).
 
-Equal to the mcp 2.3.0 SDK default (``DEFAULT_MAX_SSE_EVENT_SIZE``) but passed
+Equal to the mcp 2.4.0 SDK default (``DEFAULT_MAX_SSE_EVENT_SIZE``) but passed
 explicitly to ``streamable_http_client``, so a future SDK default change shows
 up as a diff here (and in ``tests/test_mcp_transport_timeouts.py``) rather than
 silently. An oversized event fails the request that was waiting on it with a
@@ -39,7 +39,7 @@ class AuthRecord:
     last_resource_metadata: str | None = None
 
 
-# ClientSession -> its AuthRecord. 2.3.0's ClientSession defines no __eq__ or
+# ClientSession -> its AuthRecord. 2.4.0's ClientSession defines no __eq__ or
 # __slots__, so it is hashable and weakly referenceable; MCPClient._session
 # keeps it alive for the connection's life.
 _AUTH_RECORDS: "weakref.WeakKeyDictionary[Any, AuthRecord]" = weakref.WeakKeyDictionary()

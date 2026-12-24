@@ -410,7 +410,7 @@ async def test_evict_idempotent_on_missing_key():
 # off; ``acquire`` must notice and rebuild rather than hand back the corpse.
 # The idle reaper cannot cover this: every failing ``call_tool`` calls
 # ``_touch_activity()`` first, so a retrying agent keeps the entry looking
-# fresh forever and only an operator's Reset connection ever cleared it.
+# fresh forever and only an operator's reconnect ever cleared it.
 # ─────────────────────────────────────────────────────────────────
 
 

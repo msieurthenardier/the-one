@@ -2,8 +2,8 @@
 
 ``POST /api/mcp-sources/{id}/test/connect`` Phase A tries the stored tokens. When
 the authorization server refuses the stored refresh token, the client cannot
-connect; the route clears the stale OAuth state (``looks_like_token_failure``) or
-falls through on ``MCPAuthRequired``, then Phase B kicks a fresh sign-in and the
+connect; the route clears the stale OAuth state on ``MCPAuthRequired``, then
+Phase B kicks a fresh sign-in and the
 endpoint answers ``auth_required`` with a consent URL. mcp 2.x reshaped the inputs
 of that recovery (no HTTPStatusError, a failed flow can surface as a bare
 CancelledError), so it is observed here end to end rather than inferred.
@@ -120,39 +120,3 @@ async def test_refresh_token_failure_recovers_into_a_fresh_sign_in(
         # (the consent step is the operator's).
         assert stub.mcp_requests
         assert all(authorized is False for _method, authorized in stub.mcp_requests)
-
-
-async def test_override_url_is_not_persisted_by_the_clear_and_phase_b_targets_it(
-    api_and_repo, monkeypatch
-) -> None:
-    """DD7: the clear re-reads the stored row, so a request-body override (an
-    unsaved URL) is never written back, yet Phase B signs in against the override."""
-    client, repo = api_and_repo
-    monkeypatch.setattr("the_one.mcp.MCP_DEFAULT_TIMEOUT_SECONDS", 1.5)
-
-    with OAuthASStub() as stored_stub, OAuthASStub() as override_stub:
-        stored_config = {"url": f"{stored_stub.base_url}/mcp", "_cache": {"auth_posture": "oauth"}}
-        await repo.create(
-            MCPSource(
-                id="src-override",
-                name="override",
-                type="streamable-http",
-                config=dict(stored_config),
-                secrets=_stale_secrets(),
-            )
-        )
-        resp = await client.post(
-            "/api/mcp-sources/src-override/test/connect",
-            json={"config": {"url": f"{override_stub.base_url}/mcp"}},
-        )
-        body = resp.json()
-        assert resp.status_code == 200
-        assert body["status"] == "auth_required", body
-        # Phase B's consent flow targets the override URL.
-        assert body["consent_url"].startswith(f"{override_stub.base_url}/authorize")
-        assert stored_stub.mcp_requests == []
-        stored = await repo.get("src-override")
-        # The unsaved URL never reached the stored row...
-        assert stored.config == stored_config
-        # ...but the stale OAuth secrets did leave it.
-        _assert_stale_tokens_gone(stored)
