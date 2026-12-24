@@ -131,7 +131,7 @@ async def _build_and_test_no_auth_mcp(
     from_fallthrough: bool = False,
     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
     classify: bool = False,
-    check: ConnectionCheck | None = None,
+    check: ConnectionCheck,
 ) -> dict[str, Any]:
     """Connect + list_tools against a no-auth streamable-http MCP source.
 
@@ -160,9 +160,8 @@ async def _build_and_test_no_auth_mcp(
             ``MCPAuthRequired`` returns ``_SIGNIN_REQUIRED``; an
             ``MCPCredentialsRejected`` (a bare 401 to configured headers) is the
             normal error dict. False keeps the fold of both into the sentinel.
-        check: The Library check this run belongs to (sortie 36): its writes are
-            guarded and ``SupersededError`` passes through. ``None`` for the
-            agent's own test.
+        check: The check this run belongs to (sortie 36), the Library's or an agent's
+            test: its writes are guarded and ``SupersededError`` passes through.
 
     Returns:
         ``{status: "ok", tools, capabilities}`` on success, or
@@ -225,7 +224,7 @@ async def _build_and_test_stdio_mcp(
     repo: MCPSourceRepository,
     *,
     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
-    check: ConnectionCheck | None = None,
+    check: ConnectionCheck,
 ) -> dict[str, Any]:
     """Connect + list_tools against a stdio MCP source.
 

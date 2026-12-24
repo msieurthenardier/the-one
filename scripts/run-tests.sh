@@ -365,7 +365,7 @@ chats_subagents_pat=('test_flow_chats_subagent*.py')
 # Library-owned files (explicit): connectors, library focus, and the
 # smaller MCP files. Each name also matches a studio glob, so it runs in this
 # lane only (agents = studio minus library and mcp).
-library_pat=('test_flow_studio_mcp_navigation.py' 'test_mcp_test_connection_button.py' \
+library_pat=('test_flow_studio_mcp_navigation.py' 'test_flow_studio_mcp_check_results.py' \
              'test_studio_connector_editor.py' 'test_flow_studio_secrets.py' \
              'test_flow_studio_library_focus.py' 'test_flow_studio_library_list.py')
 # Connectors lane (sortie 23 L3, DD20): the Library connector page's Paired people and Channels

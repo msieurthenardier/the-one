@@ -14,6 +14,7 @@ from the_one.db.models import MCPSource
 from the_one.db.repositories import MCPSourceRepository
 from the_one.encryption import Encryptor
 from the_one.mcp.oauth.errors import SignInSuperseded
+from the_one.mcp.oauth.sign_ins import sign_in_number
 from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS, MCPSourceTokenStorage
 
 
@@ -57,7 +58,7 @@ async def test_token_storage_full_contract(repo_with_source, monkeypatch) -> Non
       ``refresh_token=None``.
     """
     repo, sid = repo_with_source
-    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid), number=sign_in_number(sid))
 
     assert await storage.get_tokens() is None
 
@@ -124,7 +125,7 @@ async def test_token_storage_full_contract(repo_with_source, monkeypatch) -> Non
 async def test_set_tokens_leaves_nothing_of_the_earlier_set(repo_with_source) -> None:
     """Sortie 36, DD1: an old refresh token beside a new issuer would go to the wrong server."""
     repo, sid = repo_with_source
-    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid), number=sign_in_number(sid))
     first = OAuthToken(
         access_token="a1",
         refresh_token="r1",
@@ -142,7 +143,7 @@ async def test_set_tokens_leaves_nothing_of_the_earlier_set(repo_with_source) ->
 
 async def test_a_storage_of_another_address_reads_and_writes_nothing(repo_with_source) -> None:
     repo, sid = repo_with_source
-    old = MCPSourceTokenStorage(repo, await repo.get(sid))
+    old = MCPSourceTokenStorage(repo, await repo.get(sid), number=sign_in_number(sid))
     row = await repo.get(sid)
     row.config = {"url": "https://api.example.com/mcp?tenant=2"}
     row.secrets = {"access_token": "new", "dcr_credentials": {"client_id": "x"}}
@@ -165,7 +166,7 @@ async def test_client_info_round_trip(repo_with_source) -> None:
     payload and get_client_info returns an equal value.
     """
     repo, sid = repo_with_source
-    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+    storage = MCPSourceTokenStorage(repo, await repo.get(sid), number=sign_in_number(sid))
 
     assert await storage.get_client_info() is None
 
@@ -214,7 +215,7 @@ async def test_set_tokens_writes_only_managed_secret_keys() -> None:
 
     repo.update_in_txn = _capture
 
-    storage = MCPSourceTokenStorage(repo, src)
+    storage = MCPSourceTokenStorage(repo, src, number=sign_in_number(src.id))
     token = OAuthToken(
         access_token="at",
         token_type="Bearer",

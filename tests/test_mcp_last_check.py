@@ -469,7 +469,9 @@ async def test_stdio_test_with_cache_write_none_writes_nothing_about_the_fallbac
     source = await repo.get(SID)
     before = dict(source.config["_cache"])
     with patch("the_one.mcp.client.MCPClient", _Fell):
-        result = await conn_mod._build_and_test_stdio_mcp(source, SID, repo, cache_write="none")
+        result = await conn_mod._build_and_test_stdio_mcp(
+            source, SID, repo, cache_write="none", check=await ConnectionCheck.start(repo, SID)
+        )
     assert result["status"] == "ok"
     assert (await repo.get(SID)).config["_cache"] == before
 

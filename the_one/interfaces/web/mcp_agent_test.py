@@ -5,6 +5,8 @@ agent's own credentials (stored, unsaved, or both) and reports the tool list tha
 agent would see. It is the Library Test's sibling, not a variant of it: it never
 runs the auth-posture probe or the sign-in flow, never clears or refreshes tokens,
 never evicts a pool connection and never writes ``auth_posture`` or ``last_check``.
+It keeps nothing of an answer about a server that was saved, signed out or deleted while
+it ran: the answer is then ``superseded`` (``mcp_connection_check``).
 
 The logic lives here and the route in ``mcp_connection_api.py`` is a one-line delegate. The
 ``api.py`` helpers it reuses are reached through a call-time proxy (``api`` imports
@@ -26,6 +28,11 @@ from fastapi import HTTPException, Request
 from the_one.db.repositories import AgentMcpToolCacheRepository
 from the_one.interfaces.web import mcp_connection_api as _conn
 from the_one.interfaces.web import mcp_connection_flow as _flow
+from the_one.interfaces.web.mcp_connection_check import (
+    SUPERSEDED,
+    ConnectionCheck,
+    SupersededError,
+)
 from the_one.mcp._overrides import (
     MCP_OVERRIDE_CREDENTIAL_KEYS,
     has_credential_override,
@@ -80,9 +87,10 @@ async def run_agent_test(source_id: str, request: Request) -> dict[str, Any]:
 
     repo = await _api._mcp_repo()
     try:
-        source = await repo.get(source_id)
+        check = await ConnectionCheck.start(repo, source_id, remember_protocol=False)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"MCP source not found: {source_id}") from None
+    source = check.source
     if self_configuration_manage.is_surface_row(source):
         raise HTTPException(
             status_code=422,
@@ -152,29 +160,40 @@ async def run_agent_test(source_id: str, request: Request) -> dict[str, Any]:
     else:
         cache_write = "none"
 
-    result = await _connect(effective, source_id, repo, cache_write)
+    stored = False
+    try:
+        result = await _connect(effective, check, cache_write)
 
-    if per_agent_write and result.get("status") == "ok":
-        try:
-            await cache_repo.put_if_unchanged(
-                agent_name,  # type: ignore[arg-type]
-                source_id,
-                result.get("tools") or [],
-                agent_updated_at,
-            )
-        except Exception:
-            logger.warning("could not store the per-agent tool list", exc_info=False)
+        if per_agent_write and result.get("status") == "ok":
+            try:
+                stored = await cache_repo.put_if_unchanged(
+                    agent_name,  # type: ignore[arg-type]
+                    source_id,
+                    result.get("tools") or [],
+                    agent_updated_at,
+                )
+            except Exception:
+                logger.warning("could not store the per-agent tool list", exc_info=False)
+        # After the write, not before: a save that lands in between has already dropped
+        # the agents' lists, so ours is taken back here.
+        await check.ensure_current()
+    except SupersededError:
+        if stored:
+            await cache_repo.delete(agent_name, source_id)  # type: ignore[arg-type]
+        return dict(SUPERSEDED)
     return result
 
 
-async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) -> dict[str, Any]:
+async def _connect(effective: Any, check: ConnectionCheck, cache_write: str) -> dict[str, Any]:
     """Connect with ``effective`` and map every outcome to the Library Test's shapes
-    (``ok``, ``auth_required`` without a consent URL, ``error``)."""
+    (``ok``, ``auth_required`` without a consent URL, ``error``). ``SupersededError``
+    passes through."""
     from the_one.mcp.errors import MCPAuthRequired, MCPConnectionError, MCPVersionMismatch
 
+    source_id, repo = check.source_id, check.repo
     if effective.type == "stdio":
         return await _conn._build_and_test_stdio_mcp(
-            effective, source_id, repo, cache_write=cache_write
+            effective, source_id, repo, cache_write=cache_write, check=check
         )
     if effective.type != "streamable-http":
         return {
@@ -184,8 +203,10 @@ async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) 
     if _has_live_tokens(effective):
         try:
             return await _flow._connect_with_tokens(
-                effective, source_id, repo, cache_write=cache_write
+                effective, source_id, repo, cache_write=cache_write, check=check
             )
+        except SupersededError:
+            raise
         except MCPAuthRequired:
             return {"status": "auth_required"}
         except (MCPConnectionError, MCPVersionMismatch) as e:
@@ -199,6 +220,7 @@ async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) 
         from_fallthrough=True,
         cache_write=cache_write,
         classify=True,
+        check=check,
     )
     if result is _conn._SIGNIN_REQUIRED:
         return {"status": "auth_required"}

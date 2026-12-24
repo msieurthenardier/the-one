@@ -23,8 +23,8 @@ from the_one.mcp.oauth.storage import without_sign_in
 
 logger = logging.getLogger(__name__)
 
-#: The answer of a check whose server was saved, signed out or deleted meanwhile. The page
-#: ignores it; the sentence is for any other caller.
+#: The answer of a check whose server was saved, signed out or deleted meanwhile. The server
+#: page ignores it; the sentence is for any other caller (an agent's Tools tab shows it).
 SUPERSEDED: dict[str, Any] = {
     "status": "superseded",
     "error": "This server was changed while it was being checked, so this result was not kept.",
@@ -45,22 +45,36 @@ def _settings(source: MCPSource) -> tuple[Any, ...]:
 
 
 class ConnectionCheck:
-    """``source`` is the stored row; ``number`` its sign-in number, taken before the read."""
+    """``source`` is the stored row; ``number`` its sign-in number, taken before the read.
 
-    def __init__(self, repo: MCPSourceRepository, source: MCPSource, number: int) -> None:
+    ``remember_protocol`` is False for an agent's own test, which leaves no protocol memory.
+    """
+
+    def __init__(
+        self,
+        repo: MCPSourceRepository,
+        source: MCPSource,
+        number: int,
+        *,
+        remember_protocol: bool = True,
+    ) -> None:
         self.repo = repo
         self.source = source
         self.source_id = source.id
         self.sign_in_number = number
+        self.remember_protocol = remember_protocol
         self._settings = _settings(source)
         # The token storage of the saved-tokens connection, once there is one.
         self.storage: Any = None
 
     @classmethod
-    async def start(cls, repo: MCPSourceRepository, source_id: str) -> ConnectionCheck:
+    async def start(
+        cls, repo: MCPSourceRepository, source_id: str, *, remember_protocol: bool = True
+    ) -> ConnectionCheck:
         """Read the row. Raises ``KeyError`` for an unknown id."""
         number = sign_in_number(source_id)
-        return cls(repo, await repo.get(source_id), number)
+        row = await repo.get(source_id)
+        return cls(repo, row, number, remember_protocol=remember_protocol)
 
     def matches(self, row: MCPSource) -> bool:
         return (
@@ -114,20 +128,16 @@ class ConnectionCheck:
 async def save_cache(
     repo: MCPSourceRepository,
     source_id: str,
-    check: ConnectionCheck | None,
+    check: ConnectionCheck,
     fields: dict[str, Any],
     delete: Iterable[str] = (),
 ) -> bool:
     """Best-effort ``_cache`` write: a database failure is ``False``, never an error answer.
 
-    With ``check`` it is guarded, and :class:`SupersededError` passes through. The agent's
-    own test (``mcp_agent_test.py``) has no check.
+    Guarded by ``check``; :class:`SupersededError` passes through.
     """
     try:
-        if check is not None:
-            await check.record(fields, delete)
-        else:
-            await repo.merge_cache(source_id, fields, delete)
+        await check.record(fields, delete)
     except SupersededError:
         raise
     except Exception:
@@ -150,7 +160,7 @@ async def list_and_store(
     source_id: str,
     repo: MCPSourceRepository,
     *,
-    check: ConnectionCheck | None,
+    check: ConnectionCheck,
     write: bool,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -158,9 +168,9 @@ async def list_and_store(
 
     Everything is read while the client is connected (its properties raise afterwards), and
     only a successful listing is stored. ``write=False`` stores nothing. ``extra`` adds
-    ``_cache`` fields. The protocol revision is remembered only for a ``check`` (an agent's
-    own test never is) and only after the row took the answer, so an outdated check leaves no
-    memory behind.
+    ``_cache`` fields. The protocol revision is remembered only when ``check`` asks for it
+    (an agent's own test does not) and only after the row took the answer, so an outdated
+    check leaves no memory behind.
     """
     tools = [
         {"name": t.name, "description": t.description, "input_schema": t.input_schema}
@@ -183,6 +193,6 @@ async def list_and_store(
         if fallback is not None:
             fields["protocol_fallback"] = fallback
         delete = () if fallback is not None else ("protocol_fallback",)
-        if await save_cache(repo, source_id, check, fields, delete) and check is not None:
+        if await save_cache(repo, source_id, check, fields, delete) and check.remember_protocol:
             record_result(source_id, version, no_answer=fallback is not None)
     return {"status": "ok", "tools": tools, "capabilities": capabilities}

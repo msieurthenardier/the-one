@@ -27,6 +27,7 @@ from the_one.db.repositories import MCPSourceRepository
 from the_one.encryption import Encryptor
 from the_one.interfaces.web import api as api_mod
 from the_one.interfaces.web import mcp_connection_api as conn_mod
+from the_one.interfaces.web.mcp_connection_check import ConnectionCheck
 from the_one.mcp import _era, _pool
 
 URL = "http://localhost/mcp"
@@ -278,7 +279,9 @@ async def test_no_auth_helper_cache_write_modes(
     _, repo = client_and_repo
     src = await repo.get(SID)
     async with serve_asgi(monkeypatch, make_http_app()):
-        result = await conn_mod._build_and_test_no_auth_mcp(src, SID, repo, cache_write=mode)
+        result = await conn_mod._build_and_test_no_auth_mcp(
+            src, SID, repo, cache_write=mode, check=await ConnectionCheck.start(repo, SID)
+        )
     assert result["status"] == "ok"
     cache = _cache(await repo.get(SID))
     assert ("tools" in cache) is expect_tools
@@ -319,7 +322,9 @@ async def test_stdio_helper_cache_write_modes(client_and_repo, mode, writes):
     src = src.model_copy(update={"type": "stdio", "config": {"command": "echo", "args": []}})
     await repo.update(src)
     with patch("the_one.mcp.client.MCPClient", _fake_stdio_client([])):
-        result = await conn_mod._build_and_test_stdio_mcp(src, SID, repo, cache_write=mode)
+        result = await conn_mod._build_and_test_stdio_mcp(
+            src, SID, repo, cache_write=mode, check=await ConnectionCheck.start(repo, SID)
+        )
     assert result["status"] == "ok"
     cache = _cache(await repo.get(SID))
     assert ("capabilities" in cache) is writes
@@ -332,7 +337,8 @@ async def test_existing_call_style_without_cache_write_still_writes_the_shared_f
     _, repo = client_and_repo
     src = await repo.get(SID)
     async with serve_asgi(monkeypatch, make_http_app()):
-        await conn_mod._build_and_test_no_auth_mcp(src, SID, repo)
+        check = await ConnectionCheck.start(repo, SID)
+        await conn_mod._build_and_test_no_auth_mcp(src, SID, repo, check=check)
     assert _cache(await repo.get(SID))["auth_posture"] == "no_auth"
 
 
@@ -355,7 +361,13 @@ async def test_no_auth_helper_classify(
     )
     async with serve_asgi(monkeypatch, wrapper):
         result = await conn_mod._build_and_test_no_auth_mcp(
-            src, SID, repo, from_fallthrough=True, classify=classify, cache_write="none"
+            src,
+            SID,
+            repo,
+            from_fallthrough=True,
+            classify=classify,
+            cache_write="none",
+            check=await ConnectionCheck.start(repo, SID),
         )
     if expected == "signin":
         assert result is conn_mod._SIGNIN_REQUIRED

@@ -630,7 +630,7 @@ async def test_a_registration_stored_by_1x_without_an_issuer_still_loads() -> No
     )
     repo = MagicMock()
     repo.get = AsyncMock(return_value=source)
-    info = await MCPSourceTokenStorage(repo, source).get_client_info()
+    info = await MCPSourceTokenStorage(repo, source, number=0).get_client_info()
     assert info is not None
     assert info.client_id == "stored-by-1x"
     assert info.issuer is None

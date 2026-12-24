@@ -31,6 +31,8 @@ event with the real ``consent_url`` arrives.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from browser import _chats, _nav
 from browser.seeders import SeededApp
@@ -419,6 +421,44 @@ def test_auth_failed_removes_the_block_and_offers_sign_in_again(
     expect(page.locator(".login-required-btn")).to_be_visible()
     expect(page.locator('[data-testid="chat-consent-link-url"]')).to_have_count(0)
     expect(page.locator(".login-required-group")).to_have_count(1)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("why", ["access_denied", "Your plan does not include this."])
+def test_a_cancelled_sign_in_reads_as_cancelled_and_can_start_again(
+    app_with_agent: SeededApp, page: Page, why: str
+) -> None:
+    _open_chat(page, app_with_agent.base_url, app_with_agent.agent_name)
+    posts = _stub_oauth_start(page)
+    _install_null_window_open(page)
+    _emit_ws_event(page, _auth_frame("src-c1"))
+    with page.expect_request("**/api/oauth/start"):
+        page.locator(".login-required-btn").click()
+    _emit_ws_event(page, _auth_frame("src-c1", CONSENT))
+    _emit_ws_event(
+        page,
+        {
+            "type": "auth_failed",
+            "source_id": "src-c1",
+            "error": "access_denied",
+            "description": why,
+        },
+    )
+    line = _chats.messages(page, "system").filter(has_text="Sign-in was cancelled.")
+    expect(line).to_have_count(1)
+    expect(_chats.messages(page, "system").filter(has_text="OAuth failed")).to_have_count(0)
+    # The line is in the polite log, and is not styled as an error.
+    expect(page.locator('[role="log"]').filter(has_text="Sign-in was cancelled.")).to_have_count(1)
+    expect(line).not_to_have_class(re.compile("error"))
+    # A service's own reason is kept under Technical details; a bare code adds nothing.
+    details = line.locator('[data-testid="mcp-error-raw"]')
+    if why == "access_denied":
+        expect(details).to_have_count(0)
+    else:
+        expect(details).to_have_text(why)
+    with page.expect_request("**/api/oauth/start"):
+        page.locator(".login-required-btn").click()
+    _wait_for_posts(page, posts, 2)
 
 
 @pytest.mark.browser

@@ -315,8 +315,8 @@
       buttons.forEach(function (b) { b.setAttribute('aria-describedby', waitId); });
       var kids = buttons.slice();
       if (note) kids.push(App.ui.util.el('span', { className: 'chat-proposal-foot-note', text: note }));
-      // What the operator should know before approving (an MCP server's saved sign-in, a first
-      // download): each warning is a plain line of the footer.
+      // What the operator should know before approving (Sensitive values that will reach a new
+      // address or command, a first download): each warning is a plain line of the footer.
       (warnings || []).forEach(function (w) {
         kids.push(App.ui.util.el('p', {
           className: 'chat-proposal-warning', 'data-testid': 'proposal-warning', text: w

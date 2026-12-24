@@ -30,7 +30,6 @@
   window.App.studio.mcpEditor = window.App.studio.mcpEditor || {};
 
   var WAITING_TEXT = 'Waiting for sign-in\u2026';
-  var CANCELLED_TEXT = 'Sign-in was cancelled.';
   var FAILED_TEXT = "The sign-in didn't work. Choose Reconnect to try again.";
   var LATE_TEXT = "The sign-in wasn't finished in time. Choose Reconnect to try again.";
 
@@ -125,7 +124,7 @@
       if (watch) poll(LATE_POLL_MS);
     }
 
-    function showCancelled() { textEl.textContent = CANCELLED_TEXT; }
+    function showCancelled() { textEl.textContent = window.App.SIGN_IN_CANCELLED_TEXT; }
 
     function onMessage(evt) {
       var d = evt.data;

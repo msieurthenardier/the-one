@@ -243,7 +243,9 @@ class TestProviderFactoryNoneCsidShortCircuit:
         source.secrets = MagicMock()
         repo = MagicMock()
 
-        result = build_oauth_provider_for_source(source, repo, None, source_id="src-1")
+        result = build_oauth_provider_for_source(
+            source, repo, None, source_id="src-1", sign_in_number=0
+        )
         assert result is None
 
     def test_short_circuit_runs_before_dcr_check(self) -> None:
@@ -264,7 +266,9 @@ class TestProviderFactoryNoneCsidShortCircuit:
         )
         repo = MagicMock()
 
-        result = build_oauth_provider_for_source(source, repo, None, source_id="src-1")
+        result = build_oauth_provider_for_source(
+            source, repo, None, source_id="src-1", sign_in_number=0
+        )
         assert result is None
         source.secrets.get.assert_not_called()
 
@@ -275,5 +279,7 @@ class TestProviderFactoryNoneCsidShortCircuit:
         source.secrets = {"dcr_credentials": None}
         repo = MagicMock()
 
-        result = build_oauth_provider_for_source(source, repo, "real-csid-123", source_id="src-1")
+        result = build_oauth_provider_for_source(
+            source, repo, "real-csid-123", source_id="src-1", sign_in_number=0
+        )
         assert result is None  # dcr-absent still returns None, but via the dcr branch.

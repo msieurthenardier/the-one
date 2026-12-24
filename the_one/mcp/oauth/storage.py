@@ -76,21 +76,19 @@ class MCPSourceTokenStorage(TokenStorage):
     long as that row keeps ``source``'s address and sign-in number (module docstring).
     Construction does no I/O.
 
-    ``sign_in_number`` is the number the caller took before it read ``source``; without it
-    the current number is used.
+    ``number`` is the sign-in number the caller took before it read ``source``
+    (``sign_ins``, "Ordering").
 
     The managed keys are protected from operator overwrite by the strip+preserve logic in
     ``the_one/mcp/service.py`` — only this storage layer (and direct DB writes, which are
     unsupported) writes them.
     """
 
-    def __init__(
-        self, repo: MCPSourceRepository, source: MCPSource, *, number: int | None = None
-    ) -> None:
+    def __init__(self, repo: MCPSourceRepository, source: MCPSource, *, number: int) -> None:
         self._repo = repo
         self._source_id = source.id
         self._address = address_of(source)
-        self._number = sign_in_number(source.id) if number is None else number
+        self._number = number
         # Sortie 22: True once a ``set_tokens`` write has completed on THIS instance
         # (set after the write returns, so a failed write does not count). The chat
         # sign-in flow reads it to tell "tokens saved" from "request ended".

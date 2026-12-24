@@ -30,7 +30,7 @@ Network boundary (leg design-review resolved):
   (deciding "revoked" requires a refresh attempt against the hardcoded token
   endpoint), so ``POST /api/providers/{id}/test`` is stubbed via
   ``page.route`` — the in-repo pattern from
-  ``test_mcp_test_connection_button.py`` (F8 L2).
+  ``test_flow_studio_mcp_check_results.py`` (F8 L2).
 """
 
 from __future__ import annotations

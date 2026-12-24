@@ -71,7 +71,7 @@ def build_oauth_provider_for_source(
     consent_url_future: asyncio.Future[str] | None = None,
     allow_dcr_bootstrap: bool = False,
     interactive: bool = True,
-    sign_in_number: int | None = None,
+    sign_in_number: int,
 ) -> httpx2.Auth | None:
     """Construct the appropriate OAuthClientProvider for ``source``, or None.
 
@@ -109,7 +109,7 @@ def build_oauth_provider_for_source(
 
     ``sign_in_number`` (sortie 36) is the number the caller took before it read
     ``source`` (``sign_ins``): a sign-out or a changed address since then makes the
-    storage refuse this provider's writes. Omitted: the number is taken here.
+    storage refuse this provider's writes.
     """
     # F6 L3: when no chat session is bound to the current task, no
     # provider can be constructed — the redirect_handler would have
