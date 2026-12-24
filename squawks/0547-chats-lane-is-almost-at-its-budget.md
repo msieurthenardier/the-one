@@ -1,6 +1,6 @@
 # Squawk 0547: The chats browser lane is almost at its time budget
 
-**Status**: open
+**Status**: in-progress
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-23
@@ -14,9 +14,9 @@ The `chats` lane took 525 of its 540 seconds in sortie 34's release gate. The ne
 - Budgets are in the table in `scripts/run-tests.sh`.
 
 ## Corrective Action
-*(written at completion)*
-Suggested: move the sub-agent files to a lane of their own through a glob, as `chats-list` was, and set both budgets from that gate by the usual rule. `tests/test_run_tests_lanes.py` pins the lane partition.
+New lane `chats-subagents`: the glob `test_flow_chats_subagent*.py` (6 files), subtracted from `chats` (18 files now); the `chat` alias still runs them. Budgets, both PROVISIONAL: `chats` 540 -> 450 s and `chats-subagents` 240 s, worked out from sortie 34's release gate (sub-agent cases 165 s of the lane's 509 s, lane wall 525 s) with the usual 25% margin, rounded up to 30 s. No lane was measured.
+
+Files: `scripts/run-tests.sh` (lane list, canonical lanes, budgets, help comments, glob, resolver), `tests/test_run_tests_lanes.py`, `CLAUDE.md`, `the_one/agents.md`. CI and the Makefile do not list lanes.
 
 ## Verification
-*(written at completion)*
-Suggested: the lane tests pass, and the next quiet release gate confirms both budgets.
+The lane tests pass with the capped-run and Windows packaging tests (120 passed), and `--parallel 3 --plan` lists the new lane. The two budgets are NOT confirmed by a quiet run (operator: no timing runs for this batch).

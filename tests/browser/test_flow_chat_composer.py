@@ -487,7 +487,9 @@ def test_the_telemetry_row_shows_only_while_joined_above_the_box(
             const flows = getComputedStyle(n).position !== 'absolute';
             if (r.height > 1 && flows) between.push(n.className);
           }
-          return {justify: getComputedStyle(row).justifyContent, gap: br.top - rr.bottom,
+          // Chromium 161 reports computed flex-end as flow-end.
+          return {justify: getComputedStyle(row).justifyContent.replace('flow-', 'flex-'),
+                  gap: br.top - rr.bottom,
                   between, rightInset: main.right - or.right,
                   position: getComputedStyle(out).position,
                   edgeGap: br.right - or.right,

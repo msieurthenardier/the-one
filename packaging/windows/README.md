@@ -280,6 +280,11 @@ line is present and no row line starts with `FAIL`.
 | L9 | silent uninstall while the app runs: the same quit sequence in the `/LOG`, `{app}` and the key gone, data dir and marker kept |
 | L12 | start at sign-in (sortie 27), after L9 so the first install is fresh: the box starts checked (Run value names the installed exe, Desktop shortcut exists); silent upgrades then follow the current setting (`autostart off` then an upgrade leaves it off, `on` then an upgrade leaves it on, each after an install that recorded the opposite box), a `DisplayVersion` set to `1.3.0` is switched on, `/TASKS=desktopicon` wins and switches it off, and an uninstall removes the value |
 
+Quits are timed and bounded (squawk 0551). L7 and L9 fail when the installer's quit call took more
+than 9 s (read from its `/LOG`); L6, L8 and L10 fail when `quit --wait` took more than 10 s; L11
+and L12 record the time only. L6 to L11 also fail on an `exit timer:` line that names no leftover
+thread.
+
 What the runner cannot prove, and the guide does not claim: the Windows 11 tinted title bar (the
 runner is Server 2022 and reports "dark mode only"), the UAC prompt (the runner's administrator
 elevates silently), and a standard-user or other-account upgrade. Those are field checks.

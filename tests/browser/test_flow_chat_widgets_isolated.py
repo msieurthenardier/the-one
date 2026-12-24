@@ -40,6 +40,7 @@ function animate() { ctx.fillStyle = '#e33'; ctx.fillRect(0, 0, canvas.width, ca
 animate();
 </script>"""
 
+PROBE_URL = "http://isolation-probe.test/"
 PROBE_PAGE = (
     "<!doctype html><body style='margin:0'><div id=s style='width:700px'></div><script>"
     "window.res=[];addEventListener('message',e=>res.push(e.data));"
@@ -66,7 +67,10 @@ def browser(playwright_instance) -> Iterator[Browser]:  # noqa: ANN001
         raise
     # The test is vacuous unless the isolation really gives an early child width of 0.
     probe = b.new_page()
-    probe.set_content(PROBE_PAGE)
+    # Served over http like the app (the route answers, nothing leaves the host): with these
+    # flags Chromium 161 aborts on a sandboxed srcdoc frame under ``set_content``'s about:blank.
+    probe.route(PROBE_URL, lambda r: r.fulfill(content_type="text/html", body=PROBE_PAGE))
+    probe.goto(PROBE_URL)
     probe.wait_for_timeout(800)
     early = probe.evaluate("() => window.res[0]")
     probe.close()

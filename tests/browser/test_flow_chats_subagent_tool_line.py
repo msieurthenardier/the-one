@@ -391,6 +391,9 @@ def test_the_header_counts_live_and_after_the_turn_and_after_a_reload(
         re.compile(r"^· 2 sub-agents( · 1 stopped)?$"), timeout=15000
     )
     _no_errors(page)
+    # The last reload's list read can still be inside ``serve``; closing the context
+    # under it raises in the next test's setup.
+    page.unroute_all(behavior="ignoreErrors")
 
 
 def test_a_handle_the_map_lacks_reads_the_list_once_more_then_says_it_is_gone(

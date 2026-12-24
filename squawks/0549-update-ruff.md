@@ -1,6 +1,6 @@
 # Squawk 0549: Update ruff
 
-**Status**: open
+**Status**: in-progress
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-23
@@ -13,9 +13,11 @@
 - Reformatting can change files whose digest a test pins, for example `evals/judge.py` (`tests/test_evals_freeze.py`).
 
 ## Corrective Action
-*(written at completion)*
-Suggested: move all five pins, run the formatter, and keep any reformatting separate in the diff. If a pinned file changes, stop: that needs a decision.
+ruff 0.15.15 -> 0.17.8 (uploaded 2026-12-17, not yanked, the newest release at least 5 days old on 2026-12-24 UTC).
+
+Pins and lock: `pyproject.toml`, `.github/workflows/lint.yml`, `.github/workflows/pr-lint.yml`, `.pre-commit-config.yaml`, `ci/README.md`, `uv.lock` (ruff only). `ci/tasks/lint.yml` installs from the lock and needed no change. The "Held packages" row in `the_one/agents.md` now names the version.
+
+Reformatted (ruff 0.17 also formats Python blocks in Markdown; comment spacing and blank lines only): `tests/CONVENTIONS.md`, `the_one/agents.md` (two lines in the `StreamChunk` block), `the_one/mcp/README.md`. No `.py` file, digest-pinned file or platform prompt text changed.
 
 ## Verification
-*(written at completion)*
-Suggested: `ruff check` and `ruff format --check` pass, and so does the standard gate.
+`ruff check` and `ruff format --check` on `the_one/ tests/ scripts/ evals/` pass with 0.17.8. The `v0.17.8` tag of `ruff-pre-commit` was checked on GitHub; the hook itself was not run. Unit tier in the closing `make gate`: 14,911 passed, 17 skipped.

@@ -58,6 +58,9 @@ SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
 # ---- bounds (seconds) -------------------------------------------------------------------
 T_OPEN=20; T_SHOT=10; T_OSA=15; T_LSAPP=10; T_QUIT=30; T_CLI=90; T_DITTO=120
+# how long the app may still be alive once its quit was sent (squawk 0551): hosted runs
+# recorded 0.0 to 0.3 s, the Linux rehearsal 1.1 s
+T_EXIT=5
 # step caps (the table in README.md; the sum plus the install is the worst case)
 # (M32_CAP_Ln overrides one, for the rehearsal of a cap firing)
 CAP_L1="${M32_CAP_L1:-110}"; CAP_L2="${M32_CAP_L2:-50}"; CAP_L3="${M32_CAP_L3:-70}"
@@ -297,9 +300,9 @@ cmd_q() { # $1 = out file  $2 = pid: raise the app and press Cmd-Q through Syste
 }
 drain_checks() { # $1 = log offset  $2 = pid  $3 = tag: the path-T quit asserts of steps 6-8
   local seg="$SD/$3.log" rc crash
-  wait_exit "$2" 70
+  wait_exit "$2" "$T_EXIT"
   rc=$?
-  chk "exited within 70 s ($(exit_note))" "$rc"
+  chk "exited within $T_EXIT s ($(exit_note))" "$rc"
   sleep_s 3
   log_seg "$1" "$seg"
   seg_order "$seg" "$T_RECV" "$T_DSTART" "$T_DDONE" "$T_REPLY"
@@ -486,7 +489,7 @@ l5() {
     crash_list > "$SD/crash-before.txt"
     cmd_q "$SD/cmd-q.txt" "$pid"
     chk "Cmd-Q keystroke ($(rcnote "$RC" "$SD/cmd-q.txt"))" "$RC"
-    wait_exit "$pid" 70; rc=$?
+    wait_exit "$pid" "$T_EXIT"; rc=$?
     chk "exited after Cmd-Q ($(exit_note))" "$rc"
     sleep_s 3
     cksum "$DATA_DIR/window-state.json" > "$SD/window-state.after" 2> /dev/null || echo absent > "$SD/window-state.after"
@@ -557,8 +560,11 @@ l7() {
   if [ -n "$pid" ]; then
     mark="$(log_size)"
     crash_list > "$SD/crash-before.txt"
+    local t0
+    t0="$(now)"
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/cli.txt" 2>&1
     rc=$?
+    inf "quit --wait took $(fsub "$t0" "$(now)") s"
     echo "rc=$rc" >> "$SD/cli.txt"
     chk "the-one quit --wait ($(rcnote "$rc" "$SD/cli.txt"))" "$rc"
     drain_checks "$mark" "$pid" quit-cli
@@ -616,7 +622,7 @@ for p in json.load(sys.stdin):
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-n.txt" 2>&1
     rc=$?
     chk "quit N ($(rcnote "$rc" "$SD/quit-n.txt"))" "$rc"
-    wait_exit "$pid" 70; rc=$?
+    wait_exit "$pid" "$T_EXIT"; rc=$?
     chk "N exited ($(exit_note))" "$rc"
     sleep_s 3
     # replacing the app while it runs crashes the old copy (DD5): N is gone before this point
@@ -667,7 +673,7 @@ l9b() {
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-n1.txt" 2>&1
     rc=$?
     chk "quit N+1 on the product port ($(rcnote "$rc" "$SD/quit-n1.txt"))" "$rc"
-    wait_exit "$old_pid" 70; rc=$?
+    wait_exit "$old_pid" "$T_EXIT"; rc=$?
     chk "N+1 exited ($(exit_note))" "$rc"
     alive "$old_pid" && stop_pid "$old_pid"
   else
@@ -733,7 +739,7 @@ l9b() {
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-l9b.txt" 2>&1
     rc=$?
     chk "quit the step's instance ($(rcnote "$rc" "$SD/quit-l9b.txt"))" "$rc"
-    wait_exit "$pid" 70; rc=$?
+    wait_exit "$pid" "$T_EXIT"; rc=$?
     chk "the step's instance exited ($(exit_note))" "$rc"
     alive "$pid" && stop_pid "$pid"
   fi
@@ -779,7 +785,8 @@ l9c() {
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-before.txt" 2>&1
     rc=$?
     chk "quit the running app first ($(rcnote "$rc" "$SD/quit-before.txt"))" "$rc"
-    wait_exit "$old_pid" 70
+    wait_exit "$old_pid" "$T_EXIT"; rc=$?
+    chk "the running app exited ($(exit_note))" "$rc"
     alive "$old_pid" && stop_pid "$old_pid"
   fi
   chk "no listener on $PORT before the agent loads ($(listeners))" "$(yes0 test -z "$(listeners)")"
@@ -816,7 +823,7 @@ l9c() {
       cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit-after.txt" 2>&1
       rc=$?
       chk "quit the app ($(rcnote "$rc" "$SD/quit-after.txt"))" "$rc"
-      wait_exit "$pid" 70; rc=$?
+      wait_exit "$pid" "$T_EXIT"; rc=$?
       chk "the app exited ($(exit_note))" "$rc"
       alive "$pid" && stop_pid "$pid"
     fi
@@ -839,7 +846,7 @@ l10() {
     cli_run "$T_CLI" "$EXE" quit --wait > "$SD/quit.txt" 2>&1
     rc=$?
     chk "quit ($(rcnote "$rc" "$SD/quit.txt"))" "$rc"
-    wait_exit "$pid" 70; rc=$?
+    wait_exit "$pid" "$T_EXIT"; rc=$?
     chk "exited ($(exit_note))" "$rc"
     sleep_s 2
   fi
@@ -946,6 +953,14 @@ stop_all
 sleep_s 1
 left="$(listeners)"
 if [ -n "$left" ]; then emit FAIL LEND "a listener is left on $PORT: pid $left"; else emit PASS LEND "no process or listener left"; fi
+# squawk 0551: an exit timer that found no leftover thread means a quit sat out its grace
+if [ ! -f "$APP_LOG" ]; then
+  emit FAIL LTIMER "no app log at $APP_LOG"
+elif grep -E 'exit timer: .*leftover threads: none;' "$APP_LOG" > "$OUT/exit-timer.txt" 2> /dev/null; then
+  emit FAIL LTIMER "the exit timer fired with no leftover thread: $(head -n 1 "$OUT/exit-timer.txt")"
+else
+  emit PASS LTIMER "no exit timer line without a leftover thread in the app log"
+fi
 cp "$APP_LOG" "$OUT/app.log" 2> /dev/null || true
 crash_list > "$OUT/crash-reports.txt"
 echo "== done in $SECONDS s: $(grep -c '^PASS ' "$SUMMARY") PASS, $(grep -c '^FAIL ' "$SUMMARY") FAIL" | tee -a "$SUMMARY"

@@ -1,0 +1,141 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/turnaround-2026-12-23-b"
+  },
+  "run": {
+    "id": "20261224t012139z-ab861617",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "tree": "e6cad79661476cdee12caa049183e92d268eb7b7",
+  "target": "main",
+  "target_source": "config",
+  "base": "a0cc8d589a5c79c8fc98e4e88f686d8994fb198b",
+  "created": "2026-12-24T01:21:39Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "2dbcc7973139ce080f374945caabac0a0d88d953d59195fa97c83a946abc194c",
+      "counts": {
+        "cases": 17,
+        "passed": 16,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "966f7c95c0bca4ca30324c8fccfb2b576fd1cc66ef6053767525f6c244d98f00",
+        "ids": [
+          "tests/test_windows_lifecycle_static.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "1407cbe9fd30f1ae7211048fee469d39dbc2786b",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_windows_lifecycle_static.py",
+      "class": "tests.test_windows_lifecycle_static",
+      "case": "test_every_set_row_call_passes_a_known_id_and_status_apart",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "1407cbe9fd30f1ae7211048fee469d39dbc2786b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 32,
+    "against": "base",
+    "fingerprint": "1407cbe9fd30f1ae7211048fee469d39dbc2786b",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "packaging/linux/checks/gtk-smoke-inner.sh",
+      "packaging/macos/lifecycle.sh",
+      "packaging/windows/lib.ps1",
+      "packaging/windows/lifecycle.ps1",
+      "scripts/run-tests.sh",
+      "tests/browser/test_flow_chat_composer.py",
+      "tests/browser/test_flow_chat_peer_attribution.py",
+      "tests/browser/test_flow_chat_routine_marker.py",
+      "tests/browser/test_flow_chat_widgets_isolated.py",
+      "tests/browser/test_flow_chats_subagent_tool_line.py",
+      "tests/browser/test_flow_chats_subagents_wake_frames.py",
+      "tests/browser/test_ui_message_contract.py",
+      "tests/test_doctor_embedding_model.py",
+      "tests/test_nav_helper.py",
+      "tests/test_run_tests_lanes.py",
+      "tests/test_windows_lifecycle_static.py",
+      ".github/workflows/lint.yml",
+      ".github/workflows/pr-lint.yml",
+      ".pre-commit-config.yaml",
+      "CLAUDE.md",
+      "ci/README.md",
+      "packaging/macos/README.md",
+      "packaging/windows/README.md",
+      "pyproject.toml",
+      "squawks/0547-chats-lane-is-almost-at-its-budget.md",
+      "squawks/0548-no-test-embeds-long-text-with-the-real-model.md",
+      "squawks/0549-update-ruff.md",
+      "squawks/0550-update-playwright.md",
+      "squawks/0551-packaged-checks-do-not-notice-a-slow-quit.md"
+    ],
+    "total": 32,
+    "unlisted": 3,
+    "withheld": 1
+  }
+}

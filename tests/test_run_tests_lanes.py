@@ -47,6 +47,7 @@ LANES = (
     "chats-transcript",
     "chats-widgets",
     "chats-list",
+    "chats-subagents",
     "gleepglorp-chat",
     "gleepglorp-fill",
     "gleepglorp-kinds",
@@ -224,6 +225,13 @@ def test_chats_lanes_are_the_transcript_files_and_the_rest(lanes: dict[str, set[
     assert "tests/browser/test_flow_chats_list_unread.py" in chats_list
     assert all(f.startswith("tests/browser/test_flow_chats_list_") for f in chats_list)
     assert not (chats_list & (lanes["chats"] | transcript | widgets | lanes["shared"]))
+    # Squawk 0547: the sub-agent flows are `chats-subagents`, a glob split from `chats`; the
+    # `chat` alias still runs them.
+    subagents = lanes["chats-subagents"]
+    assert "tests/browser/test_flow_chats_subagents.py" in subagents
+    assert "tests/browser/test_flow_chats_subagent_view.py" in subagents
+    assert all(f.startswith("tests/browser/test_flow_chats_subagent") for f in subagents)
+    assert not (subagents & (lanes["chats"] | chats_list | lanes["shared"]))
     # M36 F4 L1b: the two GleepGlorp chat files left `chats-transcript` for `gleepglorp`, but
     # the `chat` alias keeps the `chats_pat` pattern, so it still expands them.
     gg_chat = {
@@ -231,7 +239,9 @@ def test_chats_lanes_are_the_transcript_files_and_the_rest(lanes: dict[str, set[
         "tests/browser/test_flow_chat_proposals.py",
     }
     assert gg_chat <= lanes["gleepglorp-chat"] and not (gg_chat & (transcript | lanes["chats"]))
-    assert _lane_files("chat") == lanes["chats"] | transcript | widgets | gg_chat | chats_list
+    assert _lane_files("chat") == (
+        lanes["chats"] | transcript | widgets | gg_chat | chats_list | subagents
+    )
 
 
 def test_gleepglorp_lanes_are_chat_fill_and_kinds(lanes: dict[str, set[str]]) -> None:
@@ -349,7 +359,7 @@ def test_list_with_unknown_lane_exits_2_naming_every_lane() -> None:
     proc = _list("--lane", "no-such-lane", "--list")
     assert proc.returncode == 2
     lanes = (
-        "chats|chats-transcript|chats-widgets|chats-list|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|"
+        "chats|chats-transcript|chats-widgets|chats-list|chats-subagents|gleepglorp-chat|gleepglorp-fill|gleepglorp-kinds|agents|agent-tabs|agent-routines|library|connectors|knowledge|mcp|mcp-connection|routing|"
         "settings|settings-tools|providers|contracts-overlay|contracts-chat|contracts-widget|contracts-widget-lifecycle|contracts-controls|layout|shared"
     )
     assert lanes in proc.stderr

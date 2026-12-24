@@ -96,13 +96,17 @@ It reads leg 4's observables: the log `~/Library/Logs/GleepGlorp AI/app.log` by 
 | L3 | `open -a` again; then Cmd-W (information only) | `visible: true`, same pid, `lsappinfo front` is the app, `reopen: decision=show` | 70 |
 | L4 | `open -n -a` | frontmost is the app, one listener (the first pid), the second process (if seen) exits | 50 |
 | L5 | resize through System Events, Cmd-Q, relaunch | `window-state.json` written and changed; System Events frame vs System Events frame: size +-2 px, position +-40 px | 200 |
-| L6 | `tell application id "<APP_ID>" to quit`, after asserting no build-directory copy runs | received, drain started, drain done, reply sending (in order); exits within 70 s; `/api/live` refused; no new `.ips` | 130 |
+| L6 | `tell application id "<APP_ID>" to quit`, after asserting no build-directory copy runs | received, drain started, drain done, reply sending (in order); exits within 5 s (`T_EXIT`, every quit in the run: counted from the quit being sent, and after `quit --wait` from the command's return); `/api/live` refused; no new `.ips` | 130 |
 | L7 | `the-one quit --wait` | the same lines, exit 0 | 120 |
 | L8 | Cmd-Q keystroke | the same lines | 130 |
 | L9 | seed a provider, agent and chat; quit; remove and `ditto` N+1; launch | `/api/info` version N+1, seeded rows present, credential `loc_<id>` prefix unchanged | 190 |
 | L9b | (M36 F3 L9) quit N+1; launch it again on its own port (`M32_L9B_PORT`, 8486), scratch data dir and `THE_ONE_DEV_MODE=true`; seed a scripted mock GleepGlorp (`scripts/gleepglorp_drawer_seed.py`); Cmd K to Settings, Cmd K "Ask GleepGlorp", send a message, Esc; screenshots | `--check-fill` exits 0 (the fill is `filled`, no agent "Filled by mock"); no listener on the step's port after its quit; focus after Esc and the CSS width are screenshot-only | 180 |
 | L9c | (sortie 27) `the-one autostart on` from the installed bundle, then `status`; quit the app if it runs (`open -a` onto a running app is a reopen, which would show its window); `launchctl bootstrap gui/<uid> <plist>`; wait for the app to answer; `launchctl bootout`, `the-one quit --wait`; then `off` (the CLI itself never calls `launchctl`) | the launch agent `~/Library/LaunchAgents/<app id>.login.plist` exists and `plutil -lint` accepts it; `status` prints `on`; after the bootstrap `/api/window/state` reports `visible: false` and the process runs (INFO: whether the app became the active app, accepted per DD4); the app quits; after `off` the file is gone (a cap hit boots the agent out and removes it too) | 140 |
 | L10 | quit; remove the app | `the-one.db` and `api-credential` still there | 70 |
+
+A last row, `LTIMER`, fails on an `exit timer:` line in the app log that names no leftover thread
+(squawk 0551), or when there is no app log. L7 also records how long `quit --wait` took (information only: no run had recorded
+it).
 
 The driver skips a step once `M32_BUDGET` seconds have passed (`FAIL Ln skipped`; default 850; the workflow
 passes the step's bound minus 200 s, so up to 1250 s since L9b; the 850 default is only the rehearsal's). No step's cap exceeds 200 s, so a step that starts runs out before the

@@ -316,6 +316,18 @@ def test_lifecycle_pass_rules_hold_their_key_checks():
         assert not re.search(r"Get-Process[^\n]*\|\s*Stop-Process", text)
 
 
+def test_every_set_row_call_passes_a_known_id_and_status_apart():
+    """The self-test does not run the rows: `'L8''PASS'` is one string and throws on the runner."""
+    ids = re.findall(r"'(L\d+)'", re.search(r"\$script:RowIds = @\(([^)]*)\)", LIFECYCLE).group(1))
+    assert ids
+    # L99 is the self-test's deliberately unknown id
+    good = re.compile(rf"""Set-Row '(?:{"|".join([*ids, "L99"])})' '(?:PASS|FAIL|INFO)' ["'($]""")
+    calls = [m.start() for m in re.finditer(r"""Set-Row\s+['"]""", LIFECYCLE)]
+    assert calls
+    bad = [LIFECYCLE[i : i + 40] for i in calls if not good.match(LIFECYCLE, i)]
+    assert not bad, bad
+
+
 def test_ps1_files_are_ascii_and_self_testable():
     for path in (WIN / "lib.ps1", WIN / "lifecycle.ps1", WIN / "smoke.py"):
         assert path.read_bytes().isascii(), f"{path.name} must stay ASCII"
