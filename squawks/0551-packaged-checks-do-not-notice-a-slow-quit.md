@@ -1,9 +1,10 @@
 # Squawk 0551: The packaged checks do not notice a slow quit
 
-**Status**: in-progress
+**Status**: completed
 **Type**: servicing
 **Severity**: routine
 **Reported**: 2026-12-23
+**Completed**: 2026-12-23
 
 ## Report
 The Windows lifecycle check passed 12 of 12 while ordinary quits had gone from 5.3 to 6.9 seconds to 10.3. The Linux and macOS checks have the same gap.
@@ -45,5 +46,10 @@ Correction after the first hosted runs (at `b74fc144`): Windows run 51482727430 
 - `lib.ps1 -SelfTest` and `lifecycle.ps1 -SelfTest` pass in the `mcr.microsoft.com/powershell` container. New checks use short extracts of the `/LOG` and app log of runs 51460140227 and 51465778833; falsified: with the time comparison loosened, four of them fail.
 - Run on the full logs on disk: the run before (6.86 s, 6.88 s) passes, the slow run (10.283 s, 10.283 s) fails on time and timer, the final run (4.81 s, 4.78 s) passes.
 - The Linux functions were run by hand on the slow and final log lines (slow fails, final passes). `bash -n` passes on both shell scripts.
-- Hosted runs at `b74fc144`: macOS passed; Windows failed L8 (see the correction above). The corrected Windows check has run only on that run's saved logs, not yet on a new Windows build.
+- Hosted runs at `b74fc144`: macOS passed; Windows failed L8 (see the correction above). Windows run 51486112403 at `c97d9d36`, with the corrected check: 12 of 12 (L6 6.8, L7 4.769, L8 4.8, L9 5.273, L10 6.5 s). No connection was reset in that run, so the 5 s allowance has been exercised only on the saved logs of run 51482727430.
 - Not run: the GTK smoke test itself. No GitHub workflow runs `gtk-smoke.sh`, so the Linux check takes effect at its next manual run.
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet), two rounds: the first found the `Set-Row` typo, the second confirmed the allowance
+**Verdict**: confirmed
+**Commit**: branch `squawk/turnaround-2026-12-23-b`
