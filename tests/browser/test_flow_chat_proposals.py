@@ -1013,7 +1013,10 @@ def test_an_mcp_card_shows_one_row_per_key_the_warning_and_counts_rows(
     # The footer counts values (the url and two rows) and carries the server's warning.
     expect(card).to_contain_text("Only these 3 values change.")
     expect(_in(card, "proposal-warning")).to_have_count(1)
-    expect(_in(card, "proposal-warning")).to_contain_text("saved sign-in details or Sensitive")
+    expect(_in(card, "proposal-warning")).to_contain_text("Sensitive headers")
+    expect(_in(card, "proposal-warning")).to_contain_text("new address")
+    # A changed address drops the sign-in, so the warning does not name it.
+    expect(_in(card, "proposal-warning")).not_to_contain_text("sign-in")
     # Approve for real: the applied record names the stored keys, and the link opens the server.
     _in(card, "proposal-approve").click()
     expect(card).to_have_attribute("data-state", "applied", timeout=8000)
