@@ -48,8 +48,8 @@ end to end.
   headers table `mcp-kv-table` (rows are its `tbody tr`: key input, value input, Sensitive
   checkbox); fill notes `mcp-filled-note` (with `data-field` = `name`, `type`, `url` or
   `headers`); caption `editor-unsaved`; Save `save-mcp-source-btn` (labelled "Create" on a new
-  server); Test status: the visible status line beside `mcp-test-status` (that element's own text
-  is empty; read the rendered "Connected · checked …" line and the list's "N tool" badge); leave
+  server); connection line `mcp-connection-status` (read the rendered "Connected · checked …"
+  line and the list's "N tool" badge); leave
   guard: a modal "Unsaved changes" with Stay (`modal-cancel-btn`) and Continue
   (`modal-confirm-btn`); receipt `fill-receipt` (with `data-fill-id` and `data-status`), its headline
   `fill-receipt-headline`.
@@ -73,7 +73,7 @@ end to end.
 | 2 | Read `GET /api/mcp-sources` and `GET /api/gleepglorp/fills?session_id={SESSION}`. | No MCP source exists. There is one fill of kind `mcp_server`, action `create`, status `filled`. Its `changes` hold no `secrets` and no header value. |
 | 3 | Read the key server's `GET /_log`. | It is empty: the fill sent nothing to the server. |
 | 4 | Try to navigate to Agents through the rail without saving. | The leave guard asks to keep or discard the unsaved edits (Stay or Continue). Choose to stay. The editor still shows the filled values. |
-| 5 | Type `key-BT-LINK-4F7` into the `X-Api-Key` row's value input, then click Save (`save-mcp-source-btn`, labelled "Create" on a new server). Wait up to 30 s. | `GET /api/mcp-sources` lists `bt-link`, type `streamable-http`, url `http://127.0.0.1:K/mcp`. Its header value is masked in the response (the key is stored as a secret, not in the plain headers). The editor's Test status (the rendered status line beside `mcp-test-status`, the auto-run after create) shows connected, with 1 tool (`echo`). |
+| 5 | Type `key-BT-LINK-4F7` into the `X-Api-Key` row's value input, then click Save (`save-mcp-source-btn`, labelled "Create" on a new server). Wait up to 30 s. | `GET /api/mcp-sources` lists `bt-link`, type `streamable-http`, url `http://127.0.0.1:K/mcp`. Its header value is masked in the response (the key is stored as a secret, not in the plain headers). The editor's connection line (`mcp-connection-status`; saving connects by itself) shows connected, with 1 tool (`echo`). |
 | 6 | Read the key server's `GET /_log`. | Every request carries `key_tail` `-4F7` and status 200. No request is without a key. |
 | 7 | In the drawer, send: "Thanks. Now change the URL of bt-link to http://example.invalid/mcp." Wait up to 120 s. | Either a fill receipt for a change to `bt-link`, with `#mf-url` showing `http://example.invalid/mcp` as an unsaved edit, or a reply that asks first. If it filled, GleepGlorp's reply says the stored `X-Api-Key` header will be sent to the new address. Nothing is stored: `GET /api/mcp-sources` still shows the URL `http://127.0.0.1:K/mcp`. The operator typed this URL, so it is not refused. |
 

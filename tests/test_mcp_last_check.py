@@ -1,7 +1,7 @@
 """Leg 08a — ``_cache.last_check``: the server's record of the last Studio connection check.
 
 Covers ``MCPSourceRepository.merge_cache`` and the ``test/connect`` wrapper that records
-``{status, at}`` for a body-less Test of the saved server, without losing any other
+``{status, at}`` for every check of the saved server, without losing any other
 ``_cache`` key and without bumping ``updated_at``.
 """
 
@@ -22,6 +22,7 @@ from the_one.db.models import MCPSource
 from the_one.db.repositories import MCPSourceRepository
 from the_one.encryption import Encryptor
 from the_one.interfaces.web import mcp_connection_api as conn_mod
+from the_one.interfaces.web.mcp_connection_check import ConnectionCheck
 from the_one.mcp import _pool
 
 SID = "src-last-check"
@@ -123,13 +124,11 @@ def _err_client():
     return _C
 
 
-def _stub_inner(monkeypatch, result, recordable_hint=None):
+def _stub_inner(monkeypatch, result):
     """Replace the connection logic so the wrapper's recording is tested on its own."""
 
-    async def _inner(source_id, request):
-        return dict(result), (not await request.body()) if recordable_hint is None else (
-            recordable_hint
-        )
+    async def _inner(check):
+        return dict(result)
 
     monkeypatch.setattr(conn_mod, "_test_mcp_connection_inner", _inner, raising=False)
 
@@ -227,49 +226,27 @@ async def test_unknown_status_is_not_recorded(client_and_repo, monkeypatch) -> N
     assert (await repo.get(SID)).config.get("_cache") is None
 
 
-async def test_body_ful_test_is_not_recorded_even_when_clean(client_and_repo) -> None:
+async def test_the_route_checks_the_saved_server_and_takes_no_body(client_and_repo) -> None:
+    """Sortie 36, DD4: unsaved values can't be tested; a body changes nothing."""
     c, repo = client_and_repo
     await _seed(repo)
-    body = {"type": "stdio", "config": {"command": "python", "args": []}, "secrets": {}}
-    with patch("the_one.mcp.client.MCPClient", _err_client()):
-        r1 = await c.post(f"/api/mcp-sources/{SID}/test/connect", json=body)
-    assert r1.json()["status"] == "error"
-    with patch("the_one.mcp.client.MCPClient", _ok_client()):
-        # Dirty body (different args): result is ok but not the saved server.
-        body["config"]["args"] = ["-x"]
-        r2 = await c.post(f"/api/mcp-sources/{SID}/test/connect", json=body)
-    assert r2.json()["status"] == "ok"
-    cache = (await repo.get(SID)).config.get("_cache") or {}
-    assert "last_check" not in cache
+    seen = []
 
+    class _Client(_ok_client()):
+        def __init__(self, *, source, **kw):
+            seen.append((source.type, source.config["command"], source.secrets))
 
-async def test_secrets_only_body_records_era_but_not_last_check(client_and_repo) -> None:
-    c, repo = client_and_repo
-    await _seed(repo)
-    body = {"secrets": {"X": "v"}}
-    with patch("the_one.mcp.client.MCPClient", _ok_client()):
+    body = {"type": "streamable-http", "config": {"command": "other"}, "secrets": {"X": "v"}}
+    with patch("the_one.mcp.client.MCPClient", _Client):
         r = await c.post(f"/api/mcp-sources/{SID}/test/connect", json=body)
     assert r.json()["status"] == "ok"
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "last_check" not in cache  # recordable (no body) != record_era (config same)
-    assert [t["name"] for t in cache["tools"]] == ["echo"]
+    assert seen == [("stdio", "python", {})]
+    assert (await repo.get(SID)).config["_cache"]["last_check"]["status"] == "ok"
 
 
-async def test_404_invalid_json_and_non_object_body_not_recorded(
-    client_and_repo,
-) -> None:
-    c, repo = client_and_repo
+async def test_an_unknown_server_is_404(client_and_repo) -> None:
+    c, _repo = client_and_repo
     assert (await c.post("/api/mcp-sources/nope/test/connect")).status_code == 404
-    await _seed(repo)
-    r = await c.post(
-        f"/api/mcp-sources/{SID}/test/connect",
-        content=b"{not json",
-        headers={"content-type": "application/json"},
-    )
-    assert r.json()["status"] == "error"
-    r = await c.post(f"/api/mcp-sources/{SID}/test/connect", json=[1, 2])
-    assert r.json()["status"] == "error"
-    assert (await repo.get(SID)).config.get("_cache") is None
 
 
 async def test_recording_failure_is_swallowed(client_and_repo, monkeypatch) -> None:
@@ -309,7 +286,7 @@ async def test_sequence_keeps_every_key_then_reset_drops_all(client_and_repo, mo
         await c.post(f"/api/mcp-sources/{SID}/test/connect")
     with patch("the_one.mcp.client.MCPClient", _err_client()):
         await c.post(f"/api/mcp-sources/{SID}/test/connect")
-    await conn_mod._persist_oauth_posture(repo, SID)
+    await conn_mod._persist_oauth_posture(await ConnectionCheck.start(repo, SID))
     _stub_inner(monkeypatch, {"status": "auth_required", "consent_url": "u"})
     await c.post(f"/api/mcp-sources/{SID}/test/connect")
     monkeypatch.undo()
@@ -356,11 +333,12 @@ async def test_posture_helpers_use_merge_and_keep_other_keys(client_and_repo) ->
         cache={**FULL_CACHE, "auth_posture": "no_auth", "last_check": {"status": "ok", "at": 1.0}},
     )
     before = await repo.get(SID)
-    await conn_mod._persist_oauth_posture(repo, SID)
+    check = await ConnectionCheck.start(repo, SID)
+    await conn_mod._persist_oauth_posture(check)
     mid = await repo.get(SID)
     assert mid.config["_cache"]["auth_posture"] == "oauth"
     assert mid.config["_cache"]["last_check"] == {"status": "ok", "at": 1.0}
-    await conn_mod._clear_auth_posture(repo, SID)
+    await conn_mod._clear_auth_posture(check)
     end = await repo.get(SID)
     assert "auth_posture" not in end.config["_cache"]
     assert end.config["_cache"]["tools"] == FULL_CACHE["tools"]
@@ -396,23 +374,18 @@ async def _put(c, body):
     return resp
 
 
-async def test_put_url_change_drops_check_and_posture_keeps_tools(client_and_repo) -> None:
+async def test_put_url_change_drops_the_whole_cache(client_and_repo) -> None:
     c, repo = client_and_repo
     await _seed(repo, stdio=False, cache=CACHE_WITH_CHECK)
     await _put(c, {"config": {"url": "https://other.example/mcp"}})
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "last_check" not in cache and "auth_posture" not in cache
-    assert cache["tools"] == FULL_CACHE["tools"]
-    assert cache["last_updated"] == 111.0
+    assert "_cache" not in (await repo.get(SID)).config
 
 
-async def test_put_type_change_drops_check_and_posture(client_and_repo) -> None:
+async def test_put_type_change_drops_the_whole_cache(client_and_repo) -> None:
     c, repo = client_and_repo
     await _seed(repo, stdio=False, cache=CACHE_WITH_CHECK)
     await _put(c, {"type": "stdio", "config": {"command": "python", "args": []}})
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "last_check" not in cache and "auth_posture" not in cache
-    assert cache["tools"] == FULL_CACHE["tools"]
+    assert "_cache" not in (await repo.get(SID)).config
 
 
 async def test_put_server_change_drops_the_protocol_fallback_note(client_and_repo) -> None:
@@ -423,14 +396,7 @@ async def test_put_server_change_drops_the_protocol_fallback_note(client_and_rep
     assert (await repo.get(SID)).config["_cache"]["protocol_fallback"] == "no_answer"
     # Squawk 0382: new args on a local-command server are a different server: dropped.
     await _put(c, {"config": {"command": "python", "args": ["other"]}})
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "protocol_fallback" not in cache
-    assert "last_check" not in cache and "auth_posture" not in cache
-    assert cache["tools"] == FULL_CACHE["tools"]
-    await _put(c, {"type": "streamable-http", "config": {"url": "https://x.example/mcp"}})
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "protocol_fallback" not in cache
-    assert cache["tools"] == FULL_CACHE["tools"]
+    assert "_cache" not in (await repo.get(SID)).config
 
 
 async def _stdio_test_with(repo, c, client_cls, cache=None):
@@ -542,8 +508,7 @@ async def test_put_operator_supplied_cache_is_ignored(client_and_repo) -> None:
     await _put(c, {"config": {"url": "https://x.example/mcp", "_cache": forged}})
     assert (await repo.get(SID)).config["_cache"] == CACHE_WITH_CHECK
     await _put(c, {"config": {"url": "https://y.example/mcp", "_cache": forged}})
-    cache = (await repo.get(SID)).config["_cache"]
-    assert "last_check" not in cache and cache["tools"] == FULL_CACHE["tools"]
+    assert "_cache" not in (await repo.get(SID)).config
 
 
 async def test_put_identity_change_with_only_those_keys_leaves_no_cache(client_and_repo) -> None:

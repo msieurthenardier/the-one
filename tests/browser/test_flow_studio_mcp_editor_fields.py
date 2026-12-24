@@ -619,7 +619,7 @@ def test_deep_linked_editor_mounts_after_slow_list_fetch(app_clean: str, page: P
 
 @pytest.mark.browser
 def test_library_editor_connection_error_plain_headline(app_clean: str, page: Page) -> None:
-    """DD19: Test connection's error shows a plain headline with the raw text
+    """DD19: Reconnect's error shows a plain headline with the raw text
     under a collapsed "Technical details"; no "✗ Error:" prefix."""
     raw_error = (
         "MCPConnectionError: MCP connect failed: cancelled during initialize "
@@ -645,9 +645,9 @@ def test_library_editor_connection_error_plain_headline(app_clean: str, page: Pa
     )
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(sid)}")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_visible(timeout=8000)
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
 
-    status_panel = page.locator('[data-testid="mcp-test-status"]')
+    status_panel = page.locator('[data-testid="mcp-connection-result"]')
     err = status_panel.locator('[data-testid="mcp-connection-error"]')
     expect(err).to_be_visible(timeout=4000)
     expect(err).to_contain_text("Couldn't connect to this server.")
@@ -1115,31 +1115,6 @@ def test_args_stored_with_a_repeat_or_odd_values_opens_clean(app_clean: str, pag
     assert args_values(page) == [" pad ", "", "x"]
     expect(page.locator(_UNSAVED)).to_have_text("")
     expect(page.locator(_SAVE_BTN)).to_be_disabled()
-
-
-@pytest.mark.browser
-def test_args_test_sends_the_unsaved_rows(app_clean: str, page: Page) -> None:
-    """AC12: Test with unsaved rows sends the implicit argument plus the collected rows."""
-    sid = _open_args_source(page, app_clean, "args-test", "npx", ["-y", "pkg"])
-    seen: list[dict] = []
-
-    def handle(route):
-        seen.append(json.loads(route.request.post_data or "{}"))
-        route.fulfill(
-            status=200,
-            content_type="application/json",
-            body=json.dumps({"status": "error", "error": "MCPConnectionError: refused"}),
-        )
-
-    page.route(f"**/api/mcp-sources/{sid}/test/connect", handle)
-    args_add(page, "  --extra  ")
-    args_add(page, " ")
-    page.locator('[data-testid="mcp-test-connection"]').click()
-    expect(page.locator('[data-testid="mcp-test-status"]')).to_contain_text(
-        "Tested with your unsaved changes."
-    )
-    assert seen, "no /test/connect request was made"
-    assert seen[-1]["config"]["args"] == ["-y", "pkg", "--extra"]
 
 
 @pytest.mark.browser

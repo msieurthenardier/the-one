@@ -76,7 +76,7 @@ async def _seed(repo: MCPSourceRepository, sid: str, *, secrets=None, config=Non
     await repo.create(src)
 
 
-# ── Reset connection endpoint ───────────────────────────────────────────
+# ── The Sign out endpoint (DELETE .../connection) ───────────────────────
 
 
 async def test_reset_connection_strips_oauth_keys(client_and_repo) -> None:
@@ -463,12 +463,8 @@ async def test_phase_0_oauth_fall_through_preserves_phase_b(client_and_repo) -> 
     assert stored.config["_cache"]["auth_posture"] == "oauth"
 
 
-async def test_phase_0_cached_hint_skips_probe(client_and_repo) -> None:
-    """Second call: `_cache.auth_posture == "no_auth"` already persisted,
-    so the probe is NOT invoked — connect-and-list happens directly.
-
-    Asserts the probe-stub was called exactly once across two calls.
-    """
+async def test_phase_0_probes_again_despite_a_stored_posture(client_and_repo) -> None:
+    """Sortie 36, DD4: a stored ``auth_posture == "no_auth"`` does not skip the probe."""
     client, repo = client_and_repo
     await _seed(repo, "src-phase0-3")  # no creds, no cache
 
@@ -528,10 +524,9 @@ async def test_phase_0_cached_hint_skips_probe(client_and_repo) -> None:
         assert resp1.json()["status"] == "ok"
         assert probe_calls["n"] == 1
 
-        # Second call: cached hint reads, probe SKIPPED.
         resp2 = await client.post("/api/mcp-sources/src-phase0-3/test/connect")
         assert resp2.json()["status"] == "ok"
-        assert probe_calls["n"] == 1, "Probe must not run when _cache.auth_posture is set"
+        assert probe_calls["n"] == 2
 
 
 async def test_phase_0_disconnect_warning_quiet_on_no_auth_path(client_and_repo, caplog) -> None:

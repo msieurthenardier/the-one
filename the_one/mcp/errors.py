@@ -12,14 +12,6 @@ class MCPClientError(Exception):
     """Base for all MCPClient-raised errors."""
 
 
-TOKEN_FAILURE_MARKERS: tuple[str, str] = ("did not respond", "cancelled during initialize")
-"""The two phrases Test connection (``api.py``) matches, case-insensitively, in an
-``MCPConnectionError`` message to decide that stored OAuth tokens are stale.
-``client.py`` builds its initialize-timeout and cross-task-cancel messages from
-these constants and ``api.py`` imports them, so the contract is structural
-(Mission 29 Flight 2, DD5)."""
-
-
 def _supported_range() -> str:
     from mcp.types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
 

@@ -31,8 +31,8 @@ ALLOWANCE: dict[str, int] = {
     "interfaces/web/api.py": 4866,
     # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029-4041 (M41); 4049, 4084, 4114, 4115 (F3).
     "interfaces/web/app.py": 4115,
-    # Every repository. 4170 (S20); 4098 (M38); 4116 (S29 L2); 4119 (M41); 4127 (M41 F3: 0429).
-    "db/repositories.py": 4127,
+    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36: merge_cache compares first).
+    "db/repositories.py": 4133,
     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2); 3508 (M41 L2: v64).
     "db/schema.py": 3508,
     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).

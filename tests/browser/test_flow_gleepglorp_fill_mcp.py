@@ -211,7 +211,7 @@ def test_the_editor_seam_swaps_types_keeps_rows_and_never_saves_tests_or_opens_a
     rows = _rows(page)
     assert [(r["key"], r["sensitive"]) for r in rows] == [("Accept", False), ("API_KEY", True)]
     assert len(_kv_rows(page).all()) == 2
-    # Nothing was sent: no write, no Test, no popup.
+    # Nothing was sent: no write, no connection check, no popup.
     for method in ("POST", "PUT"):
         assert _count(page, method, "/api/mcp-sources") == 0
     assert _count(page, "POST", "/api/mcp-sources/test/connect") == 0

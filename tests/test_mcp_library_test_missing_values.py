@@ -249,7 +249,7 @@ async def test_a_stdio_source_with_a_blank_env_value_takes_no_special_path(clien
     )
     seen: list = []
 
-    async def fake_stdio(source, source_id, repo_, *, record_era=True, cache_write="shared"):
+    async def fake_stdio(source, source_id, repo_, *, check, cache_write="shared"):
         seen.append(cache_write)
         return {"status": "ok", "tools": [], "capabilities": {}}
 

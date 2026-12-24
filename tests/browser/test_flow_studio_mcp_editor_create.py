@@ -20,6 +20,7 @@ from browser._mcp_editor import (
     _kv_val,
     _list_sources,
     _seed_mcp_source,
+    _stub_stored_check,
 )
 from playwright.sync_api import Page, expect
 
@@ -308,17 +309,15 @@ def test_save_with_empty_kv_key_row_silently_skips(app_clean: str, page: Page) -
     assert "" not in sources[0].get("secrets", {})
 
 
-# ── Item 3: auto-run Refresh on create-form Save success ─────────────────
+# ── A create connects by itself ──────────────────────────────────────────
 
 
 @pytest.mark.browser
-def test_create_streamable_http_auto_runs_refresh(app_clean: str, page: Page) -> None:
-    """After Save on the create form for a streamable-http source, the
-    Refresh-connection code path fires automatically — operator does NOT
-    need to click Refresh manually.
+def test_create_streamable_http_connects(app_clean: str, page: Page) -> None:
+    """After Create on a remote server the connection check runs with no click.
 
     Stubs /test/connect to return ok with one tool. Verifies the Tools
-    section populates without any explicit Refresh click after Save.
+    section populates without any click after Create.
     """
     # Stub /test/connect for any source id (we don't know the id pre-create).
     stub_payload = {
@@ -357,29 +356,21 @@ def test_create_streamable_http_auto_runs_refresh(app_clean: str, page: Page) ->
     # Post-Save → editor re-renders in edit mode (Danger Zone visible).
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
 
-    # Auto-run Refresh fires immediately: tools list populates without
-    # operator clicking Refresh.
+    # The check runs at once: the tools list populates without a click.
     expect(page.locator('[data-testid="mcp-tools-list"]')).to_be_visible(timeout=8000)
     expect(
         page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
     ).to_have_count(1)
-    expect(page.locator('[data-testid="mcp-test-status"]')).to_be_hidden()
+    expect(page.locator('[data-testid="mcp-connection-result"]')).to_be_hidden()
 
 
 @pytest.mark.browser
-def test_create_streamable_http_auto_run_auth_required_does_not_open_popup(
+def test_create_that_needs_a_sign_in_opens_no_popup_until_reconnect(
     app_clean: str, page: Page
 ) -> None:
-    """When the auto-run after Save returns auth_required, the UI must
-    surface a "Sign in" consent button instead of opening the OAuth
-    popup automatically — the Save click's user-gesture context is lost
-    by the time auth_required surfaces, and popup blockers reject popups
-    not driven by direct interaction.
-
-    Spies on window.open to assert it is NOT called by the auto-run
-    code path. Asserts the consent affordance (a button with
-    data-testid="mcp-consent-btn") renders into the status panel.
-    """
+    """When the check after a create answers auth_required, the line says so and no popup
+    opens: the Create click's user gesture is lost by then, and popup blockers reject
+    popups not driven by direct interaction."""
     stub_payload = {
         "status": "auth_required",
         "consent_url": "https://example.com/oauth/authorize?fake=1",
@@ -405,6 +396,7 @@ def test_create_streamable_http_auto_run_auth_required_does_not_open_popup(
         "window.__origOpen = orig; }"
     )
 
+    _stub_stored_check(page, app_clean, "auth_required")
     page.locator('[data-field="name"]').fill("auto-auth-required")
     page.locator('[data-field="type"]').select_option("streamable-http")
     page.locator('[data-field="url"]').fill("https://example.com/mcp")
@@ -413,31 +405,31 @@ def test_create_streamable_http_auto_run_auth_required_does_not_open_popup(
     # Editor enters edit mode.
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
 
-    # Consent affordance surfaces.
-    consent_btn = page.locator('[data-testid="mcp-consent-btn"]')
-    expect(consent_btn).to_be_visible(timeout=8000)
-    expect(consent_btn).to_have_text("Sign in")
+    expect(page.locator('[data-testid="mcp-connection-status"]')).to_have_attribute(
+        "data-mcp-state", "signin", timeout=8000
+    )
 
-    # window.open was NOT called by the auto-run path.
+    # window.open was NOT called by the check.
     popup_count = page.evaluate("() => window.__popupOpens")
-    assert popup_count == 0, f"auto-run must not open popup; got {popup_count}"
+    assert popup_count == 0, f"the check after a create opened a popup; got {popup_count}"
 
-    # Sortie 04: clicking "Sign in" is the user gesture; it shows the link block
-    # (the stubbed window.open returns null, which is not an error) and tries
-    # window.open exactly once.
-    consent_btn.click()
+    # Clicking Reconnect is the user gesture; it shows the link block (the stubbed
+    # window.open returns null, which is not an error) and tries window.open exactly once.
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     expect(page.locator('[data-testid="mcp-consent-link-url"]')).to_have_value(
         "https://example.com/oauth/authorize?fake=1", timeout=8000
     )
-    expect(page.locator('[data-testid="mcp-test-status"]')).not_to_contain_text("Popup blocked")
+    expect(page.locator('[data-testid="mcp-connection-result"]')).not_to_contain_text(
+        "Popup blocked"
+    )
     assert page.evaluate("() => window.__popupOpens") == 1
+    expect(page.locator('[data-testid="mcp-consent-link-open"]')).to_be_focused()
 
 
 @pytest.mark.browser
-def test_create_streamable_http_auto_run_error_renders_inline(app_clean: str, page: Page) -> None:
-    """When the auto-run after Save returns an error (bad config / bogus
-    URL / etc.), the error renders inline in the status panel — operator
-    sees what's wrong without clicking Refresh."""
+def test_create_with_a_failing_connection_shows_why(app_clean: str, page: Page) -> None:
+    """When the check after a create fails (bad config, bogus URL), the reason shows under
+    the line without a click."""
     stub_payload = {"status": "error", "error": "transport unreachable"}
 
     def handle_test_connect(route):
@@ -459,40 +451,34 @@ def test_create_streamable_http_auto_run_error_renders_inline(app_clean: str, pa
 
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
 
-    # Error text surfaces in the status panel.
-    expect(page.locator('[data-testid="mcp-test-status"]')).to_contain_text(
+    # Error text surfaces under the line.
+    expect(page.locator('[data-testid="mcp-connection-result"]')).to_contain_text(
         "transport unreachable", timeout=8000
     )
 
 
 @pytest.mark.browser
-def test_create_stdio_does_not_attempt_auto_run(app_clean: str, page: Page) -> None:
-    """F9 L2 D1: stdio sources DO expose the Test button now (post-D1),
-    but the auto-run-on-create code path remains streamable-http-only per
-    studio.js's gate. After save, the editor enters edit mode showing the
-    Refresh button + empty Tools section, but the status panel still
-    reads the empty-state prompt (auto-run did NOT fire — no
-    "Testing connection…" / "✓ Connected" banner)."""
+def test_create_stdio_connects_too(app_clean: str, page: Page) -> None:
+    """A local program is started by its create, as a remote server is reached (sortie 36).
+    The real check: this command does not exist, so the line says so without a click."""
     _nav.goto_settled(page, app_clean, "library/mcp/~new")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_visible(timeout=8000)
 
-    page.locator('[data-field="name"]').fill("stdio-no-auto")
+    page.locator('[data-field="name"]').fill("stdio-auto")
     page.locator('[data-field="type"]').select_option("stdio")
     # F9 L2 vibing: dropdown defaults to `uvx`; switch to Custom… so the
-    # saved command preserves this test's "github-mcp" semantic value.
+    # saved command is this test's own.
     page.locator('[data-field="command-runtime"]').select_option("__custom__")
-    page.locator('[data-field="command"]').fill("github-mcp")
+    page.locator('[data-field="command"]').fill("no-such-mcp-program")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
 
-    # Editor enters edit mode; Refresh button + Tools section render (D1).
     expect(page.locator(".editor-section.danger-zone")).to_be_visible(timeout=8000)
-    expect(page.locator('[data-testid="mcp-test-connection"]')).to_have_count(1)
-    expect(page.locator('[data-testid="mcp-tools-section"]')).to_have_count(1)
-    # Auto-run did NOT fire for stdio: the result area is still hidden, the Tools
-    # section still carries the hint asking the operator to press Test.
-    expect(page.locator('[data-testid="mcp-test-status"]')).to_be_hidden()
-    expect(page.locator(".mcp-tools-empty")).to_contain_text("Press Test")
-    # Tools list stays hidden (no auto-run populated it).
+    expect(page.locator('[data-testid="mcp-connection-status"]')).to_have_attribute(
+        "data-mcp-state", "error", timeout=20000
+    )
+    expect(page.locator('[data-testid="mcp-connection-error"]')).to_be_visible()
+    expect(page.locator('[data-testid="mcp-reconnect-btn"]')).to_be_enabled()
+    expect(page.locator(".mcp-tools-empty")).to_contain_text("Press Reconnect")
     expect(page.locator('[data-testid="mcp-tools-list"]')).to_be_hidden()
 
 
@@ -544,10 +530,10 @@ def test_test_connection_500_response_renders_useful_error(app_clean: str, page:
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(sid)}")
     expect(page.locator('[data-testid="save-mcp-source-btn"]')).to_be_visible(timeout=8000)
 
-    test_btn = page.locator('[data-testid="mcp-test-connection"]')
+    test_btn = page.locator('[data-testid="mcp-reconnect-btn"]')
     test_btn.click()
 
-    status_panel = page.locator('[data-testid="mcp-test-status"]')
+    status_panel = page.locator('[data-testid="mcp-connection-result"]')
     # The .catch handler renders "error block (headline + raw text under Technical details)" — the
     # message must include "Server error 500" (so the operator knows the
     # server side faulted) and NOT "Unexpected token" (the JSON parse
@@ -558,5 +544,5 @@ def test_test_connection_500_response_renders_useful_error(app_clean: str, page:
         f"resp.ok check should prevent JSON parse on HTML body; got: {status_text!r}"
     )
 
-    # Test button is re-enabled (settle() ran on the .catch terminal state).
+    # Reconnect is re-enabled (settle() ran on the .catch terminal state).
     expect(test_btn).not_to_be_disabled()

@@ -13,6 +13,8 @@ import pytest
 from browser import _nav
 from browser._mcp_editor import (
     _LONG_DESC,
+    _RECONNECT,
+    _SIGN_OUT,
     _get_source,
     _info_cache,
     _open_source,
@@ -136,8 +138,7 @@ def test_server_info_section_repaints_after_refresh(app_clean: str, page: Page) 
 
     Seeds a source with no cache, so the first Refresh exercises the
     insert-above-Tools path and the second exercises the replace path.
-    /test/connect and the success-handler's per-id GET refetch are stubbed
-    (same pattern as test_reset_button_reappears_after_post_oauth_refresh);
+    /test/connect and the success-handler's per-id GET refetch are stubbed;
     the GET serves whatever version the "server" currently reports. Initial
     mount reads the LIST endpoint, so the per-id stub only answers the
     post-refresh refetch.
@@ -181,7 +182,7 @@ def test_server_info_section_repaints_after_refresh(app_clean: str, page: Page) 
     page.route(f"**/api/mcp-sources/{sid}/test/connect", handle_test_connect)
 
     _nav.goto_settled(page, app_clean, f"library/mcp/{_nav.seg(sid)}")
-    refresh_btn = page.locator('[data-testid="mcp-test-connection"]')
+    refresh_btn = page.locator(_RECONNECT)
     expect(refresh_btn).to_be_visible(timeout=8000)
     section = page.locator('[data-testid="mcp-server-info-section"]')
     expect(section).to_be_hidden()
@@ -363,10 +364,10 @@ def test_server_section_rejects_unsafe_website_and_icon_text_only(
 
 
 @pytest.mark.browser
-def test_test_updates_server_section_in_place_and_keeps_open_state(
+def test_reconnect_updates_server_section_in_place_and_keeps_open_state(
     app_clean: str, page: Page
 ) -> None:
-    """Squawk 0102 without replacing the node: after a Test the Server section and an open
+    """Squawk 0102 without replacing the node: after a Reconnect the Server section and an open
     Instructions disclosure and an open tool panel are the same elements, still open."""
     cache = _info_cache(instructions="Be kind.")
     sid = _open_with_cache(page, app_clean, cache, "inplace-info")
@@ -401,7 +402,7 @@ def test_test_updates_server_section_in_place_and_keeps_open_state(
         }"""
     )
     reported["version"] = "1.5.0"
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator(_RECONNECT).click()
     expect(page.locator('[data-testid="mcp-server-version"] dd')).to_have_text(
         "1.5.0", timeout=6000
     )
@@ -418,18 +419,20 @@ def test_test_updates_server_section_in_place_and_keeps_open_state(
 
 
 @pytest.mark.browser
-def test_forget_hides_server_section_and_tools_show_hint(app_clean: str, page: Page) -> None:
-    """Reset or Forget empties the tools list (the hint returns) and hides the Server section."""
-    sid = _open_with_cache(page, app_clean, _info_cache(), "forget-info")
-    assert sid
+def test_sign_out_hides_server_section_and_tools_show_hint(app_clean: str, page: Page) -> None:
+    """Sign out empties the tools list (the hint returns) and hides the Server section."""
+    sid = _seed_state(
+        app_clean, "sign-out-info", cache=_info_cache(), secrets={"access_token": "tok"}
+    )
+    _open_source(page, app_clean, sid)
     expect(page.locator(_SRV)).to_be_visible()
-    forget = page.locator('[data-testid="forget-mcp-connection-btn"]')
-    forget.click()
-    forget.click()
+    sign_out = page.locator(_SIGN_OUT)
+    sign_out.click()
+    sign_out.click()
     expect(page.locator(_SRV)).to_be_hidden(timeout=6000)
     expect(page.locator('[data-testid="mcp-tools-list"]')).to_be_hidden()
     expect(page.locator('[data-testid="mcp-tools-section"]')).to_contain_text(
-        "Press Test to load this server's tools."
+        "Press Reconnect to load this server's tools."
     )
 
 
@@ -438,8 +441,7 @@ def test_forget_hides_server_section_and_tools_show_hint(app_clean: str, page: P
 _NOTE = '[data-testid="mcp-server-protocol-fallback"]'
 _NOTE_TEXT = (
     "This server did not answer the newer-protocol check in time, so this connection uses "
-    "an older protocol and may offer fewer tools. Press Test again once the server has "
-    "started."
+    "an older protocol and may offer fewer tools. Press Reconnect once the server has started."
 )
 
 
@@ -493,8 +495,8 @@ def test_protocol_fallback_note_is_hidden(app_clean: str, page: Page, cache_kw: 
 
 @pytest.mark.browser
 def test_protocol_fallback_note_follows_the_record_in_place(app_clean: str, page: Page) -> None:
-    """AC6: Forget hides it with the section; a Test whose refetched record has no key hides
-    it, one with the key shows it; the section element is never replaced."""
+    """AC6: a check whose refetched record has no key hides it, one with the key shows it, and
+    an emptied record hides it with the section; the section element is never replaced."""
     with_key = _info_cache(protocol_version="2025-06-18", protocol_fallback="no_answer")
     without = _info_cache(protocol_version="2026-07-28")
     sid = _open_with_cache(page, app_clean, with_key, "note-follow")
@@ -521,7 +523,7 @@ def test_protocol_fallback_note_follows_the_record_in_place(app_clean: str, page
     page.evaluate(
         "() => { window.__srv = document.querySelector('[data-testid=\"mcp-server-info-section\"]'); }"
     )
-    test_btn = page.locator('[data-testid="mcp-test-connection"]')
+    test_btn = page.locator(_RECONNECT)
     test_btn.click()
     expect(page.locator(_NOTE)).to_be_hidden(timeout=6000)
     expect(page.locator('[data-testid="mcp-server-protocol"] dd')).to_have_text("2026-07-28")
@@ -530,10 +532,8 @@ def test_protocol_fallback_note_follows_the_record_in_place(app_clean: str, page
     test_btn.click()
     expect(page.locator(_NOTE)).to_be_visible(timeout=6000)
     expect(test_btn).not_to_be_disabled(timeout=6000)
-    served["cache"] = {}  # what the server holds once the Forget has dropped the record
-    forget = page.locator('[data-testid="forget-mcp-connection-btn"]')
-    forget.click()
-    forget.click()
+    served["cache"] = {}  # what the server holds once the record was dropped
+    test_btn.click()
     expect(page.locator(_SRV)).to_be_hidden(timeout=6000)
     expect(page.locator(_NOTE)).to_be_hidden()
     assert page.evaluate(

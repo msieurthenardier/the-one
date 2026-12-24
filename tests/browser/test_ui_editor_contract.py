@@ -895,45 +895,18 @@ def test_error_row_empty_marker_follows_set_error(engine_page: Page, variant: st
 
 
 @pytest.mark.parametrize("variant", ROW_VARIANTS)
-def test_set_test_state_holds_across_dirty_and_busy_and_relabels(
-    engine_page: Page, variant: str
-) -> None:
+def test_busy_disables_test_and_dirty_does_not(engine_page: Page, variant: str) -> None:
     page = engine_page
     load_harness(page)
     _row(page, variant, "", "alert")
-    t = "() => [__s.testButton.disabled, __s.testButton.textContent, __s.testButton.querySelectorAll('svg').length]"
-    assert page.evaluate(t) == [False, "Test", 1]
-    page.evaluate("() => __s.setTestState({disabled: true, label: 'Waiting for sign-in'})")
-    assert page.evaluate(t) == [True, "Waiting for sign-in", 1]
+    t = "() => __s.testButton.disabled"
+    assert page.evaluate(t) is False
     page.evaluate("() => __s.setDirty(true)")
-    assert page.evaluate(t)[0] is True
-    page.evaluate("() => __s.setDirty(false)")
-    assert page.evaluate(t)[0] is True
+    assert page.evaluate(t) is False
     page.evaluate("() => __s.setBusy(true)")
-    assert page.evaluate(t)[0] is True
+    assert page.evaluate(t) is True
     page.evaluate("() => __s.setBusy(false)")
-    assert page.evaluate(t) == [True, "Waiting for sign-in", 1]
-    page.evaluate("() => __s.setTestState({disabled: false, label: null})")
-    assert page.evaluate(t) == [False, "Test", 1]
-    # Busy still disables Test on its own when nothing is held.
-    page.evaluate("() => __s.setBusy(true)")
-    assert page.evaluate(t)[0] is True
-    page.evaluate("() => __s.setBusy(false)")
-    # A label alone relabels without holding.
-    page.evaluate("() => __s.setTestState({label: 'Retest'})")
-    assert page.evaluate(t) == [False, "Retest", 1]
-    page.evaluate("() => __s.setTestState({})")
-    assert page.evaluate(t)[1] == "Test"
-
-
-def test_set_test_state_is_a_no_op_without_a_test_action(engine_page: Page) -> None:
-    load_harness(engine_page)
-    out = engine_page.evaluate(
-        "() => { const s = App.ui.editorShell({title: 'T', actions: {save: {}}}); "
-        "try { s.setTestState({disabled: true, label: 'x'}); return [s.testButton, 'ok']; } "
-        "catch (e) { return [null, e.message]; } }"
-    )
-    assert out == [None, "ok"]
+    assert page.evaluate(t) is False
 
 
 def test_danger_zone_accessible_name_equals_the_visible_label(engine_page: Page) -> None:

@@ -97,14 +97,15 @@
   .area-studio .tool-override-field { margin-bottom: 8px; }
   .area-studio .tools-categories-list .loading { font-size: var(--font-size-body-sm); color: var(--fg-secondary); padding: 4px 8px; }
 
-  /* === MCP source-editor: Test connection + Tools section (F6.5 L3+L4) === */
-  /* M31 F5 L08b: the Connection section's tail: the status line (App.ui.status) with
-     Reset connection / Forget tools list beside it, then the Test result area directly
-     after the row. The area is empty and hidden at rest and after a success. */
+  /* === MCP source-editor: the connection line + Tools section (F6.5 L3+L4) === */
+  /* M31 F5 L08b, sortie 36: the Connection section's tail: the status line (App.ui.status)
+     with Reconnect, its note and Sign out beside it (the row wraps in a narrow
+     window), then the result area directly after the row. The area is empty and hidden at
+     rest and after a success. */
   .area-studio .mcp-connection-state { margin-top: var(--space-3); }
   .area-studio .mcp-connection-status-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .area-studio .mcp-test-result { margin-top: var(--space-2); font-size: var(--font-size-body); color: var(--fg-secondary); }
-  .area-studio .mcp-test-note { margin: 6px 0 0; font-size: var(--font-size-body-sm); color: var(--fg-secondary); }
+  .area-studio .mcp-reconnect-note { font-size: var(--font-size-body-sm); color: var(--fg-secondary); }
+  .area-studio .mcp-connection-result { margin-top: var(--space-2); font-size: var(--font-size-body); color: var(--fg-secondary); }
   .area-studio .mcp-tools-empty { margin: 0 0 12px; font-size: var(--font-size-body); color: var(--fg-secondary); }
   .area-studio .mcp-tools-error { color: var(--status-danger); font-weight: 600; font-size: var(--font-size-body-sm); }
   .area-studio .mcp-error-details { margin-top: 6px; font-weight: 400; color: var(--fg-secondary); font-size: var(--font-size-body-sm); }

@@ -1,0 +1,1406 @@
+diff --git a/the_one/db/encryption_corpora.py b/the_one/db/encryption_corpora.py
+index 4d4a2d70..43a6fff7 100644
+--- a/the_one/db/encryption_corpora.py
++++ b/the_one/db/encryption_corpora.py
+@@ -187,8 +187,9 @@ def count_items_with_secrets(c: Corpora) -> int:
+     )
+ 
+ 
+-# Keys of an OAuth blob that are not secret (a token's type and scopes, the public client id).
+-_PUBLIC_BLOB_KEYS = frozenset({"token_type", "scope", "scopes"})
++# Keys of an OAuth blob that are not secret (a token's type and scopes, its issuer's address,
++# the public client id).
++_PUBLIC_BLOB_KEYS = frozenset({"token_type", "scope", "scopes", "bound_issuer", "bound_client_id"})
+ 
+ 
+ def _blob_strings(value: Any, *, parent: str | None = None) -> list[str]:
+diff --git a/the_one/db/repositories.py b/the_one/db/repositories.py
+index 57f043a8..34a3fa7c 100644
+--- a/the_one/db/repositories.py
++++ b/the_one/db/repositories.py
+@@ -1516,22 +1516,27 @@ class MCPSourceRepository:
+         source_id: str,
+         fields: dict[str, Any],
+         delete: Iterable[str] = (),
+-    ) -> None:
++        *,
++        expect: Callable[[MCPSource], bool] | None = None,
++    ) -> bool:
+         """Merge ``fields`` into ``config["_cache"]``, then drop the keys in ``delete``.
+ 
+         Config-only write: no other column and not ``updated_at`` changes (nothing reads
+         it for MCP sources, and a connection check is not an edit). A ``None`` value in
+         ``fields`` is stored as null, never treated as a delete. The read and the write
+-        share one write transaction. Raises ``KeyError`` for an unknown id.
++        share one write transaction. Raises ``KeyError`` for an unknown id. With ``expect``
++        (sync, sees the stored row) a false answer writes nothing and returns ``False``.
+         """
+         async with write_transaction(self.conn):
+             async with self.conn.execute(
+-                "SELECT config FROM mcp_sources WHERE id = ?", (source_id,)
++                "SELECT * FROM mcp_sources WHERE id = ?", (source_id,)
+             ) as cur:
+                 row = await cur.fetchone()
+             if row is None:
+                 raise KeyError(f"MCP source not found: {source_id}")
+-            config = json.loads(row[0]) if row[0] else {}
++            if expect is not None and not expect(self._row_to_model(row)):
++                return False
++            config = json.loads(row["config"]) if row["config"] else {}
+             cache = {**(config.get("_cache") or {}), **fields}
+             for key in delete:
+                 cache.pop(key, None)
+@@ -1539,6 +1544,7 @@ class MCPSourceRepository:
+             await self.conn.execute(
+                 "UPDATE mcp_sources SET config=? WHERE id=?", (json.dumps(config), source_id)
+             )
++        return True
+ 
+     async def delete(self, source_id: str) -> None:
+         async with self.conn.execute("SELECT 1 FROM mcp_sources WHERE id = ?", (source_id,)) as cur:
+diff --git a/the_one/gleepglorp/kinds/mcp_server.py b/the_one/gleepglorp/kinds/mcp_server.py
+index f1dcf8f7..38708a00 100644
+--- a/the_one/gleepglorp/kinds/mcp_server.py
++++ b/the_one/gleepglorp/kinds/mcp_server.py
+@@ -510,10 +510,8 @@ fill_extras = id_fill_extras(card_extras, stale_fn=fill_stale)
+ # --- warnings -----------------------------------------------------------------------------
+ 
+ 
+-WARN_URL = (
+-    "This server holds saved sign-in details or Sensitive headers. They will be sent to the "
+-    "new address."
+-)
++# Not the sign-in: a changed address drops it (mcp/service.py, sortie 36 DD7).
++WARN_URL = "This server holds Sensitive headers. They will be sent to the new address."
+ WARN_COMMAND = "This server has Sensitive environment values. The new command will receive them."
+ WARN_DOWNLOAD = (
+     "The first run downloads the package. If Test fails, you may need to allow network in the "
+@@ -543,9 +541,8 @@ async def warnings(
+     if source is None:
+         return out
+     held = {k for k in source.secrets if k not in OAUTH_MANAGED_SECRET_KEYS}
+-    signed_in = any(k in source.secrets for k in OAUTH_MANAGED_SECRET_KEYS)
+     cfg = source.config or {}
+-    if "url" in changes and changes["url"] != cfg.get("url") and (held or signed_in):
++    if "url" in changes and changes["url"] != cfg.get("url") and held:
+         out.append(WARN_URL)
+     if source.type == "stdio" and held:
+         if ("command" in changes and changes["command"] != cfg.get("command")) or (
+diff --git a/the_one/interfaces/web/api.py b/the_one/interfaces/web/api.py
+index bdeb85f9..fb820e6d 100644
+--- a/the_one/interfaces/web/api.py
++++ b/the_one/interfaces/web/api.py
+@@ -3529,14 +3529,12 @@ async def oauth_start(request: Request) -> dict[str, Any]:
+     ``auth_resolved`` and resumes the paused turn once; on failure it
+     broadcasts the only ``auth_failed``. Both reach the chat UI via WebSocket.
+ 
+-    Architectural debt (carried to F6, see flight log A17): the pool eviction
+-    is required because the F4 warm cache hands out pre-provider ``MCPClient``
+-    instances. A cleaner design (F6) attaches the provider lazily inside
+-    the agent's tool dispatch path so pool entries don't need busting.
++    The pool eviction is required: the pool hands out clients with the old provider.
+     """
+     from the_one.interfaces.web.mcp_oauth_flow import start_chat_sign_in
+     from the_one.mcp._pool import _evict_all_for_source
+     from the_one.mcp.oauth import build_oauth_provider_for_source
++    from the_one.mcp.oauth.sign_ins import sign_in_number
+ 
+     data = await _read_json(request)
+     source_id = data.get("source_id")
+@@ -3550,6 +3548,7 @@ async def oauth_start(request: Request) -> dict[str, Any]:
+         )
+ 
+     repo = await _mcp_repo()
++    number = sign_in_number(source_id)  # before the read (sign_ins.py, "Ordering")
+     try:
+         source = await repo.get(source_id)
+     except KeyError:
+@@ -3567,6 +3566,7 @@ async def oauth_start(request: Request) -> dict[str, Any]:
+         source_id=source_id,
+         tool_call_id=tool_call_id,
+         resource_metadata_url=resource_metadata_url,
++        sign_in_number=number,
+     )
+ 
+     # Bust the F4 pool cache so the next ``acquire`` reconstructs MCPClient
+diff --git a/the_one/interfaces/web/mcp_connection_api.py b/the_one/interfaces/web/mcp_connection_api.py
+index 7d3dc8b3..8b047128 100644
+--- a/the_one/interfaces/web/mcp_connection_api.py
++++ b/the_one/interfaces/web/mcp_connection_api.py
+@@ -20,9 +20,19 @@ from typing import TYPE_CHECKING, Any, Literal
+ from fastapi import APIRouter, HTTPException, Request
+ 
+ from the_one.db.models import MCPSource
++from the_one.interfaces.web.mcp_connection_check import (
++    SUPERSEDED,
++    ConnectionCheck,
++    SupersededError,
++    list_and_store,
++    save_cache,
++)
+ from the_one.interfaces.web.mcp_connection_flow import _test_mcp_connection_inner
+ from the_one.mcp._era import forget_era
+-from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS as _OAUTH_MANAGED_SECRET_KEYS
++from the_one.mcp.oauth.sign_ins import end_pending, raise_number
++from the_one.mcp.oauth.storage import without_sign_in
++from the_one.mcp.service import config_without_cache
++from the_one.self_configuration.constants import is_surface_row
+ 
+ if TYPE_CHECKING:
+     from the_one.db.repositories import MCPSourceRepository
+@@ -44,44 +54,39 @@ router = APIRouter()
+ 
+ @router.delete("/mcp-sources/{source_id}/connection")
+ async def reset_mcp_connection(source_id: str) -> dict[str, str]:
+-    """Clear OAuth tokens + tools cache for a streamable-http MCP source.
+-
+-    F9 L1 (vibing) — operator-facing affordance for "this connection is
+-    in a weird state, start over from a fresh login". Strips every key
+-    in ``OAUTH_MANAGED_SECRET_KEYS`` from ``source.secrets`` (access_token,
+-    refresh_token, token_expires_at, token_type, scope, dcr_credentials),
+-    drops ``source.config["_cache"]`` if present, evicts the F4 pool so
+-    the next acquire reconstructs a fresh client, and persists the result.
+-    Returns ``{"status": "ok"}`` on success.
+-
+-    On the next /test/connect, since both ``access_token`` and
+-    ``dcr_credentials`` are gone, the endpoint skips Phase A and runs
+-    Phase B's full DCR + consent + token-exchange flow — a fresh
+-    OAuth session, not a silent token rotation.
+-
+-    Idempotent: calling on a source that already lacks OAuth state and
+-    cache is a no-op (zero keys to strip; ``repo.update`` writes the
+-    unchanged shape; eviction is idempotent on no-match).
+-
+-    Out-of-scope: stdio sources have no OAuth state; calling on a stdio
+-    source is harmless (zero keys match). The editor's Forget tools list button
+-    uses this route for a local-command source with a stored tools list (the
+-    cache, per-agent tool lists and remembered protocol are dropped).
++    """Sign out of an MCP server and forget what it said.
++
++    Drops every key in ``OAUTH_MANAGED_SECRET_KEYS`` and ``config["_cache"]`` from the row
++    as stored at this instant, so a save that lands meanwhile is kept. The sign-in number
++    is raised in the same transaction: a sign-in or a renewal still running can store
++    nothing afterwards (sortie 36, DD7). Then the pending sign-ins fail, the open
++    connections close, and the per-agent tool lists and the remembered protocol go.
++
++    The next check runs a fresh sign-in (client registration, consent, token exchange).
++    Idempotent. A stdio source has no sign-in; for one, only the tools list and the
++    remembered protocol go (the editor's Forget tools list button).
+     """
+     from the_one.mcp._pool import _evict_all_for_source
+ 
++    async def committing(_conn: Any) -> None:
++        raise_number(source_id)
++
+     repo = await _api._mcp_repo()
+     try:
+-        source = await repo.get(source_id)
++        await repo.update_in_txn(
++            source_id,
++            lambda row: row.model_copy(
++                update={
++                    "secrets": without_sign_in(row.secrets),
++                    "config": config_without_cache(row),
++                }
++            ),
++            on_commit=committing,
++        )
+     except KeyError:
+-        raise HTTPException(status_code=404, detail=f"MCP source not found: {source_id}")
+-
+-    new_secrets = {k: v for k, v in source.secrets.items() if k not in _OAUTH_MANAGED_SECRET_KEYS}
+-    new_config = dict(source.config or {})
+-    new_config.pop("_cache", None)
+-    updated_source = source.model_copy(update={"secrets": new_secrets, "config": new_config})
++        raise HTTPException(status_code=404, detail=f"MCP source not found: {source_id}") from None
++    end_pending(source_id)
+     await _evict_all_for_source(source_id)
+-    await repo.update(updated_source)
+     await _api._drop_source_agent_tool_cache(repo, source_id)
+     forget_era(source_id)
+     return {"status": "ok"}
+@@ -92,17 +97,13 @@ async def reset_mcp_connection(source_id: str) -> dict[str, str]:
+ _SIGNIN_REQUIRED: Any = object()
+ 
+ 
+-async def _persist_oauth_posture(repo: MCPSourceRepository, source_id: str) -> None:
++async def _persist_oauth_posture(check: ConnectionCheck) -> None:
+     """Persist ``_cache.auth_posture = "oauth"`` (best-effort).
+ 
+     Shared by Phase 0's probe-``oauth`` branch and DD9's fall-through when the
+     SDK path hits a 401, so a Phase B failure still leaves a definitive signal
+     for the pool worker.
+     """
+-    try:
+-        await repo.merge_cache(source_id, {"auth_posture": "oauth"})
+-    except Exception:
+-        # Best-effort; falling through to Phase B regardless.
+-        pass
++    await save_cache(check.repo, check.source_id, check, {"auth_posture": "oauth"})
+ 
+ 
+diff --git a/the_one/interfaces/web/mcp_connection_check.py b/the_one/interfaces/web/mcp_connection_check.py
+new file mode 100644
+index 00000000..d452c267
+--- /dev/null
++++ b/the_one/interfaces/web/mcp_connection_check.py
+@@ -0,0 +1,133 @@
++"""One run of the MCP connection check, and what it may still write (sortie 36, DD5).
++
++Two checks can overlap: the user saves, and saves again. An answer about old settings must
++not be recorded, and must not clear a newer sign-in. A :class:`ConnectionCheck` remembers the
++row it connected with; each of its writes happens only while the stored row still has the same
++type, configuration (without ``_cache``), operator secrets and sign-in number. The comparison
++and the write share one transaction. The sign-in itself is not compared, because a renewal
++changes it.
++"""
++
++from __future__ import annotations
++
++import logging
++import time
++from collections.abc import Iterable
++from typing import Any
++
++from the_one.db.models import MCPSource
++from the_one.db.repositories import MCPSourceRepository
++from the_one.mcp._era import record_result
++from the_one.mcp.oauth.sign_ins import sign_in_number
++from the_one.mcp.oauth.storage import without_sign_in
++
++logger = logging.getLogger(__name__)
++
++#: The answer of a check whose server was saved, signed out or deleted meanwhile. The page
++#: ignores it; the sentence is for any other caller.
++SUPERSEDED: dict[str, Any] = {
++    "status": "superseded",
++    "error": "This server was changed while it was being checked, so this result was not kept.",
++}
++
++
++class SupersededError(Exception):
++    """The stored row is no longer the one this check connected with."""
++
++
++class SignInReplacedError(Exception):
++    """The refused sign-in is not the stored one any more: a newer one took its place."""
++
++
++def _settings(source: MCPSource) -> tuple[Any, ...]:
++    config = {k: v for k, v in (source.config or {}).items() if k != "_cache"}
++    return source.type, config, without_sign_in(source.secrets or {})
++
++
++class ConnectionCheck:
++    """``source`` is the stored row; ``number`` its sign-in number, taken before the read."""
++
++    def __init__(self, repo: MCPSourceRepository, source: MCPSource, number: int) -> None:
++        self.repo = repo
++        self.source = source
++        self.source_id = source.id
++        self.sign_in_number = number
++        self._settings = _settings(source)
++        # The token storage of the saved-tokens connection, once there is one.
++        self.storage: Any = None
++
++    @classmethod
++    async def start(cls, repo: MCPSourceRepository, source_id: str) -> ConnectionCheck:
++        """Read the row. Raises ``KeyError`` for an unknown id."""
++        number = sign_in_number(source_id)
++        return cls(repo, await repo.get(source_id), number)
++
++    def matches(self, row: MCPSource) -> bool:
++        return (
++            sign_in_number(self.source_id) == self.sign_in_number
++            and _settings(row) == self._settings
++        )
++
++    async def ensure_current(self) -> None:
++        """Raise :class:`SupersededError` unless the stored row still matches."""
++        try:
++            row = await self.repo.get(self.source_id)
++        except KeyError:
++            raise SupersededError from None
++        if not self.matches(row):
++            raise SupersededError
++
++    async def record(self, fields: dict[str, Any], delete: Iterable[str] = ()) -> None:
++        """Merge ``fields`` into ``_cache``, or raise :class:`SupersededError`."""
++        try:
++            written = await self.repo.merge_cache(
++                self.source_id, fields, delete, expect=self.matches
++            )
++        except KeyError:
++            raise SupersededError from None
++        if not written:
++            raise SupersededError
++
++    async def clear_refused_sign_in(self) -> None:
++        """Drop the stored sign-in the server refused.
++
++        When the row holds another access token than the one this check used, somebody
++        signed in or renewed meanwhile and that sign-in stays: :class:`SignInReplacedError`.
++        """
++        used_token = getattr(self.storage, "last_access_token", None)
++        if not isinstance(used_token, str):
++            used_token = self.source.secrets.get("access_token")
++
++        def mutate(row: MCPSource) -> MCPSource:
++            if not self.matches(row):
++                raise SupersededError
++            if row.secrets.get("access_token") not in (None, used_token):
++                raise SignInReplacedError
++            return row.model_copy(update={"secrets": without_sign_in(row.secrets)})
++
++        try:
++            await self.repo.update_in_txn(self.source_id, mutate)
++        except KeyError:
++            raise SupersededError from None
++
++
++async def save_cache(
++    repo: MCPSourceRepository,
++    source_id: str,
++    check: ConnectionCheck | None,
++    fields: dict[str, Any],
++    delete: Iterable[str] = (),
++) -> bool:
++    """Best-effort ``_cache`` write: a database failure is ``False``, never an error answer.
++
++    With ``check`` it is guarded, and :class:`SupersededError` passes through. The agent's
++    own test (``mcp_agent_test.py``) has no check.
++    """
++    try:
++        if check is not None:
++            await check.record(fields, delete)
++        else:
++            await repo.merge_cache(source_id, fields, delete)
++    except SupersededError:
++        raise
++    except Exception:
+diff --git a/the_one/interfaces/web/mcp_connection_flow.py b/the_one/interfaces/web/mcp_connection_flow.py
+index c0d501fb..60956725 100644
+--- a/the_one/interfaces/web/mcp_connection_flow.py
++++ b/the_one/interfaces/web/mcp_connection_flow.py
+@@ -11,19 +11,30 @@ from __future__ import annotations
+ 
+ import asyncio
+ import json
+-import time
++import logging
+ from typing import TYPE_CHECKING, Any, Literal
+ 
+-from fastapi import HTTPException, Request
++from fastapi import Request
+ 
+ from the_one.db.models import MCPSource
++from the_one.interfaces.web.mcp_connection_check import (
++    ConnectionCheck,
++    SignInReplacedError,
++    SupersededError,
++    list_and_store,
++)
++from the_one.mcp._era import forget_era
+ from the_one.mcp._overrides import configured_names, missing_values
++from the_one.mcp.oauth.sign_ins import address_of
+ from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS as _OAUTH_MANAGED_SECRET_KEYS
++from the_one.mcp.oauth.storage import without_sign_in
+ from the_one.secret_mask import MASKED_API_KEY_SENTINEL as _MASKED_API_KEY_SENTINEL
+ 
+ if TYPE_CHECKING:
+     from the_one.db.repositories import MCPSourceRepository
+ 
++logger = logging.getLogger(__name__)
++
+ 
+ class _ApiModule:
+     """Call-time lookup of ``api.py`` names (no import at load: ``api`` imports this module)."""
+@@ -44,6 +55,7 @@ async def _connect_with_tokens(
+     *,
+     record_era: bool,
+     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
++    check: ConnectionCheck | None = None,
+ ) -> dict[str, Any]:
+     """Run :func:`_connect_with_tokens_inner` on its OWN task (sortie 22).
+ 
+@@ -57,7 +69,7 @@ async def _connect_with_tokens(
+     """
+     return await asyncio.ensure_future(
+         _connect_with_tokens_inner(
+-            source, source_id, repo, record_era=record_era, cache_write=cache_write
++            source, source_id, repo, record_era=record_era, cache_write=cache_write, check=check
+         )
+     )
+ 
+@@ -69,6 +81,7 @@ async def _connect_with_tokens_inner(
+     *,
+     record_era: bool,
+     cache_write: Literal["none", "shared", "shared_no_posture"] = "shared",
++    check: ConnectionCheck | None = None,
+ ) -> dict[str, Any]:
+     """Phase A of the Library Test, shared with the per-agent test route (sortie 09 DD6).
+ 
+@@ -85,9 +98,12 @@ async def _connect_with_tokens_inner(
+ 
+     Returns ``{status: "ok", tools, capabilities}``. Errors are RE-RAISED untouched
+     (``MCPAuthRequired``, ``MCPConnectionError``, ``MCPVersionMismatch``) so the
+-    caller decides: the Library Test clears stale tokens and falls through to
++    caller decides: the Library Test clears a refused sign-in and falls through to
+     Phase B; the per-agent route reports them and never touches tokens. The
+     imports stay function-local because tests patch ``the_one.mcp.client.MCPClient``.
++
++    ``check`` (sortie 36; the Library Test only) guards the write and learns the token
++    storage, so a refused sign-in is cleared only while it is still the stored one.
+     """
+     from the_one.mcp.client import MCPClient
+     from the_one.mcp.oauth import build_oauth_provider_for_source
+@@ -101,10 +117,13 @@ async def _connect_with_tokens_inner(
+         resource_metadata_url=None,
+         consent_url_future=None,  # Phase A doesn't kick a flow
+         interactive=False,  # a dead refresh token falls through to Phase B at once
++        **({"sign_in_number": check.sign_in_number} if check is not None else {}),
+     )
++    if check is not None:
++        check.storage = getattr(getattr(provider_a, "context", None), "storage", None)
+     async with MCPClient(
+         source=source,
+         auth_provider=provider_a,
+         fresh_negotiation=True,
+-        record_era=record_era,
++        record_era=False,
+     ) as client:
+diff --git a/the_one/mcp/_era.py b/the_one/mcp/_era.py
+index 8f3dbd4b..ca20df86 100644
+--- a/the_one/mcp/_era.py
++++ b/the_one/mcp/_era.py
+@@ -9,15 +9,16 @@ discover probe that got no answer is remembered only the second time in a row
+ 
+ ``MCPClient.connect`` reads the map through ``era_for`` and passes the result to
+ ``_negotiate.negotiate`` as ``remembered``; ``record_result`` is called from the
+-connect path, and ``forget_era`` from a failed connect, source update, delete, Reset
+-connection and the mid-use failure paths. The map is process-global and unlocked, which is safe only
+-because there is a single asyncio event loop.
+-
+-The "second time in a row" count is over successive successful connects of any
+-client for the source, a Test connection included (a client with ``record_era``
+-false never calls ``record_result``). Two clients connecting at the same moment each
+-count. A failed connect resets the count (``MCPClient.connect`` calls ``forget_era``);
+-a cancelled one does not (it re-raises before that call).
++connect path, and ``forget_era`` from a failed connect, source update, delete, sign-out,
++the start of a connection check and the mid-use failure paths. The map is process-global and
++unlocked, which is safe only because there is a single asyncio event loop.
++
++The "second time in a row" count is over successive successful connects of any client for
++the source (a client with ``record_era`` false never calls ``record_result``). A connection
++check starts the count over, then records its own result once the row took the answer
++(``interfaces/web/mcp_connection_check.py``, sortie 36). Two clients connecting at the same
++moment each count. A failed connect resets the count (``MCPClient.connect`` calls
++``forget_era``); a cancelled one does not (it re-raises before that call).
+ """
+ 
+ from __future__ import annotations
+diff --git a/the_one/mcp/_negotiate.py b/the_one/mcp/_negotiate.py
+index beba2f12..1f223fbb 100644
+--- a/the_one/mcp/_negotiate.py
++++ b/the_one/mcp/_negotiate.py
+@@ -1,11 +1,11 @@
+ """Connect-time protocol negotiation (Mission 29 Flight 2, DD1).
+ 
+ ``negotiate`` replaces the bare ``session.initialize()`` in ``MCPClient.connect``.
+-It re-implements mcp 2.3.0's private SDK function ``negotiate_auto`` on
+-the PUBLIC ``ClientSession`` API (``send_discover`` / ``initialize`` / ``adopt``),
+-so the-one depends on no private SDK module. Branch map (SDK line = the branch in
+-``negotiate_auto`` this mirrors; ``tests/test_mcp_negotiate.py`` names its parity
+-cases after these, and a drift test runs both against the same scripted sessions):
++It re-implements mcp 2.4.0's private SDK function ``negotiate_auto`` on the PUBLIC
++``ClientSession`` API (``send_discover`` / ``initialize`` / ``adopt``), all but its re-raise
++of a network error on discover, so the-one depends on no private SDK module.
++Branch map (SDK line = the branch in ``negotiate_auto`` this mirrors;
++``tests/test_mcp_negotiate.py`` names its parity cases after these, and a drift test runs both against the same scripted sessions):
+ 
+ ==============================  ==============================================
+ this module                     SDK ``negotiate_auto``
+diff --git a/the_one/mcp/_pool.py b/the_one/mcp/_pool.py
+index ee8e3c59..7b5bebc2 100644
+--- a/the_one/mcp/_pool.py
++++ b/the_one/mcp/_pool.py
+@@ -215,6 +215,11 @@ async def _entry_worker(
+     from the_one.agent._context import current_chat_session_id, current_tool_call_id
+     from the_one.mcp.oauth import build_oauth_provider_for_source
+     from the_one.mcp.oauth.handlers import agent_build_csid
++    from the_one.mcp.oauth.sign_ins import sign_in_number
++
++    # Sortie 36: taken before the row is read below, so a sign-out or an address change
++    # from here on makes this connection's token renewal refuse to store anything.
++    number = sign_in_number(source.id)
+ 
+     # Construction must run INSIDE the try: an exception from the resolver, the
+     # OAuth-provider build (DB reads) or MCPClient.__init__ (e.g. a future
+@@ -253,6 +258,7 @@ async def _entry_worker(
+                 source_id=source.id,
+                 tool_call_id=tcid,
+                 interactive=False,
++                sign_in_number=number,
+             )
+         client = MCPClient(source, auth_provider=auth_provider)
+         await client.connect()
+diff --git a/the_one/mcp/_signin_record.py b/the_one/mcp/_signin_record.py
+index d3dcbeb2..8dca5fdb 100644
+--- a/the_one/mcp/_signin_record.py
++++ b/the_one/mcp/_signin_record.py
+@@ -15,7 +15,7 @@ from typing import Any
+ MAX_SSE_EVENT_BYTES = 1024 * 1024
+ """The 1 MiB cap on one server-sent event (Mission 29, DD8).
+ 
+-Equal to the mcp 2.3.0 SDK default (``DEFAULT_MAX_SSE_EVENT_SIZE``) but passed
++Equal to the mcp 2.4.0 SDK default (``DEFAULT_MAX_SSE_EVENT_SIZE``) but passed
+ explicitly to ``streamable_http_client``, so a future SDK default change shows
+ up as a diff here (and in ``tests/test_mcp_transport_timeouts.py``) rather than
+ silently. An oversized event fails the request that was waiting on it with a
+@@ -39,7 +39,7 @@ class AuthRecord:
+     last_resource_metadata: str | None = None
+ 
+ 
+-# ClientSession -> its AuthRecord. 2.3.0's ClientSession defines no __eq__ or
++# ClientSession -> its AuthRecord. 2.4.0's ClientSession defines no __eq__ or
+ # __slots__, so it is hashable and weakly referenceable; MCPClient._session
+ # keeps it alive for the connection's life.
+ _AUTH_RECORDS: "weakref.WeakKeyDictionary[Any, AuthRecord]" = weakref.WeakKeyDictionary()
+diff --git a/the_one/mcp/client.py b/the_one/mcp/client.py
+index 7f4bc39b..1dd9e61a 100644
+--- a/the_one/mcp/client.py
++++ b/the_one/mcp/client.py
+@@ -23,7 +23,7 @@ import httpx2
+ from jsonschema import ValidationError
+ from jsonschema import validate as jsonschema_validate
+ from mcp.client.auth.exceptions import OAuthFlowError, OAuthTokenError
+-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
++from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
+ from mcp.types import (
+     SERVER_INFO_META_KEY,
+     UNSUPPORTED_PROTOCOL_VERSION,
+@@ -44,7 +44,6 @@ from the_one.mcp._signin_record import (
+     saw_401_since,
+ )
+ from the_one.mcp.errors import (
+-    TOKEN_FAILURE_MARKERS,
+     MCPArgumentError,
+     MCPAuthRequired,
+     MCPCallError,
+@@ -72,33 +71,18 @@ _UNSUPPORTED_VERSION_RE = re.compile(r"Unsupported protocol version from the ser
+ # in depth — F2 only mandates _HANDSHAKE_OFFER_VERSION read-at-call-time).
+ _DEFAULT = object()
+ 
+-_SESSION_TERMINATED_MESSAGE = "Session terminated"
+-"""The SDK's synthetic error message for "this session no longer exists".
+-
+-``mcp.client.streamable_http`` (2.x) answers a 404 on a request-carrying POST
+-for which the server HAD issued an ``Mcp-Session-Id`` by fabricating a
+-JSON-RPC ``INVALID_REQUEST`` error with this exact message (built inline in
+-``StreamableHTTPTransport._handle_post_request``) rather than surfacing a
+-transport exception. It means the server has forgotten our session — a DEAD
+-CONNECTION, not a tool that failed. (A 404 with NO session id issued reads
+-``METHOD_NOT_FOUND "Not Found"`` instead; for a stateless server that is its
+-whole connection lifetime, so there is no self-heal there — Mission 29 DD12.3.)
+-Servers reach this state by
+-their own session GC, a restart, or by treating a dropped SSE stream as a client
+-disconnect.
+-
+-Matching on the message is the only signal available: the 404 is swallowed
+-inside the SDK and the accompanying code (32600) is generic.
+-``TestSessionTerminatedRecovery`` in ``tests/test_mcp_client.py`` pins the
+-string against the SDK (by driving a real 404 with a session id set) so a
+-rename in a future SDK release fails loudly here rather than silently
+-reverting the self-heal to the old wedge-until-manual-reset behaviour.
+-"""
+-
+ 
+ def _is_session_terminated(exc: MCPError) -> bool:
+-    """True when ``exc`` is the SDK's synthetic session-is-gone error."""
+-    return getattr(getattr(exc, "error", None), "message", None) == _SESSION_TERMINATED_MESSAGE
++    """True when the server has forgotten our session: a DEAD CONNECTION, not a failed tool.
++
++    mcp 2.4 raises ``SessionNotFoundError`` for every 404 on a request that carried an
++    ``Mcp-Session-Id``, also when the server answers with its own JSON error (whose code
++    and message vary, so neither is matched). Servers reach this state by their own
++    session GC, a restart, or by treating a dropped SSE stream as a client disconnect.
++    A 404 with NO session id is an ordinary error (Mission 29 DD12.3). Pinned against the
++    SDK by ``TestSessionTerminatedRecovery`` in ``tests/test_mcp_client.py``.
++    """
++    return isinstance(exc, SessionNotFoundError)
+ 
+ 
+ _SSE_CAP_PREFIX = "SSE stream failed:"
+@@ -650,14 +634,14 @@ class MCPClient:
+             if auth_required is not None:
+                 raise auth_required from None
+             raise MCPConnectionError(
+-                f"MCP server {TOKEN_FAILURE_MARKERS[0]} within {self.timeout_seconds} "
++                f"MCP server did not respond within {self.timeout_seconds} "
+                 f"seconds during initialize."
+             ) from None
+         except (MCPClientError, NotImplementedError):
+             await self._cleanup_after_failed_connect()
+             raise
+         except asyncio.CancelledError as e:
+-            # DD1: in 2.3.0 an auth-flow failure raised inside the transport's
++            # DD1: in mcp 2.x an auth-flow failure raised inside the transport's
+             # task group can surface as a bare CancelledError; the 401 record
+             # (read BEFORE the session reference is dropped) is the signal.
+             auth_required = self._auth_required_since(auth_rec, 0)
+@@ -680,7 +664,7 @@ class MCPClient:
+             self._transport_stack = None
+             self._session = None
+             raise MCPConnectionError(
+-                f"MCP connect failed: {TOKEN_FAILURE_MARKERS[1]} "
++                f"MCP connect failed: cancelled during initialize "
+                 f"(cross-task cleanup deadlock; original cause likely "
+                 f"transport error or malformed initial response): {e}"
+             ) from e
+@@ -977,7 +961,7 @@ class MCPClient:
+             if isinstance(e, asyncio.CancelledError) and not self._on_owner_task():
+                 raise
+             # Anything else after the request was sent: a 401 as the last
+-            # response still means sign-in (a 2.3.0 auth-flow failure can reach
++            # response still means sign-in (an mcp 2.x auth-flow failure can reach
+             # here as a CancelledError); otherwise propagate unchanged.
+             classified = self._classify_failure(
+                 e, op="list_tools", baseline=baseline, record=auth_rec
+diff --git a/the_one/mcp/errors.py b/the_one/mcp/errors.py
+index d1ab2622..26276542 100644
+--- a/the_one/mcp/errors.py
++++ b/the_one/mcp/errors.py
+@@ -12,14 +12,6 @@ class MCPClientError(Exception):
+     """Base for all MCPClient-raised errors."""
+ 
+ 
+-TOKEN_FAILURE_MARKERS: tuple[str, str] = ("did not respond", "cancelled during initialize")
+-"""The two phrases Test connection (``api.py``) matches, case-insensitively, in an
+-``MCPConnectionError`` message to decide that stored OAuth tokens are stale.
+-``client.py`` builds its initialize-timeout and cross-task-cancel messages from
+-these constants and ``api.py`` imports them, so the contract is structural
+-(Mission 29 Flight 2, DD5)."""
+-
+-
+ def _supported_range() -> str:
+     from mcp.types.version import HANDSHAKE_PROTOCOL_VERSIONS, MODERN_PROTOCOL_VERSIONS
+ 
+diff --git a/the_one/mcp/oauth/__init__.py b/the_one/mcp/oauth/__init__.py
+index 7590e81e..7d6c8a62 100644
+--- a/the_one/mcp/oauth/__init__.py
++++ b/the_one/mcp/oauth/__init__.py
+@@ -14,6 +14,8 @@ the the-one-side adapter layer:
+   - storage: TokenStorage Protocol impl backed by MCPSourceRepository (L2)
+   - provider: ``TheOneOAuthClientProvider``, the SDK provider that seeds the
+     stored token's expiry on load (squawk 0444)
++  - sign_ins: the sign-in number; a sign-out or a changed address raises it, and the
++    storage then refuses writes of sign-ins and renewals started before (sortie 36)
+   - handlers: redirect_handler + callback_handler (L2)
+   - _state: pending-flow registry (L2; ``start_periodic_sweep`` /
+     ``stop_periodic_sweep`` exposed publicly so app.py's lifespan can
+diff --git a/the_one/mcp/oauth/_state.py b/the_one/mcp/oauth/_state.py
+index 2775b688..7cc6b083 100644
+--- a/the_one/mcp/oauth/_state.py
++++ b/the_one/mcp/oauth/_state.py
+@@ -29,6 +29,7 @@ from __future__ import annotations
+ 
+ import asyncio
+ import time
++from collections.abc import Callable
+ from dataclasses import dataclass
+ from typing import Awaitable
+ 
+@@ -150,6 +151,16 @@ def fail(state: str, error: Exception) -> bool:
+     return False
+ 
+ 
++def fail_for_source(source_id: str, make_error: Callable[[], Exception]) -> int:
++    """Fail every pending flow of ``source_id``, each with its own ``make_error()``.
++
++    Used when the server was signed out or moved to another address (sortie 36). The
++    callback route then refuses the code instead of reporting success. Returns the count.
++    """
++    states = [state for state, entry in _pending.items() if entry.source_id == source_id]
++    return sum(fail(state, make_error()) for state in states)
++
++
+ async def _sweep_expired() -> int:
+     """Walk ``_pending`` and remove entries older than ``_TTL_SECONDS``.
+ 
+diff --git a/the_one/mcp/oauth/errors.py b/the_one/mcp/oauth/errors.py
+index e96b57e5..1874a830 100644
+--- a/the_one/mcp/oauth/errors.py
++++ b/the_one/mcp/oauth/errors.py
+@@ -16,6 +16,7 @@ from the_one.mcp.errors import MCPAuthRequired, MCPClientError  # noqa: F401
+ __all__ = [
+     "MCPAuthRequired",
+     "SignInNotAvailable",
++    "SignInSuperseded",
+     "MCPOAuthError",
+     "MCPOAuthDiscoveryError",
+     "MCPOAuthRegistrationError",
+@@ -74,3 +75,17 @@ class SignInNotAvailable(OAuthFlowError):  # noqa: N818  (names the condition; s
+     ``MCPAuthRequired``. A logging filter (``the_one.mcp.oauth._log_filter``)
+     drops the SDK's own "OAuth flow error" record for exactly this class.
+     """
++
++
++class SignInSuperseded(OAuthFlowError):  # noqa: N818  (names the condition; subclass of the SDK's OAuthFlowError)
++    """The server was signed out, changed address or was deleted while a sign-in or a
++    renewal was running, so its result was not stored (sortie 36, DD7).
++
++    Like :class:`SignInNotAvailable`, ``MCPClient`` turns it into ``MCPAuthRequired``.
++    """
++
++    def __init__(self) -> None:
++        super().__init__(
++            "This server was signed out or changed while the sign-in was running, so the "
++            "sign-in was not saved. Sign in again."
++        )
+diff --git a/the_one/mcp/oauth/provider.py b/the_one/mcp/oauth/provider.py
+index 50e12f6f..6c1b492b 100644
+--- a/the_one/mcp/oauth/provider.py
++++ b/the_one/mcp/oauth/provider.py
+@@ -1,11 +1,14 @@
+ """The project's ``OAuthClientProvider``: stored tokens carry their expiry (squawk 0444).
+ 
+-mcp 2.3.0's ``OAuthClientProvider._initialize`` loads the stored tokens but never
+-calls ``context.update_token_expiry``, so ``token_expiry_time`` stays ``None`` and
+-``is_token_valid()`` reads an expired stored token as valid. The SDK's only proactive
+-refresh (``not is_token_valid() and can_refresh_token()``) then never runs: the
+-expired token is sent, the server answers 401, and the 401 branch goes straight to
+-interactive authorization without trying the stored refresh token.
++The SDK's ``OAuthClientProvider._initialize`` loads the stored tokens but never calls
++``context.update_token_expiry``, so ``token_expiry_time`` stays ``None`` and
++``is_token_valid()`` reads an expired stored token as valid.
++
++Why this still exists under mcp 2.4 (sortie 36): 2.4 also renews after a 401, so an
++expired sign-in would recover without it, but only after the expired token was sent. With
++the expiry known, no expired token leaves the app. The renewal itself follows discovery:
++2.4 sends a refresh token only to the issuer it is bound to (``bound_issuer``,
++``bound_client_id``; see ``storage``).
+ 
+ Every connection builds a fresh provider, so every connection starts in that state.
+ ``MCPSourceTokenStorage.get_tokens`` returns a relative ``expires_in`` computed at read
+diff --git a/the_one/mcp/oauth/provider_factory.py b/the_one/mcp/oauth/provider_factory.py
+index 72f13b10..b62bc614 100644
+--- a/the_one/mcp/oauth/provider_factory.py
++++ b/the_one/mcp/oauth/provider_factory.py
+@@ -71,6 +71,7 @@ def build_oauth_provider_for_source(
+     consent_url_future: asyncio.Future[str] | None = None,
+     allow_dcr_bootstrap: bool = False,
+     interactive: bool = True,
++    sign_in_number: int | None = None,
+ ) -> httpx2.Auth | None:
+     """Construct the appropriate OAuthClientProvider for ``source``, or None.
+ 
+@@ -105,6 +106,10 @@ def build_oauth_provider_for_source(
+     token first. Every pool connection and Test connection's saved-tokens phase
+     pass ``False``; ``/api/oauth/start`` and Test connection's Phase B keep
+     the default ``True`` and wait for consent.
++
++    ``sign_in_number`` (sortie 36) is the number the caller took before it read
++    ``source`` (``sign_ins``): a sign-out or a changed address since then makes the
++    storage refuse this provider's writes. Omitted: the number is taken here.
+     """
+     # F6 L3: when no chat session is bound to the current task, no
+     # provider can be constructed — the redirect_handler would have
+@@ -131,7 +136,7 @@ def build_oauth_provider_for_source(
+         consent_url_future=consent_url_future,
+         interactive=interactive,
+     )
+-    storage = MCPSourceTokenStorage(repo, source.id)
++    storage = MCPSourceTokenStorage(repo, source, number=sign_in_number)
+     client_metadata = OAuthClientMetadata(
+         client_name="the-one",
+         redirect_uris=[f"http://127.0.0.1:{settings.port}/api/oauth/callback"],
+diff --git a/the_one/mcp/oauth/sign_ins.py b/the_one/mcp/oauth/sign_ins.py
+new file mode 100644
+index 00000000..d7fa49b8
+--- /dev/null
++++ b/the_one/mcp/oauth/sign_ins.py
+@@ -0,0 +1,44 @@
++"""Which sign-ins may still store something (sortie 36, DD7).
++
++Every MCP server has a **sign-in number**, held in memory. Sign out and a changed type or
++address raise it. A token storage and a connection check remember the number they started
++with; when it has moved on, their late writes are refused, so a sign-in or a renewal that
++was still running can neither undo a save nor sign the user back in.
++
++In memory is enough: one process owns the database, and a sign-in does not outlive it. A
++number is never dropped, so an old storage can never match again.
++
++Ordering: the number is raised inside the write transaction, after the row was written
++(:func:`raise_number` from ``update_in_txn``'s ``on_commit``), and a reader takes the number
++**before** it reads the row. A reader that got the old row therefore always holds the old
++number.
++"""
++
++from __future__ import annotations
++
++from typing import Any
++
++from the_one.mcp.oauth import _state
++from the_one.mcp.oauth.errors import SignInSuperseded
++
++_NUMBERS: dict[str, int] = {}
++
++
++def sign_in_number(source_id: str) -> int:
++    """The server's current sign-in number (0 until the first sign-out or address change)."""
++    return _NUMBERS.get(source_id, 0)
++
++
++def raise_number(source_id: str) -> None:
++    """Refuse every later write of the sign-ins and renewals running now."""
++    _NUMBERS[source_id] = sign_in_number(source_id) + 1
++
++
++def end_pending(source_id: str) -> None:
++    """Fail the sign-ins still waiting for the user, so none is reported as signed in."""
++    _state.fail_for_source(source_id, SignInSuperseded)
++
++
++def address_of(source: Any) -> tuple[str, Any]:
++    """What a sign-in is made for: the server's type and its whole URL."""
++    return source.type, (source.config or {}).get("url")
+diff --git a/the_one/mcp/oauth/storage.py b/the_one/mcp/oauth/storage.py
+index 7d54c1dc..294e7821 100644
+--- a/the_one/mcp/oauth/storage.py
++++ b/the_one/mcp/oauth/storage.py
+@@ -1,26 +1,25 @@
+ """TokenStorage Protocol implementation backed by MCPSourceRepository.
+ 
+-Persists OAuth tokens and DCR client_info into the four named keys of an
+-``MCPSource.secrets`` dict:
++Persists OAuth tokens and DCR client_info into the managed keys of an
++``MCPSource.secrets`` dict (``OAUTH_MANAGED_SECRET_KEYS``):
+ 
+-  - ``access_token``      — str (the bearer token)
+-  - ``refresh_token``     — str | None
+-  - ``token_expires_at``  — float (Unix epoch seconds at issuance + expires_in)
+-  - ``dcr_credentials``   — dict | None (full ``OAuthClientInformationFull``
+-                            JSON)
++  - ``access_token``, ``token_type``, ``refresh_token``, ``scope``
++  - ``token_expires_at``: float (Unix epoch seconds at issuance + expires_in)
++  - ``bound_issuer``, ``bound_client_id``: who issued the tokens, and to which client.
++    mcp 2.4 renews a sign-in only when both are stored (sortie 36).
++  - ``dcr_credentials``: dict (full ``OAuthClientInformationFull`` JSON)
+ 
+ The SDK's ``OAuthToken.expires_in`` is a relative duration (seconds at
+ issuance, NOT a Unix epoch). The storage layer translates between the
+ SDK's relative form and our persisted absolute form via ``time.time()``
+ on read/write.
+ 
+-Race contract (cycle-2 M5): ``set_tokens`` writes are last-writer-wins.
+-Two parallel ``set_tokens`` calls (e.g. from two parallel tool
+-invocations on the same MCP source) both ``repo.update`` the row; the
+-second write clobbers the first. Because both calls typically write the
+-SAME fresh tokens (parallel refresh requests using the same expired
+-access token typically receive the same new tokens from the AS), the
+-race is observable only as wasted writes, not as lost data.
++Race contract: parallel ``set_tokens`` calls for the same sign-in are last-writer-wins.
++A write for a sign-in that is no longer the server's is **refused** (sortie 36, DD7): the
++storage belongs to the type and URL it was built for and to one sign-in number
++(``sign_ins``). When the row was moved to another address or signed out since, it reads
++nothing, and a write raises :class:`SignInSuperseded` and leaves the row as it is. The
++comparison and the write share one transaction, so a save cannot be undone either.
+ """
+ 
+ from __future__ import annotations
+@@ -31,7 +30,23 @@ from typing import Any
+ from mcp.client.auth import TokenStorage
+ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+ 
++from the_one.db.models import MCPSource
+ from the_one.db.repositories import MCPSourceRepository
++from the_one.mcp.oauth.errors import SignInSuperseded
++from the_one.mcp.oauth.sign_ins import address_of, sign_in_number
++
++# The keys one ``set_tokens`` call owns: it replaces them all.
++_TOKEN_KEYS: frozenset[str] = frozenset(
++    {
++        "access_token",
++        "refresh_token",
++        "token_expires_at",
++        "token_type",
++        "scope",
++        "bound_issuer",
++        "bound_client_id",
++    }
++)
+ 
+ # F6.5 L4 (HAT fix): canonical set of secret keys managed exclusively by
+ # MCPSourceTokenStorage. Used by:
+@@ -43,28 +58,24 @@ from the_one.db.repositories import MCPSourceRepository
+ #     string header values with TypeError)
+ #   - editor UI to avoid showing OAuth-managed values as operator-
+ #     editable Custom Headers rows
+-# Keep this constant in sync with every key this module's get_tokens /
+-# set_tokens / get_client_info / set_client_info methods write to secrets.
+-# F6.5 L4 expansion: token_type and scope are also written by set_tokens
+-# (storage.py:96-101) — original frozenset missed them, causing them to
+-# leak into the editor's Custom Headers kv-table after OAuth completes.
+-OAUTH_MANAGED_SECRET_KEYS: frozenset[str] = frozenset(
+-    {
+-        "access_token",
+-        "refresh_token",
+-        "token_expires_at",
+-        "token_type",
+-        "scope",
+-        "dcr_credentials",
+-    }
+-)
++#   - mcp/service.py to drop the sign-in when the server's address changes
++# Keep this constant in sync with every key this module's set_tokens /
++# set_client_info methods write to secrets.
++OAUTH_MANAGED_SECRET_KEYS: frozenset[str] = _TOKEN_KEYS | {"dcr_credentials"}
++
++
++def without_sign_in(secrets: dict[str, Any]) -> dict[str, Any]:
++    """``secrets`` without the sign-in: only what the operator entered."""
++    return {k: v for k, v in secrets.items() if k not in OAUTH_MANAGED_SECRET_KEYS}
+ 
+ 
+ class MCPSourceTokenStorage(TokenStorage):
+     """TokenStorage Protocol impl backed by MCPSourceRepository.
+ 
+-    Reads/writes the four OAuth-managed secrets keys on a single
+-    MCPSource row identified by ``source_id``. Construction is cheap
+-    (no I/O); all I/O happens inside the four async methods. Each
+-    method does one ``repo.get`` then optionally one ``repo.update``.
++    Reads and writes the managed secrets keys of the row ``source`` was read from, for as
++    long as that row keeps ``source``'s address and sign-in number (module docstring).
++    Construction does no I/O.
++
++    ``sign_in_number`` is the number the caller took before it read ``source``; without it
++    the current number is used.
+ 
+diff --git a/the_one/mcp/service.py b/the_one/mcp/service.py
+index 86c408e9..282b0099 100644
+--- a/the_one/mcp/service.py
++++ b/the_one/mcp/service.py
+@@ -40,7 +40,8 @@ from pydantic import ValidationError
+ from the_one.db.models import MCPSource
+ from the_one.db.repositories import AgentMcpToolCacheRepository, MCPSourceRepository
+ from the_one.mcp._era import forget_era
+-from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS
++from the_one.mcp.oauth.sign_ins import address_of, end_pending, raise_number
++from the_one.mcp.oauth.storage import OAUTH_MANAGED_SECRET_KEYS, without_sign_in
+ from the_one.naming import NameRuleError, check_name, name_rule_detail
+ from the_one.secret_mask import looks_masked
+ from the_one.self_configuration.constants import SURFACE_ROW_NAME, is_surface_row
+@@ -79,7 +80,6 @@ SECRET_KEY_SEGMENTS = frozenset(
+ _SECRET_PAIRS = (("api", "key"), ("private", "key"))
+ _CAMEL_SPLIT = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+ 
+-_CACHE_KEYS_DROPPED_ON_SERVER_CHANGE = ("last_check", "auth_posture", "protocol_fallback")
+ _ABSENT = object()
+ 
+ 
+@@ -306,29 +306,59 @@ async def drop_source_agent_tool_cache(mcp_repo: MCPSourceRepository, source_id:
+         logger.warning("could not clear agent tool lists for %r", source_id, exc_info=False)
+ 
+ 
+-def _prune_cache_on_server_change(before: MCPSource, after: MCPSource) -> MCPSource:
+-    """The row may now point at a different server: drop the old server's last check, auth
+-    posture and protocol fallback from ``_cache`` (every other key stays); an emptied
+-    ``_cache`` is removed (absence is the "never checked" state)."""
++def _drop_old_server_state(before: MCPSource, after: MCPSource) -> MCPSource:
++    """The row may now point at a different server: drop what belongs to the old one.
++
++    A changed type or URL (any part of it) drops the sign-in: a token is made for one
++    address and must never reach another (sortie 36, DD7). The headers and keys the user
++    entered stay. A changed type, URL, command or arguments drops the whole ``_cache``
++    (tools, server info, last check, posture); its absence is the "never checked" state.
++    """
++    moved = address_of(after) != address_of(before)
++    if moved:
++        after = after.model_copy(update={"secrets": without_sign_in(after.secrets)})
+     before_cfg = before.config or {}
+     after_cfg = after.config or {}
+-    server_changed = after.type != before.type or after_cfg.get("url") != before_cfg.get("url")
+-    if not server_changed and before.type == after.type == "stdio":
+-        # A local-command server's identity is its command and arguments (squawk 0382);
+-        # env and sandbox are not part of it.
+-        server_changed = after_cfg.get("command") != before_cfg.get("command") or (
+-            after_cfg.get("args") or []
+-        ) != (before_cfg.get("args") or [])
+-    if server_changed and isinstance((after.config or {}).get("_cache"), dict):
+-        kept = {
+-            k: v
+-            for k, v in after.config["_cache"].items()
+-            if k not in _CACHE_KEYS_DROPPED_ON_SERVER_CHANGE
+-        }
+-        new_config = {k: v for k, v in after.config.items() if k != "_cache"}
+-        if kept:
+-            new_config["_cache"] = kept
+-        return after.model_copy(update={"config": new_config})
++    # A local-command server's identity is its command and arguments (squawk 0382);
++    # env and sandbox are not part of it.
++    if (
++        moved
++        or after_cfg.get("command") != before_cfg.get("command")
++        or (after_cfg.get("args") or []) != (before_cfg.get("args") or [])
++    ):
++        return after.model_copy(update={"config": config_without_cache(after)})
++    return after
++
++
++async def _write_row(
++    deps: McpWriteDeps,
++    source_id: str,
++    mutate: Callable[[MCPSource], MCPSource],
++    on_commit: OnCommit | None = None,
++) -> MCPSource:
++    """Run ``mutate`` on the fresh row, drop the old server's state and apply the side
++    effects. The one way a save or an approved change reaches a stored row."""
++    moved = False
++
++    def change(current: MCPSource) -> MCPSource:
++        nonlocal moved
++        after = mutate(current)
++        moved = address_of(after) != address_of(current)
++        return _drop_old_server_state(current, after)
++
++    async def committing(conn: aiosqlite.Connection) -> None:
++        if on_commit is not None:
++            await on_commit(conn)
++        if moved:  # inside the transaction: a late token write can't slip in between
++            raise_number(source_id)
++
++    try:
++        before, after = await deps.repo.update_in_txn(source_id, change, on_commit=committing)
++    except KeyError:
++        raise McpSourceNotFound(source_id) from None
++    if moved:
++        end_pending(source_id)
++    await _after_write(deps, before, after)
+     return after
+ 
+ 
+@@ -473,13 +503,8 @@ async def replace_mcp_source(deps: McpWriteDeps, source_id: str, data: dict[str,
+             raise McpWriteError(422, validation_detail(e)) from None
+         reject_reserved_surface_name(updated)
+         validate_mcp_source_config(updated)
+-        return _prune_cache_on_server_change(existing, updated)
++        return updated
+ 
+-    try:
+-        before, after = await deps.repo.update_in_txn(source_id, mutate)
+-    except KeyError:
+-        raise McpSourceNotFound(source_id) from None
+-    await _after_write(deps, before, after)
+-    return after
++    return await _write_row(deps, source_id, mutate)
+ 
+ 
+diff --git a/tests/test_mcp_client.py b/tests/test_mcp_client.py
+index de434c35..cca6d082 100644
+--- a/tests/test_mcp_client.py
++++ b/tests/test_mcp_client.py
+@@ -21,7 +21,7 @@ import httpx2
+ import pytest
+ from mcp import types as mcp_types
+ from mcp.client.auth.exceptions import OAuthFlowError, OAuthTokenError
+-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
++from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
+ 
+ from the_one.db.models import MCPSource
+ from the_one.mcp import client as client_mod
+diff --git a/tests/test_mcp_connection_reset.py b/tests/test_mcp_connection_reset.py
+index 86e85ef2..3dd55b93 100644
+--- a/tests/test_mcp_connection_reset.py
++++ b/tests/test_mcp_connection_reset.py
+@@ -463,12 +463,8 @@ async def test_phase_0_oauth_fall_through_preserves_phase_b(client_and_repo) ->
+     assert stored.config["_cache"]["auth_posture"] == "oauth"
+ 
+ 
+-async def test_phase_0_cached_hint_skips_probe(client_and_repo) -> None:
+-    """Second call: `_cache.auth_posture == "no_auth"` already persisted,
+-    so the probe is NOT invoked — connect-and-list happens directly.
+-
+-    Asserts the probe-stub was called exactly once across two calls.
+-    """
++async def test_phase_0_probes_again_despite_a_stored_posture(client_and_repo) -> None:
++    """Sortie 36, DD4: a stored ``auth_posture == "no_auth"`` does not skip the probe."""
+     client, repo = client_and_repo
+     await _seed(repo, "src-phase0-3")  # no creds, no cache
+ 
+diff --git a/tests/test_mcp_failure_matrix.py b/tests/test_mcp_failure_matrix.py
+index 9e8dab50..fd1850b9 100644
+--- a/tests/test_mcp_failure_matrix.py
++++ b/tests/test_mcp_failure_matrix.py
+@@ -10,7 +10,7 @@ import anyio
+ import httpx2
+ import pytest
+ from mcp import types as mcp_types
+-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
++from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
+ 
+ from tests.test_mcp_client import (
+     _make_call_tool_result,
+@@ -26,7 +26,6 @@ from the_one.mcp import _signin_record as sh
+ from the_one.mcp import client as client_mod
+ from the_one.mcp.client import MCPClient
+ from the_one.mcp.errors import (
+-    TOKEN_FAILURE_MARKERS,
+     MCPAuthRequired,
+     MCPCallError,
+     MCPConnectionError,
+diff --git a/tests/test_mcp_last_check.py b/tests/test_mcp_last_check.py
+index 7972ddb3..2331c2c5 100644
+--- a/tests/test_mcp_last_check.py
++++ b/tests/test_mcp_last_check.py
+@@ -22,6 +22,7 @@ from the_one.db.models import MCPSource
+ from the_one.db.repositories import MCPSourceRepository
+ from the_one.encryption import Encryptor
+ from the_one.interfaces.web import mcp_connection_api as conn_mod
++from the_one.interfaces.web.mcp_connection_check import ConnectionCheck
+ from the_one.mcp import _pool
+ 
+ SID = "src-last-check"
+@@ -126,7 +127,7 @@ def _err_client():
+ def _stub_inner(monkeypatch, result, recordable_hint=None):
+     """Replace the connection logic so the wrapper's recording is tested on its own."""
+ 
+-    async def _inner(source_id, request):
++    async def _inner(check, request):
+         return dict(result), (not await request.body()) if recordable_hint is None else (
+             recordable_hint
+         )
+diff --git a/tests/test_mcp_library_test_missing_values.py b/tests/test_mcp_library_test_missing_values.py
+index 4e06ee3f..8ef42b0f 100644
+--- a/tests/test_mcp_library_test_missing_values.py
++++ b/tests/test_mcp_library_test_missing_values.py
+@@ -249,7 +249,7 @@ async def test_a_stdio_source_with_a_blank_env_value_takes_no_special_path(clien
+     )
+     seen: list = []
+ 
+-    async def fake_stdio(source, source_id, repo_, *, record_era=True, cache_write="shared"):
++    async def fake_stdio(source, source_id, repo_, *, record_era, check, cache_write="shared"):
+         seen.append(cache_write)
+         return {"status": "ok", "tools": [], "capabilities": {}}
+ 
+diff --git a/tests/test_mcp_oauth_chat_sign_in_completion.py b/tests/test_mcp_oauth_chat_sign_in_completion.py
+index 190c8db6..b14dc1c0 100644
+--- a/tests/test_mcp_oauth_chat_sign_in_completion.py
++++ b/tests/test_mcp_oauth_chat_sign_in_completion.py
+@@ -561,11 +561,11 @@ async def test_completing_the_older_flow_resumes_once_and_cancels_the_newer(flow
+ 
+ async def test_storage_flag_stays_false_when_the_write_fails(repo_for_storage):
+     repo, sid = repo_for_storage
+-    storage = MCPSourceTokenStorage(repo, sid)
++    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+     assert storage.tokens_saved is False
+     from mcp.shared.auth import OAuthToken
+ 
+-    with patch.object(repo, "update", AsyncMock(side_effect=RuntimeError("disk"))):
++    with patch.object(repo, "update_in_txn",AsyncMock(side_effect=RuntimeError("disk"))):
+         with pytest.raises(RuntimeError):
+             await storage.set_tokens(OAuthToken(access_token="a", token_type="Bearer"))
+     assert storage.tokens_saved is False
+diff --git a/tests/test_mcp_oauth_stored_token_refresh.py b/tests/test_mcp_oauth_stored_token_refresh.py
+index a2844093..7039abd6 100644
+--- a/tests/test_mcp_oauth_stored_token_refresh.py
++++ b/tests/test_mcp_oauth_stored_token_refresh.py
+@@ -44,6 +44,8 @@ def _provider(
+             raise _SignInRequestedError
+         raise AssertionError("interactive authorization must not run")
+ 
++    # As the storage writes it: mcp 2.4 renews only a sign-in whose issuer it knows.
++    token = token.model_copy(update={"bound_issuer": base_url, "bound_client_id": "stub-client-1"})
+     storage = MemoryStorage(token)
+     storage.client_info = OAuthClientInformationFull(
+         client_id="stub-client-1",
+diff --git a/tests/test_mcp_service.py b/tests/test_mcp_service.py
+index bd2db070..953849c0 100644
+--- a/tests/test_mcp_service.py
++++ b/tests/test_mcp_service.py
+@@ -193,11 +193,11 @@ async def test_update_in_txn_rereads_so_the_cache_and_oauth_tokens_survive(world
+     await world.repo.merge_cache("h1", {"last_check": {"status": "ok"}, "tools": [{"name": "t"}]})
+     from mcp.shared.auth import OAuthToken
+ 
+-    await MCPSourceTokenStorage(world.repo, "h1").set_tokens(
++    await MCPSourceTokenStorage(world.repo, stale).set_tokens(
+         OAuthToken(access_token="fresh-access", token_type="Bearer", refresh_token="fresh-refresh")
+     )
+     assert "access_token" not in stale.secrets
+-    after = await svc.change_mcp_source(world.deps, "h1", {"url": "https://mcp.example.com/b"})
++    after = await svc.change_mcp_source(world.deps, "h1", {"headers": {"X-New": "1"}})
+     stored = await world.repo.get("h1")
+-    assert stored.config["url"] == "https://mcp.example.com/b"
++    assert stored.config["headers"]["X-New"] == "1"
+     assert stored.secrets["access_token"] == "fresh-access"
+diff --git a/tests/test_mcp_signin_detection.py b/tests/test_mcp_signin_detection.py
+index 191e7b79..2ce0b351 100644
+--- a/tests/test_mcp_signin_detection.py
++++ b/tests/test_mcp_signin_detection.py
+@@ -630,7 +630,7 @@ async def test_a_registration_stored_by_1x_without_an_issuer_still_loads() -> No
+     )
+     repo = MagicMock()
+     repo.get = AsyncMock(return_value=source)
+-    info = await MCPSourceTokenStorage(repo, "src-1x").get_client_info()
++    info = await MCPSourceTokenStorage(repo, source).get_client_info()
+     assert info is not None
+     assert info.client_id == "stored-by-1x"
+     assert info.issuer is None
+diff --git a/tests/test_mcp_test_connection_negotiation.py b/tests/test_mcp_test_connection_negotiation.py
+index 5dc45f15..76243906 100644
+--- a/tests/test_mcp_test_connection_negotiation.py
++++ b/tests/test_mcp_test_connection_negotiation.py
+@@ -373,7 +373,7 @@ async def test_stdio_helper_receives_record_era_gate(client_and_repo) -> None:
+     await repo.update(src.model_copy(update={"type": "stdio", "config": dict(stdio_cfg)}))
+     seen: list[bool] = []
+ 
+-    async def _fake(source, source_id, repo_, *, record_era=True):
++    async def _fake(source, source_id, repo_, *, record_era, check):
+         seen.append(record_era)
+         return {"status": "ok", "tools": [], "capabilities": {}}
+ 
+diff --git a/tests/test_mcp_test_connection_stale_tokens.py b/tests/test_mcp_test_connection_stale_tokens.py
+index dd3d4520..d07dfdde 100644
+--- a/tests/test_mcp_test_connection_stale_tokens.py
++++ b/tests/test_mcp_test_connection_stale_tokens.py
+@@ -2,8 +2,7 @@
+ 
+ ``POST /api/mcp-sources/{id}/test/connect`` Phase A tries the stored tokens. When
+ the authorization server refuses the stored refresh token, the client cannot
+-connect; the route clears the stale OAuth state (``looks_like_token_failure``) or
+-falls through on ``MCPAuthRequired``, then Phase B kicks a fresh sign-in and the
++connect; the route clears the stale OAuth state on ``MCPAuthRequired``, then Phase B kicks a fresh sign-in and the
+ endpoint answers ``auth_required`` with a consent URL. mcp 2.x reshaped the inputs
+ of that recovery (no HTTPStatusError, a failed flow can surface as a bare
+ CancelledError), so it is observed here end to end rather than inferred.
+diff --git a/tests/test_oauth_storage.py b/tests/test_oauth_storage.py
+index 991a9445..df2b3639 100644
+--- a/tests/test_oauth_storage.py
++++ b/tests/test_oauth_storage.py
+@@ -3,7 +3,7 @@
+ from __future__ import annotations
+ 
+ import time
+-from unittest.mock import AsyncMock, MagicMock
++from unittest.mock import MagicMock
+ 
+ import pytest
+ from cryptography.fernet import Fernet
+@@ -56,7 +56,7 @@ async def test_token_storage_full_contract(repo_with_source, monkeypatch) -> Non
+       ``refresh_token=None``.
+     """
+     repo, sid = repo_with_source
+-    storage = MCPSourceTokenStorage(repo, sid)
++    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+ 
+     assert await storage.get_tokens() is None
+ 
+@@ -127,7 +127,7 @@ async def test_client_info_round_trip(repo_with_source) -> None:
+     payload and get_client_info returns an equal value.
+     """
+     repo, sid = repo_with_source
+-    storage = MCPSourceTokenStorage(repo, sid)
++    storage = MCPSourceTokenStorage(repo, await repo.get(sid))
+ 
+     assert await storage.get_client_info() is None
+ 
+diff --git a/tests/test_oauth_test_connection_endpoint.py b/tests/test_oauth_test_connection_endpoint.py
+index b74d7ff5..c97bcc47 100644
+--- a/tests/test_oauth_test_connection_endpoint.py
++++ b/tests/test_oauth_test_connection_endpoint.py
+@@ -528,10 +528,15 @@ async def test_test_connect_uses_override_payload_url(client_and_repo) -> None:
+     """
+     c, repo = client_and_repo
+     src = await repo.get("src-test-connect-1")
+-    # Persisted URL is https://api.example.com/mcp; populate tokens so Phase A fires.
++    # Persisted URL is https://api.example.com/mcp. Its sign-in must not go to the unsaved
++    # address (sortie 36, DD7).
+     src.secrets["dcr_credentials"] = {"client_id": "dcr-cid-override"}
+     src.secrets["access_token"] = "tok-override"
+     await repo.update(src)
++    seen_secrets: list[dict] = []
++
++    async def _open(server_url, *, request_headers=None, timeout=5.0):
++        return "no_auth"
+ 
+     # Capture the URL the MCPClient is constructed with — must be the OVERRIDE
+     # URL from the request body, NOT the persisted one.
+diff --git a/tests/test_python_module_size.py b/tests/test_python_module_size.py
+index 97750726..9fb791ad 100644
+--- a/tests/test_python_module_size.py
++++ b/tests/test_python_module_size.py
+@@ -31,8 +31,8 @@ ALLOWANCE: dict[str, int] = {
+     "interfaces/web/api.py": 4866,
+     # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029-4041 (M41); 4049, 4084, 4114, 4115 (F3).
+     "interfaces/web/app.py": 4115,
+-    # Every repository. 4170 (S20); 4098 (M38); 4116 (S29 L2); 4119 (M41); 4127 (M41 F3: 0429).
+-    "db/repositories.py": 4127,
++    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36: merge_cache compares first).
++    "db/repositories.py": 4133,
+     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2); 3508 (M41 L2: v64).
+     "db/schema.py": 3508,
+     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).
+diff --git a/sorties/36-one-click-mcp-reconnect/flight-log.md b/sorties/36-one-click-mcp-reconnect/flight-log.md
+new file mode 100644
+index 00000000..773abde7
+--- /dev/null
++++ b/sorties/36-one-click-mcp-reconnect/flight-log.md
+@@ -0,0 +1,28 @@
++# Flight Log: One-click MCP reconnect
++
++**Sortie**: [flight.md](flight.md)
++
++## Summary
++Planning.
++
++---
++
++## Leg Progress
++
++---
++
++## Decisions
++
++---
++
++## Deviations
++
++---
++
++## Anomalies
++
++---
++
++## Session Notes
++
++### Flight Director Notes
+diff --git a/sorties/36-one-click-mcp-reconnect/flight.md b/sorties/36-one-click-mcp-reconnect/flight.md
+new file mode 100644
+index 00000000..d10971f3
+--- /dev/null
++++ b/sorties/36-one-click-mcp-reconnect/flight.md
+@@ -0,0 +1,10 @@
++# Sortie: One-click MCP reconnect
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++MCP servers connect when the user saves them, one Reconnect button does the rest, and the app runs on `mcp` 2.4.0.
++
++### Why Now
+diff --git a/sorties/36-one-click-mcp-reconnect/legs/01-library-and-connect.md b/sorties/36-one-click-mcp-reconnect/legs/01-library-and-connect.md
+new file mode 100644
+index 00000000..ea80f08e
+--- /dev/null
++++ b/sorties/36-one-click-mcp-reconnect/legs/01-library-and-connect.md
+@@ -0,0 +1,9 @@
++# Leg: library-and-connect
++
++**Status**: in-flight
++**Sortie**: [One-click MCP reconnect](../flight.md)
++
++## Objective
++The app runs on `mcp` 2.4.0 with new sign-ins renewable, every connection check starts fresh, and no sign-in can follow a changed address or outlive a sign-out. The page keeps its present controls.
++
++## Inputs

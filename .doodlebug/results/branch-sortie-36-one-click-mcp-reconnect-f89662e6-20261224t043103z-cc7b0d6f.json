@@ -1,0 +1,104 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t043103z-cc7b0d6f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "tree": "1f7f3ec45bcdb95e482b920ba2a7f7f50269c017",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T04:31:03Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3d751811627ec829f3d5bf9157f411fb8a503ca3d1e2d9837cca4720163cee14",
+      "counts": {
+        "cases": 14958,
+        "passed": 14941,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 565,
+        "hash": "8d96ec85187a071e6082d8c97ac1e145ae184ddb0472092f0e2b63b6f2e237a4",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 565,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "b2042dc8a837c52e8b0fd9139c75cd8731c142e1",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "b2042dc8a837c52e8b0fd9139c75cd8731c142e1",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/run-tests.sh",
+      "scripts/ui_capture.py",
+      "tests/browser/_mcp_editor.py",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/encryption_corpora.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/mcp_server.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/mcp_agent_test.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/interfaces/web/mcp_sources_api.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/css/studio.css",
+      "the_one/interfaces/web/static/js/areas/studio/library-pane.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-connection-status.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-lifecycle.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-shared.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-glue.js"
+    ],
+    "total": 97,
+    "unlisted": 75,
+    "withheld": 1
+  }
+}

@@ -79,9 +79,6 @@
   //   full-width row under the title and the cluster (M31 F5 L05, A1); it
   //   carries data-empty while it has no text, so it takes no height. The
   //   header carries ui-editor-shell-header.
-  //   setTestState({disabled, label}): holds Test disabled across setDirty and
-  //   setBusy (DD4) and relabels its text node (null restores); no-op without
-  //   actions.test.
   //   setDirty(true): caption "Unsaved changes", Save and Cancel enabled;
   //   setDirty(false): caption cleared, Save disabled, Cancel enabled only
   //   when enabledWhenClean. setBusy(true) disables Save, Cancel and Test and
@@ -310,25 +307,12 @@
     var busy = false;
     var cleanSave = !!actions.save.enabledWhenClean;
     var cleanCancel = !!(actions.cancel && actions.cancel.enabledWhenClean);
-    var testHeld = false;
-    var testLabelNode = null;
-    var testLabelText = null;
-    if (testButton) {
-      // The visible label is the button's last text node; the icon is left alone.
-      for (i = testButton.childNodes.length - 1; i >= 0; i--) {
-        if (testButton.childNodes[i].nodeType === 3) {
-          testLabelNode = testButton.childNodes[i];
-          testLabelText = testLabelNode.nodeValue;
-          break;
-        }
-      }
-    }
 
     function apply() {
       unsaved.textContent = dirty ? 'Unsaved changes' : '';
       saveButton.disabled = busy || !(dirty || cleanSave);
       if (cancelButton) cancelButton.disabled = busy || !(dirty || cleanCancel);
-      if (testButton) testButton.disabled = busy || testHeld;
+      if (testButton) testButton.disabled = busy;
     }
     apply();
 
@@ -405,27 +389,6 @@
         }
         if (text) errorEl.removeAttribute('data-empty');
         else errorEl.setAttribute('data-empty', '');
-      },
-      // setTestState({disabled, label}) (M31 F5 L05, DD4): holds Test disabled
-      // across setDirty and setBusy until released with {disabled: false}; a label
-      // replaces the visible text only (the icon survives), null restores the
-      // configured one. A no-op without actions.test.
-      setTestState: function (state) {
-        if (!testButton) return;
-        state = state || {};
-        testHeld = !!state.disabled;
-        if (testLabelNode) {
-          var want = state.label === undefined || state.label === null ? testLabelText : state.label;
-          if (testLabelNode.nodeValue !== want) testLabelNode.nodeValue = want;
-          if (testButton.hasAttribute('aria-label') && !testButton.hasAttribute('data-orig-aria')) {
-            testButton.setAttribute('data-orig-aria', testButton.getAttribute('aria-label'));
-          }
-          if (testButton.hasAttribute('data-orig-aria')) {
-            testButton.setAttribute('aria-label',
-              state.label ? state.label : testButton.getAttribute('data-orig-aria'));
-          }
-        }
-        apply();
       }
     };
   };

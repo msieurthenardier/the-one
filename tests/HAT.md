@@ -16,7 +16,7 @@ still hold; the prose interpretation has shifted.
 **Scope**: Two tiers.
 
 - **Tier 1** (required, per F6 flight §7): in-repo host-native procedure against `mcp-server-fetch`. The binary go/no-go for retiring the F2-known-issue (`MCPClient transport close failed` warning) from `missions/07-mcp-integration/mission.md::Known Issues`.
-- **Tier 2** (binding for F6.5 close): live Cloudflare API MCP procedure against F6.5's Test connection button + F5's DCR happy path. Per F6.5 Design Decision §4 — flight cannot land without this PASS. Replaces the prior GitHub manual-entry procedure (deleted at F6.5 L0+L1 along with the manual-entry OAuth surface).
+- **Tier 2** (binding for F6.5 close): live Cloudflare API MCP procedure against F6.5's Test connection button (Reconnect since sortie 36) + F5's DCR happy path. Per F6.5 Design Decision §4 — flight cannot land without this PASS. Replaces the prior GitHub manual-entry procedure (deleted at F6.5 L0+L1 along with the manual-entry OAuth surface).
 
 **Prerequisites**:
 

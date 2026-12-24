@@ -48,7 +48,7 @@
       testid: 'knowledge-base-card', prefix: 'knowledge:' },
     { id: 'mcp', section: 'mcp-sources', route: 'mcp', collection: 'mcp-sources',
       label: 'MCP servers', emptyText: 'No MCP servers yet.',
-      failText: 'Couldn\u2019t load MCP servers.', icon: 'server',
+      failText: 'Couldn\u2019t load MCP servers.', icon: 'mcp',
       testid: 'mcp-source-card', prefix: 'mcp:' },
     { id: 'connectors', section: 'connectors', route: 'connectors', collection: 'connectors',
       label: 'Connectors', emptyText: 'No connectors yet.',

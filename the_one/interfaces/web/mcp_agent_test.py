@@ -174,7 +174,7 @@ async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) 
 
     if effective.type == "stdio":
         return await _conn._build_and_test_stdio_mcp(
-            effective, source_id, repo, cache_write=cache_write, record_era=False
+            effective, source_id, repo, cache_write=cache_write
         )
     if effective.type != "streamable-http":
         return {
@@ -184,7 +184,7 @@ async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) 
     if _has_live_tokens(effective):
         try:
             return await _flow._connect_with_tokens(
-                effective, source_id, repo, record_era=False, cache_write=cache_write
+                effective, source_id, repo, cache_write=cache_write
             )
         except MCPAuthRequired:
             return {"status": "auth_required"}
@@ -196,7 +196,6 @@ async def _connect(effective: Any, source_id: str, repo: Any, cache_write: str) 
         effective,
         source_id,
         repo,
-        record_era=False,
         from_fallthrough=True,
         cache_write=cache_write,
         classify=True,

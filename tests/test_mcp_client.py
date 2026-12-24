@@ -21,7 +21,7 @@ import httpx2
 import pytest
 from mcp import types as mcp_types
 from mcp.client.auth.exceptions import OAuthFlowError, OAuthTokenError
-from mcp.shared.exceptions import MCPError, UrlElicitationRequiredError
+from mcp.shared.exceptions import MCPError, SessionNotFoundError, UrlElicitationRequiredError
 
 from the_one.db.models import MCPSource
 from the_one.mcp import client as client_mod
@@ -1669,32 +1669,25 @@ class TestCallToolContentBlockRendering:
 class TestSessionTerminatedRecovery:
     """A server-terminated MCP session is a DEAD CONNECTION, not a tool error.
 
-    ``mcp.client.streamable_http`` answers any 404 on a request-carrying POST
-    by fabricating a JSON-RPC error reading ``Session terminated`` rather than
-    raising a transport exception. Classifying that as ``MCPCallError`` left
+    mcp 2.4 raises ``SessionNotFoundError`` (an ``MCPError``) for a 404 on a
+    request that carried a session id. Classifying that as ``MCPCallError`` left
     ``is_alive`` True, so the F4 pool kept serving the dead client and the idle
     reaper could never reclaim it (every failing ``call_tool`` calls
     ``_touch_activity()`` first) — the source stayed broken until an operator
-    hit Reset connection. These tests lock the corrected classification.
+    reset it by hand. These tests lock the corrected classification.
     """
 
-    async def test_sentinel_still_matches_what_the_sdk_emits(self) -> None:
-        """Drift tripwire: pin our sentinel to the SDK's synthetic message.
-
-        We match on the message text because it is the only signal available —
-        the 404 is swallowed inside the SDK and the accompanying code (32600)
-        is generic. mcp 2.x removed ``_send_session_terminated_error`` and
-        builds the error inline in ``StreamableHTTPTransport``, so this drives
-        a REAL 404 (with an ``Mcp-Session-Id`` already issued) through a real
-        ``ClientSession``. If a future SDK renames the message, this fails
-        loudly here instead of silently reverting the self-heal.
-        """
+    @pytest.mark.parametrize("own_error", [None, "Session terminated", "No such session"])
+    async def test_a_real_lost_session_404_is_recognised(self, own_error) -> None:
+        """Drift tripwire: a REAL 404 after a session id was issued, through a real
+        ``ClientSession``: a plain one, and one with the server's own JSON error
+        (sortie 36: under 2.3 only the SDK's own text was recognised)."""
         import json
 
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
 
-        from the_one.mcp.client import _SESSION_TERMINATED_MESSAGE
+        from the_one.mcp.client import _is_session_terminated
 
         def handler(request: httpx2.Request) -> httpx2.Response:
             if request.method != "POST":
@@ -1717,7 +1710,10 @@ class TestSessionTerminatedRecovery:
                 )
             if method == "notifications/initialized":
                 return httpx2.Response(202)
-            return httpx2.Response(404)
+            if own_error is None:
+                return httpx2.Response(404)
+            error = {"code": -32001, "message": own_error}
+            return httpx2.Response(404, json={"jsonrpc": "2.0", "id": None, "error": error})
 
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(handler))
         async with client:
@@ -1729,7 +1725,7 @@ class TestSessionTerminatedRecovery:
                     await session.initialize()
                     with pytest.raises(MCPError) as exc_info:
                         await session.list_tools()
-        assert exc_info.value.message == _SESSION_TERMINATED_MESSAGE
+        assert _is_session_terminated(exc_info.value)
 
     async def test_call_tool_session_terminated_raises_connection_error(
         self, patch_transport, mock_session
@@ -1737,7 +1733,7 @@ class TestSessionTerminatedRecovery:
         """Not MCPCallError — the tool never ran; the session is gone."""
         patch_transport(mock_session)
         mock_session.list_tools = AsyncMock(return_value=_make_list_tools_result([_make_tool("t")]))
-        mock_session.call_tool = AsyncMock(side_effect=MCPError(32600, "Session terminated"))
+        mock_session.call_tool = AsyncMock(side_effect=SessionNotFoundError(-32600, "gone"))
         c = MCPClient(_stdio_source())
         await c.connect()
         try:
@@ -1752,7 +1748,7 @@ class TestSessionTerminatedRecovery:
         """``is_alive`` flips off so the pool evicts and rebuilds the entry."""
         patch_transport(mock_session)
         mock_session.list_tools = AsyncMock(return_value=_make_list_tools_result([_make_tool("t")]))
-        mock_session.call_tool = AsyncMock(side_effect=MCPError(32600, "Session terminated"))
+        mock_session.call_tool = AsyncMock(side_effect=SessionNotFoundError(-32600, "gone"))
         c = MCPClient(_stdio_source())
         await c.connect()
         try:
@@ -1802,7 +1798,7 @@ class TestSessionTerminatedRecovery:
     ) -> None:
         """The agent-build path (cache miss) self-heals the same way."""
         patch_transport(mock_session)
-        mock_session.list_tools = AsyncMock(side_effect=MCPError(32600, "Session terminated"))
+        mock_session.list_tools = AsyncMock(side_effect=SessionNotFoundError(-32600, "gone"))
         c = MCPClient(_stdio_source())
         await c.connect()
         try:

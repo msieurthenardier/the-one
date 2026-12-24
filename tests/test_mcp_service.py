@@ -193,18 +193,16 @@ async def test_update_in_txn_rereads_so_the_cache_and_oauth_tokens_survive(world
     await world.repo.merge_cache("h1", {"last_check": {"status": "ok"}, "tools": [{"name": "t"}]})
     from mcp.shared.auth import OAuthToken
 
-    await MCPSourceTokenStorage(world.repo, "h1").set_tokens(
+    await MCPSourceTokenStorage(world.repo, stale).set_tokens(
         OAuthToken(access_token="fresh-access", token_type="Bearer", refresh_token="fresh-refresh")
     )
     assert "access_token" not in stale.secrets
-    after = await svc.change_mcp_source(world.deps, "h1", {"url": "https://mcp.example.com/b"})
+    after = await svc.change_mcp_source(world.deps, "h1", {"headers": {"X-New": "1"}})
     stored = await world.repo.get("h1")
-    assert stored.config["url"] == "https://mcp.example.com/b"
+    assert stored.config["headers"]["X-New"] == "1"
     assert stored.secrets["access_token"] == "fresh-access"
     assert stored.secrets["refresh_token"] == "fresh-refresh"
     assert stored.config["_cache"]["tools"] == [{"name": "t"}]
-    # the URL changed, so the old server's last check is dropped; the tools cache stays
-    assert "last_check" not in stored.config["_cache"]
     assert after.config == stored.config
 
 
@@ -337,7 +335,11 @@ async def test_replace_is_the_put_semantics(world, effects) -> None:
         world.deps,
         "h1",
         {
-            "config": {"url": "https://b.test/x", "_cache": {"tools": ["poisoned"]}},
+            "config": {
+                "url": "https://a.test/x",
+                "headers": {"X": "1"},
+                "_cache": {"tools": ["poisoned"]},
+            },
             "secrets": {"Authorization": "__MASKED__", "access_token": "forged"},
         },
     )
@@ -377,7 +379,7 @@ async def test_a_header_row_replaces_the_existing_one_case_insensitively(world) 
     assert out.config["headers"] == {"accept": "application/json"}
 
 
-async def test_a_url_change_prunes_the_old_servers_cache_keys(world) -> None:
+async def test_a_url_change_drops_the_old_servers_cache(world) -> None:
     await make_http(world)
     await world.repo.merge_cache(
         "h1",
@@ -389,7 +391,7 @@ async def test_a_url_change_prunes_the_old_servers_cache_keys(world) -> None:
         },
     )
     out = await svc.change_mcp_source(world.deps, "h1", {"url": "https://other.test/mcp"})
-    assert out.config["_cache"] == {"tools": [{"name": "t"}]}
+    assert "_cache" not in out.config
     await world.repo.merge_cache("h1", {"last_check": {"s": 2}})
     same = await svc.change_mcp_source(world.deps, "h1", {"name": "Docs renamed"})
     assert same.config["_cache"]["last_check"] == {"s": 2}  # no server change, no pruning
@@ -415,7 +417,7 @@ def _stdio_body(**cfg) -> dict:
 
 @pytest.mark.parametrize("via", ["put", "change"])
 @pytest.mark.parametrize("field", ["command", "args"])
-async def test_a_stdio_command_or_args_change_prunes_the_old_servers_cache(
+async def test_a_stdio_command_or_args_change_drops_the_old_servers_cache(
     world, via, field
 ) -> None:
     """Squawk 0382: a local-command server's identity is its command and arguments."""
@@ -425,8 +427,8 @@ async def test_a_stdio_command_or_args_change_prunes_the_old_servers_cache(
         out = await svc.replace_mcp_source(world.deps, "s1", _stdio_body(**new))
     else:
         out = await svc.change_mcp_source(world.deps, "s1", new)
-    assert out.config["_cache"] == {"tools": [{"name": "t"}]}
-    assert (await world.repo.get("s1")).config["_cache"] == {"tools": [{"name": "t"}]}
+    assert "_cache" not in out.config
+    assert "_cache" not in (await world.repo.get("s1")).config
 
 
 @pytest.mark.parametrize("via", ["put", "change"])

@@ -2,7 +2,7 @@
 // DD8 and DD9).
 //
 // A fill writes values into the open MCP server editor as UNSAVED edits the operator reviews and
-// saves: nothing is stored here, the dirty baseline is never touched, no Test runs and no popup
+// saves: nothing is stored here, the dirty baseline is never touched, no check runs and no popup
 // opens. Only the editor's own Save stores anything.
 //
 // The module level (attach, whenSettled, isOpen, apply: the drawer's applier,

@@ -1,0 +1,92 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t052746z-8e0a6c6f",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "2c47ec2d388867f9ce9cc1fc9f560210bf093381",
+  "tree": "17bd743523d7a481c2bec5b87dd1722328270d63",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T05:27:46Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "c6f116183ab2d0f7170c7e76b742e91a974956ceeaf7da08340b74740c59b520",
+      "counts": {
+        "cases": 40,
+        "passed": 40,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "8cd9d96b92d83fa0faf5f588fc4249f44977bca5c72d0078259c6ff7c3cd895a",
+        "ids": [
+          "tests/browser/test_ui_mcp_connection_line.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "4790e4a1f5e8b8ae52798efd955216e5c7156d24",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "4790e4a1f5e8b8ae52798efd955216e5c7156d24",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "scripts/ui_capture.py",
+      "the_one/interfaces/web/static/css/studio.css",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-connection-status.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-lifecycle.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-oauth-consent.js",
+      "the_one/interfaces/web/static/js/mcp-error.js",
+      "scripts/run-tests.sh",
+      "tests/browser/_mcp_editor.py",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/agent/_source_index.py",
+      "the_one/db/encryption_corpora.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/mcp_server.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/mcp_agent_test.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/interfaces/web/mcp_sources_api.py",
+      "the_one/interfaces/web/static/css/components.css",
+      "the_one/interfaces/web/static/js/areas/studio/library-pane.js",
+      "the_one/interfaces/web/static/js/areas/studio/mcp-editor-fill.js"
+    ],
+    "total": 104,
+    "unlisted": 82,
+    "withheld": 1
+  }
+}

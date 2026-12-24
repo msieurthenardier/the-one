@@ -52,6 +52,7 @@ import time as _time
 
 import pytest
 from browser import _lists, _nav
+from browser._mcp_editor import _stub_stored_check
 from browser.seeders import (
     SeededApp,
     seed_agent_with_attachments,
@@ -194,7 +195,7 @@ def test_groups_order_sorting_icons_and_meta(app_with_agent: SeededApp, page: Pa
         row = _lists.list_row(page, dest, name)
         expect(row).to_have_attribute("data-testid", testid)
         assert (row.get_attribute("href") or "").startswith(_nav.href(dest) + "/")
-    # Icons: aria-hidden SVGs, one per type (sparkles, database, server, plug).
+    # Icons: aria-hidden SVGs, one per type (sparkles, database, mcp, plug).
     icons = page.evaluate(
         """(sel) => Array.from(document.querySelectorAll(sel + ' .ui-list-pane-row')).map((r) => {
             const svg = r.querySelector('.ui-list-pane-icon svg');
@@ -203,6 +204,15 @@ def test_groups_order_sorting_icons_and_meta(app_with_agent: SeededApp, page: Pa
     )
     assert all(i and i["hidden"] == "true" for i in icons), icons
     assert len({icons[i]["shape"] for i in (0, 1, 3, 5)}) == 4, icons
+    # MCP servers carry the MCP logo (sortie 36), in the row's ink.
+    assert page.evaluate(
+        """(sel) => {
+            const svg = document.querySelector(
+              sel + ' [data-testid="mcp-source-card"] .ui-list-pane-icon svg');
+            return [svg.getAttribute('viewBox'), svg.getAttribute('stroke'),
+              svg.querySelectorAll('path').length, 'server' in App.icons]; }""",
+        LIST,
+    ) == ["8 15 177 177", "currentColor", 3, False]
     # The meta is part of the row's accessible name (visible text in the link).
     # (the Local badge follows the meta: B6, ledger row 27).
     expect(
@@ -350,8 +360,8 @@ def test_mcp_row_state_stays_while_agents_load(app_clean: str, page: Page) -> No
 
 def test_library_row_and_editor_status_line_agree(app_clean: str, page: Page) -> None:
     """DD6: one derivation, two readers. For each seeded server read the row's
-    state first, open the editor (no connection check fires: only a create
-    auto-runs a Test), then compare the status line's state."""
+    state first, open the editor (opening starts no connection check: only a
+    save does), then compare the status line's state."""
     ids = _seed_states(app_clean)
     connects: list[str] = []
     page.on("request", lambda r: connects.append(r.url) if "/test/connect" in r.url else None)
@@ -1423,9 +1433,9 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
 ) -> None:
     """MCP server: save-create keeps the editor's render path and ``sync``s the
     URL to the id. Nothing tears the editor down after the create's own
-    create-to-edit render: the auto-run Refresh result (the Test result, or an
-    OAuth "Sign in" consent prompt) survives the URL change, the announcement
-    and the list reload. The MCP editor has no tabs, so the Test result is the
+    create-to-edit render: the result of the connection check a create starts (the
+    tools, or "Sign-in needed") survives the URL change, the announcement
+    and the list reload. The MCP editor has no tabs, so that result is the
     transient state checked."""
     base = app_with_agent.base_url
     seed_mcp_source(base, "other-mcp")
@@ -1446,6 +1456,8 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
             status=200, content_type="application/json", body=json.dumps(payload)
         ),
     )
+    if connect == "auth_required":
+        _stub_stored_check(page, base, connect)
     _ready(page, base, "library/mcp")
     _lists.library_add(page, "mcp")
     expect(page.locator(TITLE)).to_have_text(NEW_TITLE["mcp"], timeout=8000)
@@ -1465,14 +1477,14 @@ def test_mcp_save_create_keeps_the_editor_and_its_connect_state(
     state = (
         page.locator('[data-testid="mcp-tools-list"] [data-testid="mcp-tool-item"]')
         if connect == "tools"
-        else page.locator('[data-testid="mcp-consent-btn"]')
+        else page.locator('[data-testid="mcp-connection-status"][data-mcp-state="signin"]')
     )
     if connect == "tools":
         expect(state).to_have_count(2, timeout=8000)
     else:
         expect(state).to_be_visible(timeout=8000)
     header = ".studio-section-content .editor-header"
-    status = '.studio-section-content [data-testid="mcp-test-status"]'
+    status = '.studio-section-content [data-testid="mcp-connection-result"]'
     _mark(page, header, "kept")
     _mark(page, status, "kept")
     _nav.wait_settled(page)

@@ -473,7 +473,7 @@ async def _evict_changed_mcp_credentials(
 
 async def _drop_source_agent_tool_cache(mcp_repo: MCPSourceRepository, source_id: str) -> None:
     """Sortie 09 DD5/DD7: delete every agent's per-agent tool cache row for a source
-    whose connection basis changed (Library edit, Reset connection). Never raises."""
+    whose connection basis changed (Library edit, Sign out). Never raises."""
     await mcp_service.drop_source_agent_tool_cache(mcp_repo, source_id)
 
 
@@ -3414,7 +3414,7 @@ async def oauth_callback(
          hand the code back to the SDK's ``callback_handler`` waiting
          inside the auth flow's yield boundary. It broadcasts nothing and
          resumes nothing: ``mcp_oauth_flow`` does both once the tokens are saved.
-      3. On error, calls ``_state.fail`` with an ``OAuthFlowError``; the
+      3. On error, ``_state.refuse`` fails it with an ``OAuthFlowError``; the
          flow reports the one ``auth_failed``.
       4. Returns an HTML body for the operator's browser tab —
          ``"Login successful"`` / ``"Login failed"`` / ``"Login expired"``
@@ -3427,8 +3427,6 @@ async def oauth_callback(
     """
     import html as _html
 
-    from mcp.client.auth.exceptions import OAuthFlowError
-
     from the_one.mcp.oauth import _state as oauth_state
 
     if state is None:
@@ -3438,8 +3436,8 @@ async def oauth_callback(
         raise HTTPException(status_code=401, detail="Unknown or expired state")
 
     if error is not None:
-        oauth_state.fail(state, OAuthFlowError(error_description or error))
-        # The sign-in flow reports the denial (one ``auth_failed``): ``_state.fail`` above
+        oauth_state.refuse(state, error, error_description)
+        # The sign-in flow reports the denial (one ``auth_failed``): ``_state.refuse`` above
         # raises it inside the SDK's callback handler.
         safe_desc = _html.escape(error_description or error)
         return HTMLResponse(
@@ -3529,14 +3527,12 @@ async def oauth_start(request: Request) -> dict[str, Any]:
     ``auth_resolved`` and resumes the paused turn once; on failure it
     broadcasts the only ``auth_failed``. Both reach the chat UI via WebSocket.
 
-    Architectural debt (carried to F6, see flight log A17): the pool eviction
-    is required because the F4 warm cache hands out pre-provider ``MCPClient``
-    instances. A cleaner design (F6) attaches the provider lazily inside
-    the agent's tool dispatch path so pool entries don't need busting.
+    The pool eviction is required: the pool hands out clients with the old provider.
     """
     from the_one.interfaces.web.mcp_oauth_flow import start_chat_sign_in
     from the_one.mcp._pool import _evict_all_for_source
     from the_one.mcp.oauth import build_oauth_provider_for_source
+    from the_one.mcp.oauth.sign_ins import sign_in_number
 
     data = await _read_json(request)
     source_id = data.get("source_id")
@@ -3550,6 +3546,7 @@ async def oauth_start(request: Request) -> dict[str, Any]:
         )
 
     repo = await _mcp_repo()
+    number = sign_in_number(source_id)  # before the read (sign_ins.py, "Ordering")
     try:
         source = await repo.get(source_id)
     except KeyError:
@@ -3567,6 +3564,7 @@ async def oauth_start(request: Request) -> dict[str, Any]:
         source_id=source_id,
         tool_call_id=tool_call_id,
         resource_metadata_url=resource_metadata_url,
+        sign_in_number=number,
     )
 
     # Bust the F4 pool cache so the next ``acquire`` reconstructs MCPClient

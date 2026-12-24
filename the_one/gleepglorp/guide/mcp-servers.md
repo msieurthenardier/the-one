@@ -9,7 +9,7 @@ Open the [Library](#library), choose **Add**, then **MCP server**, or go straigh
 - **Local program (stdio)**: the app starts a program on this computer.
 - **Remote server (HTTP)**: the app connects to a web address.
 
-Choose **Create**. The app then tries to connect and shows the result.
+Choose **Create**.
 
 ## Local programs
 
@@ -24,15 +24,16 @@ Local programs run in a sandbox on systems that support one. Under **Sandbox**, 
 
 Enter the **URL**. Add **Headers** if the server needs them, for example an API key. Turn on **Sensitive** for a value to store it encrypted. It is hidden after you save.
 
-## Connecting, Test and sign-in
+## Connecting and sign-in
 
-The Connection section shows one of: **Connected**, **Sign-in needed**, **Couldn't connect** or **Not connected**.
+The app connects each time you save a server. The Connection section shows **Connected**, **Sign-in needed**, **Couldn't connect** or **Not connected**.
 
-- **Test** checks the connection using what is on the form.
-- A server that needs you to sign in shows **Sign in**. A sign-in window opens. If none does, use **Open sign-in page**. The app notices when you finish.
-- If a server with headers answers "unauthorized", the app says it rejected the configured credentials. Check the headers. No sign-in is offered in that case.
-- **Reset connection** signs out a signed-in remote server.
-- **Forget tools list** clears the saved list of tools, so the app asks the server again.
+- **Reconnect** connects again and loads the server's tools. With unsaved changes, save instead: that reconnects too.
+- If the server can't be reached, its last tools list stays and you stay signed in.
+- If a sign-in is needed, **Reconnect** opens a sign-in window, also after a save. If no window opens, use **Open sign-in page**.
+- If the app says the server rejected the configured credentials, check the headers.
+- **Sign out** shows when you are signed in. It also clears the tools list.
+- Changing a server's address or type signs you out.
 
 ## Ask GleepGlorp
 

@@ -118,32 +118,15 @@
                 // edit-mode subtitle render with the newly-assigned id.
                 var replaced = current; // the create editor, destroyed by this render
                 renderMcpSourcesSection();
-                // F9 L1 (vibing follow-up): auto-run Refresh on create.
-                // For streamable-http sources the Refresh button mounts
-                // post-render; clicking it programmatically kicks the
-                // same code path as a manual click — Phase A connect
-                // either succeeds (tools render) or surfaces
-                // auth_required (consent-affordance UX, NO popup —
-                // popup-blockers reject popups not triggered by direct
-                // user gesture, and the gesture context from Save is
-                // already lost).
-                //
-                // F9 L2 D1: stdio sources now also expose the Refresh
-                // button (D1 ungated `mcp-test-connection` for stdio),
-                // but auto-run remains streamable-http-only to preserve
-                // L1's "manual click" flow as the canonical stdio entry
-                // point per L2 Scenario 4. Operators who prefer auto-run
-                // for stdio can drive it via the normal manual click.
-                //
-                // The deferred runTest({autoRun: true}) runs only on the edit
-                // mount of THIS created source (a newer render, another item or
-                // a close has replaced `current` or `editingMcpSource`).
+                // Saving connects, a new server too (sortie 36). The deferred
+                // reconnect runs only on the edit mount of THIS created source
+                // (a newer render, another item or a close has replaced
+                // `current` or `editingMcpSource`).
                 setTimeout(function () {
-                  if (updated && updated.type !== 'streamable-http') return;
                   var ctl = current;
                   if (!ctl || ctl === replaced || mcpGen !== state.editorGen ||
                       state.editingMcpSource !== updated) return;
-                  ctl.runTest({ autoRun: true });
+                  ctl.reconnect();
                 }, 0);
               }
             },
@@ -158,10 +141,16 @@
                 { replace: true, bypassGuard: true });
               reloadLibrary('mcp-sources').then(function () { focusLibraryRowNear(rowIndex); });
             },
-            // A connect success (Refresh, the auto-run after create, Phase 2
-            // after sign-in) or a Reset connection rewrote config._cache and
-            // invalidated 'mcp-sources': the row's tool count follows.
-            onListStale: function () { reloadLibrary('mcp-sources'); },
+            // A connection check or a Sign out rewrote config._cache and
+            // invalidated 'mcp-sources': the row follows. When it ended for an
+            // editor closed meanwhile and the same server is open again, that
+            // editor reads the record again too.
+            onListStale: function (info) {
+              reloadLibrary('mcp-sources');
+              if (info && !info.live && current && current.id === info.id) {
+                current.syncConnection();
+              }
+            },
             onDirtyChange: function (d) { state.dirty = d; }
           });
           // A create's parked focus restore (M25 F6 L1b, DD2) lands on the new title.

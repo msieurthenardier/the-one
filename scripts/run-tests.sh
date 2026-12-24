@@ -378,12 +378,14 @@ connectors_pat=('test_flow_connectors_*')
 knowledge_pat=('test_flow_studio_knowledge_inventory.py')
 # MCP lanes (M26 F1 L4, split from library for balance; M31 F6 L01, squawk 0271, the one editor
 # file split by concern and the lane in two): `mcp` is create, fields, chip lists and key/value;
-# `mcp-connection` is sign-in and lifecycle, connection status, the Server section, and the
+# `mcp-connection` is sign-in and lifecycle, connection status, reconnecting on a save (sortie
+# 36), the Server section, and the
 # review-fix and controller tests. Both are explicit lists; the shared helpers are _mcp_editor.py.
 mcp_pat=('test_flow_studio_mcp_editor_create.py' 'test_flow_studio_mcp_editor_fields.py' \
          'test_flow_studio_mcp_editor_kv_chips.py')
 mcp_connection_pat=('test_flow_studio_mcp_editor_signin_lifecycle.py' \
                     'test_flow_studio_mcp_editor_status.py' \
+                    'test_flow_studio_mcp_editor_reconnect.py' \
                     'test_flow_studio_mcp_editor_server_info.py' \
                     'test_flow_studio_mcp_editor_controller.py')
 # Today's studio globs; `agents` is these minus the library and mcp lists. The

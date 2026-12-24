@@ -71,6 +71,7 @@ def build_oauth_provider_for_source(
     consent_url_future: asyncio.Future[str] | None = None,
     allow_dcr_bootstrap: bool = False,
     interactive: bool = True,
+    sign_in_number: int | None = None,
 ) -> httpx2.Auth | None:
     """Construct the appropriate OAuthClientProvider for ``source``, or None.
 
@@ -87,8 +88,8 @@ def build_oauth_provider_for_source(
     function still constructs an ``OAuthClientProvider``; the SDK's auth
     flow runs DCR on first request (``MCPSourceTokenStorage.get_client_info``
     returns None → SDK falls through to DCR registration). This is the F6.5
-    L3 Test endpoint path: the operator clicks Test on a freshly-saved source
-    with no creds, the SDK runs DCR + auth in one round-trip, tokens persist.
+    L3 Test endpoint path: the operator saves a source with no creds, the save
+    connects, the SDK runs DCR + auth in one round-trip, tokens persist.
 
     The handlers + storage are constructed fresh per call (closure-capture
     invariant from L2's ``make_oauth_handlers`` — five concurrent flows
@@ -105,6 +106,10 @@ def build_oauth_provider_for_source(
     token first. Every pool connection and Test connection's saved-tokens phase
     pass ``False``; ``/api/oauth/start`` and Test connection's Phase B keep
     the default ``True`` and wait for consent.
+
+    ``sign_in_number`` (sortie 36) is the number the caller took before it read
+    ``source`` (``sign_ins``): a sign-out or a changed address since then makes the
+    storage refuse this provider's writes. Omitted: the number is taken here.
     """
     # F6 L3: when no chat session is bound to the current task, no
     # provider can be constructed — the redirect_handler would have
@@ -131,7 +136,7 @@ def build_oauth_provider_for_source(
         consent_url_future=consent_url_future,
         interactive=interactive,
     )
-    storage = MCPSourceTokenStorage(repo, source.id)
+    storage = MCPSourceTokenStorage(repo, source, number=sign_in_number)
     client_metadata = OAuthClientMetadata(
         client_name="the-one",
         redirect_uris=[f"http://127.0.0.1:{settings.port}/api/oauth/callback"],

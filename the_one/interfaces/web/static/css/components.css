@@ -1585,13 +1585,11 @@
          announce a meaningless extra token.
        - When the LED carries state distinct from adjacent text (e.g.,
          color encodes severity, OR the adjacent text is an action
-         button like "Reset connection" rather than the LED's state),
+         button like "Sign out" rather than the LED's state),
          the LED MUST carry an `aria-label` describing the state
          (e.g., "Connected" / "Not connected").
        - Exemplar: provider-models.js LEDs sit beside the model name
          (visible text fully describes the row) → aria-hidden="true".
-         mcp-connection-status.js LEDs sit beside a "Reset connection"
-         button (action, NOT state) → aria-label="Connected"/"Not connected".
        - When ambiguous (label partially conveys state, e.g., "Test"
          button next to a result LED), prefer aria-label for explicitness.
      ===*/
@@ -2777,6 +2775,7 @@
     }
     .ui-date-day--selected { background: Highlight; border-color: Highlight; color: HighlightText; forced-color-adjust: none; }
     .btn-outlined-primary:disabled, .btn-filled-primary:disabled, .btn-ghost:disabled,
+    .btn-outlined-primary[aria-disabled="true"],
     .btn-muted-destructive:disabled, .ui-progress-cancel:disabled {
       color: GrayText; border-color: GrayText;
     }

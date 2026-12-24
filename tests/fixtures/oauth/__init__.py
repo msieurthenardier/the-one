@@ -26,8 +26,15 @@ so the original surface is unchanged. ``OAuthASStub(**config)`` accepts:
     mismatch against the discovery issuer fails sign-in, DD12.2).
   - ``token_status`` - HTTP status of ``POST /token`` (``400`` answers
     ``invalid_grant``); ``refresh_status`` overrides it for refresh grants.
+  - ``metadata_status`` - HTTP status of the AS metadata document (sortie 36: a
+    sign-in server that is down before the renewal starts).
+  - ``first_prm_status`` - the 401 names ``/.well-known/oauth-protected-resource/mcp``,
+    which answers this status; the plain address, tried next, works (sortie 36).
   - ``token_delay`` - seconds ``POST /token`` sleeps before answering, for every
     grant (code and refresh; sortie 22: proves nothing resumes before the save).
+  - ``token_gate`` - a :class:`Gate` that holds the answer of ``POST /token``
+    (sortie 36: orders a save against a sign-in or a renewal in flight).
+  - ``mcp_gate`` - the same for ``POST /mcp``, after the request was recorded.
   - ``auth_required_methods`` - the set of JSON-RPC methods that need a bearer
     token (default: every method), so a test can make only ``tools/list`` 401
     and have the sign-in happen mid-operation (AC7c).
@@ -53,11 +60,28 @@ NOT a security boundary. Do NOT use outside the test suite.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
+
+
+class Gate:
+    """Holds a server answer: ``arrived`` is set when a request came in, and its answer
+    waits for ``release``."""
+
+    def __init__(self) -> None:
+        self.arrived = threading.Event()
+        self.release = threading.Event()
+
+    def hold(self) -> None:
+        self.arrived.set()
+        self.release.wait(20)
+
+    async def wait_arrived(self) -> None:
+        assert await asyncio.to_thread(self.arrived.wait, 10), "no request reached the gate"
 
 
 class _OAuthASHandler(BaseHTTPRequestHandler):
@@ -90,6 +114,8 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         prm_url = f"{base}/.well-known/oauth-protected-resource"
+        if "first_prm_status" in self.server.cfg:
+            prm_url += "/mcp"
         self.send_header(
             "WWW-Authenticate",
             f'Bearer realm="mcp", resource_metadata="{prm_url}"',
@@ -105,6 +131,9 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
             rpc = {}
         method = rpc.get("method")
         self.server.mcp_requests.append((method, authorized))
+        self.server.credentials_seen.append(self.headers.get("Authorization"))
+        if (gate := self.server.cfg.get("mcp_gate")) is not None:
+            gate.hold()
         needs_auth = self.server.cfg.get("auth_required_methods")
         if not authorized and (needs_auth is None or method in needs_auth):
             return self._send_401(base)
@@ -166,7 +195,11 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
             return self._send_401(base)
         if path == "/.well-known/oauth-protected-resource":
             return self._json(200, {"resource": f"{base}/mcp", "authorization_servers": [base]})
+        if path == "/.well-known/oauth-protected-resource/mcp" and "first_prm_status" in cfg:
+            return self._json(cfg["first_prm_status"], {"error": "stub metadata failure"})
         if path == "/.well-known/oauth-authorization-server":
+            if (status := cfg.get("metadata_status", 200)) != 200:
+                return self._json(status, {"error": "stub metadata failure"})
             metadata = {
                 "issuer": cfg.get("metadata_issuer") or base,
                 "authorization_endpoint": f"{base}/authorize",
@@ -223,6 +256,8 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
         cfg = self.server.cfg
         if path == "/mcp":
             return self._handle_mcp_post(base, body_raw)
+        if path == "/register":
+            self.server.registrations.append(path)
         if cfg.get("bare_401") and path == "/register":
             return self._send_401(base)
         if path == "/register":
@@ -237,6 +272,8 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
             self.server.token_requests.append(body.get("grant_type"))
             # Sortie 22: hold every grant's answer (the handler runs on its own thread).
             time.sleep(cfg.get("token_delay", 0.0))
+            if (gate := cfg.get("token_gate")) is not None:
+                gate.hold()
             status = cfg.get("token_status", 200)
             if body.get("grant_type") == "refresh_token":
                 status = cfg.get("refresh_status", status)
@@ -273,6 +310,8 @@ class OAuthASStub:
         self._server.cfg = config  # type: ignore[attr-defined]
         self._server.mcp_requests = []  # type: ignore[attr-defined]
         self._server.token_requests = []  # type: ignore[attr-defined]
+        self._server.credentials_seen = []  # type: ignore[attr-defined]
+        self._server.registrations = []  # type: ignore[attr-defined]
         # A short poll interval: shutdown() waits for the loop to notice the flag, and the
         # default 0.5 s cost about 0.25 s per stub on average (Mission 34 F1 L01).
         self._thread = threading.Thread(
@@ -288,6 +327,16 @@ class OAuthASStub:
     def token_requests(self) -> list[str | None]:
         """``grant_type`` of every ``POST /token`` seen."""
         return self._server.token_requests  # type: ignore[attr-defined]
+
+    @property
+    def credentials_seen(self) -> list[str | None]:
+        """The ``Authorization`` header (or None) of every ``POST /mcp`` seen."""
+        return self._server.credentials_seen  # type: ignore[attr-defined]
+
+    @property
+    def registrations(self) -> list[str]:
+        """The path of every client registration tried, refused ones included."""
+        return self._server.registrations  # type: ignore[attr-defined]
 
     @property
     def config(self) -> dict:

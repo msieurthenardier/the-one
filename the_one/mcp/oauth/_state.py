@@ -28,7 +28,9 @@ TTL sweep: a periodic task started at FastAPI lifespan startup walks
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Awaitable
 
@@ -63,6 +65,7 @@ class PendingFlow:
 
 # Module-private. Tests reset via fixture.
 _pending: dict[str, PendingFlow] = {}
+_cancelled: dict[str, str] = {}  # source id -> sign_in_id; one entry per server
 _sweep_task: asyncio.Task | None = None
 
 
@@ -148,6 +151,39 @@ def fail(state: str, error: Exception) -> bool:
         entry.code_future.set_exception(error)
         return True
     return False
+
+
+def sign_in_id(state: str) -> str:
+    """A name for one sign-in that the MCP server page may read: never the state itself."""
+    return hashlib.sha256(state.encode()).hexdigest()[:16]
+
+
+def refuse(state: str, error: str, description: str | None) -> bool:
+    """Fail the pending flow with the ``error`` the sign-in service redirected back with.
+
+    An ``access_denied`` is remembered as the server's last cancelled sign-in. The desktop
+    app signs in through the system browser and gets no message from the callback page, so
+    the MCP server page learns of the cancel from its next read of the server.
+    """
+    entry = _pending.get(state)
+    if entry is not None and error == "access_denied":
+        _cancelled[entry.source_id] = sign_in_id(state)
+    return fail(state, OAuthFlowError(description or error))
+
+
+def cancelled_sign_in_id(source_id: str) -> str | None:
+    """The ``sign_in_id`` of the server's last cancelled sign-in, since the app started."""
+    return _cancelled.get(source_id)
+
+
+def fail_for_source(source_id: str, make_error: Callable[[], Exception]) -> int:
+    """Fail every pending flow of ``source_id``, each with its own ``make_error()``.
+
+    Used when the server was signed out or moved to another address (sortie 36). The
+    callback route then refuses the code instead of reporting success. Returns the count.
+    """
+    states = [state for state, entry in _pending.items() if entry.source_id == source_id]
+    return sum(fail(state, make_error()) for state in states)
 
 
 async def _sweep_expired() -> int:

@@ -44,6 +44,8 @@ def _provider(
             raise _SignInRequestedError
         raise AssertionError("interactive authorization must not run")
 
+    # As the storage writes it: mcp 2.4 renews only a sign-in whose issuer it knows.
+    token = token.model_copy(update={"bound_issuer": base_url, "bound_client_id": "stub-client-1"})
     storage = MemoryStorage(token)
     storage.client_info = OAuthClientInformationFull(
         client_id="stub-client-1",
@@ -81,9 +83,10 @@ async def test_expired_stored_token_is_refreshed_not_sent() -> None:
         try:
             assert "refresh_token" in stub.token_requests
             assert "authorization_code" not in stub.token_requests
-            # The expired token never reached the MCP endpoint.
-            assert stub.mcp_requests
-            assert all(authorized for _method, authorized in stub.mcp_requests)
+            # The expired token never reached the MCP endpoint. (2.4 finds the issuer first,
+            # so one request goes out with no token at all.)
+            assert stub.credentials_seen[0] is None
+            assert set(stub.credentials_seen[1:]) == {"Bearer stub-access-token"}
             assert redirects == []
             assert storage.tokens is not None
             assert storage.tokens.access_token == "stub-access-token"

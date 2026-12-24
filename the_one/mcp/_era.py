@@ -9,15 +9,16 @@ discover probe that got no answer is remembered only the second time in a row
 
 ``MCPClient.connect`` reads the map through ``era_for`` and passes the result to
 ``_negotiate.negotiate`` as ``remembered``; ``record_result`` is called from the
-connect path, and ``forget_era`` from a failed connect, source update, delete, Reset
-connection and the mid-use failure paths. The map is process-global and unlocked, which is safe only
-because there is a single asyncio event loop.
+connect path, and ``forget_era`` from a failed connect, source update, delete, sign-out,
+the start of a connection check and the mid-use failure paths. The map is process-global and
+unlocked, which is safe only because there is a single asyncio event loop.
 
-The "second time in a row" count is over successive successful connects of any
-client for the source, a Test connection included (a client with ``record_era``
-false never calls ``record_result``). Two clients connecting at the same moment each
-count. A failed connect resets the count (``MCPClient.connect`` calls ``forget_era``);
-a cancelled one does not (it re-raises before that call).
+The "second time in a row" count is over successive successful connects of any client for
+the source (a client with ``record_era`` false never calls ``record_result``). A connection
+check starts the count over, then records its own result once the row took the answer
+(``interfaces/web/mcp_connection_check.py``, sortie 36). Two clients connecting at the same
+moment each count. A failed connect resets the count (``MCPClient.connect`` calls
+``forget_era``); a cancelled one does not (it re-raises before that call).
 """
 
 from __future__ import annotations

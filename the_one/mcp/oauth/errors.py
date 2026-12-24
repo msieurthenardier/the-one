@@ -16,6 +16,7 @@ from the_one.mcp.errors import MCPAuthRequired, MCPClientError  # noqa: F401
 __all__ = [
     "MCPAuthRequired",
     "SignInNotAvailable",
+    "SignInSuperseded",
     "MCPOAuthError",
     "MCPOAuthDiscoveryError",
     "MCPOAuthRegistrationError",
@@ -74,3 +75,17 @@ class SignInNotAvailable(OAuthFlowError):  # noqa: N818  (names the condition; s
     ``MCPAuthRequired``. A logging filter (``the_one.mcp.oauth._log_filter``)
     drops the SDK's own "OAuth flow error" record for exactly this class.
     """
+
+
+class SignInSuperseded(OAuthFlowError):  # noqa: N818  (names the condition; subclass of the SDK's OAuthFlowError)
+    """The server was signed out, changed address or was deleted while a sign-in or a
+    renewal was running, so its result was not stored (sortie 36, DD7).
+
+    Like :class:`SignInNotAvailable`, ``MCPClient`` turns it into ``MCPAuthRequired``.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This server was signed out or changed while the sign-in was running, so the "
+            "sign-in was not saved. Sign in again."
+        )

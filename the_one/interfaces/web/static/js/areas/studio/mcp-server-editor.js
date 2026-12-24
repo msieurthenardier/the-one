@@ -6,9 +6,9 @@
 // App.ui.dangerZone (no HTML string anywhere):
 //   editorShell   breadcrumb "Library / MCP servers", the title, the subtitle
 //                 ("{type label} · {command or URL}", testid mcp-editor-subtitle), the
-//                 unsaved caption, Cancel, Save, Test (edit mode of a stdio or
-//                 streamable-http source only) and the editor error (role=alert)
-//   section       Connection (the fields, then the status line), the env and headers,
+//                 unsaved caption, Cancel, Save and the editor error (role=alert)
+//   section       Connection (the fields, then, in edit mode of a stdio or
+//                 streamable-http source, the status line with Reconnect), the env and headers,
 //                 Sandbox, Server, Tools (B1's order; each module keeps its own
 //                 visibility rule), then the dangerZone (edit mode)
 // The env and headers rows live in mcp-env-headers.js: Sensitive=true rows route to
@@ -18,7 +18,7 @@
 //
 // callbacks: { onCancel, onSaveSuccess, onDeleteSuccess, onDirtyChange,
 //              onListStale, onMounted }
-// Returns a controller {destroy, setBusy, setError, runTest} and reports it through
+// Returns a controller {destroy, setBusy, setError, reconnect, ...} and reports it through
 // callbacks.onMounted on every mount. A destroyed mount skips its DOM writes and
 // mount-bound callbacks but still invalidates the store and calls onListStale for a
 // server change that already happened (mcp-editor-lifecycle.js).
@@ -33,12 +33,14 @@
 //     is written back through setValues (which normalises); otherwise the DOM is left as
 //     the operator has it and the edited field stays dirty.
 //   * Field errors (A2) go on the field, the rest on the editor error, per Flight 4 DD3.
-//   * Test's disabled state and label have ONE writer, syncTestHold(), through the
-//     shell's setTestState; the shell ORs busy into it.
-// onListStale (M25 F3 L4a) fires after each 'mcp-sources' invalidation that is not a save
-// or delete: a connect success (a Test, the auto-run after create, Phase 2 after sign-in)
-// and Reset connection. Both rewrite config._cache server-side, so the Library list's tool
-// count is stale; the caller reloads the list.
+//   * Saving connects (sortie 36): an edit Save ends with reconnect(), a create with
+//     the glue's call on the remounted editor. The save never waits for it.
+//   * Reconnect is mcp-connection-status.js's; this file tells it when the form is dirty or
+//     saving (getHold, then syncControls()).
+// onListStale({id, live}) (M25 F3 L4a) fires after each 'mcp-sources' invalidation that is
+// not a save or delete: every outcome of a connection check, and Sign out. Both rewrite
+// config._cache server-side, so the Library list is stale; the caller reloads it. `live` is
+// false when this editor was closed before the answer came.
 (function () {
   'use strict';
   window.App = window.App || {};
@@ -53,7 +55,6 @@
   var connectionStatus = mcpEditor.connectionStatus;
   var createMount = mcpEditor.lifecycle.createMount;
 
-  var WAITING_LABEL = 'Waiting for sign-in…';
   // The connection fields in DOM order (the first error takes focus).
   var FIELD_ORDER = ['name', 'type', 'runtime', 'command', 'cwd', 'args', 'url'];
   // The names a server 422 `loc` can pick (the runtime row has no server field).
@@ -76,6 +77,7 @@
     var hasConnection = !isCreate && (type === 'streamable-http' || type === 'stdio');
     var snapshot = '';
     var saving = false;
+    var dirty = false;
     var connStatus = null;
     var serverInfo = null;
     var shell = null;
@@ -127,8 +129,6 @@
     function titleFor(src) { return (src && src.name) || 'MCP server'; }
 
     // ── The shell ───────────────────────────────────────────────────────
-    // Created first, with the Test click a late-bound closure: connectionStatus needs the
-    // shell's Test button, and the shell needs runTest.
     shell = App.ui.editorShell({
       breadcrumb: {
         label: 'Library', href: App.router.href({ destination: 'library' }),
@@ -142,31 +142,19 @@
         // Cancel on the create form abandons creation (DD8), so it is enabled from the
         // first render; in edit mode it reverts and is enabled only while dirty.
         cancel: { testid: 'cancel-mcp-source-btn', onClick: performCancel, enabledWhenClean: isCreate },
-        save: { label: isCreate ? 'Create' : 'Save', testid: 'save-mcp-source-btn', onClick: performSave },
-        test: hasConnection ? { testid: 'mcp-test-connection', onClick: function () { runTest({}); } } : undefined
+        save: { label: isCreate ? 'Create' : 'Save', testid: 'save-mcp-source-btn', onClick: performSave }
       }
     });
-
-    // ── The Test hold: the ONE writer of Test's state ───────────────────
-    function syncTestHold() {
-      if (!mount.alive() || !shell.testButton) return;
-      var session = mount.sessionActive();
-      var hold = (connStatus && connStatus.isTesting()) || session;
-      shell.setTestState(hold ? { disabled: true, label: session ? WAITING_LABEL : null } : null);
-    }
-    mount.onSessionChange(syncTestHold);
 
     // ── Server info and the status line (edit mode, stdio or HTTP) ──────
     if (hasConnection) {
       serverInfo = serverInfoModule.create({ cache: cacheOf(source) });
       mount.onDestroy(serverInfo.destroy);
       connStatus = connectionStatus.create({
-        container: container, mount: mount, callbacks: callbacks, testBtn: shell.testButton,
-        serverInfo: serverInfo,
+        mount: mount, callbacks: callbacks, serverInfo: serverInfo,
         getSource: function () { return current; },
-        setError: function (msg) { if (mount.alive()) shell.setError(msg); },
-        titleEl: function () { return shell.titleEl; },
-        onTestHoldChange: syncTestHold
+        getHold: function () { return { dirty: dirty, saving: saving }; },
+        setError: function (msg) { if (mount.alive()) shell.setError(msg); }
       });
     }
 
@@ -208,7 +196,9 @@
       return valuesSnapshot() !== snapshot || envHeaders.isDirty();
     }
     function reportDirty(d) {
+      dirty = d;
       shell.setDirty(d);
+      if (connStatus) connStatus.syncControls();
       if (callbacks.onDirtyChange) callbacks.onDirtyChange(d);
     }
     function checkDirty() {
@@ -264,14 +254,15 @@
       return first;
     }
 
-    // The one writer of the Save-in-flight state: the shell's busy state (Save, Cancel,
-    // Test) and the danger-zone Delete follow it together, so Delete cannot be armed and
+    // The one writer of the Save-in-flight state: the shell's busy state (Save, Cancel),
+    // Reconnect, Sign out and the danger-zone Delete follow it together, so Delete cannot be armed and
     // confirmed while a Save is in flight. Focus is never on Delete when it goes busy (the
     // Save click holds it), and the Save restore path re-places it afterwards.
     function setSaving(b) {
       saving = !!b;
       shell.setBusy(!!b);
       if (danger) danger.button.disabled = !!b;
+      if (connStatus) connStatus.syncControls();
       if (!b && idleWaiters.length) {
         var list = idleWaiters;
         idleWaiters = [];
@@ -354,13 +345,10 @@
             shell.setTitle(titleFor(updated));
             shell.setSubtitle(subtitleFor(updated));
             if (danger) danger.button.dataset.name = updated.name || '';
-            // A URL or type change drops last_check and auth_posture server-side.
-            if (serverInfo) serverInfo.update(cacheOf(updated));
-            if (connStatus) connStatus.render();
+            showStored(updated);
             var d = isDirty();
             reportDirty(d);
             setSaving(false);
-            syncTestHold();
             App.focusAfter.restore(saveTok, shell.titleEl);
             // The callback is last, and its failure is not a save failure.
             try {
@@ -371,6 +359,7 @@
             // The glue marks the editor clean on save: say so again for an edit made
             // meanwhile.
             if (d && mount.alive() && callbacks.onDirtyChange) callbacks.onDirtyChange(true);
+            reconnect();
           })
           .catch(function (err) { onSaveError(err, saveTok); });
       }
@@ -395,30 +384,22 @@
       else App.focusAfter.restore(saveTok, shell.saveButton);
     }
 
-    // ── Test (edit only) ────────────────────────────────────────────────
-    // The one entry for a Test click and the glue's auto-run after create ({autoRun:
-    // true}: the Save click's user gesture is gone, so the flow must NOT open the OAuth
-    // popup; there is no keyboard user behind it, so no focus token and the create's
-    // parked restore stands). A quiet no-op without a Test button (create mode, a legacy
-    // type), while Test is disabled, or while a sign-in session is live.
-    function runTest(opts) {
-      var btn = shell.testButton;
-      if (!connStatus || !btn || !mount.alive() || btn.disabled || mount.sessionActive()) return;
-      var autoRun = !!(opts && opts.autoRun);
-      // Leg 08a (DD6): the dirty check comes first. A clean form posts NO body, so the
-      // server tests (and records) the saved server and collectFormData is not called. A
-      // dirty form sends its values (the server never records a body-ful Test); a form
-      // that cannot be sent (defect 9) says why in the result area and sends nothing.
-      var form = null;
-      if (isDirty()) {
-        form = collectFormData();
-        if (form.error) { connStatus.showInvalid(form.error); return; }
-        form = form.payload;
-      }
-      connStatus.runTest(form, {
-        noAutoPopup: autoRun,
-        focusTok: autoRun ? null : App.focusAfter.begin(btn)
-      });
+    // ── The connection (edit only) ──────────────────────────────────────
+    // What a stored row says about the connection, in the line, Server and Tools. A changed
+    // address or command drops all of it server-side.
+    function showStored(src) {
+      if (!connStatus) return;
+      serverInfo.update(cacheOf(src));
+      serverInfo.setTools((cacheOf(src) || {}).tools || null);
+      connStatus.render();
+    }
+
+    // The connection check nobody clicked for: after a save, a create (the glue) and a
+    // change approved in GleepGlorp. The click's user gesture is gone, so it must not open
+    // the sign-in popup, and it takes no focus. It starts over a running check or sign-in.
+    // A no-op in create mode and for a legacy type.
+    function reconnect() {
+      if (connStatus && mount.alive()) connStatus.reconnect({ noAutoPopup: true });
     }
 
     // ── Delete (edit only) ──────────────────────────────────────────────
@@ -444,8 +425,8 @@
 
     // ── Payload assembly ────────────────────────────────────────────────
     // Validates on the handles and never writes the DOM. Returns {payload}, or {error,
-    // fields}: `fields` maps a field to its A2 sentence and `error` is the first one (a
-    // Test shows it in its result area; Save puts each on its field).
+    // fields}: `fields` maps a field to its A2 sentence and `error` is the first one (Save
+    // puts each on its field).
     function collectFormData() {
       /* Routes by `type` (NOT by visible-field set). A type-change immediately followed
          by Save emits the type-correct payload. */
@@ -523,10 +504,12 @@
         setSaving(b);
       },
       setError: function (msg) { if (mount.alive()) shell.setError(msg); },
-      runTest: runTest,
+      reconnect: reconnect,
+      // The stored record, read again: an earlier mount's check ended after this one opened.
+      syncConnection: function () { if (connStatus && mount.alive()) connStatus.sync(); },
 
       // ── The handles of a GleepGlorp fill and of an approval's follow (M36 F4 L4b) ──
-      // Every setter is silent (no Save, no Test, no popup, no request); the caller runs
+      // Every setter is silent (no Save, no check, no popup, no request); the caller runs
       // checkDirty() once it has written.
       key: openKey,
       isCreate: isCreate,
@@ -536,6 +519,7 @@
       // The type list loaded: an empty list is a failed fetch, and the editor cannot be filled.
       ready: function () { return mount.alive() && (mcpTypes || []).length > 0; },
       saving: function () { return saving; },
+      isDirty: isDirty,
       onIdle: function (fn) { if (!saving) fn(); else idleWaiters.push(fn); },
       checkDirty: checkDirty,
       values: function () { return { connection: connection.values(), rows: envHeaders.values() }; },
@@ -585,8 +569,7 @@
         shell.setTitle(titleFor(src));
         shell.setSubtitle(subtitleFor(src));
         if (danger) danger.button.dataset.name = src.name || '';
-        if (serverInfo) serverInfo.update(cacheOf(src));
-        if (connStatus) connStatus.render();
+        showStored(src);
         checkDirty();
       },
       // The follow note: one line under the editor's header, replacing the last one.

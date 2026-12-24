@@ -1,0 +1,106 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/36-one-click-mcp-reconnect"
+  },
+  "run": {
+    "id": "20261224t032252z-2b66ceff",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "tree": "1f7f3ec45bcdb95e482b920ba2a7f7f50269c017",
+  "target": "main",
+  "target_source": "config",
+  "base": "2cb53210bbcf66ed37d434ba3fc7e90110467a3c",
+  "created": "2026-12-24T03:22:52Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "663e1dca4fc70a050d0638a212e939c4a7d39fd66d5c924b4a35ad8b223fc954",
+      "counts": {
+        "cases": 94,
+        "passed": 94,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 6,
+        "hash": "d102a8b8e8c3cea593087546975f9c849135646921d90ea5ea2b5f3df5edb8a0",
+        "ids": [
+          "tests/browser/test_flow_oauth_callback_cross_site.py",
+          "tests/browser/test_flow_studio_tools_mcp_credentials.py",
+          "tests/browser/test_mcp_test_connection_button.py",
+          "tests/browser/test_oauth_modal_flow.py",
+          "tests/browser/test_store_mcp_state.py",
+          "tests/browser/test_studio_mcps_tab.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "34b3c3e955de027127db09225672afcff41dfa96",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "34b3c3e955de027127db09225672afcff41dfa96",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "c323a13f916dea1dc1643aa31c7f7a8752762b56"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/encryption_corpora.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/mcp_server.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/mcp_connection_api.py",
+      "the_one/interfaces/web/mcp_connection_check.py",
+      "the_one/interfaces/web/mcp_connection_flow.py",
+      "the_one/mcp/_era.py",
+      "the_one/mcp/_negotiate.py",
+      "the_one/mcp/_pool.py",
+      "the_one/mcp/_signin_record.py",
+      "the_one/mcp/client.py",
+      "the_one/mcp/errors.py",
+      "the_one/mcp/oauth/__init__.py",
+      "the_one/mcp/oauth/_state.py",
+      "the_one/mcp/oauth/errors.py",
+      "the_one/mcp/oauth/provider.py",
+      "the_one/mcp/oauth/provider_factory.py",
+      "the_one/mcp/oauth/sign_ins.py",
+      "the_one/mcp/oauth/storage.py",
+      "the_one/mcp/service.py",
+      "tests/test_gleepglorp_kind_mcp.py",
+      "tests/test_gleepglorp_proposals_guard.py",
+      "tests/test_mcp_client.py",
+      "tests/test_mcp_connection_reset.py",
+      "tests/test_mcp_failure_matrix.py",
+      "tests/test_mcp_fresh_check_and_late_sign_ins.py",
+      "tests/test_mcp_last_check.py",
+      "tests/test_mcp_library_test_missing_values.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py"
+    ],
+    "total": 46,
+    "unlisted": 15,
+    "withheld": 0
+  }
+}

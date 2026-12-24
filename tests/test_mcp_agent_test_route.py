@@ -134,7 +134,7 @@ async def test_stored_credentials_write_the_per_agent_row_and_never_the_shared_c
         body = resp.json()
         assert body["status"] == "ok"
         assert {t["name"] for t in body["tools"]} == {"echo", "add"}
-        assert calls[0]["cache_write"] == "none" and calls[0]["record_era"] is False
+        assert calls[0]["cache_write"] == "none" and "check" not in calls[0]
         assert calls[0]["classify"] is True and calls[0]["from_fallthrough"] is True
         row = await w.cache.get("a", SID)
         assert {t["name"] for t in row["tools"]} == {"echo", "add"}
@@ -247,7 +247,7 @@ async def test_stdio_sources_use_the_stdio_helper_in_each_mode(world_):
             )
         assert resp.json()["status"] == "ok"
         assert seen[0][0] == {"API_KEY": "stdio-secret-1"}
-        assert seen[0][1] == {"cache_write": "none", "record_era": False}
+        assert seen[0][1] == {"cache_write": "none"}
         assert (await w.cache.get("s", "std"))["tools"] == [{"name": "t"}]
 
         missing = await w.api.post(
@@ -286,7 +286,7 @@ async def test_live_tokens_run_phase_a_against_the_effective_source(world_, monk
         assert resp.json()["status"] == "ok"
         secrets, kw = seen[0]
         assert secrets["access_token"] == "tok-aaaa-bbbb" and secrets["X-Extra"] == "extra-val-1"
-        assert kw == {"record_era": False, "cache_write": "none"}
+        assert kw == {"cache_write": "none"}
         assert (await w.cache.get("a", SID))["tools"] == [{"name": "t"}]
 
         # sign-in required: no consent URL, no token clearing, no eviction

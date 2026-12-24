@@ -152,6 +152,27 @@ class TestAC1CatalogShape:
             overlap = props & field_names
             assert not overlap, f"{tool['name']} schema exposes field-shaped params: {overlap}"
 
+    async def test_no_schema_carries_a_generated_title(self) -> None:
+        """Sortie 36, DD3: mcp 2.4 stopped adding ``title`` to generated schemas. They are
+        noise a model pays for, so their return with a later version must be noticed."""
+
+        def titles(node, path=""):
+            if isinstance(node, dict):
+                # (a parameter that is NAMED title sits under "properties" and is fine)
+                if isinstance(node.get("title"), str):
+                    yield path or "/"
+                for key, value in node.items():
+                    yield from titles(value, f"{path}/{key}")
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    yield from titles(value, f"{path}/{i}")
+
+        for tool in surface.list_surface_tools():
+            assert list(titles(tool["input_schema"])) == [], tool["name"]
+        for tool in await surface.mcp.list_tools():
+            dumped = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+            assert list(titles(dumped)) == [], tool.name
+
 
 # ── AC2 / AC7 — persistence and input bounds ─────────────────────────────
 

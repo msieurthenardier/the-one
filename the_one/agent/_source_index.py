@@ -27,7 +27,7 @@ async def _build_source_index(
     """Populate ``source_index`` in-place for each attached MCP source.
 
     Reads ``_cache.tools`` from the source's config (populated by the
-    source-edit page Refresh action), applies ``mcp_overrides`` filtering
+    last successful connection check), applies ``mcp_overrides`` filtering
     via the shared ``filter_mcp_tools_by_override`` helper, and builds a
     synthetic description from the filtered tool short-names. Sources with
     empty ``_cache.tools`` are logged at WARNING and skipped.
@@ -81,7 +81,7 @@ async def _build_source_index(
         if not cached_tools_payload:
             logger.warning(
                 "agent %r: MCP source %r has no cached tools; "
-                "refresh on source-edit page to enable discovery "
+                "reconnect it on its Library page to enable discovery "
                 "via search_tools",
                 agent_name,
                 source.name,

@@ -441,14 +441,14 @@ MASK_JS = r"""
     + '[data-testid="kb-item-full-path"]';
   // MCP surfaces (M31 F5 L01): a fixture server's loopback port and the run id inside the
   // scratch path vary per run; each is replaced by a fixed value of the SAME length. The
-  // "Last updated" line and the Test status keep their unit and digit count.
+  // "Last updated" line and the check's result keep their unit and digit count.
   const ANY_TEXT = [
     [/127\.0\.0\.1:(\d+)/g,
       (m, port) => '127.0.0.1:' + '49152'.padEnd(port.length, '0').slice(0, port.length)],
     [/(the-one-ui-capture\/)(\d{8}-\d{6}-)(\d+)/g,
       (m, dir, stamp, pid) => dir + '20260301-120000-' + '0'.repeat(pid.length)],
   ];
-  const MCP_TIME = '[data-testid="mcp-tools-last-updated"], [data-testid="mcp-test-status"]';
+  const MCP_TIME = '[data-testid="mcp-tools-last-updated"], [data-testid="mcp-connection-result"]';
   const MCP_RELATIVE = [
     [/\d+ (?:second|minute|hour|day)s? ago/g, (m) => m.replace(/\d/g, '2')],
   ];
@@ -1225,10 +1225,10 @@ SURFACES += [
 # The before set for the flight: every state of the MCP server editor as it stands on `main`
 # (the legs change the editor; these surfaces are re-run after them, so selectors that a leg
 # retires are retargeted in that leg). Each state is produced by a REAL fixture server
-# (seed_mcp): the connected ones by the Test run once at seed time (it stores the tools cache
-# the editor shows), a failed or rejected one by one Test click in the surface's prepare (the
-# failure is client-side state today), and only Team calendar's sign-in states by a stubbed
-# /test/connect answering auth_required.
+# (seed_mcp): the connected ones by the check run once at seed time (it stores the tools cache
+# the editor shows), a failed or rejected one by one Reconnect click in the surface's prepare
+# (the reason is client-side state), Team calendar's sign-in states by a stubbed /test/connect
+# answering auth_required, and a signed-in server by a changed answer of the list.
 
 MCP_SIGNIN_URL = (
     "https://auth.example.com/oauth/authorize?client_id=the-one&state=capture-fixed"
@@ -1236,20 +1236,20 @@ MCP_SIGNIN_URL = (
 )
 MCP_NAV_KEYS = ("mcp_stdio", "mcp_fail", "mcp_http", "mcp_legacy", "mcp_rej", "mcp_oauth")
 MCP_STATUS_SETTLED = (
-    "() => { const el = document.querySelector('[data-testid=\"mcp-test-status\"]');"
-    " const b = document.querySelector('[data-testid=\"mcp-test-connection\"]');"
-    " return !!el && !/Testing connection/.test(el.textContent) && !!b && !b.disabled; }"
+    "() => { const el = document.querySelector('[data-testid=\"mcp-connection-status\"]');"
+    " const b = document.querySelector('[data-testid=\"mcp-reconnect-btn\"]');"
+    " return !!el && el.dataset.mcpState !== 'connecting' && !!b && !b.ariaDisabled; }"
 )
 
 
 def _mcp_ready(ctx: Ctx) -> None:
-    ctx.page.locator('[data-testid="mcp-test-status"]').first.wait_for(state="attached")
+    ctx.page.locator('[data-testid="mcp-connection-status"]').first.wait_for(state="attached")
 
 
-def _mcp_run_test(ctx: Ctx) -> None:
-    """Click the editor's Test (today's Refresh connection) and wait for it to settle."""
+def _mcp_reconnect(ctx: Ctx) -> None:
+    """Click the page's Reconnect and wait for the result."""
     page = ctx.page
-    page.locator('[data-testid="mcp-test-connection"]').click()
+    page.locator('[data-testid="mcp-reconnect-btn"]').click()
     page.wait_for_function(MCP_STATUS_SETTLED, timeout=90000)
     details = page.locator('[data-testid="mcp-connection-error"] summary')
     if details.count():
@@ -1280,12 +1280,32 @@ def _mcp_save_error(ctx: Ctx) -> None:
     page.locator("#main-content .editor-error:not(:empty)").first.wait_for(timeout=15000)
 
 
-def _mcp_reset_armed(ctx: Ctx) -> None:
-    # Since M31 F5 L08b a connected server without a sign-in (the seeded Docs search) is
-    # offered "Forget tools list" instead of "Reset connection", which needs a sign-in.
-    shown = '[data-testid$="-mcp-connection-btn"]:not([hidden])'
-    ctx.page.locator(shown).click()
-    ctx.page.locator(shown + ".confirm-delete").wait_for(timeout=5000)
+def _mcp_signed_in(ctx: Ctx) -> None:
+    """Open the page again on a list that says every remote server is signed in."""
+    page = ctx.page
+
+    def answer(route) -> None:
+        rows = route.fetch().json()
+        for row in rows:
+            if row["type"] == "streamable-http":
+                row.update(oauth_active=True, has_access_token=True)
+        route.fulfill(json=rows)
+
+    page.route("**/api/mcp-sources", answer)
+    page.reload()
+    page.locator('[data-testid="mcp-sign-out-btn"]').wait_for(timeout=15000)
+
+
+def _mcp_sign_out_armed(ctx: Ctx) -> None:
+    _mcp_signed_in(ctx)
+    button = '[data-testid="mcp-sign-out-btn"]'
+    ctx.page.locator(button).click()
+    ctx.page.locator(button + ".confirm-delete").wait_for(timeout=5000)
+
+
+def _mcp_failed_dirty(ctx: Ctx) -> None:
+    _mcp_reconnect(ctx)
+    _mcp_dirty(ctx)
 
 
 def _mcp_danger_armed(ctx: Ctx) -> None:
@@ -1307,7 +1327,7 @@ def _stub_signin(ctx: Ctx) -> None:
 
 def _mcp_signin_manual(ctx: Ctx) -> None:
     _stub_signin(ctx)
-    ctx.page.locator('[data-testid="mcp-test-connection"]').click()
+    ctx.page.locator('[data-testid="mcp-reconnect-btn"]').click()
     ctx.page.locator('[data-testid="mcp-consent-link-url"]').wait_for(timeout=15000)
     ctx.page.wait_for_timeout(600)
 
@@ -1319,7 +1339,7 @@ def _mcp_signin_after_create(ctx: Ctx) -> None:
     page.locator("#mf-type").select_option("streamable-http")
     page.locator("#mf-url").fill(f"http://127.0.0.1:{ctx.ids['mcp_dead_port']}/mcp")
     page.locator('[data-testid="save-mcp-source-btn"]').click()
-    page.locator('[data-testid="mcp-consent-btn"]').wait_for(timeout=20000)
+    page.locator('[data-mcp-state="signin"]').wait_for(timeout=20000)
 
 
 MCP_TEMP_NAME = "Capture temp server"
@@ -1436,8 +1456,14 @@ SURFACES += [
     _mcp(
         "mcp-edit-stdio-failed",
         "#library/mcp/{mcp_fail}",
-        "MCP editor, Always fails (local): stdio, after a real Test that errors",
-        prepare=_mcp_run_test,
+        "MCP editor, Always fails (local): stdio, after a real check that errors",
+        prepare=_mcp_reconnect,
+    ),
+    _mcp(
+        "mcp-edit-failed-dirty",
+        "#library/mcp/{mcp_fail}",
+        "MCP editor, Always fails (local): failed, with unsaved changes ('Save to reconnect')",
+        prepare=_mcp_failed_dirty,
     ),
     _mcp(
         "mcp-edit-http",
@@ -1461,19 +1487,19 @@ SURFACES += [
     _mcp(
         "mcp-edit-rejected",
         "#library/mcp/{mcp_rej}",
-        "MCP editor, Billing API: the server rejected the configured credentials (real Test)",
-        prepare=_mcp_run_test,
+        "MCP editor, Billing API: the server rejected the configured credentials (real check)",
+        prepare=_mcp_reconnect,
     ),
     _mcp(
         "mcp-edit-signin",
         "#library/mcp/{mcp_oauth}",
-        "MCP editor, Team calendar: sign in from Test (manual path; connect stubbed)",
+        "MCP editor, Team calendar: sign in from Reconnect (connect stubbed)",
         prepare=_mcp_signin_manual,
     ),
     _mcp(
         "mcp-edit-signin-after-create",
         "#library/mcp/~new",
-        "MCP editor, sign-in after create: the 'Sign in' button (connect stubbed)",
+        "MCP editor, 'Sign-in needed' after a create (connect stubbed)",
         ready="#mf-type",
         prepare=_mcp_signin_after_create,
         restore=_restore_mcp_temp,
@@ -1491,10 +1517,16 @@ SURFACES += [
         prepare=_mcp_save_error,
     ),
     _mcp(
-        "mcp-edit-reset-armed",
+        "mcp-edit-signed-in",
         "#library/mcp/{mcp_http}",
-        "MCP editor, Docs search: Forget tools list armed (first click; Reset needs a sign-in)",
-        prepare=_mcp_reset_armed,
+        "MCP editor, Docs search: connected and signed in (the sign-in stubbed)",
+        prepare=_mcp_signed_in,
+    ),
+    _mcp(
+        "mcp-edit-sign-out-armed",
+        "#library/mcp/{mcp_http}",
+        "MCP editor, Docs search: Sign out armed (first click; the sign-in stubbed)",
+        prepare=_mcp_sign_out_armed,
     ),
     _mcp(
         "mcp-edit-danger-armed",
@@ -3192,7 +3224,7 @@ def seed_mcp(
     for key, body in sources.items():
         ids[key] = _api(base, token, "POST", "/api/mcp-sources", body)["id"]
     results: dict[str, dict] = {}
-    # Test once: connected servers store their tools cache, so the editor opens connected;
+    # Check once: connected servers store their tools cache, so the editor opens connected;
     # the failing ones are run to prove (and log) their error text.
     for key in ("mcp_stdio", "mcp_fail", "mcp_http", "mcp_legacy", "mcp_rej"):
         r = _api(base, token, "POST", f"/api/mcp-sources/{ids[key]}/test/connect", {})
@@ -3202,7 +3234,7 @@ def seed_mcp(
             "error": r.get("error"),
         }
         print(
-            f"ui_capture: seed Test {sources[key]['name']!r}: {r.get('status')}"
+            f"ui_capture: seed check {sources[key]['name']!r}: {r.get('status')}"
             + (f" - {str(r.get('error'))[:160]}" if r.get("error") else ""),
             file=sys.stderr,
         )
