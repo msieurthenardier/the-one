@@ -3,7 +3,7 @@
 **Sortie**: [flight.md](flight.md)
 
 ## Summary
-All three legs are completed. The operator passed the HAT after one change: the Sign in buttons went, and a cancelled sign-in is no longer an error. Three gates passed. Next: the debrief.
+All three legs are completed. The operator passed the HAT after one change: the Sign in buttons went, and a cancelled sign-in is no longer an error. Three gates passed. Debriefed: [flight-debrief.md](flight-debrief.md).
 
 ---
 

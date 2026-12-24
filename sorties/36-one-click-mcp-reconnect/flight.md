@@ -1,6 +1,6 @@
 # Sortie: One-click MCP reconnect
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 

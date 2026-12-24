@@ -12,6 +12,7 @@ If an agent's own Test (agent Tools tab) is running while the server's address c
 Found by the sortie 36 code review, by reading; not reproduced.
 - `the_one/interfaces/web/mcp_agent_test.py`: `cache_write = "shared_no_posture"` writes the server's shared `_cache`, with no comparison against the row it connected with (`check=None`).
 - `the_one/interfaces/web/mcp_connection_check.py` holds the guarded writes to reuse.
+- The same route passes no sign-in number (`mcp_connection_flow.py`, `check is not None`), so the storage takes the number after the row was read, against the rule in `the_one/mcp/oauth/sign_ins.py`. Once this route passes both, make `check` and `number` required, so no caller can leave the guard out.
 - The review also names `auth_posture`; the module's docstring says that key is never written here. Check it when fixing.
 
 ## Corrective Action
