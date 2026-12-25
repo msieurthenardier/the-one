@@ -27,7 +27,7 @@ An agent has six tabs in all:
 - **General**: the settings above.
 - **Rules and notes**: standing rules you write, and notes the agent keeps.
 - **Knowledge**: which knowledge bases it can search.
-- **Tools**: its built-in tools, MCP servers, secrets and a **Sub-agents** section (a switch and a limit; they may run on after a reply).
+- **Tools**: built-in tools, MCP servers, secrets, **Sub-agents** (on for a new agent; GleepGlorp can propose or fill it; may outlive a reply).
 - **Routines**: prompts it runs on a schedule.
 - **Self-configuration**: whether it may edit its own prompt and routines.
 

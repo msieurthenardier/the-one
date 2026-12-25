@@ -600,13 +600,16 @@ def _reset_subagent_manager():
     """The sub-agent manager is process-wide (M41 F1 L4): cancel and forget every run and
     task a test left, and give the shared write lock a fresh binding, around every test."""
     from the_one.db import _write_lock
+    from the_one.interfaces.web import _subagents_wiring
     from the_one.subagents import manager
 
     manager.reset_for_test()
     _write_lock.reset_for_test()
+    _subagents_wiring.reset_for_test()
     yield
     manager.reset_for_test()
     _write_lock.reset_for_test()
+    _subagents_wiring.reset_for_test()
 
 
 @pytest.fixture(autouse=True)

@@ -11,9 +11,9 @@ not moved.
 Nothing but the declared fields is accepted: any other key is refused with a sentence naming
 the allowed fields. The fields the operator alone controls (``secret_ids``,
 ``tool_overrides``, ``mcp_overrides``, ``self_revision_requires_approval``,
-``routines_self_config_enabled``, ``routines_require_approval``, ``subagents_enabled``,
-``subagents_limit``) appear in no spec; a test
-pins that.
+``routines_self_config_enabled``, ``routines_require_approval``) appear in no spec; a test
+pins that. An agent's sub-agents switch and limit are ordinary fields: they may be proposed
+and filled, and the operator's Approve or Save is the control.
 
 The stored ``changes`` use the stored model's own field names and hold ids (an agent's
 ``provider_config_id``, ``mcp_source_ids``, ``kb_ids``), so the approval path passes them to

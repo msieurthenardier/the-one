@@ -83,8 +83,6 @@ def test_operator_only_fields_appear_in_no_kinds_fields() -> None:
         "self_revision_requires_approval",
         "routines_self_config_enabled",
         "routines_require_approval",
-        "subagents_enabled",
-        "subagents_limit",
         "cwd",
         "sandbox",
         "secrets",

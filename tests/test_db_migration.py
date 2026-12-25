@@ -8040,6 +8040,11 @@ class TestSchemaV64:
         await ensure_schema(conn)
         async with conn.execute("SELECT subagents_enabled, subagents_limit FROM agents") as cur:
             assert [tuple(r) for r in await cur.fetchall()] == [(0, 5)]
+        await conn.execute("UPDATE agents SET subagents_enabled = 1, subagents_limit = 9")
+        await conn.commit()
+        await ensure_schema(conn)
+        async with conn.execute("SELECT subagents_enabled, subagents_limit FROM agents") as cur:
+            assert [tuple(r) for r in await cur.fetchall()] == [(1, 9)]
         assert await _table_info(conn, "subagent_runs")
         assert await _table_info(conn, "subagent_steps")
         async with conn.execute("SELECT COUNT(*) FROM schema_version WHERE version = 64") as cur:

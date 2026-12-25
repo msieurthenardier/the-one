@@ -1,17 +1,21 @@
 """The web layer's side of the sub-agent manager (M41 F1 L6, DD13).
 
 Every function catches and logs its own failure (ids only, never a cancel), so each call site in
-``app.py`` and ``api.py`` is one line with no ``try``. **No function here waits for a stop**: the
-turn's ``finally`` and the delete, purge and reset sites run the stop's synchronous first part
-(stop state, queue removal, task cancel) and return; the manager holds the tail (the wait for the
-endings and the ending write) itself. This module imports neither ``app`` nor ``api``.
+``app.py`` and ``api.py`` is one line with no ``try``. **No function here waits for a stop**
+(``sync_mark`` waits only for the database): the turn's ``finally`` and the delete, purge and
+reset sites run the stop's synchronous first part (stop state, queue removal, task cancel) and
+return; the manager holds the tail (the wait for the endings and the ending write) itself. This
+module imports neither ``app`` nor ``api``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+
+import aiosqlite
 
 from the_one.agent._context import TurnContext
 from the_one.db import _subagent_runs as subagent_store
@@ -138,6 +142,35 @@ def allow_agent(agent_name: str) -> None:
         get_manager().set_agent_off(agent_name, False)
     except Exception:  # noqa: BLE001
         logger.warning("Could not clear an agent's off mark: agent=%s", agent_name, exc_info=True)
+
+
+_mark_lock = asyncio.Lock()
+
+
+def reset_for_test() -> None:
+    """Replace the mark lock (tests only): a lock binds to a loop on first contention."""
+    global _mark_lock
+    _mark_lock = asyncio.Lock()
+
+
+async def sync_mark(conn: aiosqlite.Connection, agent_name: str) -> None:
+    """Make the agent's live off mark follow its stored switch: off stops its background runs
+    (``stop_background``), on or no such agent clears the mark. Called after the commit by every
+    write that can change the switch or move a name (create, the setter route, rename, delete,
+    an approved proposal), never inside a transaction. It re-reads rather than take the written
+    value, and holds one lock over read and update, so two writes that cross leave the mark as
+    the last commit left the row."""
+    try:
+        async with _mark_lock:
+            # Under the write lock: committed data only (all tasks share one connection).
+            async with write_transaction(conn):
+                stored = await subagent_store.agent_settings(conn, agent_name)
+            if stored is not None and not stored[0]:
+                stop_background(agent_name)
+            else:
+                allow_agent(agent_name)
+    except Exception:  # noqa: BLE001 - a write that committed never fails on this
+        logger.warning("Could not sync an agent's off mark: agent=%s", agent_name, exc_info=True)
 
 
 async def reset_chat(session_id: str) -> None:

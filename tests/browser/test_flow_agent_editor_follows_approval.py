@@ -179,6 +179,186 @@ def test_the_notes_clear_on_cancel_and_on_save(app_with_agent: SeededApp, page: 
     expect(page.locator(NOTE)).to_have_count(0)
 
 
+SUB_TOGGLE = '[data-testid="agent-subagents-toggle"]'
+SUB_LIMIT = '[data-testid="agent-subagents-limit"]'
+SUB_LINE = '[data-testid="agent-subagents-stored-changed"]'
+SUB_SECTION = '[data-testid="agent-tools-subagents-section"]'
+SW_NOTE = f'{NOTE}[data-field="subagents_enabled"]'
+LIM_NOTE = f'{NOTE}[data-field="subagents_limit"]'
+SWITCH_LINE = "The stored sub-agents switch changed. Save will replace it with your choice."
+LIMIT_LINE = "The stored sub-agents limit changed. Save will replace it with your number."
+
+
+def _sub_approve(
+    page: Page,
+    base: str,
+    agent: str,
+    pid: int,
+    *,
+    enabled: bool | None = None,
+    limit: int | None = None,
+) -> None:
+    """Store a sub-agents change as an approval does, then push its frame."""
+    body = {k: v for k, v in (("enabled", enabled), ("limit", limit)) if v is not None}
+    r = httpx.put(
+        f"{base}/api/agents/{_nav.seg(agent)}/subagents",
+        json=body,
+        headers=auth_headers_for(base),
+        timeout=5,
+    )
+    assert r.status_code == 200, r.text
+    _chats.emit_frame(page, _frame(agent, [f"subagents_{k}" for k in body], pid))
+
+
+def _sub_switch(page: Page) -> None:
+    page.locator(SUB_TOGGLE).locator("xpath=ancestor::label").click()
+
+
+def _linked(page: Page, control: str, note: str) -> bool:
+    note_id = page.locator(note).get_attribute("id")
+    described = page.locator(control).get_attribute("aria-describedby") or ""
+    return bool(note_id) and note_id in described.split()
+
+
+def _dangling(page: Page, control: str) -> list[str]:
+    """Ids on the control's aria-describedby that name no element."""
+    return page.evaluate(
+        "s => (document.querySelector(s).getAttribute('aria-describedby') || '')"
+        ".split(/\\s+/).filter(i => i && !document.getElementById(i))",
+        control,
+    )
+
+
+def test_an_approved_subagents_change_reaches_clean_controls_with_notes(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = _ready(app_with_agent, page)
+    _open_tab(page, agent, "tools")
+    hint = (page.locator(SUB_LIMIT).get_attribute("aria-describedby") or "").split()
+
+    _sub_approve(page, base, agent, 31, enabled=False, limit=8)
+    expect(page.locator(SUB_LIMIT)).to_have_value("8", timeout=8000)
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SUB_LIMIT)).to_be_disabled()
+    expect(page.locator(SW_NOTE)).to_contain_text("Changed by a change you approved")
+    expect(page.locator(LIM_NOTE)).to_contain_text("Changed by a change you approved")
+    assert _linked(page, SUB_TOGGLE, SW_NOTE) and _linked(page, SUB_LIMIT, LIM_NOTE)
+    assert (page.locator(SUB_LIMIT).get_attribute("aria-describedby") or "").split()[
+        : len(hint)
+    ] == hint
+    expect(page.locator(SAVE)).to_be_disabled()
+    expect(page.locator(SUB_LINE)).to_be_hidden()
+
+    # [switched on again], then off with focus in the limit: focus moves to the switch.
+    _sub_approve(page, base, agent, 32, enabled=True)
+    expect(page.locator(SUB_LIMIT)).to_be_enabled(timeout=8000)
+    page.locator(SUB_LIMIT).focus()
+    _sub_approve(page, base, agent, 33, enabled=False)
+    expect(page.locator(SUB_LIMIT)).to_be_disabled(timeout=8000)
+    expect(page.locator(SUB_TOGGLE)).to_be_focused()
+
+    # [a later open]: the notes are there again, once each.
+    _visit_chats(page, base)
+    _open_agent(page, agent)
+    _open_tab(page, agent, "tools")
+    expect(page.locator(SW_NOTE)).to_have_count(1)
+    expect(page.locator(LIM_NOTE)).to_have_count(1)
+    assert _linked(page, SUB_LIMIT, LIM_NOTE)
+    assert _dangling(page, SUB_LIMIT) == [] and _dangling(page, SUB_TOGGLE) == []
+
+
+def test_a_changed_subagents_control_is_kept_with_its_line_until_clean(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = _ready(app_with_agent, page)
+    _open_tab(page, agent, "tools")
+    line = page.locator(SUB_LINE)
+
+    # [dirty limit]: kept with the line; the untouched switch follows.
+    page.locator(SUB_LIMIT).fill("2")
+    _sub_approve(page, base, agent, 41, enabled=False, limit=12)
+    expect(line).to_have_text(LIMIT_LINE, timeout=8000)
+    expect(line).to_have_attribute("role", "status")
+    expect(page.locator(SUB_LIMIT)).to_have_value("2")
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SAVE)).to_be_enabled()
+    # The line describes the control it is about, not the other one.
+    assert _linked(page, SUB_LIMIT, SUB_LINE) and not _linked(page, SUB_TOGGLE, SUB_LINE)
+
+    # [patched]: the line stays with the staged value.
+    page.evaluate(
+        "() => { const a = App.areas.find(x => x.id === 'studio'); a._dirty = false;"
+        " a._refresh(); }"
+    )
+    page.wait_for_timeout(600)
+    expect(line).to_have_text(LIMIT_LINE)
+    expect(page.locator(SUB_LIMIT)).to_have_value("2")
+
+    # A narrow window holds the line and the notes.
+    page.set_viewport_size({"width": 624, "height": 700})
+    page.locator(SUB_SECTION).scroll_into_view_if_needed()
+    expect(page.locator(LIM_NOTE)).to_have_count(1)
+    assert (
+        page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        <= 0
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+
+    # [cancelled]: stored values, no line, no dangling ids.
+    page.locator(CANCEL).click()
+    expect(line).to_be_hidden()
+    expect(page.locator(SUB_LIMIT)).to_have_value("12")
+    assert _dangling(page, SUB_LIMIT) == [] and not _linked(page, SUB_LIMIT, SUB_LINE)
+
+    # [an approval equal to the unsaved value]: the control is clean, so no line.
+    _sub_switch(page)
+    _sub_approve(page, base, agent, 42, enabled=True)
+    expect(page.locator(SW_NOTE)).to_have_count(1, timeout=8000)
+    expect(page.locator(SAVE)).to_be_disabled()
+    expect(line).to_be_hidden()
+
+    # [dirty switch] -> [put back to the stored value]: the line goes.
+    _sub_switch(page)
+    _sub_approve(page, base, agent, 43, enabled=True)
+    expect(line).to_have_text(SWITCH_LINE, timeout=8000)
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    _sub_switch(page)
+    expect(line).to_be_hidden()
+    expect(page.locator(SAVE)).to_be_disabled()
+
+    # [dirty limit] -> [saved]: the line goes.
+    page.locator(SUB_LIMIT).fill("3")
+    _sub_approve(page, base, agent, 44, limit=15)
+    expect(line).to_have_text(LIMIT_LINE, timeout=8000)
+    page.locator(SAVE).click()
+    expect(page.locator(SAVE)).to_be_disabled(timeout=8000)
+    expect(line).to_be_hidden()
+    expect(page.locator(SUB_LIMIT)).to_have_value("3")
+
+
+def test_one_approval_under_two_changed_controls_fills_the_line_after_showing_it(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = _ready(app_with_agent, page)
+    _open_tab(page, agent, "tools")
+    page.locator(SUB_LIMIT).fill("2")
+    _sub_switch(page)
+    # One batch of records per task: the live region is announced only when its text is written
+    # in a later task than the one that unhid it.
+    page.evaluate(
+        "s => { const el = document.querySelector(s); window.__line = [];"
+        " new MutationObserver(() => window.__line.push([el.hidden, el.textContent]))"
+        ".observe(el, {attributes: true, childList: true, subtree: true,"
+        " characterData: true}); }",
+        SUB_LINE,
+    )
+    _sub_approve(page, base, agent, 51, enabled=True, limit=12)
+    expect(page.locator(SUB_LINE)).to_have_text(f"{SWITCH_LINE} {LIMIT_LINE}", timeout=8000)
+    shown = [text for hidden, text in page.evaluate("window.__line") if not hidden]
+    assert shown[0] == "" and shown[-1] == f"{SWITCH_LINE} {LIMIT_LINE}", shown
+    assert _linked(page, SUB_TOGGLE, SUB_LINE) and _linked(page, SUB_LIMIT, SUB_LINE)
+
+
 def test_the_return_path_shows_the_notes_on_first_open(
     app_with_agent: SeededApp, page: Page
 ) -> None:

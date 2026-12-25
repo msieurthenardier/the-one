@@ -601,6 +601,7 @@ def test_scanned_and_skipped_fields_are_pinned() -> None:
         {
             "provider_config_id", "enabled_tools", "disabled_tools", "mcp_source_ids",
             "kb_ids", "rich_visuals", "notes_enabled", "max_iterations",
+            "subagents_enabled", "subagents_limit",
             "chat_history_retention_days",
         },
     )  # fmt: skip

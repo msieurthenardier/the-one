@@ -1551,6 +1551,215 @@ def test_a_change_fill_leaves_focus_where_it_was(
     expect(page.locator(COMPOSER)).to_be_focused()
 
 
+# ── Sub-agents: the switch and the limit (sortie 37) ────────────────────────
+
+SUB_TOGGLE = '[data-testid="agent-subagents-toggle"]'
+SUB_LIMIT = '[data-testid="agent-subagents-limit"]'
+SUB_ERROR = '[data-testid="agent-tools-subagents-section"] [role="alert"]'
+SW = f'{NOTE}[data-field="subagents_enabled"]'
+LIM = f'{NOTE}[data-field="subagents_limit"]'
+
+
+def _sub_stored(w: SimpleNamespace, name: str = "plain") -> tuple[bool, int]:
+    body = _agent_json(w, name)
+    return body["subagents_enabled"], body["subagents_limit"]
+
+
+def _sub_fill(
+    page: Page, w: SimpleNamespace, n: int, changes: dict, status: str = "filled"
+) -> dict:
+    """Seed, deliver and wait for one change fill; returns its view."""
+    fid = _seed_b(w, changes=changes, tool_call_id=f"tc-{n}")
+    _deliver(page, w, fid)
+    return _wait_status(page, w, fid, status)
+
+
+def _switch(page: Page) -> None:
+    page.locator(SUB_TOGGLE).locator("xpath=ancestor::label").click()
+
+
+def _described_by_note(page: Page, control: str, note: str) -> bool:
+    note_id = page.locator(note).get_attribute("id")
+    return note_id in _describedby(page, control)
+
+
+def test_a_subagents_fill_writes_both_controls_and_keeps_the_operators(
+    app_with_data_dir: tuple[str, Any], page: Page
+) -> None:
+    w = _bworld(app_with_data_dir, page, route="agents/plain/general")
+    _editor_ready(page)
+    _open_tab(page, "plain", "tools")
+    hints = _describedby(page, SUB_LIMIT)
+
+    # [filled]: both unsaved with their notes; off disables the limit, which keeps both.
+    _sub_fill(page, w, 1, {"subagents_enabled": False, "subagents_limit": 8})
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SUB_LIMIT)).to_have_value("8")
+    expect(page.locator(SUB_LIMIT)).to_be_disabled()
+    expect(page.locator(SW)).to_contain_text("Filled by GleepGlorp")
+    expect(page.locator(LIM)).to_contain_text("Filled by GleepGlorp")
+    assert _described_by_note(page, SUB_TOGGLE, SW)
+    assert _described_by_note(page, SUB_LIMIT, LIM)
+    assert _describedby(page, SUB_LIMIT)[: len(hints)] == hints
+    expect(page.locator(SAVE)).to_be_enabled()
+    assert _sub_stored(w) == (True, 5)
+
+    # [a later fill replaces what the fill wrote].
+    _open_tab(page, "plain", "tools")
+    _sub_fill(page, w, 2, {"subagents_enabled": True, "subagents_limit": 9})
+    expect(page.locator(SUB_LIMIT)).to_have_value("9")
+    expect(page.locator(SUB_TOGGLE)).to_be_checked()
+
+    # [cancel]: stored values, no notes, only the notes' ids gone.
+    page.locator(CANCEL).click()
+    expect(page.locator(NOTE)).to_have_count(0)
+    expect(page.locator(SUB_LIMIT)).to_have_value("5")
+    assert _describedby(page, SUB_LIMIT) == hints
+
+    # [operator's limit]: kept, the switch still written. The same value as a filled one, typed
+    # by the operator after Cancel, is the operator's.
+    _open_tab(page, "plain", "tools")
+    page.locator(SUB_LIMIT).fill("9")
+    done = _sub_fill(
+        page, w, 3, {"subagents_enabled": False, "subagents_limit": 7}, "partly_filled"
+    )
+    assert done["outcome"] == {"kept": ["subagents_limit"], "reason": None}
+    expect(page.locator(SUB_LIMIT)).to_have_value("9")
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SW)).to_have_count(1)
+    expect(page.locator(LIM)).to_have_count(0)
+    _done(page)
+    expect(
+        _drawer_receipt(page, done["id"]).locator('[data-testid="fill-receipt-kept"]')
+    ).to_contain_text("You had changed Sub-agents running at once")
+
+    # [invalid limit text]: the operator's, its error left, also when the switch is filled off.
+    page.locator(CANCEL).click()
+    _open_tab(page, "plain", "tools")
+    page.locator(SUB_LIMIT).fill("30")
+    page.locator(SAVE).click()
+    expect(page.locator(SUB_ERROR)).to_have_text("Enter a whole number from 1 to 20.")
+    fid = _seed_b(
+        w,
+        changes={"subagents_enabled": False, "subagents_limit": 6},
+        tool_call_id="tc-4",
+        status="not_filled",
+        outcome={"kept": [], "reason": "in_chats"},
+    )
+    page.evaluate(
+        _drawer.DELIVER_DRAWER,
+        {"type": "fill_requested", "session_id": w.sid, "fill": _view(w, fid)},
+    )
+    _drawer_receipt(page, fid).locator(FILL_NOW).click()
+    assert _wait_status(page, w, fid, "partly_filled")["outcome"]["kept"] == ["subagents_limit"]
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SUB_LIMIT)).to_have_value("30")
+    expect(page.locator(SUB_ERROR)).to_have_text("Enter a whole number from 1 to 20.")
+    assert _sub_stored(w) == (True, 5)
+
+
+def test_the_subagents_fill_note_survives_a_patch_and_a_refused_save(
+    app_with_data_dir: tuple[str, Any], page: Page
+) -> None:
+    w = _bworld(app_with_data_dir, page, route="agents/plain/general")
+    _editor_ready(page)
+    _open_tab(page, "plain", "tools")
+    patch = (
+        "() => { const a = App.areas.find(x => x.id === 'studio'); a._dirty = false;"
+        " a._refresh(); }"
+    )
+
+    # [filled] -> [patched]: the general note goes with its value, the sub-agents note stays.
+    _sub_fill(page, w, 1, {"subagents_limit": 8, "description": "Filled"})
+    page.evaluate(patch)
+    expect(page.locator(DESC)).not_to_have_value("Filled", timeout=10000)
+    expect(page.locator(LIM)).to_have_count(1)
+    expect(page.locator(NOTE)).to_have_count(1)
+    expect(page.locator(SUB_LIMIT)).to_have_value("8")
+    assert _described_by_note(page, SUB_LIMIT, LIM)
+
+    # [refused save]: the value and its note stay; a later fill may still replace it.
+    refuse = "**/api/agents/plain/subagents"
+    page.route(
+        refuse,
+        lambda route: route.fulfill(
+            status=422,
+            content_type="application/json",
+            body='{"detail": [{"type": "value_error", "loc": ["body", "limit"], "msg": "No."}]}',
+        ),
+    )
+    page.locator(SAVE).click()
+    expect(page.locator(SUB_ERROR)).to_have_text("No.", timeout=10000)
+    expect(page.locator(LIM)).to_have_count(1)
+    expect(page.locator(SUB_LIMIT)).to_have_value("8")
+    _sub_fill(page, w, 2, {"subagents_limit": 9})
+    expect(page.locator(SUB_LIMIT)).to_have_value("9")
+    expect(page.locator(LIM)).to_have_count(1)
+
+    # [saved]: stored, the note gone.
+    page.unroute(refuse)
+    _open_tab(page, "plain", "tools")
+    page.locator(SAVE).click()
+    expect(page.locator(UNSAVED)).to_have_text("", timeout=10000)
+    expect(page.locator(NOTE)).to_have_count(0)
+    assert _sub_stored(w) == (True, 9)
+
+    # [filled] -> [cancelled]: no note; the operator typing the same value is theirs, through a
+    # patch too.
+    _sub_fill(page, w, 3, {"subagents_limit": 3})
+    page.locator(CANCEL).click()
+    expect(page.locator(NOTE)).to_have_count(0)
+    _open_tab(page, "plain", "tools")
+    page.locator(SUB_LIMIT).fill("3")
+    page.evaluate(patch)
+    page.wait_for_timeout(600)
+    expect(page.locator(SUB_LIMIT)).to_have_value("3")
+    expect(page.locator(LIM)).to_have_count(0)
+    done = _sub_fill(page, w, 5, {"subagents_limit": 4}, "partly_filled")
+    assert done["outcome"]["kept"] == ["subagents_limit"]
+
+    # [another agent]: the record does not follow, and coming back shows none.
+    page.locator(CANCEL).click()
+    _sub_fill(page, w, 6, {"subagents_limit": 6})
+    expect(page.locator(LIM)).to_have_count(1)
+    _nav.set_route(page, "agents/other/tools")
+    page.locator('[data-testid="modal-confirm-btn"]').click()
+    expect(page.locator(SUB_LIMIT)).to_have_value("5", timeout=10000)
+    expect(page.locator(NOTE)).to_have_count(0)
+    _nav.set_route(page, "agents/plain/tools")
+    expect(page.locator(SUB_LIMIT)).to_have_value("9", timeout=10000)
+    expect(page.locator(NOTE)).to_have_count(0)
+
+
+def test_a_create_fill_writes_the_subagents_choice_and_create_stores_it(
+    app_with_data_dir: tuple[str, Any], page: Page
+) -> None:
+    w = _bworld(app_with_data_dir, page)
+    fid = _create_fill(
+        w,
+        subagents_enabled=False,
+        subagents_limit=8,
+        provider_config_id=w.prov,
+        llm_model="mock-default",
+    )
+    _deliver(page, w, fid)
+    _wait_status(page, w, fid, "filled")
+    _open_tab(page, "made-by-fill", "tools")
+    expect(page.locator(SUB_TOGGLE)).not_to_be_checked()
+    expect(page.locator(SUB_LIMIT)).to_have_value("8")
+    expect(page.locator(SUB_LIMIT)).to_be_disabled()
+    expect(page.locator(SW)).to_have_count(1)
+    expect(page.locator(LIM)).to_have_count(1)
+    r = httpx.get(
+        f"{w.base}/api/agents/made-by-fill", headers=auth_headers_for(w.base), timeout=5.0
+    )
+    assert r.status_code == 404
+    expect(page.locator(SAVE)).to_be_enabled()
+    page.locator(SAVE).click()
+    expect(page.locator(".app-flash")).to_have_text("Agent created", timeout=10000)
+    assert _sub_stored(w, "made-by-fill") == (False, 8)
+
+
 # ── B11: the client allowlist ───────────────────────────────────────────────
 
 

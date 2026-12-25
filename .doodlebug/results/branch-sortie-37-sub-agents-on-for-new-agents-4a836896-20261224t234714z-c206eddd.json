@@ -1,0 +1,95 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261224t234714z-c206eddd",
+    "url": null,
+    "label": "runner",
+    "selection": [
+      "--engines=chromium,webkit"
+    ]
+  },
+  "commit": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "tree": "786a12ef9d156742fe67711bcbf76ad18605be8c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-24T23:47:14Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "lane.xml"
+      ],
+      "digest": "338d61183629819c7f3e7f4cc2da5d06fd94b08e7b76cc791320e93180219407",
+      "counts": {
+        "cases": 48,
+        "passed": 48,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "517a9cf6a5c0b2d067b4e3662f58630645016b71358aededa5078cd2dfa7d24c",
+        "ids": [
+          "tests/browser/test_flow_gleepglorp_fill.py",
+          "tests/browser/test_flow_gleepglorp_kinds.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": true,
+        "partial": []
+      },
+      "fingerprint": "677e8ef310df4d917b98c857066005f67e0e0d03",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "677e8ef310df4d917b98c857066005f67e0e0d03",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/agent/config.py",
+      "the_one/agent/service.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/agent.py",
+      "the_one/gleepglorp/proposals/shape.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/gleepglorp_proposals_api.py",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-controller.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-extra-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-save-errors.js",
+      "the_one/interfaces/web/static/js/areas/studio/subagents-section.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "tests/browser/test_flow_agent_editor_follows_approval.py",
+      "tests/browser/test_flow_chat_drawer.py",
+      "tests/browser/test_flow_gleepglorp_fill.py",
+      "tests/browser/test_flow_studio_tools_subagents.py",
+      "tests/test_agent_service.py"
+    ],
+    "total": 40,
+    "unlisted": 18,
+    "withheld": 1
+  }
+}

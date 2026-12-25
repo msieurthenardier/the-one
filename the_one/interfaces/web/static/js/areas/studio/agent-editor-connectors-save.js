@@ -13,8 +13,9 @@
 //                        {ok: true, connectors} or {ok: false, message, loc}: a 409/422 is
 //                        caught here, not by the editor's onSaveError_, so the agent half's
 //                        post-save path (loadAll, renderEditor, the URL) always runs.
-//   adopt(connectors)    after a successful PUT: the store and the controller's cache take the
-//                        response, and the section reconciles to it. It is called BEFORE
+//   adopt(connectors, mounted)  after a successful PUT: the store and the controller's cache take
+//                        the response, and the section reconciles to it (not with mounted false:
+//                        the mounted section is another agent's). It is called BEFORE
 //                        renderEditor: the patch path ends in checkDirty(), and a section
 //                        still holding its staged choices would leave Save enabled.
 //   settle(result)       a create's outcome: adopt on success, else revert the section.
@@ -53,12 +54,12 @@
       });
     }
 
-    function adopt(connectors) {
+    function adopt(connectors, mounted) {
       self._allConnectors = connectors;
       self._connectorsLoaded = true;
       // The Library list and every other reader follow the response (a prime also notifies).
       App.store.prime('connectors', connectors);
-      var section = ctx.section();
+      var section = mounted === false ? null : ctx.section();
       if (section) section.reconcile(connectors);
     }
 

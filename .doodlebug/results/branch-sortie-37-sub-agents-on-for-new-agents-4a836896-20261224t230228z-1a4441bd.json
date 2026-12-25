@@ -1,0 +1,287 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261224t230228z-1a4441bd",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "tree": "786a12ef9d156742fe67711bcbf76ad18605be8c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-24T23:02:28Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "57a859abdc2c8aad653128c57e1927f72ab6eac2f1a325547f17dc85c987f999",
+      "counts": {
+        "cases": 3471,
+        "passed": 3467,
+        "failed": 4,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 119,
+        "hash": "9f93c0bfb852eb9cabc68242221f84c155e840fffc4ea0b0032a83e511f98d63",
+        "ids": [
+          "tests/test_agent.py",
+          "tests/test_agent_context.py",
+          "tests/test_agent_degraded_injection.py",
+          "tests/test_agent_delete_cascade.py",
+          "tests/test_agent_mcp_tool_cache.py",
+          "tests/test_agent_notes_api.py",
+          "tests/test_agent_notices.py",
+          "tests/test_agent_redundant_backstop.py",
+          "tests/test_agent_rename.py",
+          "tests/test_agent_rich_visuals.py",
+          "tests/test_agent_rules_api.py",
+          "tests/test_agent_search_integration.py",
+          "tests/test_agent_service.py",
+          "tests/test_agent_step_limit.py",
+          "tests/test_agent_step_on_usage.py",
+          "tests/test_agent_tool_overrides_round_trip.py",
+          "tests/test_agent_visibility_filter.py",
+          "tests/test_agent_write_lock.py",
+          "tests/test_db_migration.py",
+          "tests/test_evals_baseline.py",
+          "tests/test_evals_baseline_file.py",
+          "tests/test_evals_cache_probe.py",
+          "tests/test_evals_checks.py",
+          "tests/test_evals_cli.py",
+          "tests/test_evals_compare_models.py",
+          "tests/test_evals_env.py",
+          "tests/test_evals_fingerprint.py",
+          "tests/test_evals_freeze.py",
+          "tests/test_evals_gleepglorp_checks.py",
+          "tests/test_evals_gleepglorp_fills.py",
+          "tests/test_evals_gleepglorp_fixes.py",
+          "tests/test_evals_gleepglorp_harness.py",
+          "tests/test_evals_gleepglorp_kinds.py",
+          "tests/test_evals_gleepglorp_prompt_file.py",
+          "tests/test_evals_gleepglorp_proposals.py",
+          "tests/test_evals_harness.py",
+          "tests/test_evals_judge.py",
+          "tests/test_evals_kb.py",
+          "tests/test_evals_models.py",
+          "tests/test_evals_outcomes.py",
+          "tests/test_evals_page_turn.py",
+          "tests/test_evals_report.py",
+          "tests/test_evals_routines.py",
+          "tests/test_evals_run_smoke.py",
+          "tests/test_evals_scenario.py",
+          "tests/test_evals_scenarios.py",
+          "tests/test_evals_stats.py",
+          "tests/test_evals_subagents.py",
+          "tests/test_evals_tokens.py",
+          "tests/test_evals_visuals.py",
+          "tests/test_evals_widgets.py",
+          "tests/test_gleepglorp_apply_error.py",
+          "tests/test_gleepglorp_build.py",
+          "tests/test_gleepglorp_client_helpers.py",
+          "tests/test_gleepglorp_drawer_create_names.py",
+          "tests/test_gleepglorp_drawer_seed.py",
+          "tests/test_gleepglorp_fill_provider.py",
+          "tests/test_gleepglorp_fill_store.py",
+          "tests/test_gleepglorp_fill_tool.py",
+          "tests/test_gleepglorp_fills_api.py",
+          "tests/test_gleepglorp_guide.py",
+          "tests/test_gleepglorp_kind_app_settings.py",
+          "tests/test_gleepglorp_kind_hooks.py",
+          "tests/test_gleepglorp_kind_knowledge_base.py",
+          "tests/test_gleepglorp_kind_mcp.py",
+          "tests/test_gleepglorp_kind_provider.py",
+          "tests/test_gleepglorp_kind_secret.py",
+          "tests/test_gleepglorp_kind_tool_config.py",
+          "tests/test_gleepglorp_kinds.py",
+          "tests/test_gleepglorp_messages.py",
+          "tests/test_gleepglorp_mock_fill_loop.py",
+          "tests/test_gleepglorp_notes.py",
+          "tests/test_gleepglorp_outside.py",
+          "tests/test_gleepglorp_page.py",
+          "tests/test_gleepglorp_prompt.py",
+          "tests/test_gleepglorp_proposals_api.py",
+          "tests/test_gleepglorp_proposals_apply.py",
+          "tests/test_gleepglorp_proposals_card_payload.py",
+          "tests/test_gleepglorp_proposals_continuation.py",
+          "tests/test_gleepglorp_proposals_guard.py",
+          "tests/test_gleepglorp_proposals_shape.py",
+          "tests/test_gleepglorp_proposals_store.py",
+          "tests/test_gleepglorp_proposals_tool.py",
+          "tests/test_gleepglorp_read_tool.py",
+          "tests/test_gleepglorp_settings.py",
+          "tests/test_gleepglorp_targets.py",
+          "tests/test_gleepglorp_typed_items.py",
+          "tests/test_gleepglorp_views.py",
+          "tests/test_gleepglorp_views_provenance.py",
+          "tests/test_python_module_size.py",
+          "tests/test_self_configuration_agent_writes.py",
+          "tests/test_self_configuration_api.py",
+          "tests/test_self_configuration_external.py",
+          "tests/test_self_configuration_projection.py",
+          "tests/test_self_configuration_surface.py",
+          "tests/test_self_configuration_write.py",
+          "tests/test_subagent_runs_store.py",
+          "tests/test_subagents_api.py",
+          "tests/test_subagents_background.py",
+          "tests/test_subagents_build.py",
+          "tests/test_subagents_engine.py",
+          "tests/test_subagents_hold.py",
+          "tests/test_subagents_live_api.py",
+          "tests/test_subagents_live_record.py",
+          "tests/test_subagents_loop_timeout.py",
+          "tests/test_subagents_mark.py",
+          "tests/test_subagents_mcp_probe.py",
+          "tests/test_subagents_proposals.py",
+          "tests/test_subagents_start_tool.py",
+          "tests/test_subagents_tool_wiring.py",
+          "tests/test_subagents_wait_tool.py",
+          "tests/test_subagents_wake.py",
+          "tests/test_subagents_wake_followups.py",
+          "tests/test_subagents_wake_real.py",
+          "tests/test_subagents_wake_texts.py",
+          "tests/test_subagents_wiring.py",
+          "tests/test_subagents_wiring_guards.py",
+          "tests/test_subagents_wiring_routines.py",
+          "tests/test_subagents_wiring_sites.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "81cc6f77e2e4473ebfac06ab410eca15e009cfbc",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_agent_service.py",
+      "class": "tests.test_agent_service",
+      "case": "test_a_change_leaves_the_other_field_the_setter_wrote_meanwhile",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.064,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_gleepglorp_outside.py",
+      "class": "tests.test_gleepglorp_outside",
+      "case": "test_scanned_and_skipped_fields_are_pinned",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_python_module_size.py",
+      "class": "tests.test_python_module_size",
+      "case": "test_every_allowance_entry_has_a_comment",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.003,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_subagents_live_api.py",
+      "class": "tests.test_subagents_live_api",
+      "case": "test_the_switch_off_stops_background_runs_and_the_switch_on_clears_the_mark",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.14,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "81cc6f77e2e4473ebfac06ab410eca15e009cfbc",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "c3f0b3117496e47e987263367dd261ab68948c848af8771472ce001547fc0962",
+    "bytes": 64649,
+    "files": 24,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "81cc6f77e2e4473ebfac06ab410eca15e009cfbc",
+    "fill": "tiers-shares/1",
+    "manifest": "74a7caa18bb028f172bf7ae627f7782c8767d935d46ef5edeeed9f76585305d0",
+    "truncated": 5,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

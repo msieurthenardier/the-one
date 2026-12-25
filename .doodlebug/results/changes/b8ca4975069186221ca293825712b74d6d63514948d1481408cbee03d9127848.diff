@@ -1,0 +1,1303 @@
+diff --git a/tests/conftest.py b/tests/conftest.py
+index ac6d2345..37c31774 100644
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -600,13 +600,16 @@ def _reset_subagent_manager():
+     """The sub-agent manager is process-wide (M41 F1 L4): cancel and forget every run and
+     task a test left, and give the shared write lock a fresh binding, around every test."""
+     from the_one.db import _write_lock
++    from the_one.interfaces.web import _subagents_wiring
+     from the_one.subagents import manager
+ 
+     manager.reset_for_test()
+     _write_lock.reset_for_test()
++    _subagents_wiring.reset_for_test()
+     yield
+     manager.reset_for_test()
+     _write_lock.reset_for_test()
++    _subagents_wiring.reset_for_test()
+ 
+ 
+ @pytest.fixture(autouse=True)
+diff --git a/the_one/agent/config.py b/the_one/agent/config.py
+index 7ce0c5e5..3665f583 100644
+--- a/the_one/agent/config.py
++++ b/the_one/agent/config.py
+@@ -171,10 +171,13 @@ class AgentConfig(BaseModel):
+     # can change them.
+     routines_self_config_enabled: bool = False
+     routines_require_approval: bool = False
+-    # Operator-owned sub-agents switch and limit (M41 F1 DD2). Stored in
+-    # `agents.subagents_enabled` (default 0) and `agents.subagents_limit` (default 5), added
+-    # by v64. `save` never writes them, agent create/update ignore incoming values, and
+-    # only `PUT /api/agents/{name}/subagents` (the targeted setter) changes them.
++    # The operator's sub-agents switch and limit (M41 F1 DD2), in `agents.subagents_enabled`
++    # (column default 0) and `agents.subagents_limit` (default 5), added by v64. A new agent is
++    # on unless its creator says otherwise: `agent.service.create_agent` sets that, not this
++    # model, so a config saved directly (legacy JSON import, eval harness) stays off. `save`
++    # writes them on a new row only; `PUT /api/agents/{name}` keeps the stored values. An
++    # existing agent's change by `PUT /api/agents/{name}/subagents` or an approved GleepGlorp
++    # proposal. No agent tool reads or writes them.
+     subagents_enabled: bool = False
+     subagents_limit: int = Field(5, ge=1, le=20)
+ 
+diff --git a/the_one/agent/service.py b/the_one/agent/service.py
+index aeeab673..743945fd 100644
+--- a/the_one/agent/service.py
++++ b/the_one/agent/service.py
+@@ -35,6 +35,7 @@ from pydantic import ValidationError
+ from the_one.agent import write_checks
+ from the_one.agent.config import AgentConfig
+ from the_one.agent.write_checks import AgentWriteError
++from the_one.db._subagent_runs import LIMIT_MAX, LIMIT_MIN, update_agent_settings
+ from the_one.db.repositories import (
+     LLMProviderRepository,
+     MCPSourceRepository,
+@@ -62,21 +63,23 @@ __all__ = [
+ OnCommit = Callable[[aiosqlite.Connection], Awaitable[None]]
+ 
+ # Keys a field-level change may never carry: the name is the primary key, the credentials
+-# have their own route, and the Routines switches and the sub-agents switch and limit are
+-# operator-only (M33 F2 DD5, M41 F1 DD2).
++# have their own route, and the Routines switches are operator-only (M33 F2 DD5).
+ REFUSED_CHANGE_KEYS = (
+     "name",
+     "mcp_overrides",
+     "routines_self_config_enabled",
+     "routines_require_approval",
+-    "subagents_enabled",
+-    "subagents_limit",
+ )
+ 
+-# Every persisted column `save` writes (read from `model_dump()`). The two Routines switches
+-# are left out: `save` never writes the first and the second is insert-only, so comparing them
+-# would cause false retries. The sub-agents switch and limit (M41) are left out too: `save`
+-# never writes either.
++# The sub-agents switch and limit. A create may carry them (on when the switch is not named);
++# a field-level change may name them; a whole-body replace keeps the stored values.
++_SUBAGENT_KEYS = ("subagents_enabled", "subagents_limit")
++
++# Every persisted column `save` writes on an existing row (read from `model_dump()`). The two
++# Routines switches are left out: `save` never writes the first and the second is insert-only,
++# so comparing them would cause false retries. The sub-agents switch and limit are left out too:
++# `save` writes them only on a new row, and a change that names one writes it with a targeted
++# UPDATE and compares it then (`_view`'s ``extra``).
+ _COMPARE_FIELDS = (
+     "description",
+     "provider_config_id",
+@@ -165,6 +168,25 @@ def _model_error(e: ValidationError) -> AgentWriteError:
+     return AgentWriteError(422, write_checks.validation_detail(e))
+ 
+ 
++def _check_subagent_values(data: dict[str, Any]) -> None:
++    """A create's switch and limit, as strict as the setter route (``AgentConfig`` alone would
++    take ``"yes"``, ``1``, ``"9"`` or ``true``). A key that is absent is not checked."""
++    errors = []
++    if "subagents_enabled" in data and not isinstance(data["subagents_enabled"], bool):
++        errors.append(("subagents_enabled", "Must be true or false."))
++    if "subagents_limit" in data:
++        value = data["subagents_limit"]
++        whole = isinstance(value, int) and not isinstance(value, bool)
++        if not whole or not LIMIT_MIN <= value <= LIMIT_MAX:
++            errors.append(
++                ("subagents_limit", f"Must be a whole number from {LIMIT_MIN} to {LIMIT_MAX}.")
++            )
++    if errors:
++        raise AgentWriteError(
++            422, [{"type": "value_error", "loc": [k], "msg": m} for k, m in errors]
++        )
++
++
+ async def _post_validation_checks(
+     deps: AgentWriteDeps,
+     cfg: AgentConfig,
+@@ -203,9 +225,11 @@ async def create_agent(
+     # M33 F2 DD5: the Routines switches are operator-owned; a create never sets them.
+     data.pop("routines_self_config_enabled", None)
+     data.pop("routines_require_approval", None)
+-    # M41 F1 DD2: the sub-agents switch and limit are operator-owned the same way.
+-    data.pop("subagents_enabled", None)
+-    data.pop("subagents_limit", None)
++    # A new agent has sub-agents on unless its creator says otherwise. The default lives here,
++    # not in AgentConfig: the legacy import and the eval harness save a config directly and
++    # stay off.
++    _check_subagent_values(data)
++    data.setdefault("subagents_enabled", True)
+     # Sortie 08: the self-configuration server is server-owned (DD3 422, DD7, DD2).
+     await write_checks.normalize_surface_fields(data, data["name"], [], mcp_repo=deps.mcp_repo)
+     # Sortie 09 DD2: a refused per-agent credential is a 422 on its loc.
+@@ -327,10 +351,11 @@ def _refuse_keys(changes: dict[str, Any]) -> None:
+         )
+ 
+ 
+-def _view(cfg: AgentConfig, own_ids: set[str]) -> dict[str, Any]:
+-    """The compared persisted fields of ``cfg``; ``mcp_source_ids`` without the agent's own
+-    self-configuration surface id (that attachment is the server's, never an agent write's)."""
+-    view = cfg.model_dump(include=set(_COMPARE_FIELDS))
++def _view(cfg: AgentConfig, own_ids: set[str], extra: tuple[str, ...] = ()) -> dict[str, Any]:
++    """The compared persisted fields of ``cfg`` plus ``extra``; ``mcp_source_ids`` without the
++    agent's own self-configuration surface id (that attachment is the server's, never an agent
++    write's)."""
++    view = cfg.model_dump(include=set(_COMPARE_FIELDS) | set(extra))
+     view["mcp_source_ids"] = [i for i in view["mcp_source_ids"] if i not in own_ids]
+     return view
+ 
+@@ -372,6 +397,12 @@ async def change_agent(
+     ``override`` bypasses only the touched-field compare. ``on_commit`` runs inside the save's
+     transaction; a raise from it rolls the agent write back.
+ 
++    The sub-agents switch and limit are not written by ``save`` on an existing row: each one
++    named in ``changes`` is written by a targeted UPDATE in the same transaction, before
++    ``on_commit``, and compared for staleness only when named (the other may have been written
++    meanwhile by the setter route, which does not take the agent lock; it is left alone). The
++    caller syncs the live off mark after the commit.
++
+     The whole body, retry loop included, runs under :func:`agent_write_lock` (squawk 0327).
+     """
+     _refuse_keys(changes)
+@@ -381,6 +412,27 @@ async def change_agent(
+         )
+ 
+ 
++def _with_subagent_settings(
++    name: str, cfg: AgentConfig, named: tuple[str, ...], on_commit: OnCommit | None
++) -> OnCommit | None:
++    """``on_commit`` with the targeted write of the named sub-agent fields in front of it."""
++    if not named:
++        return on_commit
++
++    async def hook(conn: aiosqlite.Connection) -> None:
++        await update_agent_settings(
++            conn,
++            name,
++            enabled=cfg.subagents_enabled if "subagents_enabled" in named else None,
++            limit=cfg.subagents_limit if "subagents_limit" in named else None,
++        )
++        await conn.commit()  # FALSIFY
++        if on_commit is not None:
++            await on_commit(conn)
++
++    return hook
++
++
+ async def _change_agent_locked(
+     deps: AgentWriteDeps,
+     name: str,
+@@ -412,18 +464,21 @@ async def _change_agent_locked(
+             for s in await deps.mcp_repo.list()
+             if is_surface_row(s) and self_configuration_manage.owner_of(s) == name
+         }
+-        snapshot = _view(existing, own_ids)
+-        proposed = _view(cfg, own_ids)
++        named = tuple(k for k in _SUBAGENT_KEYS if k in changes)
++        snapshot = _view(existing, own_ids, named)
++        proposed = _view(cfg, own_ids, named)
++        hook = _with_subagent_settings(name, cfg, named, on_commit)
+ 
+         def precheck(
+             current: AgentConfig | None,
+             snapshot: dict[str, Any] = snapshot,
+             proposed: dict[str, Any] = proposed,
+             own_ids: set[str] = own_ids,
++            named: tuple[str, ...] = named,
+         ) -> None:
+             if current is None:
+                 raise _not_found(name)
+-            stored = _view(current, own_ids)
++            stored = _view(current, own_ids, named)
+             if base is not None and not override:
+                 stale = [
+                     {"field": f, "current": stored[f], "proposed": proposed[f]}
+@@ -438,5 +493,5 @@ async def _change_agent_locked(
+                 raise _RetryError
+ 
+         try:
+-            await deps.store.save(cfg, precheck=precheck, on_commit=on_commit)
++            await deps.store.save(cfg, precheck=precheck, on_commit=hook)
+         except _RetryError:
+diff --git a/the_one/db/_subagent_runs.py b/the_one/db/_subagent_runs.py
+index 5cce83cc..89033668 100644
+--- a/the_one/db/_subagent_runs.py
++++ b/the_one/db/_subagent_runs.py
+@@ -1,5 +1,8 @@
+ """Sub-agent record (Mission 41 Flight 1, DD2 and DD12): the ``subagent_runs`` and
+-``subagent_steps`` tables, and the two operator-owned ``agents`` columns' setter.
++``subagent_steps`` tables, and the two ``agents`` columns' targeted writes. The switch and the
++limit are written when an agent is created (on unless the creator says otherwise), by the
++operator's ``PUT /api/agents/{name}/subagents``, and by an approved GleepGlorp change; an
++ordinary save of an existing agent never touches them, and no agent tool can.
+ 
+ A run is one sub-agent a chat's agent started: its task, the model it ran on, its state, its
+ report and its counters. Its steps are the messages its loop yielded, one encoded message per
+@@ -53,7 +56,7 @@ ENDING_STATES = (
+ )
+ ALL_STATES = LIVE_STATES + ENDING_STATES
+ 
+-# The operator-owned setting's bounds (DD2).
++# The limit's bounds (DD2).
+ LIMIT_MIN = 1
+ LIMIT_MAX = 20
+ 
+@@ -345,8 +348,28 @@ async def set_agent_settings(
+     enabled: bool | None = None,
+     limit: int | None = None,
+ ) -> None:
+-    """Targeted UPDATE of the operator-owned sub-agent switch and limit (DD2). Sets only the
+-    fields given; a no-op with neither. ``KeyError`` if no agent exists at ``name``."""
++    """Targeted UPDATE of the operator-owned sub-agent switch and limit (DD2), in its own
++    transaction. Sets only the fields given; a no-op with neither. ``KeyError`` if no agent
++    exists at ``name``."""
++    async with conn.execute("SELECT 1 FROM agents WHERE name = ?", (name,)) as cur:
++        if await cur.fetchone() is None:
++            raise KeyError(f"Agent config not found: {name}")
++    if enabled is None and limit is None:
++        return
++    async with write_transaction(conn):
++        await update_agent_settings(conn, name, enabled=enabled, limit=limit)
++
++
++async def update_agent_settings(
++    conn: aiosqlite.Connection,
++    name: str,
++    *,
++    enabled: bool | None = None,
++    limit: int | None = None,
++) -> None:
++    """The same UPDATE as a plain statement, for use inside the caller's own
++    ``write_transaction`` (an approved GleepGlorp change writes it with the agent's save and
++    the proposal's status mark). A no-op with neither field."""
+     sets: list[str] = []
+     params: list[Any] = []
+     if enabled is not None:
+@@ -355,16 +378,12 @@ async def set_agent_settings(
+     if limit is not None:
+         sets.append("subagents_limit = ?")
+         params.append(int(limit))
+-    async with conn.execute("SELECT 1 FROM agents WHERE name = ?", (name,)) as cur:
+-        if await cur.fetchone() is None:
+-            raise KeyError(f"Agent config not found: {name}")
+     if not sets:
+         return
+-    async with write_transaction(conn):
+-        await conn.execute(
+-            f"UPDATE agents SET {', '.join(sets)}, updated_at = ? WHERE name = ?",
+-            (*params, now_iso(), name),
+-        )
++    await conn.execute(
++        f"UPDATE agents SET {', '.join(sets)}, updated_at = ? WHERE name = ?",
++        (*params, now_iso(), name),
++    )
+ 
+ 
+ # ── Transitions (M41 F1 L4; DD12, DD13, DD14) ────────────────────────────
+diff --git a/the_one/db/repositories.py b/the_one/db/repositories.py
+index 34a3fa7c..3c823169 100644
+--- a/the_one/db/repositories.py
++++ b/the_one/db/repositories.py
+@@ -303,8 +303,10 @@ class SQLiteAgentStore:
+                     routines_require_approval,
+                     secret_ids,
+                     rich_visuals,
++                    subagents_enabled,
++                    subagents_limit,
+                     created_at, updated_at
+-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(name) DO UPDATE SET
+                     description=excluded.description,
+                     provider_config_id=excluded.provider_config_id,
+@@ -343,6 +345,8 @@ class SQLiteAgentStore:
+                     int(config.routines_require_approval),
+                     json.dumps(config.secret_ids),
+                     int(config.rich_visuals),
++                    int(config.subagents_enabled),  # insert-only, as is the limit
++                    config.subagents_limit,
+                     now,
+                     now,
+                 ),
+diff --git a/the_one/gleepglorp/kinds/agent.py b/the_one/gleepglorp/kinds/agent.py
+index be49e9b8..936b4a42 100644
+--- a/the_one/gleepglorp/kinds/agent.py
++++ b/the_one/gleepglorp/kinds/agent.py
+@@ -14,6 +14,7 @@ import aiosqlite
+ 
+ from the_one.agent import service as agent_service
+ from the_one.agent.service import comparable_value
++from the_one.db._subagent_runs import LIMIT_MAX, LIMIT_MIN
+ from the_one.gleepglorp.kinds.base import Kind, changed_labels
+ from the_one.gleepglorp.kinds.deps import KindDeps
+ from the_one.gleepglorp.kinds.errors import reraise
+@@ -105,6 +106,15 @@ AGENT_FIELDS: tuple[FieldSpec, ...] = (
+         min=1,
+         max=365,
+     ),
++    FieldSpec("subagents_enabled", "boolean", "Sub-agents", "subagents_enabled"),
++    FieldSpec(
++        "subagents_limit",
++        "integer",
++        "Sub-agents running at once",
++        "subagents_limit",
++        min=LIMIT_MIN,
++        max=LIMIT_MAX,
++    ),
+ )
+ 
+ # Fields the operator alone controls; never in any kind's spec (a test asserts it).
+@@ -115,8 +125,6 @@ OPERATOR_ONLY = (
+     "self_revision_requires_approval",
+     "routines_self_config_enabled",
+     "routines_require_approval",
+-    "subagents_enabled",
+-    "subagents_limit",
+ )
+ 
+ 
+@@ -210,6 +218,10 @@ async def normalize(
+         if name.casefold() in {n.casefold() for n in await _agent_names(conn)}:
+             raise ShapeError(f"An agent named {_q(name)} already exists.")
+         stored["name"] = name
++        if mode == "propose":
++            # A new agent has sub-agents on (``create_agent``): the card says so before the
++            # operator approves. A fill's form shows the switch itself.
++            stored.setdefault("subagents_enabled", True)
+         return Normalized("agent", "create", name, None, f"agent:{name}", stored, None, names)
+     agent = await existing_agent(conn, target.get("agent"))
+     base = await agent_base(conn, enc, agent, list(stored))
+diff --git a/the_one/gleepglorp/proposals/shape.py b/the_one/gleepglorp/proposals/shape.py
+index 656f538f..7e01ebcc 100644
+--- a/the_one/gleepglorp/proposals/shape.py
++++ b/the_one/gleepglorp/proposals/shape.py
+@@ -11,9 +11,9 @@ not moved.
+ Nothing but the declared fields is accepted: any other key is refused with a sentence naming
+ the allowed fields. The fields the operator alone controls (``secret_ids``,
+ ``tool_overrides``, ``mcp_overrides``, ``self_revision_requires_approval``,
+-``routines_self_config_enabled``, ``routines_require_approval``, ``subagents_enabled``,
+-``subagents_limit``) appear in no spec; a test
+-pins that.
++``routines_self_config_enabled``, ``routines_require_approval``) appear in no spec; a test
++pins that. An agent's sub-agents switch and limit are ordinary fields: they may be proposed
++and filled, and the operator's Approve or Save is the control.
+ 
+ The stored ``changes`` use the stored model's own field names and hold ids (an agent's
+ ``provider_config_id``, ``mcp_source_ids``, ``kb_ids``), so the approval path passes them to
+diff --git a/the_one/interfaces/web/_subagents_wiring.py b/the_one/interfaces/web/_subagents_wiring.py
+index 73849a26..14ab279a 100644
+--- a/the_one/interfaces/web/_subagents_wiring.py
++++ b/the_one/interfaces/web/_subagents_wiring.py
+@@ -1,7 +1,8 @@
+ """The web layer's side of the sub-agent manager (M41 F1 L6, DD13).
+ 
+ Every function catches and logs its own failure (ids only, never a cancel), so each call site in
+-``app.py`` and ``api.py`` is one line with no ``try``. **No function here waits for a stop**: the
++``app.py`` and ``api.py`` is one line with no ``try``. **No function here waits for a stop** (``sync_mark`` waits only for
++the database): the
+ turn's ``finally`` and the delete, purge and reset sites run the stop's synchronous first part
+ (stop state, queue removal, task cancel) and return; the manager holds the tail (the wait for the
+ endings and the ending write) itself. This module imports neither ``app`` nor ``api``.
+@@ -9,10 +10,13 @@ endings and the ending write) itself. This module imports neither ``app`` nor ``
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ import logging
+ from collections.abc import AsyncIterator
+ from contextlib import asynccontextmanager
+ 
++import aiosqlite
++
+ from the_one.agent._context import TurnContext
+ from the_one.db import _subagent_runs as subagent_store
+ from the_one.db._write_lock import write_transaction
+@@ -140,6 +144,35 @@ def allow_agent(agent_name: str) -> None:
+         logger.warning("Could not clear an agent's off mark: agent=%s", agent_name, exc_info=True)
+ 
+ 
++_mark_lock = asyncio.Lock()
++
++
++def reset_for_test() -> None:
++    """Replace the mark lock (tests only): a lock binds to a loop on first contention."""
++    global _mark_lock
++    _mark_lock = asyncio.Lock()
++
++
++async def sync_mark(conn: aiosqlite.Connection, agent_name: str) -> None:
++    """Make the agent's live off mark follow its stored switch: off stops its background runs
++    (``stop_background``), on or no such agent clears the mark. Called after the commit by every
++    write that can change the switch or move a name (create, the setter route, rename, delete,
++    an approved proposal), never inside a transaction. It re-reads rather than take the written
++    value, and holds one lock over read and update, so two writes that cross leave the mark as
++    the last commit left the row."""
++    try:
++        async with _mark_lock:
++            # Under the write lock: committed data only (all tasks share one connection).
++            async with write_transaction(conn):
++                stored = await subagent_store.agent_settings(conn, agent_name)
++            if stored is not None and not stored[0]:
++                stop_background(agent_name)
++            else:
++                allow_agent(agent_name)
++    except Exception:  # noqa: BLE001 - a write that committed never fails on this
++        logger.warning("Could not sync an agent's off mark: agent=%s", agent_name, exc_info=True)
++
++
+ async def reset_chat(session_id: str) -> None:
+     """``/reset``: stop the chat's sub-agents, then delete its runs so the next one is ``s1``."""
+     stop_chat(session_id)
+diff --git a/the_one/interfaces/web/api.py b/the_one/interfaces/web/api.py
+index cb27a799..49c512f5 100644
+--- a/the_one/interfaces/web/api.py
++++ b/the_one/interfaces/web/api.py
+@@ -1140,6 +1140,7 @@ async def create_agent(request: Request) -> dict[str, Any]:
+     deps = await _agent_write_deps()
+     with _agent_write_errors():
+         cfg, rows = await agent_service.create_agent(deps, data)
++    await subagents_wiring.sync_mark(deps.store.conn, cfg.name)  # the name may be a reused one
+     return await _full_agent_response(cfg, rows)
+ 
+ 
+@@ -1259,6 +1260,7 @@ async def delete_agent(name: str) -> dict[str, Any]:
+     except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
+         await _evict_partial_chats(exc)
+         raise
++    await subagents_wiring.sync_mark(store.conn, name)  # no agent, no off mark
+     # DD9: fold the WAL so the deleted content does not linger in the -wal file.
+     # Never fails the delete (busy or an error is logged inside).
+     from the_one.db.connection import checkpoint_wal
+@@ -1327,6 +1329,8 @@ async def rename_agent(name: str, request: Request) -> dict[str, Any]:
+         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+     except ValueError:
+         raise HTTPException(status_code=409, detail=_name_conflict_detail(NAME_CONFLICT_AGENT))
++    # The new name only: a running turn's sub-agents still carry the old one, so its mark stays.
++    await subagents_wiring.sync_mark(store.conn, new_name)
+     # M21 F01 L02 (AC11): cascade the rename onto the agent's surface row
+     # (if any) — updates its ownership marker and derived name. The row's
+     # id (and therefore the credential registry, keyed on source id) is
+diff --git a/the_one/interfaces/web/gleepglorp_proposals_api.py b/the_one/interfaces/web/gleepglorp_proposals_api.py
+index f82da98f..56fac360 100644
+--- a/the_one/interfaces/web/gleepglorp_proposals_api.py
++++ b/the_one/interfaces/web/gleepglorp_proposals_api.py
+@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
+ from the_one import time_zones
+ from the_one.gleepglorp.proposals import apply as proposal_apply
+ from the_one.gleepglorp.proposals.store import GleepGlorpProposalRepository, proposal_view
++from the_one.interfaces.web import _subagents_wiring
+ 
+ 
+ class _ApiModule:
+@@ -63,12 +64,19 @@ async def approve_gleepglorp_proposal(proposal_id: int, override: bool = False)
+     async def zone() -> tzinfo:
+         return (await time_zones.load_effective_zone(conn)).tzinfo
+ 
++    # An agent proposal can change the sub-agents switch or take over a name, so the live off
++    # mark is synced whatever the outcome: the apply sends frames after its commit, and a
++    # failure there must not skip it.
++    proposal = await GleepGlorpProposalRepository(conn).get(proposal_id)
+     try:
+         result = await proposal_apply.apply_proposal(
+             conn, deps, proposal_id, override=override, now=time_zones.utcnow(), zone=zone
+         )
+     except proposal_apply.ProposalNotFound:
+         raise _not_found(proposal_id) from None
++    finally:
++        if proposal is not None and proposal.kind == "agent" and proposal.agent_name:
++            await _subagents_wiring.sync_mark(conn, proposal.agent_name)
+     return _answer(result)
+ 
+ 
+diff --git a/the_one/interfaces/web/subagents_api.py b/the_one/interfaces/web/subagents_api.py
+index 952d0175..ca58a51c 100644
+--- a/the_one/interfaces/web/subagents_api.py
++++ b/the_one/interfaces/web/subagents_api.py
+@@ -1,8 +1,11 @@
+ """Sub-agent routes (Mission 41 Flight 1, DD2 and DD12), in their own router like
+ ``chat_read_api.py``.
+ 
+-``PUT /api/agents/{name}/subagents`` is the operator's only way to set an agent's sub-agents
+-switch and limit (the agent routes, ``change_agent`` and GleepGlorp never write them). The two
++``PUT /api/agents/{name}/subagents`` sets an existing agent's sub-agents switch and limit from
++the operator's editor. They are otherwise written only when an agent is created
++(``POST /api/agents``, on unless the body says otherwise) and by an approved GleepGlorp change
++(``change_agent``); ``PUT /api/agents/{name}`` keeps the stored values and no agent tool can
++write them. The two
+ read routes serve the record: ``GET /api/chat/sessions/{session_id}/subagents`` lists a chat's
+ runs (``task`` and ``report`` as previews) and ``.../subagents/{run_id}`` returns one run whole
+ with its steps rendered as the transcript's own events.
+@@ -81,10 +84,7 @@ async def set_agent_subagents(name: str, request: Request) -> dict[str, Any]:
+         await _subagent_runs.set_agent_settings(conn, name, enabled=body.enabled, limit=body.limit)
+     except KeyError:
+         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
+-    if body.enabled is False:
+-        _subagents_wiring.stop_background(name)
+-    elif body.enabled is True:
+-        _subagents_wiring.allow_agent(name)
++    await _subagents_wiring.sync_mark(conn, name)
+     _store, fresh = await _api._load_agent_or_404(name)
+     return {"enabled": fresh.subagents_enabled, "limit": fresh.subagents_limit}
+ 
+diff --git a/tests/test_agent_service.py b/tests/test_agent_service.py
+index 6ce02c4e..39cc504a 100644
+--- a/tests/test_agent_service.py
++++ b/tests/test_agent_service.py
+@@ -21,6 +21,7 @@ from tests._credential_helpers import auth_headers
+ from tests._schema_template import connect_template_db
+ from the_one.agent import service
+ from the_one.agent.config import AgentConfig
++from the_one.db._subagent_runs import set_agent_settings
+ from the_one.agent.service import (
+     AgentStaleError,
+     AgentWriteDeps,
+@@ -142,6 +143,62 @@ async def test_change_agent_keeps_switches_and_lists_when_changing_another_field
+     assert after.secret_ids == before.secret_ids
+ 
+ 
++async def _sub(env, name: str = "a") -> tuple[bool, int]:
++    cfg = await env.store.load(name)
++    return cfg.subagents_enabled, cfg.subagents_limit
++
++
++async def test_change_agent_writes_each_subagent_field_alone(env) -> None:
++    await _seed(env)
++    cfg = await change_agent(env.deps, "a", {"subagents_enabled": True})
++    assert cfg.subagents_enabled is True and await _sub(env) == (True, 5)
++    cfg = await change_agent(env.deps, "a", {"subagents_limit": 9})
++    assert cfg.subagents_limit == 9 and await _sub(env) == (True, 9)
++    await change_agent(env.deps, "a", {"subagents_enabled": False, "subagents_limit": 2})
++    assert await _sub(env) == (False, 2)
++
++
++async def test_a_change_leaves_the_other_field_the_setter_wrote_meanwhile(env) -> None:
++    await _seed(env)
++
++    async def setter_first() -> None:
++        await set_agent_settings(env.conn, "a", limit=13)
++
++    patcher, loads = _interfering_load(env.store, setter_first)
++    with patcher:
++        await change_agent(env.deps, "a", {"subagents_enabled": True})
++    assert await _sub(env) == (True, 13)
++    assert loads["n"] == 2  # one load and the precheck's re-read: no retry
++
++
++async def test_a_moved_subagent_field_is_stale_only_when_named(env) -> None:
++    await _seed(env)
++    await set_agent_settings(env.conn, "a", limit=13)
++    base = {"subagents_limit": 5}
++    with pytest.raises(AgentStaleError) as exc:
++        await change_agent(env.deps, "a", {"subagents_limit": 8}, base=base)
++    assert exc.value.fields == [{"field": "subagents_limit", "current": 13, "proposed": 8}]
++    assert await _sub(env) == (False, 13)
++    await change_agent(env.deps, "a", {"subagents_limit": 8}, base=base, override=True)
++    assert await _sub(env) == (False, 8)
++    # Not named: a moved switch or limit is nobody's concern.
++    await change_agent(env.deps, "a", {"description": "x"}, base={"description": "old description"})
++    assert await _sub(env) == (False, 8)
++
++
++async def test_a_rolled_back_hook_leaves_the_subagent_fields(env) -> None:
++    await _seed(env)
++
++    async def hook(conn) -> None:
++        raise RuntimeError("no mark")
++
++    with pytest.raises(RuntimeError):
++        await change_agent(
++            env.deps, "a", {"subagents_enabled": True, "subagents_limit": 9}, on_commit=hook
++        )
++    assert await _sub(env) == (False, 5)
++
++
+ async def test_change_agent_on_a_missing_agent_is_a_404(env) -> None:
+     with pytest.raises(AgentWriteError) as exc:
+         await change_agent(env.deps, "nope", {"description": "x"})
+@@ -155,8 +212,6 @@ async def test_change_agent_on_a_missing_agent_is_a_404(env) -> None:
+         ("mcp_overrides", {"gh": {"headers": {"X": "y"}}}),
+         ("routines_self_config_enabled", True),
+         ("routines_require_approval", True),
+-        ("subagents_enabled", True),
+-        ("subagents_limit", 9),
+     ],
+ )
+ async def test_refused_keys_are_a_422_on_their_loc(env, key, value) -> None:
+diff --git a/tests/test_db_migration.py b/tests/test_db_migration.py
+index 6234cd6c..a0f01aa2 100644
+--- a/tests/test_db_migration.py
++++ b/tests/test_db_migration.py
+@@ -8040,6 +8040,11 @@ class TestSchemaV64:
+         await ensure_schema(conn)
+         async with conn.execute("SELECT subagents_enabled, subagents_limit FROM agents") as cur:
+             assert [tuple(r) for r in await cur.fetchall()] == [(0, 5)]
++        await conn.execute("UPDATE agents SET subagents_enabled = 1, subagents_limit = 9")
++        await conn.commit()
++        await ensure_schema(conn)
++        async with conn.execute("SELECT subagents_enabled, subagents_limit FROM agents") as cur:
++            assert [tuple(r) for r in await cur.fetchall()] == [(1, 9)]
+         assert await _table_info(conn, "subagent_runs")
+         assert await _table_info(conn, "subagent_steps")
+         async with conn.execute("SELECT COUNT(*) FROM schema_version WHERE version = 64") as cur:
+diff --git a/tests/test_gleepglorp_kinds.py b/tests/test_gleepglorp_kinds.py
+index bca18a00..1fe97967 100644
+--- a/tests/test_gleepglorp_kinds.py
++++ b/tests/test_gleepglorp_kinds.py
+@@ -83,8 +83,6 @@ def test_operator_only_fields_appear_in_no_kinds_fields() -> None:
+         "self_revision_requires_approval",
+         "routines_self_config_enabled",
+         "routines_require_approval",
+-        "subagents_enabled",
+-        "subagents_limit",
+         "cwd",
+         "sandbox",
+         "secrets",
+diff --git a/tests/test_gleepglorp_outside.py b/tests/test_gleepglorp_outside.py
+index 91757103..198d2b30 100644
+--- a/tests/test_gleepglorp_outside.py
++++ b/tests/test_gleepglorp_outside.py
+@@ -601,6 +601,7 @@ def test_scanned_and_skipped_fields_are_pinned() -> None:
+         {
+             "provider_config_id", "enabled_tools", "disabled_tools", "mcp_source_ids",
+             "kb_ids", "rich_visuals", "notes_enabled", "max_iterations",
++            "subagents_enabled", "subagents_limit",
+             "chat_history_retention_days",
+         },
+     )  # fmt: skip
+diff --git a/tests/test_gleepglorp_proposals_shape.py b/tests/test_gleepglorp_proposals_shape.py
+index dd637ec8..364fa7d0 100644
+--- a/tests/test_gleepglorp_proposals_shape.py
++++ b/tests/test_gleepglorp_proposals_shape.py
+@@ -55,7 +55,7 @@ def test_the_operator_only_fields_are_in_no_spec() -> None:
+     stored = {f.stored for specs in shape.SPECS.values() for f in specs}
+     for forbidden in shape.OPERATOR_ONLY_FIELDS:
+         assert forbidden not in names and forbidden not in stored
+-    # The agent's eight, the MCP server's three (Leg 4a), then the provider's api_key (Leg 5a;
++    # The agent's six, the MCP server's three (Leg 4a), then the provider's api_key (Leg 5a;
+     # its ``secrets`` is the MCP server's too), the knowledge base's folders, items and path and
+     # the secret's values and keys (its ``secret_ids`` is the agent's) (M36 F5 L3a), the tool
+     # config's thirteen (every built-in Config field off the allowlist) and the app settings'
+@@ -90,8 +90,6 @@ def test_the_operator_only_fields_are_in_no_spec() -> None:
+         "self_revision_requires_approval",
+         "routines_self_config_enabled",
+         "routines_require_approval",
+-        "subagents_enabled",
+-        "subagents_limit",
+         "cwd",
+         "sandbox",
+         "secrets",
+@@ -112,6 +110,8 @@ def test_every_agent_field_maps_to_an_agent_config_field_of_a_compatible_type()
+         "knowledge_bases": "kb_ids",
+         "rich_visuals": "rich_visuals",
+         "notes_enabled": "notes_enabled",
++        "subagents_enabled": "subagents_enabled",
++        "subagents_limit": "subagents_limit",
+         "max_iterations": "max_iterations",
+         "chat_history_retention_days": "chat_history_retention_days",
+     }
+diff --git a/tests/test_python_module_size.py b/tests/test_python_module_size.py
+index 9fb791ad..fdba1533 100644
+--- a/tests/test_python_module_size.py
++++ b/tests/test_python_module_size.py
+@@ -27,12 +27,12 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
+ 
+ # path relative to the_one/ -> ceiling (the line count when the guard landed).
+ ALLOWANCE: dict[str, int] = {
+-    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846-4856 (M41); 4864 (F3 L1); 4866 (F3 L2).
+-    "interfaces/web/api.py": 4866,
++    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846-4856 (M41); 4864 (F3 L1); 4866 (F3 L2); 4868 (S37: off mark).
++    "interfaces/web/api.py": 4868,
+     # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029-4041 (M41); 4049, 4084, 4114, 4115 (F3).
+     "interfaces/web/app.py": 4115,
+-    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36: merge_cache compares first).
+-    "db/repositories.py": 4133,
++    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36: merge_cache compares first); 4137 (S37).
++    "db/repositories.py": 4137,
+     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2); 3508 (M41 L2: v64).
+     "db/schema.py": 3508,
+     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).
+diff --git a/tests/test_subagent_runs_store.py b/tests/test_subagent_runs_store.py
+index fd970839..f705763e 100644
+--- a/tests/test_subagent_runs_store.py
++++ b/tests/test_subagent_runs_store.py
+@@ -319,21 +319,24 @@ def test_the_fields_default_and_are_validated_one_to_twenty() -> None:
+             AgentConfig(name="x", subagents_limit=bad)
+ 
+ 
+-def test_save_names_neither_column_in_its_sql() -> None:
++def test_save_inserts_both_columns_and_never_updates_them() -> None:
+     import inspect
+ 
+     source = inspect.getsource(SQLiteAgentStore.save)
+     start, end = source.index("INSERT INTO agents"), source.index("updated_at=excluded")
+-    sql = source[start:end]
+-    assert "ON CONFLICT(name) DO UPDATE" in sql  # the whole statement was captured
+-    assert "subagents_enabled" not in sql and "subagents_limit" not in sql
++    insert, update = source[start:end].split("ON CONFLICT(name) DO UPDATE")
++    assert "subagents_enabled" in insert and "subagents_limit" in insert
++    assert "subagents_enabled" not in update and "subagents_limit" not in update
+ 
+ 
+-async def test_save_never_writes_the_fields(conn) -> None:
++async def test_save_writes_the_fields_on_a_new_row_only(conn) -> None:
+     store = SQLiteAgentStore(conn)
++    await store.save(AgentConfig(name="plain"))
++    got = await store.load("plain")
++    assert (got.subagents_enabled, got.subagents_limit) == (False, 5)
+     await store.save(AgentConfig(name="ag", subagents_enabled=True, subagents_limit=9))
+     got = await store.load("ag")
+-    assert (got.subagents_enabled, got.subagents_limit) == (False, 5)  # a new row: the DDL's
++    assert (got.subagents_enabled, got.subagents_limit) == (True, 9)
+     await _subagent_runs.set_agent_settings(conn, "ag", enabled=True, limit=7)
+     cfg = await store.load("ag")
+     cfg.subagents_enabled, cfg.subagents_limit, cfg.description = False, 2, "changed"
+diff --git a/tests/test_subagents_api.py b/tests/test_subagents_api.py
+index 3b308598..28a42017 100644
+--- a/tests/test_subagents_api.py
++++ b/tests/test_subagents_api.py
+@@ -38,7 +38,8 @@ async def client(tmp_path):
+         ) as c:
+             c.conn = conn  # type: ignore[attr-defined]
+             c.store = SQLiteAgentStore(conn)  # type: ignore[attr-defined]
+-            resp = await c.post("/api/agents", json={"name": "ag", "description": "d"})
++            body = {"name": "ag", "description": "d", "subagents_enabled": False}
++            resp = await c.post("/api/agents", json=body)
+             assert resp.status_code == 201, resp.text
+             yield c
+     await conn.close()
+@@ -62,14 +63,56 @@ async def test_agent_responses_carry_both_fields(client) -> None:
+     assert (listed["subagents_enabled"], listed["subagents_limit"]) == (False, 5)
+ 
+ 
+-async def test_post_ignores_the_fields(client) -> None:
+-    resp = await client.post(
+-        "/api/agents", json={"name": "fresh", "subagents_enabled": True, "subagents_limit": 9}
+-    )
+-    assert resp.status_code == 201
+-    assert (resp.json()["subagents_enabled"], resp.json()["subagents_limit"]) == (False, 5)
+-    got = (await client.get("/api/agents/fresh")).json()
+-    assert (got["subagents_enabled"], got["subagents_limit"]) == (False, 5)
++@pytest.mark.parametrize(
++    "body,want",
++    [
++        ({}, (True, 5)),
++        ({"subagents_limit": 9}, (True, 9)),
++        ({"subagents_enabled": False}, (False, 5)),
++        ({"subagents_enabled": False, "subagents_limit": 1}, (False, 1)),
++        ({"subagents_enabled": True, "subagents_limit": 20}, (True, 20)),
++    ],
++)
++async def test_post_stores_sub_agents_on_unless_the_body_says_otherwise(client, body, want) -> None:
++    resp = await client.post("/api/agents", json={"name": "fresh", **body})
++    assert resp.status_code == 201, resp.text
++    assert (resp.json()["subagents_enabled"], resp.json()["subagents_limit"]) == want
++    cfg = await client.store.load("fresh")
++    assert (cfg.subagents_enabled, cfg.subagents_limit) == want
++
++
++@pytest.mark.parametrize(
++    "key,value",
++    [
++        ("subagents_enabled", None),
++        ("subagents_enabled", "yes"),
++        ("subagents_enabled", 1),
++        ("subagents_limit", None),
++        ("subagents_limit", "9"),
++        ("subagents_limit", 0),
++        ("subagents_limit", 21),
++        ("subagents_limit", 5.5),
++        ("subagents_limit", True),
++    ],
++)
++async def test_post_refuses_a_bad_value_on_its_loc_and_stores_nothing(client, key, value) -> None:
++    resp = await client.post("/api/agents", json={"name": "fresh", key: value})
++    assert resp.status_code == 422
++    assert [d["loc"] for d in resp.json()["detail"]] == [[key]]
++    assert not await client.store.exists("fresh")
++
++
++async def test_a_legacy_json_agent_is_imported_off(client, tmp_path, monkeypatch) -> None:
++    from the_one.agent.config import AgentConfig
++    from the_one.agent.store import FilesystemConfigStore
++    from the_one.config import settings
++    from the_one.db.migration import migrate_json_to_sqlite
++
++    monkeypatch.setattr(settings, "data_dir", tmp_path / "legacy")
++    FilesystemConfigStore(settings.agents_dir).save(AgentConfig(name="old"))
++    assert await migrate_json_to_sqlite(client.store) == 1
++    cfg = await client.store.load("old")
++    assert (cfg.subagents_enabled, cfg.subagents_limit) == (False, 5)
+ 
+ 
+ async def test_put_cannot_set_or_reset_them_and_a_rename_keeps_them(client) -> None:
+diff --git a/tests/test_subagents_live_api.py b/tests/test_subagents_live_api.py
+index 7e258bd7..05f26e33 100644
+--- a/tests/test_subagents_live_api.py
++++ b/tests/test_subagents_live_api.py
+@@ -354,6 +354,8 @@ async def test_current_lists_a_live_run_of_an_earlier_turn_with_its_background_f
+ 
+ async def test_the_switch_off_stops_background_runs_and_the_switch_on_clears_the_mark(api) -> None:
+     hold = asyncio.Event()
++    # Runs exist only for an agent whose switch is on; the setter route reads the stored one.
++    assert (await api.put("/api/agents/ag/subagents", json={"enabled": True})).status_code == 200
+     bg = await live_run(api, hold)
+     turn_run = await live_run(api, hold)
+     api.world.mgr.leave_running([bg.id])
+diff --git a/tests/test_subagents_mark.py b/tests/test_subagents_mark.py
+new file mode 100644
+index 00000000..4f99af8f
+--- /dev/null
++++ b/tests/test_subagents_mark.py
+@@ -0,0 +1,198 @@
++"""Sortie 37 (DD4): the sub-agent manager's off mark follows the stored switch, through every
++write that can change the switch or move a name. Orderings are forced with events and database
++round trips, never sleeps."""
++
++from __future__ import annotations
++
++import asyncio
++
++import pytest
++from _subagent_env import close_world, make_world
++
++from tests.test_gleepglorp_proposals_api import propose, world  # noqa: F401
++from tests.test_subagents_wiring import start_blocked
++from the_one.db import _subagent_runs as store
++from the_one.db import connection
++from the_one.db.repositories import SQLiteAgentStore
++from the_one.gleepglorp.proposals import apply as proposal_apply
++from the_one.interfaces.web import _subagents_wiring as wiring
++from the_one.subagents.manager import get_manager
++
++
++def off(name: str) -> bool:
++    return get_manager().is_agent_off(name)
++
++
++@pytest.fixture
++def stops(monkeypatch):
++    """The names ``stop_background_nowait`` was asked to stop, in order."""
++    seen: list[str] = []
++    monkeypatch.setattr(get_manager(), "stop_background_nowait", seen.append)
++    return seen
++
++
++async def switch(world, name: str, enabled: bool) -> None:  # noqa: F811
++    resp = await world.client.put(f"/api/agents/{name}/subagents", json={"enabled": enabled})
++    assert resp.status_code == 200, resp.text
++
++
++async def create(world, name: str, **body) -> None:  # noqa: F811
++    resp = await world.client.post("/api/agents", json={"name": name, **body})
++    assert resp.status_code == 201, resp.text
++
++
++# ── the operator's routes ────────────────────────────────────────────────
++
++
++async def test_the_setter_route_marks_and_clears(world, stops) -> None:  # noqa: F811
++    await switch(world, "plain", False)
++    assert off("plain") and stops == ["plain"]
++    resp = await world.client.put("/api/agents/plain/subagents", json={"limit": 3})
++    assert resp.status_code == 200 and off("plain")  # the limit alone keeps it off
++    await switch(world, "plain", True)
++    assert not off("plain")
++
++
++async def test_two_crossing_writes_leave_the_mark_as_the_row(world) -> None:  # noqa: F811
++    for first, second in ((True, False), (False, True)):
++        await asyncio.gather(switch(world, "plain", first), switch(world, "plain", second))
++        cfg = await SQLiteAgentStore(world.conn, world.enc).load("plain")
++        assert off("plain") is (not cfg.subagents_enabled)
++
++
++async def test_a_create_marks_what_it_stored_over_a_reused_name(world) -> None:  # noqa: F811
++    get_manager().set_agent_off("again", True)  # a mark an earlier agent of the name left
++    await create(world, "again")
++    assert not off("again")
++    await create(world, "quiet", subagents_enabled=False)
++    assert off("quiet")
++
++
++async def test_a_rename_syncs_the_new_name_only(world) -> None:  # noqa: F811
++    get_manager().set_agent_off("target", True)
++    await switch(world, "plain", True)
++    resp = await world.client.post("/api/agents/plain/rename", json={"new_name": "target"})
++    assert resp.status_code == 200, resp.text
++    assert not off("target")
++    await switch(world, "target", False)
++    resp = await world.client.post("/api/agents/target/rename", json={"new_name": "moved"})
++    assert resp.status_code == 200, resp.text
++    # The old name keeps its mark: a running turn's sub-agents still carry it.
++    assert off("moved") and off("target")
++
++
++async def test_a_delete_clears_the_mark(world) -> None:  # noqa: F811
++    await create(world, "gone", subagents_enabled=False)
++    assert (await world.client.delete("/api/agents/gone")).status_code == 200
++    assert not off("gone")
++
++
++async def test_a_recreate_as_off_before_the_delete_finishes_stays_off(
++    world,  # noqa: F811
++    monkeypatch,
++) -> None:
++    entered, gate = asyncio.Event(), asyncio.Event()
++
++    async def held(conn) -> None:
++        entered.set()
++        await gate.wait()
++
++    await create(world, "gone", subagents_enabled=False)
++    monkeypatch.setattr(connection, "checkpoint_wal", held)  # after the store's delete
++    deleting = asyncio.create_task(world.client.delete("/api/agents/gone"))
++    await asyncio.wait_for(entered.wait(), 5)
++    await create(world, "gone", subagents_enabled=False)
++    gate.set()
++    assert (await deleting).status_code == 200
++    assert off("gone")
++
++
++# ── an approved proposal ─────────────────────────────────────────────────
++
++
++async def approve(world, pid):  # noqa: F811
++    return await world.client.post(f"/api/gleepglorp/proposals/{pid}/approve")
++
++
++async def test_an_approved_switch_marks_and_clears(world, stops) -> None:  # noqa: F811
++    await switch(world, "plain", True)
++    pid = await propose(world, "agent", "change", {"subagents_enabled": False}, agent="plain")
++    assert not off("plain")
++    assert (await approve(world, pid)).status_code == 200
++    assert off("plain") and stops == ["plain"]
++    get_manager().set_agent_off("Fresh", True)
++    pid = await propose(world, "agent", "create", {"name": "Fresh"}, session="s2")
++    assert (await approve(world, pid)).status_code == 200
++    assert not off("Fresh")
++
++
++async def test_a_frame_that_raises_after_an_approval_still_marks(
++    world,  # noqa: F811
++    monkeypatch,
++    stops,
++) -> None:
++    await switch(world, "plain", True)
++    pid = await propose(world, "agent", "change", {"subagents_enabled": False}, agent="plain")
++
++    async def broken(*a) -> None:
++        raise RuntimeError("frame failed")
++
++    monkeypatch.setattr(proposal_apply, "push_proposal_changed", broken)
++    with pytest.raises(RuntimeError, match="frame failed"):
++        await approve(world, pid)
++    assert off("plain") and stops == ["plain"]
++
++
++async def test_the_helper_waits_out_an_approval_that_rolls_back(
++    world,  # noqa: F811
++    monkeypatch,
++    stops,
++) -> None:
++    await switch(world, "plain", True)
++    pid = await propose(world, "agent", "change", {"subagents_enabled": False}, agent="plain")
++    helpers: list[asyncio.Task] = []
++
++    async def mark_while_a_helper_runs(conn, *a, **kw) -> bool:
++        # The switch is written but not committed: a helper called now must not see it.
++        helpers.append(asyncio.create_task(wiring.sync_mark(conn, "plain")))
++        for _ in range(5):  # round trips: an unguarded read would have finished by now
++            async with conn.execute("SELECT 1") as cur:
++                await cur.fetchone()
++        return False  # the row is no longer open: the change rolls back
++
++    monkeypatch.setattr(proposal_apply, "mark_op", mark_while_a_helper_runs)
++    assert (await approve(world, pid)).status_code == 409
++    await helpers[0]
++    assert stops == [] and not off("plain")
++
++
++# ── the helper itself ────────────────────────────────────────────────────
++
++
++@pytest.fixture
++async def runs(tmp_path, monkeypatch):
++    w = await make_world(tmp_path, monkeypatch)
++    yield w
++    await close_world(w)
++
++
++async def test_off_stops_the_background_runs_as_stopped_by_operator(runs) -> None:
++    run_ = await start_blocked(runs, "c1")
++    get_manager().leave_running([run_.id])
++    conn = runs.env.store.conn
++    await store.set_agent_settings(conn, "ag", enabled=False)
++    await wiring.sync_mark(conn, "ag")
++    await runs.settle()
++    assert (await runs.row(run_))["state"] == store.STOPPED_BY_OPERATOR
++
++
++async def test_the_helper_never_raises(runs) -> None:
++    class Broken:
++        async def commit(self) -> None: ...
++
++        async def rollback(self) -> None: ...
++
++        def execute(self, *a):
++            raise RuntimeError("no database")
++
++    get_manager().set_agent_off("ag", True)
+diff --git a/tests/test_subagents_proposals.py b/tests/test_subagents_proposals.py
+new file mode 100644
+index 00000000..ca7a901b
+--- /dev/null
++++ b/tests/test_subagents_proposals.py
+@@ -0,0 +1,136 @@
++"""Sortie 37: GleepGlorp may propose an agent's sub-agents switch and limit, and an approved
++change writes them with the agent's save and the proposal's status mark (DD3, DD5)."""
++
++from __future__ import annotations
++
++import pytest
++
++from tests.test_gleepglorp_proposals_apply import NOW, make, run, status_of, world  # noqa: F401
++from the_one.db._subagent_runs import set_agent_settings
++from the_one.gleepglorp.proposals import apply as proposal_apply
++from the_one.gleepglorp.proposals import shape
++from the_one.gleepglorp.proposals.store import proposal_view
++
++
++async def stored(world, name: str = "wide") -> tuple[bool, int]:
++    cfg = await world.deps.store.load(name)
++    return cfg.subagents_enabled, cfg.subagents_limit
++
++
++async def view_of(world, pid) -> dict:
++    return await proposal_view(world.conn, await world.repo.get(pid))
++
++
++async def test_an_approved_change_stores_exactly_the_named_fields(world) -> None:  # noqa: F811
++    pid = await make(world, "agent", "change", {"subagents_enabled": True}, agent="wide")
++    assert await stored(world) == (False, 5)  # nothing changes before the approval
++    res = await run(world, pid)
++    assert res.outcome == "applied" and await stored(world) == (True, 5)
++    assert (await world.repo.get(pid)).result["summary"] == "Changed Sub-agents on wide"
++    pid = await make(world, "agent", "change", {"subagents_limit": 8}, agent="wide")
++    assert (await run(world, pid)).outcome == "applied"
++    assert await stored(world) == (True, 8)
++
++
++async def test_the_other_field_written_since_the_proposal_is_kept(world) -> None:  # noqa: F811
++    pid = await make(world, "agent", "change", {"subagents_enabled": True}, agent="wide")
++    await set_agent_settings(world.conn, "wide", limit=13)
++    assert (await run(world, pid)).outcome == "applied"
++    assert await stored(world) == (True, 13)
++
++
++async def test_a_rolled_back_mark_leaves_the_stored_values(world, monkeypatch) -> None:  # noqa: F811
++    changes = {"subagents_enabled": True, "subagents_limit": 9}
++    pid = await make(world, "agent", "change", changes, agent="wide")
++
++    async def no_longer_open(*a, **kw) -> bool:
++        return False
++
++    monkeypatch.setattr(proposal_apply, "mark_op", no_longer_open)
++    assert (await run(world, pid)).outcome == "closed"
++    assert await stored(world) == (False, 5)
++
++
++async def test_a_moved_named_field_is_stale_and_override_applies(world) -> None:  # noqa: F811
++    pid = await make(world, "agent", "change", {"subagents_limit": 8}, agent="wide")
++    await set_agent_settings(world.conn, "wide", limit=13)
++    res = await run(world, pid)
++    assert res.outcome == "stale"
++    assert res.stale == [
++        {
++            "field": "subagents_limit",
++            "label": "Sub-agents running at once",
++            "current": 13,
++            "proposed": 8,
++        }
++    ]
++    assert await stored(world) == (False, 13) and await status_of(world, pid) == "pending"
++    assert (await run(world, pid, override=True)).outcome == "applied"
++    assert await stored(world) == (False, 8)
++
++
++async def test_a_moved_field_the_change_does_not_name_is_not_stale(world) -> None:  # noqa: F811
++    pid = await make(world, "agent", "change", {"description": "New words"}, agent="wide")
++    await set_agent_settings(world.conn, "wide", enabled=True, limit=13)
++    assert (await run(world, pid)).outcome == "applied"
++    assert await stored(world) == (True, 13)
++
++
++@pytest.mark.parametrize(
++    "changes,want",
++    [({}, True), ({"subagents_enabled": False}, False), ({"subagents_enabled": True}, True)],
++)
++async def test_a_create_proposal_always_records_and_shows_the_switch(
++    world,  # noqa: F811
++    changes,
++    want,
++) -> None:
++    pid = await make(world, "agent", "create", {"name": "Fresh", **changes})
++    view = await view_of(world, pid)
++    assert view["changes"]["subagents_enabled"] is want
++    assert view["labels"]["subagents_enabled"] == "Sub-agents"
++    assert (await run(world, pid)).outcome == "applied"
++    assert await stored(world, "Fresh") == (want, 5)
++
++
++async def test_a_create_proposal_stores_a_named_limit(world) -> None:  # noqa: F811
++    pid = await make(world, "agent", "create", {"name": "Fresh", "subagents_limit": 3})
++    assert (await run(world, pid)).outcome == "applied"
++    assert await stored(world, "Fresh") == (True, 3)
++
++
++async def test_a_fill_gets_no_switch_added_and_a_change_no_extra_field(world) -> None:  # noqa: F811
++    async def normalize(action, changes, mode, **target):
++        return await shape.normalize(
++            "agent",
++            action,
++            target,
++            changes,
++            conn=world.conn,
++            now=NOW,
++            zone=NOW.tzinfo,
++            enc=world.enc,
++            mode=mode,
++        )
++
++    filled = await normalize("create", {"name": "Fresh"}, "fill")
++    assert "subagents_enabled" not in filled.changes
++    both = await normalize("create", {"name": "Fresh", "subagents_limit": 4}, "fill")
++    assert both.changes == {"name": "Fresh", "subagents_limit": 4}
++    change = await normalize("change", {"description": "d"}, "propose", agent="wide")
++    assert change.changes == {"description": "d"}
++
++
++@pytest.mark.parametrize(
++    "key,value",
++    [
++        ("subagents_enabled", "yes"),
++        ("subagents_enabled", None),
++        ("subagents_limit", 0),
++        ("subagents_limit", 21),
++        ("subagents_limit", True),
++    ],
++)
++async def test_a_bad_proposed_value_is_refused(world, key, value) -> None:  # noqa: F811
++    with pytest.raises(shape.ShapeError):
++        await make(world, "agent", "change", {key: value}, agent="wide")
+diff --git a/sorties/37-sub-agents-on-for-new-agents/flight-log.md b/sorties/37-sub-agents-on-for-new-agents/flight-log.md
+new file mode 100644
+index 00000000..bedaade2
+--- /dev/null
++++ b/sorties/37-sub-agents-on-for-new-agents/flight-log.md
+@@ -0,0 +1,15 @@
++# Flight Log: Sub-agents on for new agents
++
++**Flight**: [Sub-agents on for new agents](flight.md)
++
++## Leg Progress
++
++## Flight Director Notes
++- 2026-12-24: Charter presented; the operator answered by adding that GleepGlorp should be able to adjust the setting like the other settings. Taken as agreement to the rest. "Like the other settings" is read as both proposals and form fills, for the switch and the limit.
++- 2026-12-24: The presented charter said the agent create route could not set either field. Design changed that (DD2), because a separate request after the create could fail and leave sub-agents on against the operator's choice. Raised with the spec.
++- 2026-12-24: Design review 1 (Architect): approve with changes. Two high findings, both confirmed in the code and fixed in the spec. The default moved from `AgentConfig` to `create_agent` (DD1): the eval harness and the legacy import save the model directly and would have turned sub-agents on. The live off mark now follows every route, rename and delete included (DD4). DD2, DD3, DD6 and the mockup states were made exact. A second review covers the replaced decisions only.
++- 2026-12-24: Design review 2 (the last): approve with changes, no redesign. DD4 (lock, committed read, `finally`), DD6 (when a fill record ends) and DD7 (test-id registry) were made exact.
++- 2026-12-24: Out of scope, to log as a squawk: after a rename, live background runs keep the agent's old name, so switching the renamed agent off does not stop them. Found by reading, not tested.
++- 2026-12-24: Gate re-check: still one cluster of decisions, two legs plus an optional HAT. Status stays `planning` until the operator approves the mockup and the spec and answers on the HAT.
++- 2026-12-24: The operator approved the spec and the mockup and asked for execution. No answer on the HAT: it stays optional and is asked again after leg 2. Status `ready`.
++- 2026-12-24: Leg 1 is high-risk (security-sensitive setting, shared write services, in-memory state that must follow the database): the Developer reviews the design first. Reviewer tier for the flight: Sonnet, for the same reason.
+diff --git a/sorties/37-sub-agents-on-for-new-agents/flight.md b/sorties/37-sub-agents-on-for-new-agents/flight.md
+new file mode 100644
+index 00000000..21898611
+--- /dev/null
++++ b/sorties/37-sub-agents-on-for-new-agents/flight.md
+@@ -0,0 +1,41 @@
++# Sortie: Sub-agents on for new agents
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++An agent you create can start sub-agents right away, and GleepGlorp can propose or fill the sub-agent settings like an agent's other settings.
++
++### Why Now
++Operator request (2026-12-24). It reverses Mission 41's criterion "off until the operator turns it on, per agent" for new agents, and its rule that GleepGlorp cannot touch the setting.
++
++### Success Criteria
++- [ ] **On for new agents.** An agent created from the form, the API or an approved GleepGlorp proposal has sub-agents on, limit 5, unless the creator chose otherwise. The form and the proposal card show the choice before anything is created.
++- [ ] **Existing agents keep theirs.** No upgrade, ordinary edit or rename changes a stored setting.
++- [ ] **GleepGlorp can adjust it.** It can propose the switch and the limit on a card, and fill them in the open agent editor. Nothing changes until the operator approves or saves.
++- [ ] **Agents still cannot.** No agent tool or self-configuration tool can read or change either setting.
++
++### Constraints
++- The limit stays 1 to 20, default 5. No app-wide setting.
++- GleepGlorp itself, the `default` agent and sub-agents still cannot start sub-agents.
++- No plan quota is used without approval.
++
++---
++
++## Pre-Flight
++
++### Objective
++Change the default at creation only, move the two fields from GleepGlorp's operator-only list to its agent fields, and make the Tools-tab section take part in fills and approved changes.
++
++### Open Questions
++- [x] Do GleepGlorp-created agents get the new default? Yes: "new agent" means the same everywhere (charter, 2026-12-24).
++- [x] Is an eval run needed? No. No prompt or tool description changes: field lists reach the model as `read_app_config` results, and `fill_form` already says "Fields as propose_change, except notes_enabled and time settings". If a description must change, stop and ask before spending quota.
++- [x] Layout of the fill and approval notes (Mockup below): approved by the operator, 2026-12-24.
++- [x] HAT leg: stays optional. The operator approved the spec without answering this; ask again after leg 2, before any plan quota is used.
++
++### Mockup (approved by the operator, 2026-12-24)
++Agent editor, Tools tab, after a GleepGlorp fill (not saved yet):
++```
++Sub-agents
++  Let this agent start sub-agents                        [ on ]
+diff --git a/sorties/37-sub-agents-on-for-new-agents/legs/01-default-and-approval.md b/sorties/37-sub-agents-on-for-new-agents/legs/01-default-and-approval.md
+new file mode 100644
+index 00000000..44c76b61
+--- /dev/null
++++ b/sorties/37-sub-agents-on-for-new-agents/legs/01-default-and-approval.md
+@@ -0,0 +1,18 @@
++# Leg: default-and-approval
++
++**Status**: in-flight
++**Flight**: [Sub-agents on for new agents](../flight.md)
++
++## Objective
++Agents are created with sub-agents on, an approved GleepGlorp proposal can set the switch and the limit, and the live off mark always follows the stored switch (DD1 to DD5, server side).
++
++## Context
++Read DD1 to DD5 and the sibling table in the flight. The page still shows "off" on a new form until leg 2; that is expected, and the two legs ship together.
++
++## Acceptance Criteria
++- [ ] **AC1 Default.** `POST /api/agents` without the fields stores on and 5. `AgentConfig()` still says off, a direct `store.save(AgentConfig(...))` of a new row stores what the config says, and an agent from the legacy JSON import is off. — verify: unit tests
++- [ ] **AC2 Existing rows.** `save` on an existing row, `PUT /api/agents/{name}` (with or without the fields in the body), a rename and the v64 migration leave both stored values as they were. — verify: unit tests
++- [ ] **AC3 Create values.** `POST /api/agents` stores `false` and a limit when given. `null`, `"yes"`, `1` for the switch and `null`, `"9"`, `0`, `21`, `5.5`, `true` for the limit are a 422 on the field's `loc`, nothing stored. — verify: unit tests
++- [ ] **AC4 Proposals.** `propose_change` accepts `subagents_enabled` and `subagents_limit` for an agent, on create and change. Approve stores exactly the named fields, in one transaction with the status mark: a rolled-back mark leaves the stored values unchanged. A change to one field does not touch the other, even when the setter route wrote the other one meanwhile. — verify: unit tests
++- [ ] **AC5 Stale.** When a named field's stored value moved since the proposal, approve answers stale with current and proposed, writes nothing, and `override` applies it. A moved field that is not named causes neither a stale answer nor a retry. — verify: unit tests
++- [ ] **AC6 The card shows it.** A create proposal that names no switch records `subagents_enabled: true` and its view has the row; one that says `false` keeps `false`; a fill gets nothing added. — verify: unit tests
+diff --git a/sorties/37-sub-agents-on-for-new-agents/legs/02-editor-and-docs.md b/sorties/37-sub-agents-on-for-new-agents/legs/02-editor-and-docs.md
+new file mode 100644
+index 00000000..18f7c4a5
+--- /dev/null
++++ b/sorties/37-sub-agents-on-for-new-agents/legs/02-editor-and-docs.md
+@@ -0,0 +1,18 @@
++# Leg: editor-and-docs
++
++**Status**: planning
++**Flight**: [Sub-agents on for new agents](../flight.md)
++
++## Objective
++The agent editor shows sub-agents on for a new agent and sends its choice with the create, and the Sub-agents section takes part in GleepGlorp fills and approved changes (DD2 form side, DD6, DD7).
++
++## Context
++Read DD2, DD6, DD7, the mockup and its state table in the flight. The mockup is approved: do not change its wording or layout. The server side is done in leg 1; read its flight-log entry first.
++
++## Acceptance Criteria
++- [ ] **AC1 New form.** The New agent form opens with the switch on, limit 5 and enabled, nothing staged: leaving it untouched asks nothing. An existing agent whose record lacks the key reads off. — verify: browser test
++- [ ] **AC2 One create.** Create sends both values in the `POST /api/agents` body, always, and no `PUT .../subagents` follows. Switched off, the stored agent is off. Connectors still go out after the create. After it, the section is clean and leaving asks nothing. — verify: browser test that records the requests
++- [ ] **AC3 Create refused.** A 422 on `subagents_limit` or `subagents_enabled` shows on the section (the limit's message on its field, with focus), nothing is created, and the staged choices stay. — verify: browser test with a stubbed answer
++- [ ] **AC4 Fill.** A fill of either or both fields, on create and edit, writes them unsaved with "Filled by GleepGlorp" under each written control, enables Save, and stores nothing until Save. A fill that switches off disables the limit, which keeps its value and note. — verify: browser test
++- [ ] **AC5 Kept values.** A control the operator changed keeps its value and is reported as kept, while the other one is still written. Limit text that is not a valid number counts as the operator's, with its error left in place. A later fill may replace a value an earlier fill wrote. — verify: browser test
++- [ ] **AC6 The fill's record.** The note survives a patch and a Save whose sub-agents half was refused. It goes after a successful Save, after Cancel, and on another agent. After Cancel, the operator typing the same value is the operator's. — verify: browser test

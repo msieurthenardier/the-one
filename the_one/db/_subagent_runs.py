@@ -1,5 +1,8 @@
 """Sub-agent record (Mission 41 Flight 1, DD2 and DD12): the ``subagent_runs`` and
-``subagent_steps`` tables, and the two operator-owned ``agents`` columns' setter.
+``subagent_steps`` tables, and the two ``agents`` columns' targeted writes. The switch and the
+limit are written when an agent is created (on unless the creator says otherwise), by the
+operator's ``PUT /api/agents/{name}/subagents``, and by an approved GleepGlorp change; an
+ordinary save of an existing agent never touches them, and no agent tool can.
 
 A run is one sub-agent a chat's agent started: its task, the model it ran on, its state, its
 report and its counters. Its steps are the messages its loop yielded, one encoded message per
@@ -53,7 +56,7 @@ ENDING_STATES = (
 )
 ALL_STATES = LIVE_STATES + ENDING_STATES
 
-# The operator-owned setting's bounds (DD2).
+# The limit's bounds (DD2).
 LIMIT_MIN = 1
 LIMIT_MAX = 20
 
@@ -345,8 +348,28 @@ async def set_agent_settings(
     enabled: bool | None = None,
     limit: int | None = None,
 ) -> None:
-    """Targeted UPDATE of the operator-owned sub-agent switch and limit (DD2). Sets only the
-    fields given; a no-op with neither. ``KeyError`` if no agent exists at ``name``."""
+    """Targeted UPDATE of the operator-owned sub-agent switch and limit (DD2), in its own
+    transaction. Sets only the fields given; a no-op with neither. ``KeyError`` if no agent
+    exists at ``name``."""
+    async with conn.execute("SELECT 1 FROM agents WHERE name = ?", (name,)) as cur:
+        if await cur.fetchone() is None:
+            raise KeyError(f"Agent config not found: {name}")
+    if enabled is None and limit is None:
+        return
+    async with write_transaction(conn):
+        await update_agent_settings(conn, name, enabled=enabled, limit=limit)
+
+
+async def update_agent_settings(
+    conn: aiosqlite.Connection,
+    name: str,
+    *,
+    enabled: bool | None = None,
+    limit: int | None = None,
+) -> None:
+    """The same UPDATE as a plain statement, for use inside the caller's own
+    ``write_transaction`` (an approved GleepGlorp change writes it with the agent's save and
+    the proposal's status mark). A no-op with neither field."""
     sets: list[str] = []
     params: list[Any] = []
     if enabled is not None:
@@ -355,16 +378,12 @@ async def set_agent_settings(
     if limit is not None:
         sets.append("subagents_limit = ?")
         params.append(int(limit))
-    async with conn.execute("SELECT 1 FROM agents WHERE name = ?", (name,)) as cur:
-        if await cur.fetchone() is None:
-            raise KeyError(f"Agent config not found: {name}")
     if not sets:
         return
-    async with write_transaction(conn):
-        await conn.execute(
-            f"UPDATE agents SET {', '.join(sets)}, updated_at = ? WHERE name = ?",
-            (*params, now_iso(), name),
-        )
+    await conn.execute(
+        f"UPDATE agents SET {', '.join(sets)}, updated_at = ? WHERE name = ?",
+        (*params, now_iso(), name),
+    )
 
 
 # ── Transitions (M41 F1 L4; DD12, DD13, DD14) ────────────────────────────

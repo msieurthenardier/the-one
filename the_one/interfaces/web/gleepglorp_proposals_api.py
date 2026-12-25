@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from the_one import time_zones
 from the_one.gleepglorp.proposals import apply as proposal_apply
 from the_one.gleepglorp.proposals.store import GleepGlorpProposalRepository, proposal_view
+from the_one.interfaces.web import _subagents_wiring
 
 
 class _ApiModule:
@@ -63,12 +64,19 @@ async def approve_gleepglorp_proposal(proposal_id: int, override: bool = False) 
     async def zone() -> tzinfo:
         return (await time_zones.load_effective_zone(conn)).tzinfo
 
+    # An agent proposal can change the sub-agents switch or take over a name, so the live off
+    # mark is synced whatever the outcome: the apply sends frames after its commit, and a
+    # failure there must not skip it.
+    proposal = await GleepGlorpProposalRepository(conn).get(proposal_id)
     try:
         result = await proposal_apply.apply_proposal(
             conn, deps, proposal_id, override=override, now=time_zones.utcnow(), zone=zone
         )
     except proposal_apply.ProposalNotFound:
         raise _not_found(proposal_id) from None
+    finally:
+        if proposal is not None and proposal.kind == "agent" and proposal.agent_name:
+            await _subagents_wiring.sync_mark(conn, proposal.agent_name)
     return _answer(result)
 
 

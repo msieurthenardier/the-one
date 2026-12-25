@@ -1,0 +1,150 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261224t230350z-ba14c6a7",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "tree": "786a12ef9d156742fe67711bcbf76ad18605be8c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-24T23:03:50Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "8bcb80faecfa7e5033e85b5ec265a761fe34b69c183508c4b2e84b253f349106",
+      "counts": {
+        "cases": 38,
+        "passed": 35,
+        "failed": 3,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 3,
+        "hash": "c0d3700e7eba20c6e1887a0ebdde771c85f47673776afccf1f2da4428c06c450",
+        "ids": [
+          "tests/test_agent_service.py",
+          "tests/test_subagents_mark.py",
+          "tests/test_subagents_proposals.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "a3805a90e43b64d3d4bd66561788d9d111b31ead",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_agent_service.py",
+      "class": "tests.test_agent_service",
+      "case": "test_a_rolled_back_hook_leaves_the_subagent_fields",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.037,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_subagents_mark.py",
+      "class": "tests.test_subagents_mark",
+      "case": "test_the_helper_waits_out_an_approval_that_rolls_back",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.5,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_subagents_proposals.py",
+      "class": "tests.test_subagents_proposals",
+      "case": "test_a_rolled_back_mark_leaves_the_stored_values",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.364,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "a3805a90e43b64d3d4bd66561788d9d111b31ead",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "b8ca4975069186221ca293825712b74d6d63514948d1481408cbee03d9127848",
+    "bytes": 65095,
+    "files": 26,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "a3805a90e43b64d3d4bd66561788d9d111b31ead",
+    "fill": "tiers-shares/1",
+    "manifest": "2bef6e32b06163acb202af9fe0731056851ea0831eccc91b9097c3ed9220cfef",
+    "truncated": 5,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

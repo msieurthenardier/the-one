@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from the_one.agent import write_checks
 from the_one.agent.config import AgentConfig
 from the_one.agent.write_checks import AgentWriteError
+from the_one.db._subagent_runs import LIMIT_MAX, LIMIT_MIN, update_agent_settings
 from the_one.db.repositories import (
     LLMProviderRepository,
     MCPSourceRepository,
@@ -62,21 +63,23 @@ __all__ = [
 OnCommit = Callable[[aiosqlite.Connection], Awaitable[None]]
 
 # Keys a field-level change may never carry: the name is the primary key, the credentials
-# have their own route, and the Routines switches and the sub-agents switch and limit are
-# operator-only (M33 F2 DD5, M41 F1 DD2).
+# have their own route, and the Routines switches are operator-only (M33 F2 DD5).
 REFUSED_CHANGE_KEYS = (
     "name",
     "mcp_overrides",
     "routines_self_config_enabled",
     "routines_require_approval",
-    "subagents_enabled",
-    "subagents_limit",
 )
 
-# Every persisted column `save` writes (read from `model_dump()`). The two Routines switches
-# are left out: `save` never writes the first and the second is insert-only, so comparing them
-# would cause false retries. The sub-agents switch and limit (M41) are left out too: `save`
-# never writes either.
+# The sub-agents switch and limit. A create may carry them (on when the switch is not named);
+# a field-level change may name them; a whole-body replace keeps the stored values.
+_SUBAGENT_KEYS = ("subagents_enabled", "subagents_limit")
+
+# Every persisted column `save` writes on an existing row (read from `model_dump()`). The two
+# Routines switches are left out: `save` never writes the first and the second is insert-only,
+# so comparing them would cause false retries. The sub-agents switch and limit are left out too:
+# `save` writes them only on a new row, and a change that names one writes it with a targeted
+# UPDATE and compares it then (`_view`'s ``extra``).
 _COMPARE_FIELDS = (
     "description",
     "provider_config_id",
@@ -165,6 +168,25 @@ def _model_error(e: ValidationError) -> AgentWriteError:
     return AgentWriteError(422, write_checks.validation_detail(e))
 
 
+def _check_subagent_values(data: dict[str, Any]) -> None:
+    """A create's switch and limit, as strict as the setter route (``AgentConfig`` alone would
+    take ``"yes"``, ``1``, ``"9"`` or ``true``). A key that is absent is not checked."""
+    errors = []
+    if "subagents_enabled" in data and not isinstance(data["subagents_enabled"], bool):
+        errors.append(("subagents_enabled", "Must be true or false."))
+    if "subagents_limit" in data:
+        value = data["subagents_limit"]
+        whole = isinstance(value, int) and not isinstance(value, bool)
+        if not whole or not LIMIT_MIN <= value <= LIMIT_MAX:
+            errors.append(
+                ("subagents_limit", f"Must be a whole number from {LIMIT_MIN} to {LIMIT_MAX}.")
+            )
+    if errors:
+        raise AgentWriteError(
+            422, [{"type": "value_error", "loc": [k], "msg": m} for k, m in errors]
+        )
+
+
 async def _post_validation_checks(
     deps: AgentWriteDeps,
     cfg: AgentConfig,
@@ -203,9 +225,11 @@ async def create_agent(
     # M33 F2 DD5: the Routines switches are operator-owned; a create never sets them.
     data.pop("routines_self_config_enabled", None)
     data.pop("routines_require_approval", None)
-    # M41 F1 DD2: the sub-agents switch and limit are operator-owned the same way.
-    data.pop("subagents_enabled", None)
-    data.pop("subagents_limit", None)
+    # A new agent has sub-agents on unless its creator says otherwise. The default lives here,
+    # not in AgentConfig: the legacy import and the eval harness save a config directly and
+    # stay off.
+    _check_subagent_values(data)
+    data.setdefault("subagents_enabled", True)
     # Sortie 08: the self-configuration server is server-owned (DD3 422, DD7, DD2).
     await write_checks.normalize_surface_fields(data, data["name"], [], mcp_repo=deps.mcp_repo)
     # Sortie 09 DD2: a refused per-agent credential is a 422 on its loc.
@@ -327,10 +351,11 @@ def _refuse_keys(changes: dict[str, Any]) -> None:
         )
 
 
-def _view(cfg: AgentConfig, own_ids: set[str]) -> dict[str, Any]:
-    """The compared persisted fields of ``cfg``; ``mcp_source_ids`` without the agent's own
-    self-configuration surface id (that attachment is the server's, never an agent write's)."""
-    view = cfg.model_dump(include=set(_COMPARE_FIELDS))
+def _view(cfg: AgentConfig, own_ids: set[str], extra: tuple[str, ...] = ()) -> dict[str, Any]:
+    """The compared persisted fields of ``cfg`` plus ``extra``; ``mcp_source_ids`` without the
+    agent's own self-configuration surface id (that attachment is the server's, never an agent
+    write's)."""
+    view = cfg.model_dump(include=set(_COMPARE_FIELDS) | set(extra))
     view["mcp_source_ids"] = [i for i in view["mcp_source_ids"] if i not in own_ids]
     return view
 
@@ -372,6 +397,12 @@ async def change_agent(
     ``override`` bypasses only the touched-field compare. ``on_commit`` runs inside the save's
     transaction; a raise from it rolls the agent write back.
 
+    The sub-agents switch and limit are not written by ``save`` on an existing row: each one
+    named in ``changes`` is written by a targeted UPDATE in the same transaction, before
+    ``on_commit``, and compared for staleness only when named (the other may have been written
+    meanwhile by the setter route, which does not take the agent lock; it is left alone). The
+    caller syncs the live off mark after the commit.
+
     The whole body, retry loop included, runs under :func:`agent_write_lock` (squawk 0327).
     """
     _refuse_keys(changes)
@@ -379,6 +410,26 @@ async def change_agent(
         return await _change_agent_locked(
             deps, name, changes, base=base, override=override, on_commit=on_commit
         )
+
+
+def _with_subagent_settings(
+    name: str, cfg: AgentConfig, named: tuple[str, ...], on_commit: OnCommit | None
+) -> OnCommit | None:
+    """``on_commit`` with the targeted write of the named sub-agent fields in front of it."""
+    if not named:
+        return on_commit
+
+    async def hook(conn: aiosqlite.Connection) -> None:
+        await update_agent_settings(
+            conn,
+            name,
+            enabled=cfg.subagents_enabled if "subagents_enabled" in named else None,
+            limit=cfg.subagents_limit if "subagents_limit" in named else None,
+        )
+        if on_commit is not None:
+            await on_commit(conn)
+
+    return hook
 
 
 async def _change_agent_locked(
@@ -412,18 +463,21 @@ async def _change_agent_locked(
             for s in await deps.mcp_repo.list()
             if is_surface_row(s) and self_configuration_manage.owner_of(s) == name
         }
-        snapshot = _view(existing, own_ids)
-        proposed = _view(cfg, own_ids)
+        named = tuple(k for k in _SUBAGENT_KEYS if k in changes)
+        snapshot = _view(existing, own_ids, named)
+        proposed = _view(cfg, own_ids, named)
+        hook = _with_subagent_settings(name, cfg, named, on_commit)
 
         def precheck(
             current: AgentConfig | None,
             snapshot: dict[str, Any] = snapshot,
             proposed: dict[str, Any] = proposed,
             own_ids: set[str] = own_ids,
+            named: tuple[str, ...] = named,
         ) -> None:
             if current is None:
                 raise _not_found(name)
-            stored = _view(current, own_ids)
+            stored = _view(current, own_ids, named)
             if base is not None and not override:
                 stale = [
                     {"field": f, "current": stored[f], "proposed": proposed[f]}
@@ -438,7 +492,7 @@ async def _change_agent_locked(
                 raise _RetryError
 
         try:
-            await deps.store.save(cfg, precheck=precheck, on_commit=on_commit)
+            await deps.store.save(cfg, precheck=precheck, on_commit=hook)
         except _RetryError:
             continue
         logger.info("agent %s: changed", name)

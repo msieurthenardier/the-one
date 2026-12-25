@@ -1,0 +1,139 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261224t230411z-245045c3",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "tree": "786a12ef9d156742fe67711bcbf76ad18605be8c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-24T23:04:11Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "989432cbb633a64baf0293445b64e3dda61eb9b92c2eb3bcbaae64e4643fbda3",
+      "counts": {
+        "cases": 46,
+        "passed": 45,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "88b755c9167ff23f2ca5879b35b9368c5995cec4fe95dc4292ef75887ec6d758",
+        "ids": [
+          "tests/test_agent_service.py",
+          "tests/test_subagents_proposals.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "69f68219b90a2083507436a937877a2b27fc3a90",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_agent_service.py",
+      "class": "tests.test_agent_service",
+      "case": "test_a_change_leaves_the_other_field_the_setter_wrote_meanwhile",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.046,
+      "tag": "unknown",
+      "reason": null,
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "69f68219b90a2083507436a937877a2b27fc3a90",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 0,
+    "cut": 26,
+    "against": "base",
+    "fingerprint": "69f68219b90a2083507436a937877a2b27fc3a90",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/agent/config.py",
+      "the_one/agent/service.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/agent.py",
+      "the_one/gleepglorp/proposals/shape.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/gleepglorp_proposals_api.py",
+      "the_one/interfaces/web/subagents_api.py",
+      "tests/test_agent_service.py",
+      "tests/test_db_migration.py",
+      "tests/test_gleepglorp_kinds.py",
+      "tests/test_gleepglorp_outside.py",
+      "tests/test_gleepglorp_proposals_shape.py",
+      "tests/test_python_module_size.py",
+      "tests/test_subagent_runs_store.py",
+      "tests/test_subagents_api.py",
+      "tests/test_subagents_live_api.py",
+      "tests/test_subagents_mark.py",
+      "tests/test_subagents_proposals.py",
+      "sorties/37-sub-agents-on-for-new-agents/flight-log.md",
+      "sorties/37-sub-agents-on-for-new-agents/flight.md",
+      "sorties/37-sub-agents-on-for-new-agents/legs/01-default-and-approval.md",
+      "sorties/37-sub-agents-on-for-new-agents/legs/02-editor-and-docs.md"
+    ],
+    "total": 26,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

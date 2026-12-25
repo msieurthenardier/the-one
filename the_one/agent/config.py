@@ -171,10 +171,13 @@ class AgentConfig(BaseModel):
     # can change them.
     routines_self_config_enabled: bool = False
     routines_require_approval: bool = False
-    # Operator-owned sub-agents switch and limit (M41 F1 DD2). Stored in
-    # `agents.subagents_enabled` (default 0) and `agents.subagents_limit` (default 5), added
-    # by v64. `save` never writes them, agent create/update ignore incoming values, and
-    # only `PUT /api/agents/{name}/subagents` (the targeted setter) changes them.
+    # The operator's sub-agents switch and limit (M41 F1 DD2), in `agents.subagents_enabled`
+    # (column default 0) and `agents.subagents_limit` (default 5), added by v64. A new agent is
+    # on unless its creator says otherwise: `agent.service.create_agent` sets that, not this
+    # model, so a config saved directly (legacy JSON import, eval harness) stays off. `save`
+    # writes them on a new row only; `PUT /api/agents/{name}` keeps the stored values. An
+    # existing agent's change by `PUT /api/agents/{name}/subagents` or an approved GleepGlorp
+    # proposal. No agent tool reads or writes them.
     subagents_enabled: bool = False
     subagents_limit: int = Field(5, ge=1, le=20)
 

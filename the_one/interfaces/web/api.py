@@ -1140,6 +1140,7 @@ async def create_agent(request: Request) -> dict[str, Any]:
     deps = await _agent_write_deps()
     with _agent_write_errors():
         cfg, rows = await agent_service.create_agent(deps, data)
+    await subagents_wiring.sync_mark(deps.store.conn, cfg.name)  # the name may be a reused one
     return await _full_agent_response(cfg, rows)
 
 
@@ -1259,6 +1260,7 @@ async def delete_agent(name: str) -> dict[str, Any]:
     except Exception as exc:  # M38 F2 L5: chunks already committed are gone; evict them
         await _evict_partial_chats(exc)
         raise
+    await subagents_wiring.sync_mark(store.conn, name)  # no agent, no off mark
     # DD9: fold the WAL so the deleted content does not linger in the -wal file.
     # Never fails the delete (busy or an error is logged inside).
     from the_one.db.connection import checkpoint_wal
@@ -1327,6 +1329,8 @@ async def rename_agent(name: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
     except ValueError:
         raise HTTPException(status_code=409, detail=_name_conflict_detail(NAME_CONFLICT_AGENT))
+    # The new name only: a running turn's sub-agents still carry the old one, so its mark stays.
+    await subagents_wiring.sync_mark(store.conn, new_name)
     # M21 F01 L02 (AC11): cascade the rename onto the agent's surface row
     # (if any) — updates its ownership marker and derived name. The row's
     # id (and therefore the credential registry, keyed on source id) is

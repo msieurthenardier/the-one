@@ -17,7 +17,10 @@
 // dirty group keeps the operator's value, the baseline moves to the stored value and the panel
 // note ("The stored {label} changed...") is shown. L8 adds TAB_GROUPS (tools, MCP attach, KB
 // attach: decided per item), the rule and routine lists (reload + a list note) and
-// ctx.refreshMcpSources (the MCP sources cache, refreshed before an MCP apply).
+// ctx.refreshMcpSources (the MCP sources cache, refreshed before an MCP apply). Sortie 37 adds
+// the Sub-agents section's two keys, decided per key through the section's own methods (they are
+// not in the form snapshot): a clean control takes the stored value; a changed one is kept and,
+// unless it now equals the stored value, shows the section's "stored ... changed" line.
 //
 // The notes (board option A): each control that holds an approved value shows a caption under
 // it, drawn from the App.approvals record at every mount, so the full re-patch on Agents
@@ -48,6 +51,9 @@
     { id: 'mcp_source_ids', keys: ['mcp_source_ids'], handle: 'mcps' },
     { id: 'kb_ids', keys: ['kb_ids'], handle: 'knowledge' }
   ];
+
+  // The Sub-agents section's stored keys, the switch first.
+  var SUB_KEYS = ['subagents_enabled', 'subagents_limit'];
 
   // The items an approval changed, per agent and group: {agent: {group: {item: true}}}. The
   // record only carries field names, so the apply notes which items moved; it outlives a tab
@@ -91,6 +97,8 @@
     // ── The notes (board option A) ───────────────────────────────────
 
     function removeNotes_() {
+      var d = currentData_();
+      if (d && d.handle && d.handle.subagents) d.handle.subagents.clearNotes(NOTE_TESTID);
       var old = editorEl.querySelectorAll('[data-testid="' + NOTE_TESTID + '"]');
       for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]);
     }
@@ -114,6 +122,9 @@
         if (!hit) return;
         // The General tab owns its layout: it puts the note directly under the control.
         d.handle.general.placeNote(g.noteKey, buildNote_(g.noteKey, hit));
+      });
+      SUB_KEYS.forEach(function (k) {
+        if (rec[k] && d.handle.subagents) d.handle.subagents.placeNote(k, buildNote_(k, rec[k]));
       });
       var name = d.key.slice(5);
       // Tile items: the approval record's (a return-path open has no live diff), plus an open
@@ -233,6 +244,14 @@
         if (g.keys.some(function (k) { return fields.indexOf(k) !== -1; })) {
           applyTabGroup_(d, g, updated, base);
         }
+      });
+      SUB_KEYS.forEach(function (k) {
+        var sub = h.subagents;
+        if (!sub || fields.indexOf(k) === -1) return;
+        var dirty = sub.isKeyDirty(k);
+        sub.rebase(k, updated[k]);
+        if (!dirty) sub.setValue(k, updated[k]);
+        else if (sub.isKeyDirty(k)) sub.showChanged(k);
       });
       var after = parse_(getFormSnapshot());
       cleaned.forEach(function (g) { g.keys.forEach(function (k) { base[k] = after[k]; }); });
