@@ -1,6 +1,6 @@
 # Sortie: Sub-agents on for new agents
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,10 @@ An agent you create can start sub-agents right away, and GleepGlorp can propose 
 Operator request (2026-12-24). It reverses Mission 41's criterion "off until the operator turns it on, per agent" for new agents, and its rule that GleepGlorp cannot touch the setting.
 
 ### Success Criteria
-- [ ] **On for new agents.** An agent created from the form, the API or an approved GleepGlorp proposal has sub-agents on, limit 5, unless the creator chose otherwise. The form and the proposal card show the choice before anything is created.
-- [ ] **Existing agents keep theirs.** No upgrade, ordinary edit or rename changes a stored setting.
-- [ ] **GleepGlorp can adjust it.** It can propose the switch and the limit on a card, and fill them in the open agent editor. Nothing changes until the operator approves or saves.
-- [ ] **Agents still cannot.** No agent tool or self-configuration tool can read or change either setting.
+- [x] **On for new agents.** An agent created from the form, the API or an approved GleepGlorp proposal has sub-agents on, limit 5, unless the creator chose otherwise. The form and the proposal card show the choice before anything is created.
+- [x] **Existing agents keep theirs.** No upgrade, ordinary edit or rename changes a stored setting.
+- [x] **GleepGlorp can adjust it.** It can propose the switch and the limit on a card, and fill them in the open agent editor. Nothing changes until the operator approves or saves.
+- [x] **Agents still cannot.** No agent tool or self-configuration tool can read or change either setting.
 
 ### Constraints
 - The limit stays 1 to 20, default 5. No app-wide setting.
@@ -156,7 +156,7 @@ Checked at `9f660ec0`. `origin/main` is `14cb937f`; re-check any file it changed
 - [x] No open sortie or mission covers this (Mission 41 and sorties 30 to 36 are completed).
 - [x] The 2026-12-24 turnaround is merged (PR #466).
 - [x] The sortie branch is made from current `origin/main` (`14cb937f`; it differs from the audited commit only in `CLAUDE.md` and `doodlebug.toml`).
-- [ ] For a HAT only: a dev instance on a port of 8490 or higher with a scratch data directory.
+- [x] For a HAT only: a dev instance on a port of 8490 or higher with a scratch data directory.
 
 ---
 
@@ -175,7 +175,7 @@ Existing pins that change on purpose: `test_subagent_runs_store.py::test_save_na
 
 - [x] `default-and-approval` - DD1 to DD5 with their tests: a new row is on and an existing one is untouched by save, edit, rename and upgrade; POST with and without the fields; propose, approve, stale and override for both; the off mark after a create, an approval, a rename and a delete, with crossing writes, with a re-create before the delete route finishes, and with an approval that rolls back; a legacy import stays off; pins updated in the shape, kinds, service and projection tests
 - [x] `editor-and-docs` - DD6 and DD7: the create form shows on and sends its choice in the POST; fill and follow with notes and kept values, Cancel after a fill included; browser tests in the `agent-tabs` and `gleepglorp-fill` lanes; guide and documents
-- [ ] `hat-and-alignment` *(optional)* - A walk through the states below with a real GleepGlorp
+- [x] `hat-and-alignment` *(optional)* - The operator's look at a running copy, with scripted GleepGlorp replies (no real model)
 
 ---
 

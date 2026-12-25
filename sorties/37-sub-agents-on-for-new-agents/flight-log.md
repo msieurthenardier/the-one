@@ -163,6 +163,14 @@ Gate (exit 0; unit 14991 passed, 17 skipped):
 
 Fingerprint before and after the gate: `36d88dc586d61f53f3681ab3dafc00416c2e37ea31fdb21f54882af7e6158de5`.
 
+### Leg 3 `hat-and-alignment` - completed 2026-12-25
+
+- The operator looked at a dev instance (port 8490, scratch data, scripted GleepGlorp) and answered: "its fine, dont worry abotu the tab jump. looks good to me". No code changed, so the last gate's fingerprint still stands.
+- The operator gave one overall answer, not a result per step.
+- Seen by the Flight Director while preparing it: the scripted fill of Researcher set the limit to 8, unsaved, with its note.
+- **Accepted as it is:** a fill switches the editor to the General tab, even when it filled something on the Tools tab. Older than this sortie.
+- **Not tried:** GleepGlorp with a real model. Whether a model picks these fields when asked is unproven.
+
 ## Flight Director Notes
 - 2026-12-24: Charter presented; the operator answered by adding that GleepGlorp should be able to adjust the setting like the other settings. Taken as agreement to the rest. "Like the other settings" is read as both proposals and form fills, for the switch and the limit.
 - 2026-12-24: The presented charter said the agent create route could not set either field. Design changed that (DD2), because a separate request after the create could fail and leave sub-agents on against the operator's choice. Raised with the spec.
@@ -177,3 +185,4 @@ Fingerprint before and after the gate: `36d88dc586d61f53f3681ab3dafc00416c2e37ea
 - 2026-12-24: Scope call: an edit save that ends on another agent's page is older than this sortie. Fixed here, because the create path needed the same guard; it grew past one line, so the re-check walked every outcome. What remains of that kind is squawk 0560, including one small new case: the same agent, opened again before the answer, shows the old value until the next refresh. The rename finding above is squawk 0559.
 - 2026-12-24: The mockup gave the "stored ... changed" line's wording and not its place. It stands at the top of the section, linked to each control for screen readers. To confirm with the operator.
 - 2026-12-24: The operator has not answered on the HAT. The two finished legs are committed and the PR is opened as a draft; the sortie stays `in-flight` until the HAT is done or declined.
+- 2026-12-25: The operator accepted the result, the place of the "stored ... changed" line included (asked in the same message). The sortie is `landed`.
