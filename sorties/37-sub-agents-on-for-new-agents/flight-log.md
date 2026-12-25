@@ -171,6 +171,15 @@ Fingerprint before and after the gate: `36d88dc586d61f53f3681ab3dafc00416c2e37ea
 - **Accepted as it is:** a fill switches the editor to the General tab, even when it filled something on the Tools tab. Older than this sortie.
 - **Not tried:** GleepGlorp with a real model. Whether a model picks these fields when asked is unproven.
 
+### Release gate for v1.7.1 - 2026-12-25
+
+`make gate-release`, run by a Developer with the version set to 1.7.1: exit 0, no failures.
+- Unit: 14,992 passed, 17 skipped, 207 s.
+- Browser: `PARALLEL_RESULT rc=0 total=2288s lanes=27 engines=chromium,webkit failed=-`. Every lane was under its budget (nearest: `connectors` 181 of 210 s).
+- Load was 0.42 at the start, with no other test process of this project. Outside load during the run was only spot-checked, so nothing is re-budgeted from it.
+- Fingerprint before, after and at commit: `b0dd9ba86152633f8852cdd148cb00821b8729a824852a0b8a6ef9abc81703a4`.
+- This is the first gate to include the 12 browser tests that the standard gate leaves out (squawk 0561); before it they passed in lane and file runs. It is also this sortie's first WebKit run.
+
 ## Flight Director Notes
 - 2026-12-24: Charter presented; the operator answered by adding that GleepGlorp should be able to adjust the setting like the other settings. Taken as agreement to the rest. "Like the other settings" is read as both proposals and form fills, for the switch and the limit.
 - 2026-12-24: The presented charter said the agent create route could not set either field. Design changed that (DD2), because a separate request after the create could fail and leave sub-agents on against the operator's choice. Raised with the spec.

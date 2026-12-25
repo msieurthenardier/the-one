@@ -1,0 +1,125 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261225t211856z-63ca303c",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "954ad2242729ae337f74a222d968331a934aa904",
+  "tree": "9cb240bd9147a45ed955f98e52879f160e85703c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-25T21:18:56Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "chats.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "chats-subagents.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "5c52744f0a398d56590e1d7240318374a7136337d33beb7ab86cd9b27ec02d9f",
+      "counts": {
+        "cases": 5779,
+        "passed": 5772,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 268,
+        "hash": "9da50fbc4dc1179090fd1aec46aaeb38669a9d5f42d9c10ce1adcd4d55a0fcae",
+        "ids": [],
+        "skipped": [],
+        "truncated": 268,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "b100fa0c041ec5de2d15b66c5119dbfbd6dfffe6",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "b100fa0c041ec5de2d15b66c5119dbfbd6dfffe6",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "tests/conftest.py",
+      "the_one/agent/config.py",
+      "the_one/agent/service.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/migration.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/agent.py",
+      "the_one/gleepglorp/proposals/shape.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/gleepglorp_proposals_api.py",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-connectors-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-controller.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-extra-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-save-errors.js",
+      "the_one/interfaces/web/static/js/areas/studio/subagents-section.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "tests/browser/test_flow_agent_editor_follows_approval.py",
+      "tests/browser/test_flow_chat_drawer.py"
+    ],
+    "total": 50,
+    "unlisted": 28,
+    "withheld": 1
+  }
+}

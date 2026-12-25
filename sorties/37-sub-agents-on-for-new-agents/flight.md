@@ -1,6 +1,6 @@
 # Sortie: Sub-agents on for new agents
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
