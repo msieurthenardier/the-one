@@ -28,6 +28,7 @@ from the_one.agent.service import (
     change_agent,
     create_agent,
 )
+from the_one.db._subagent_runs import set_agent_settings
 from the_one.db.repositories import (
     LLMProviderRepository,
     MCPSourceRepository,
@@ -142,6 +143,62 @@ async def test_change_agent_keeps_switches_and_lists_when_changing_another_field
     assert after.secret_ids == before.secret_ids
 
 
+async def _sub(env, name: str = "a") -> tuple[bool, int]:
+    cfg = await env.store.load(name)
+    return cfg.subagents_enabled, cfg.subagents_limit
+
+
+async def test_change_agent_writes_each_subagent_field_alone(env) -> None:
+    await _seed(env)
+    cfg = await change_agent(env.deps, "a", {"subagents_enabled": True})
+    assert cfg.subagents_enabled is True and await _sub(env) == (True, 5)
+    cfg = await change_agent(env.deps, "a", {"subagents_limit": 9})
+    assert cfg.subagents_limit == 9 and await _sub(env) == (True, 9)
+    await change_agent(env.deps, "a", {"subagents_enabled": False, "subagents_limit": 2})
+    assert await _sub(env) == (False, 2)
+
+
+async def test_a_change_leaves_the_other_field_the_setter_wrote_meanwhile(env) -> None:
+    await _seed(env)
+
+    async def setter_first() -> None:
+        await set_agent_settings(env.conn, "a", limit=13)
+
+    patcher, loads = _interfering_load(env.store, setter_first)
+    with patcher:
+        await change_agent(env.deps, "a", {"subagents_enabled": True})
+    assert await _sub(env) == (True, 13)
+    assert loads["n"] == 2  # one load and the precheck's re-read: no retry
+
+
+async def test_a_moved_subagent_field_is_stale_only_when_named(env) -> None:
+    await _seed(env)
+    await set_agent_settings(env.conn, "a", limit=13)
+    base = {"subagents_limit": 5}
+    with pytest.raises(AgentStaleError) as exc:
+        await change_agent(env.deps, "a", {"subagents_limit": 8}, base=base)
+    assert exc.value.fields == [{"field": "subagents_limit", "current": 13, "proposed": 8}]
+    assert await _sub(env) == (False, 13)
+    await change_agent(env.deps, "a", {"subagents_limit": 8}, base=base, override=True)
+    assert await _sub(env) == (False, 8)
+    # Not named: a moved switch or limit is nobody's concern.
+    await change_agent(env.deps, "a", {"description": "x"}, base={"description": "old description"})
+    assert await _sub(env) == (False, 8)
+
+
+async def test_a_rolled_back_hook_leaves_the_subagent_fields(env) -> None:
+    await _seed(env)
+
+    async def hook(conn) -> None:
+        raise RuntimeError("no mark")
+
+    with pytest.raises(RuntimeError):
+        await change_agent(
+            env.deps, "a", {"subagents_enabled": True, "subagents_limit": 9}, on_commit=hook
+        )
+    assert await _sub(env) == (False, 5)
+
+
 async def test_change_agent_on_a_missing_agent_is_a_404(env) -> None:
     with pytest.raises(AgentWriteError) as exc:
         await change_agent(env.deps, "nope", {"description": "x"})
@@ -155,8 +212,6 @@ async def test_change_agent_on_a_missing_agent_is_a_404(env) -> None:
         ("mcp_overrides", {"gh": {"headers": {"X": "y"}}}),
         ("routines_self_config_enabled", True),
         ("routines_require_approval", True),
-        ("subagents_enabled", True),
-        ("subagents_limit", 9),
     ],
 )
 async def test_refused_keys_are_a_422_on_their_loc(env, key, value) -> None:

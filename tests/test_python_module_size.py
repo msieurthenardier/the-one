@@ -27,12 +27,12 @@ REMEDY = "split the module, or raise its ALLOWANCE ceiling in this PR with a one
 
 # path relative to the_one/ -> ceiling (the line count when the guard landed).
 ALLOWANCE: dict[str, int] = {
-    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846-4856 (M41); 4864 (F3 L1); 4866 (F3 L2).
-    "interfaces/web/api.py": 4866,
+    # Route table. 5126 -> 5040 (S22); 5053 (S26); 4846-4856 (M41); 4866 (F3 L2); 4868 (S37).
+    "interfaces/web/api.py": 4868,
     # App factory. 4171 -> 4057 (M38 F1); 4078 (S30); 4029-4041 (M41); 4049, 4084, 4114, 4115 (F3).
     "interfaces/web/app.py": 4115,
-    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36: merge_cache compares first).
-    "db/repositories.py": 4133,
+    # Every repository. 4116 (S29 L2); 4119, 4127 (M41); 4133 (S36); 4137 (S37).
+    "db/repositories.py": 4137,
     # Schema, append-only. 3778 -> 3467 (M38 F1); 3492 (S28); 3500 (S29 L2); 3508 (M41 L2: v64).
     "db/schema.py": 3508,
     # The diagnostics report builders; raised to 1385 (M38 F2 L1: the chat search gate).

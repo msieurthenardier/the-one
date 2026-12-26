@@ -342,7 +342,12 @@ def test_what_it_can_use_lists_the_attachments_and_the_effective_built_ins(
     seed_tool_config(base, "read_file", enabled=False)  # globally off
     bare = _agent(
         base,
-        {"name": "Bare", "provider_config_id": provider, "enabled_tools": ["read_file", "glob"]},
+        {
+            "name": "Bare",
+            "provider_config_id": provider,
+            "enabled_tools": ["read_file", "glob"],
+            "subagents_enabled": False,
+        },
     )
 
     _open_pending(page, base, agent, 1440, 900)

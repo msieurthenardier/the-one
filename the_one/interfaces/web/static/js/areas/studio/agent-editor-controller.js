@@ -123,7 +123,8 @@
       setActiveTab: function (tab) { setActiveTab(tab); },
       setNameError: setNameError_,
       setEditorError: setEditorError_,
-      toolsTab: toolsTab_
+      toolsTab: toolsTab_,
+      subagentsSection: subagentsSection_
     });
     var onSaveError_ = saveErrors_.onSaveError;
 
@@ -536,16 +537,17 @@
           var cur = App.router.current();
           return createGen === state.editorGen && !!cur && cur.route === 'agents/~new';
         };
-        // DD16: the section's staged choices go out after the create (the agent has to
-        // exist first), and a refusal is a flash on the new agent, never a failed create.
-        var createExtras = extra_.capture();
+        // DD16: the connectors' staged choices go out after the create (the agent has to exist
+        // first), a refusal a flash on it; the sub-agents values go in the POST (sortie 37).
+        var createExtras = extra_.capture(true);
         App.api.fetchJson('/api/agents', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data)
+          body: JSON.stringify(extra_.createBody(data))
         })
           .then(function (created) {
             App.store.invalidate('agents');
+            if (slot.isCurrent(saveSlotTok)) extra_.adoptCreated(created); // never another agent's
             var sending = createExtras.any
               ? extra_.send(created.name, createExtras) : Promise.resolve(null);
             return sending.then(function (extraResult) { return [created, extraResult]; });
@@ -593,12 +595,18 @@
             });
           })
           .catch(function (err) {
-            onSaveError_(err);
+            onSaveError_(err, slot.isCurrent(saveSlotTok));
             App.focusAfter.defer(null);
             App.focusAfter.restore(focusTok, saveBtnEl_);
           })
           .then(function () { saveInFlight = false; });
       } else {
+        // The operator may open another agent while this Save is in flight: its editor, its
+        // selection and the dirty flag are then not this Save's to write.
+        var savedAgent = self._selectedAgent;
+        var sameAgent = function () {
+          return !!self._selectedAgent && self._selectedAgent.name === savedAgent.name;
+        };
         var oldName = self._selectedAgent.name;
         var requestedName = (data.name || '').trim();
         if (!requestedName) {
@@ -639,7 +647,8 @@
               // Re-bind the in-closure "currently-editing" name so the
               // subsequent PUT targets the new PK and so the area's
               // URL state serialization reflects the rename.
-              self._selectedAgent = renamed;
+              if (sameAgent()) self._selectedAgent = renamed;
+              savedAgent = renamed;
               return renamed;
             });
         } else {
@@ -650,7 +659,7 @@
         renamePromise
           .then(function () {
             data.name = effectiveName;
-            if (extrasOnly) return self._selectedAgent;
+            if (extrasOnly) return savedAgent;
             return App.api.fetchJson('/api/agents/' + encodeURIComponent(effectiveName), {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
@@ -672,21 +681,24 @@
             // Reconcile BEFORE renderEditor: its patch path ends in checkDirty(), and a
             // section still holding its staged choices would leave Save enabled.
             var refreshed = Promise.resolve();
-            if (extraResult) extra_.adopt(extraResult);
+            var mounted = slot.isCurrent(saveSlotTok) && sameAgent();
+            if (extraResult) extra_.adopt(extraResult, mounted);
             // A rename remounts the editor: a failed half is re-applied to the new mount through
             // the bag, and the rows this agent owns changed name, so take the fresh list.
-            if (extraFailed && renamed_) pendingStaged_ = extra_.staged(extras, extraResult);
+            if (mounted && extraFailed && renamed_) {
+              pendingStaged_ = extra_.staged(extras, extraResult);
+            }
             if (renamed_ && !extra_.connectorsAdopted(extraResult)) {
               refreshed = agentData.refreshConnectorsCache();
             }
-            state.dirty = extraFailed;
-            self._selectedAgent = updated;
+            if (mounted) state.dirty = extraFailed;
+            if (sameAgent()) self._selectedAgent = updated;
             return refreshed.then(function () { return agentData.loadAll(); }).then(function () {
               var found = null;
               for (var i = 0; i < self._agents.length; i++) {
                 if (self._agents[i].name === updated.name) { found = self._agents[i]; break; }
               }
-              if (found && !slot.isCurrent(saveSlotTok)) {
+              if (found && !(slot.isCurrent(saveSlotTok) && sameAgent())) {
                 // The editor this Save came from is gone: nothing to re-render.
                 showFlash('Agent saved');
               } else if (found) {
@@ -733,7 +745,7 @@
             });
           })
           .catch(function (err) {
-            onSaveError_(err);
+            onSaveError_(err, slot.isCurrent(saveSlotTok));
             App.focusAfter.restore(focusTok, saveBtnEl_);
           })
           .then(function () {

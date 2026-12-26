@@ -14,6 +14,7 @@ import aiosqlite
 
 from the_one.agent import service as agent_service
 from the_one.agent.service import comparable_value
+from the_one.db._subagent_runs import LIMIT_MAX, LIMIT_MIN
 from the_one.gleepglorp.kinds.base import Kind, changed_labels
 from the_one.gleepglorp.kinds.deps import KindDeps
 from the_one.gleepglorp.kinds.errors import reraise
@@ -105,6 +106,15 @@ AGENT_FIELDS: tuple[FieldSpec, ...] = (
         min=1,
         max=365,
     ),
+    FieldSpec("subagents_enabled", "boolean", "Sub-agents", "subagents_enabled"),
+    FieldSpec(
+        "subagents_limit",
+        "integer",
+        "Sub-agents running at once",
+        "subagents_limit",
+        min=LIMIT_MIN,
+        max=LIMIT_MAX,
+    ),
 )
 
 # Fields the operator alone controls; never in any kind's spec (a test asserts it).
@@ -115,8 +125,6 @@ OPERATOR_ONLY = (
     "self_revision_requires_approval",
     "routines_self_config_enabled",
     "routines_require_approval",
-    "subagents_enabled",
-    "subagents_limit",
 )
 
 
@@ -210,6 +218,10 @@ async def normalize(
         if name.casefold() in {n.casefold() for n in await _agent_names(conn)}:
             raise ShapeError(f"An agent named {_q(name)} already exists.")
         stored["name"] = name
+        if mode == "propose":
+            # A new agent has sub-agents on (``create_agent``): the card says so before the
+            # operator approves. A fill's form shows the switch itself.
+            stored.setdefault("subagents_enabled", True)
         return Normalized("agent", "create", name, None, f"agent:{name}", stored, None, names)
     agent = await existing_agent(conn, target.get("agent"))
     base = await agent_base(conn, enc, agent, list(stored))

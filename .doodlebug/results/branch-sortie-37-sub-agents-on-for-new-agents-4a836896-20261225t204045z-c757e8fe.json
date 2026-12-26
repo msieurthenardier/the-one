@@ -1,0 +1,104 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261225t204045z-c757e8fe",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "954ad2242729ae337f74a222d968331a934aa904",
+  "tree": "9cb240bd9147a45ed955f98e52879f160e85703c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-25T20:40:45Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "69041b8a55a1940df11ac5744bcba9b2a36ad1e11b303bf4303245892b78f566",
+      "counts": {
+        "cases": 15009,
+        "passed": 14992,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 567,
+        "hash": "7e1c2a85c5db930b11506e2e68ede4bd0aead82edbc6d4d690b63b303345fd4e",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 567,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "b100fa0c041ec5de2d15b66c5119dbfbd6dfffe6",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "b100fa0c041ec5de2d15b66c5119dbfbd6dfffe6",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "tests/conftest.py",
+      "the_one/agent/config.py",
+      "the_one/agent/service.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/migration.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/agent.py",
+      "the_one/gleepglorp/proposals/shape.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/gleepglorp_proposals_api.py",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-connectors-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-controller.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-extra-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-save-errors.js",
+      "the_one/interfaces/web/static/js/areas/studio/subagents-section.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "tests/browser/test_flow_agent_editor_follows_approval.py",
+      "tests/browser/test_flow_chat_drawer.py"
+    ],
+    "total": 50,
+    "unlisted": 28,
+    "withheld": 1
+  }
+}

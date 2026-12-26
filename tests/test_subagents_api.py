@@ -38,7 +38,8 @@ async def client(tmp_path):
         ) as c:
             c.conn = conn  # type: ignore[attr-defined]
             c.store = SQLiteAgentStore(conn)  # type: ignore[attr-defined]
-            resp = await c.post("/api/agents", json={"name": "ag", "description": "d"})
+            body = {"name": "ag", "description": "d", "subagents_enabled": False}
+            resp = await c.post("/api/agents", json=body)
             assert resp.status_code == 201, resp.text
             yield c
     await conn.close()
@@ -62,14 +63,59 @@ async def test_agent_responses_carry_both_fields(client) -> None:
     assert (listed["subagents_enabled"], listed["subagents_limit"]) == (False, 5)
 
 
-async def test_post_ignores_the_fields(client) -> None:
-    resp = await client.post(
-        "/api/agents", json={"name": "fresh", "subagents_enabled": True, "subagents_limit": 9}
-    )
-    assert resp.status_code == 201
-    assert (resp.json()["subagents_enabled"], resp.json()["subagents_limit"]) == (False, 5)
-    got = (await client.get("/api/agents/fresh")).json()
-    assert (got["subagents_enabled"], got["subagents_limit"]) == (False, 5)
+@pytest.mark.parametrize(
+    "body,want",
+    [
+        ({}, (True, 5)),
+        ({"subagents_limit": 9}, (True, 9)),
+        ({"subagents_enabled": False}, (False, 5)),
+        ({"subagents_enabled": False, "subagents_limit": 1}, (False, 1)),
+        ({"subagents_enabled": True, "subagents_limit": 20}, (True, 20)),
+    ],
+)
+async def test_post_stores_sub_agents_on_unless_the_body_says_otherwise(client, body, want) -> None:
+    resp = await client.post("/api/agents", json={"name": "fresh", **body})
+    assert resp.status_code == 201, resp.text
+    assert (resp.json()["subagents_enabled"], resp.json()["subagents_limit"]) == want
+    cfg = await client.store.load("fresh")
+    assert (cfg.subagents_enabled, cfg.subagents_limit) == want
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("subagents_enabled", None),
+        ("subagents_enabled", "yes"),
+        ("subagents_enabled", 1),
+        ("subagents_limit", None),
+        ("subagents_limit", "9"),
+        ("subagents_limit", 0),
+        ("subagents_limit", 21),
+        ("subagents_limit", 5.5),
+        ("subagents_limit", True),
+    ],
+)
+async def test_post_refuses_a_bad_value_on_its_loc_and_stores_nothing(client, key, value) -> None:
+    resp = await client.post("/api/agents", json={"name": "fresh", key: value})
+    assert resp.status_code == 422
+    assert [d["loc"] for d in resp.json()["detail"]] == [[key]]
+    assert not await client.store.exists("fresh")
+
+
+async def test_a_legacy_json_agent_is_imported_off(client, tmp_path, monkeypatch) -> None:
+    from the_one.agent.config import AgentConfig
+    from the_one.agent.store import FilesystemConfigStore
+    from the_one.config import settings
+    from the_one.db.migration import migrate_json_to_sqlite
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "legacy")
+    files = FilesystemConfigStore(settings.agents_dir)
+    files.save(AgentConfig(name="old"))
+    files.save(AgentConfig(name="named", subagents_enabled=True, subagents_limit=9))
+    assert await migrate_json_to_sqlite(client.store) == 2
+    for name in ("old", "named"):
+        cfg = await client.store.load(name)
+        assert (cfg.subagents_enabled, cfg.subagents_limit) == (False, 5), name
 
 
 async def test_put_cannot_set_or_reset_them_and_a_rename_keeps_them(client) -> None:

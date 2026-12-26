@@ -12,15 +12,21 @@
 //   validate()                 false when the Sub-agents section holds a limit that cannot be
 //                              saved: its field shows the message and takes focus. Called first,
 //                              before any request.
-//   capture()                  {conn, sub, any}: each half's PUT payload when it holds a staged
-//                              change, else null. Called before any request.
+//   capture(isCreate)          {conn, sub, any}: each half's PUT payload when it holds a staged
+//                              change, else null. Called before any request. A create never holds
+//                              the sub-agents half: its values go in the POST (createBody).
+//   createBody(data)           the form data plus the section's two values, a new object (never
+//                              merged into the form data: it feeds the baseline and the PUT).
+//   adoptCreated(agent)        the created agent's values become the section's stored values.
 //   send(name, captured)       sends connectors, then sub-agents (each only when captured).
 //                              Resolves (never rejects) with {conn, sub, failed}; each half is
 //                              null when not sent, else {ok: true, ...} or {ok: false, message, ...}.
 //                              The halves are independent: one failing does not stop the other.
-//   adopt(result)              after a send: each half that succeeded reconciles its section
+//   adopt(result, mounted)     after a send: each half that succeeded reconciles its section
 //                              (BEFORE renderEditor: its patch path ends in checkDirty(), and a
 //                              section still holding its staged values would leave Save enabled).
+//                              mounted false (the Save's editor is gone): no section is written,
+//                              only the connectors cache.
 //   settle(result)             a create's outcome: adopt a half that succeeded, revert the rest.
 //   revert()                   drop both sections' staged changes (a delete).
 //   connectorsAdopted(result)  true when the connectors half succeeded (its cache is current).
@@ -50,11 +56,21 @@
       return false;
     }
 
-    function capture() {
+    function capture(isCreate) {
       var sub = subSection();
-      var subPayload = sub && sub.isDirty() ? sub.payload() : null;
+      var subPayload = !isCreate && sub && sub.isDirty() ? sub.payload() : null;
       var connPayload = conn.capture();
       return { conn: connPayload, sub: subPayload, any: !!connPayload || !!subPayload };
+    }
+
+    function createBody(data) {
+      var sub = subSection();
+      return Object.assign({}, data, sub ? sub.createValues() : null);
+    }
+
+    function adoptCreated(agent) {
+      var sub = subSection();
+      if (sub) sub.reconcile({ enabled: agent.subagents_enabled, limit: agent.subagents_limit });
     }
 
     function sendSub(name, payload) {
@@ -85,9 +101,10 @@
       });
     }
 
-    function adopt(result) {
-      if (result.conn && result.conn.ok) conn.adopt(result.conn.connectors);
-      if (result.sub && result.sub.ok) {
+    function adopt(result, mounted) {
+      var own = mounted !== false;
+      if (result.conn && result.conn.ok) conn.adopt(result.conn.connectors, own);
+      if (own && result.sub && result.sub.ok) {
         var section = subSection();
         if (section) section.reconcile(result.sub.values);
       }
@@ -159,6 +176,8 @@
     return {
       validate: validate,
       capture: capture,
+      createBody: createBody,
+      adoptCreated: adoptCreated,
       send: send,
       adopt: adopt,
       settle: settle,

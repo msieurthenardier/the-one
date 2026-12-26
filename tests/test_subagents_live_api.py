@@ -354,6 +354,8 @@ async def test_current_lists_a_live_run_of_an_earlier_turn_with_its_background_f
 
 async def test_the_switch_off_stops_background_runs_and_the_switch_on_clears_the_mark(api) -> None:
     hold = asyncio.Event()
+    # Runs exist only for an agent whose switch is on; the setter route reads the stored one.
+    assert (await api.put("/api/agents/ag/subagents", json={"enabled": True})).status_code == 200
     bg = await live_run(api, hold)
     turn_run = await live_run(api, hold)
     api.world.mgr.leave_running([bg.id])

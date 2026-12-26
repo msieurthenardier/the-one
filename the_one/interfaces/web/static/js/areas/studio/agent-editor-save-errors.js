@@ -1,14 +1,17 @@
 // App.studio.agentEditorSaveErrors -- the agent editor's failed-Save handling (split out of
 // agent-editor-controller.js in M36 F2 L7, no behaviour change): the server's name refusal
-// goes on the Name field, tool-override and secret refusals on their own fields, every other
-// message in the header. A factory the controller calls once:
+// goes on the Name field, tool-override, secret and sub-agents limit refusals on their own
+// fields (a sub-agents switch refusal selects the Tools tab and stays in the header), every
+// other message in the header. A factory the controller calls once:
 //
 //   var errors = App.studio.agentEditorSaveErrors.create(ctx);
 //
 // ctx (controller -> module): editorEl, slot (the mount slot), currentData() (the current
-// mount's data or null), setActiveTab(tab), setNameError(text), setEditorError(text) and
-// toolsTab() (the Built-in tools tab handle or null).
-// handle: onSaveError(err).
+// mount's data or null), setActiveTab(tab), setNameError(text), setEditorError(text),
+// toolsTab() (the Built-in tools tab handle or null) and subagentsSection() (the Sub-agents
+// section handle or null).
+// handle: onSaveError(err, mounted). mounted false (the editor the Save started from is gone)
+// leaves the sub-agents refusals in the header: no tab, field error or focus on another agent.
 (function () {
   'use strict';
   window.App = window.App || {};
@@ -25,7 +28,7 @@
 
     // A failed save: the server's name refusal goes on the Name field (focused, so
     // the operator lands on it), every other message in the header.
-    function onSaveError_(err) {
+    function onSaveError_(err, mounted) {
       // Sortie 07, DD9: a refusal of a tool override carries a three-segment loc
       // ["tool_overrides", tool, field] (App.api.fieldErrors matches single segments
       // only), so those entries are split off and placed on their field below.
@@ -38,12 +41,30 @@
       var secretItems = items.filter(function (d) {
         return d && Array.isArray(d.loc) && d.loc[0] === 'secret_ids';
       });
+      // Sortie 37: a create's refused sub-agents values show on the Tools tab, the limit's on
+      // its field, the switch's (no field for it) in the header.
+      function at(key) {
+        return mounted === false ? [] : items.filter(function (d) {
+          return d && Array.isArray(d.loc) && d.loc.indexOf(key) !== -1;
+        });
+      }
+      var limitItems = at('subagents_limit');
+      var switchItems = at('subagents_enabled');
+      var placedItems = toolItems.concat(secretItems, limitItems);
       var plain = err;
-      if (toolItems.length || secretItems.length) {
+      if (placedItems.length) {
         plain = { status: err.status, message: err.message, body: err.body,
-          detail: items.filter(function (d) {
-            return toolItems.indexOf(d) < 0 && secretItems.indexOf(d) < 0;
-          }) };
+          detail: items.filter(function (d) { return placedItems.indexOf(d) < 0; }) };
+      }
+      if (limitItems.length || switchItems.length) {
+        setActiveTab('tools');
+        var section = ctx.subagentsSection();
+        if (section && limitItems.length) {
+          section.setError(['limit'], limitItems.map(function (d) {
+            return App.api.humanizeMessage(d.msg);
+          }).join(' '));
+          section.focusError();
+        }
       }
       if (secretItems.length) {
         setActiveTab('tools');

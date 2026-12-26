@@ -25,16 +25,24 @@
 // currentData() (the current mount's data or null), picker (the model picker handle),
 // refreshMcpSources() (the MCP sources cache refresh), setActiveTab(tab).
 //
-// The write (apply), all or nothing on availability, then in this order: the allowlist (twelve
+// The write (apply), all or nothing on availability, then in this order: the allowlist (fourteen
 // keys, anything else is ignored with one console warning); the groups the OPERATOR changed and
 // has not saved are kept (a group is the operator's when it differs from the snapshot AND from
 // what the last fill wrote there); the plain General fields; the tools whitelist (never widened
-// by a disabled_tools-only fill); MCP and Knowledge items; and the model group LAST: setModel,
-// then a synchronous checkDirty, then the wait for the model list (so the picker's re-take of the
-// baseline sees the editor dirty and skips it).
+// by a disabled_tools-only fill); MCP and Knowledge items; the sub-agents switch and limit; and
+// the model group LAST: setModel, then a synchronous checkDirty, then the wait for the model list
+// (so the picker's re-take of the baseline sees the editor dirty and skips it).
 //
-// The notes: a record {key, at, values} of what was written per key and tab item; afterMount
-// draws "Filled by GleepGlorp" under each control that still holds the recorded value.
+// The sub-agents keys (sortie 37) are not in the form snapshot: the Sub-agents section holds
+// their current and stored values, per key. The operator's: the current value differs from the
+// stored one AND from what a fill wrote (limit text that is not a valid number is theirs).
+//
+// The notes: a record {key, at, values, times} of what was written per key and tab item;
+// afterMount draws "Filled by GleepGlorp" under each control that still holds the recorded
+// value. clear() drops the record, except the sub-agents keys while they are staged and hold the
+// filled value (with their own time): a patch and a refused save keep the note. afterMount drops
+// a kept key that is no longer staged (Cancel reverts the section after clear()) and the whole
+// record when the mount differs.
 (function () {
   'use strict';
   window.App = window.App || {};
@@ -42,12 +50,14 @@
 
   var NOTE_TESTID = 'agent-filled-note';
 
-  // The twelve stored keys a fill may carry (name: create only).
+  // The fourteen stored keys a fill may carry (name: create only).
   var ALLOWED = [
     'name', 'description', 'system_prompt', 'provider_config_id', 'llm_model',
     'enabled_tools', 'disabled_tools', 'mcp_source_ids', 'kb_ids', 'rich_visuals',
-    'max_iterations', 'chat_history_retention_days'
+    'max_iterations', 'chat_history_retention_days', 'subagents_enabled', 'subagents_limit'
   ];
+  // The Sub-agents section's keys, the switch first.
+  var SUB_KEYS = ['subagents_enabled', 'subagents_limit'];
   var GENERAL_KEYS = [
     'name', 'description', 'system_prompt', 'max_iterations', 'chat_history_retention_days',
     'rich_visuals'
@@ -165,6 +175,8 @@
     }
 
     function removeNotes_() {
+      var d = mount_();
+      if (d && d.handle.subagents) d.handle.subagents.clearNotes(NOTE_TESTID);
       placed.forEach(dropDescribed_);
       placed = [];
       var old = editorEl.querySelectorAll('[data-testid="' + NOTE_TESTID + '"]');
@@ -202,7 +214,7 @@
       placed.push(entry);
     }
 
-    function buildNote_(field, item) {
+    function buildNote_(field, item, at) {
       var p = document.createElement('p');
       p.id = 'agent-filled-note-' + (++noteSeq);
       p.className = 'agent-filled-note';
@@ -213,7 +225,8 @@
         p.className += ' agent-filled-note--item';
       }
       p.appendChild(App.ui.icon('bot', { size: 'sm' }));
-      var t = record && record.at ? new Date(record.at) : null;
+      var stamp = at || (record && record.at);
+      var t = stamp ? new Date(stamp) : null;
       var when = t && !isNaN(t.getTime()) ? ' · ' + App.time.formatClock(t) : '';
       p.appendChild(document.createTextNode(' Filled by GleepGlorp' + when));
       return p;
@@ -224,11 +237,19 @@
     function afterMount() {
       removeNotes_();
       var d = mount_();
-      if (!record || !d || d.key !== record.key) return;
+      if (record && d && d.key !== record.key) record = null;
+      if (!record || !d) return;
       var cur = parse_(getFormSnapshot());
       if (!cur) return;
       var rv = record.values;
       var general = d.handle.general;
+      var sub = d.handle.subagents;
+      SUB_KEYS.forEach(function (k) {
+        if (!sub || !has(rv, k)) return;
+        if (!sub.isKeyDirty(k)) { delete rv[k]; delete record.times[k]; return; }
+        // The section links its own notes: an approved note may stand beside this one.
+        if (same(sub.current(k), rv[k])) sub.placeNote(k, buildNote_(k, undefined, record.times[k]));
+      });
       GENERAL_KEYS.forEach(function (k) {
         if (has(rv, k) && same(cur[k], rv[k])) {
           var gn = buildNote_(k);
@@ -259,9 +280,25 @@
       });
     }
 
+    // What of the record outlives a reset: the sub-agents keys still staged with the filled
+    // value. With no section mounted (a teardown), nothing does.
+    function survivors_() {
+      var d = mount_();
+      var sub = d && d.handle.subagents;
+      if (!record || !sub || d.key !== record.key) return null;
+      var kept = { key: record.key, at: record.at, values: {}, times: {} };
+      SUB_KEYS.forEach(function (k) {
+        if (has(record.values, k) && sub.isKeyDirty(k) && same(sub.current(k), record.values[k])) {
+          kept.values[k] = record.values[k];
+          kept.times[k] = record.times[k];
+        }
+      });
+      return Object.keys(kept.values).length ? kept : null;
+    }
+
     function clear() {
-      record = null;
       removeNotes_();
+      record = survivors_();
     }
 
     // ── The write ────────────────────────────────────────────────────
@@ -303,6 +340,7 @@
       var refresh = wantsMcp && ctx.refreshMcpSources ? ctx.refreshMcpSources() : Promise.resolve();
       return Promise.resolve(refresh).then(function () {
         if (currentData_() !== d) return false;
+        if (SUB_KEYS.some(function (k) { return has(vals, k); }) && !h.subagents) return false;
         if (has(vals, 'enabled_tools') || has(vals, 'disabled_tools')) {
           if (!h.tools || !h.tools.followMap()) return false;
         }
@@ -327,7 +365,7 @@
       var cur = parse_(getFormSnapshot());
       var base = parse_(state.snapshot);
       if (!cur || !base) return { unavailable: true };
-      if (!record || record.key !== key) record = { key: key, at: null, values: {} };
+      if (!record || record.key !== key) record = { key: key, at: null, values: {}, times: {} };
       record.at = new Date().toISOString();
       var rv = record.values;
       var written = [];
@@ -377,6 +415,20 @@
         th.followSet(final, null);
         if (anyKept) noteKept(g.keys);
         if (changed.length) noteWritten(g.keys);
+      });
+
+      // The sub-agents switch and limit, each on its own.
+      SUB_KEYS.forEach(function (k) {
+        var sub = h.subagents;
+        if (!has(vals, k) || same(sub.current(k), vals[k])) return;
+        if (!same(sub.current(k), sub.stored(k)) && !same(sub.current(k), rv[k])) {
+          noteKept([k]);
+          return;
+        }
+        sub.setValue(k, vals[k]);
+        rv[k] = vals[k];
+        record.times[k] = record.at;
+        noteWritten([k]);
       });
 
       // 7. The model group, last.

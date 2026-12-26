@@ -3,9 +3,9 @@
 A switch ("Let this agent start sub-agents") and a limit field ("Running at once"), staged in
 the section and sent by the editor's Save through ``PUT /api/agents/{name}/subagents``: only
 the keys that differ from the stored values, after the agent's own request, never in the agent
-PUT or POST body. Lane ``agent-tabs`` (the ``test_flow_studio_tools_*`` glob). The flows are
-state transitions: save and reload, Cancel and refusals, a server refusal, create and rename,
-and the accessibility pass.
+PUT body; a create sends both in its POST (sortie 37). Lane ``agent-tabs`` (the
+``test_flow_studio_tools_*`` glob). The flows are state transitions: save and reload, Cancel and
+refusals, a server refusal, create and rename, and the accessibility pass.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import urllib.parse
 
 import httpx
 import pytest
-from browser import _chats, _nav
+from browser import _chats, _drawer, _nav
 from browser._a11y_resolvers import assert_controls_labelled_and_described
 from browser._credential_registry import auth_headers_for
 from browser.seeders import SeededApp
@@ -31,6 +31,21 @@ LIMIT = '[data-testid="agent-subagents-limit"]'
 DRAWER_USES = '[data-testid="chat-drawer-uses"]'
 ALERT = ".editor-header [role='alert']"
 BAD_LIMIT = "Enter a whole number from 1 to 20."
+
+
+@pytest.fixture
+def app_with_agent(app_with_agent: SeededApp) -> SeededApp:
+    """The seeded agent with sub-agents switched off (a created agent has them on): these
+    flows start from off and turn the switch on."""
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    r = httpx.put(
+        f"{base}/api/agents/{urllib.parse.quote(agent or '')}/subagents",
+        json={"enabled": False},
+        headers=auth_headers_for(base),
+        timeout=5.0,
+    )
+    assert r.status_code == 200, r.text
+    return app_with_agent
 
 
 def _stored(base: str, name: str) -> dict:
@@ -276,13 +291,8 @@ def test_a_server_refusal_keeps_the_agent_saved_and_the_change_staged(
     assert (stored["enabled"], stored["limit"]) == (True, 9)
 
 
-def test_create_with_the_switch_on_and_rename_with_a_staged_change(
-    app_with_agent: SeededApp, page: Page
-) -> None:
-    base, agent = app_with_agent.base_url, app_with_agent.agent_name
-    assert agent is not None
-
-    # [create with the switch on]: the POST never carries the fields; the PUT follows it.
+def _record_creates(page: Page) -> tuple[list[dict], list[str]]:
+    """Every POST body to ``/api/agents`` and every request to a sub-agents route."""
     posted: list[dict] = []
     puts: list[str] = []
     page.route(
@@ -293,28 +303,220 @@ def test_create_with_the_switch_on_and_rename_with_a_staged_change(
         ),
     )
     page.route(
-        "**/api/agents/fresh/subagents",
-        lambda route: (puts.append(route.request.post_data), route.continue_()),
+        "**/api/agents/*/subagents",
+        lambda route: (puts.append(route.request.method), route.continue_()),
     )
+    return posted, puts
+
+
+def _new_form(page: Page, base: str, name: str) -> None:
     _nav.goto_settled(page, base, "agents/~new")
-    # A create form shows off and 5 before anything is staged.
-    page.locator('[data-field="name"]').fill("fresh")
+    page.locator('[data-field="name"]').fill(name)
     page.locator('[data-testid="tab-tools"]').click()
-    expect(page.locator(TOGGLE)).not_to_be_checked()
+
+
+def test_the_new_form_starts_on_and_one_create_carries_the_choice(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base = app_with_agent.base_url
+    posted, puts = _record_creates(page)
+
+    # [new form, untouched]: on, 5, enabled; leaving asks nothing.
+    _nav.goto_settled(page, base, "agents/~new")
+    page.locator('[data-testid="tab-tools"]').click()
+    expect(page.locator(TOGGLE)).to_be_checked()
     expect(page.locator(LIMIT)).to_have_value("5")
-    _flip(page)
+    expect(page.locator(LIMIT)).to_be_enabled()
+    expect(page.locator(SAVE)).to_be_disabled()
+    page.locator('[data-testid="editor-breadcrumb-link"]').click()
+    expect(page.locator(SECTION)).to_have_count(0, timeout=8000)
+    expect(page.locator(_drawer.STAY)).to_have_count(0)
+
+    # [switched off] -> [created]: one POST with both values, no PUT, stored off; the section is
+    # clean and leaving asks nothing.
+    _new_form(page, base, "quiet")
     page.locator(LIMIT).fill("2")
+    _flip(page)
     page.locator(SAVE).click()
     expect(page.locator(".app-flash")).to_have_text("Agent created", timeout=10000)
     assert len(posted) == 1
-    assert "subagents_enabled" not in posted[0] and "subagents_limit" not in posted[0]
-    assert [json.loads(p) for p in puts] == [{"enabled": True, "limit": 2}]
-    stored = _stored(base, "fresh")
-    assert (stored["enabled"], stored["limit"]) == (True, 2)
-    expect(page.locator(TOGGLE)).to_be_checked(timeout=10000)
+    assert posted[0]["subagents_enabled"] is False and posted[0]["subagents_limit"] == 2
+    stored = _stored(base, "quiet")
+    assert (stored["enabled"], stored["limit"]) == (False, 2)
+    _nav.expect_route(page, "agents/quiet/general", timeout=10000)
+    page.locator('[data-testid="tab-tools"]').click()
+    expect(page.locator(TOGGLE)).not_to_be_checked()
     expect(page.locator(LIMIT)).to_have_value("2")
-    page.unroute("**/api/agents")
-    page.unroute("**/api/agents/fresh/subagents")
+    expect(page.locator(SAVE)).to_be_disabled()
+    page.locator('[data-testid="editor-breadcrumb-link"]').click()
+    expect(page.locator(SECTION)).to_have_count(0, timeout=8000)
+    expect(page.locator(_drawer.STAY)).to_have_count(0)
+
+    # [untouched choice]: both values are sent all the same.
+    _new_form(page, base, "loud")
+    page.locator(SAVE).click()
+    expect(page.locator(".app-flash")).to_have_text("Agent created", timeout=10000)
+    assert posted[1]["subagents_enabled"] is True and posted[1]["subagents_limit"] == 5
+    assert _stored(base, "loud")["enabled"] is True
+    assert puts == []
+
+
+def test_a_create_that_lands_on_another_agent_leaves_its_section_alone(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    assert agent is not None
+    held: list = []
+    page.route(
+        "**/api/agents",
+        lambda route: held.append(route) if route.request.method == "POST" else route.continue_(),
+    )
+    _new_form(page, base, "late")
+    page.locator(LIMIT).fill("11")
+    page.locator(SAVE).click()
+    _wait_held(page, held)
+    _nav.set_route(page, f"agents/{_nav.seg(agent)}/tools")
+    page.locator('[data-testid="modal-confirm-btn"]').click()
+    expect(page.locator(TOGGLE)).not_to_be_checked(timeout=10000)
+    held[0].continue_()
+    # The created agent arrives in the list; the open agent's section keeps its own values.
+    expect(page.locator('a[href*="agents/late"]').first).to_be_attached(timeout=10000)
+    page.wait_for_timeout(300)
+    expect(page.locator(TOGGLE)).not_to_be_checked()
+    expect(page.locator(LIMIT)).to_have_value("5")
+    expect(page.locator(SAVE)).to_be_disabled()
+
+    # [a refusal that lands late]: no tab, field error or focus on the agent now open.
+    held.clear()
+    _new_form(page, base, "later")
+    page.locator(SAVE).click()
+    _wait_held(page, held)
+    _nav.set_route(page, f"agents/{_nav.seg(agent)}/general")
+    page.locator('[data-testid="modal-confirm-btn"]').click()
+    expect(page.locator('[data-field="description"]')).to_be_visible(timeout=10000)
+    detail = [{"type": "value_error", "loc": ["subagents_limit"], "msg": "Refused late."}]
+    held[0].fulfill(
+        status=422, content_type="application/json", body=json.dumps({"detail": detail})
+    )
+    expect(page.get_by_text("Refused late.").first).to_be_visible(timeout=10000)
+    expect(page.locator('[data-testid="tab-general"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator(SECTION).locator('[role="alert"]')).to_have_count(0)
+
+
+def _wait_held(page: Page, held: list) -> None:
+    """Wait for the request a route handler holds back."""
+    for _ in range(250):
+        if held:
+            break
+        page.wait_for_timeout(20)
+    assert len(held) == 1
+
+
+def test_a_save_that_lands_on_another_agent_leaves_its_editor_alone(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    assert agent is not None
+    r = httpx.get(f"{base}/api/agents/{agent}", headers=auth_headers_for(base), timeout=5.0)
+    other = {k: r.json()[k] for k in ("provider_config_id", "llm_model", "system_prompt")}
+    r = httpx.post(
+        f"{base}/api/agents",
+        json={"name": "second", "subagents_enabled": False, **other},
+        headers=auth_headers_for(base),
+        timeout=5.0,
+    )
+    assert r.status_code == 201, r.text
+    held: list = []
+    page.route(
+        f"**/api/agents/{agent}/subagents",
+        lambda route: held.append(route) if route.request.method == "PUT" else route.continue_(),
+    )
+    _open(page, base, agent)
+    _flip(page)
+    page.locator(LIMIT).fill("11")
+    page.locator(SAVE).click()
+    _wait_held(page, held)
+    _nav.set_route(page, "agents/second/tools")
+    page.locator('[data-testid="modal-confirm-btn"]').click()
+    expect(page.locator('[data-testid="editor-unsaved"]')).to_have_text("", timeout=10000)
+    expect(page.locator(TOGGLE)).not_to_be_checked()
+    held[0].continue_()
+    expect(page.locator(".app-flash")).to_have_text("Agent saved", timeout=10000)
+    # [the second agent's editor]: its own values, clean.
+    expect(page.locator(TOGGLE)).not_to_be_checked()
+    expect(page.locator(LIMIT)).to_have_value("5")
+    expect(page.locator(SAVE)).to_be_disabled()
+    # Its own Save writes itself, not the agent saved before.
+    page.locator('[data-testid="tab-general"]').click()
+    page.locator('[data-field="description"]').fill("mine")
+    page.locator(SAVE).click()
+    expect(page.locator(SAVE)).to_be_disabled(timeout=10000)
+    assert _stored(base, "second")["description"] == "mine"
+    assert _stored(base, agent)["description"] != "mine"
+    assert _stored(base, agent)["limit"] == 11
+
+
+def test_a_refused_create_shows_on_the_tools_tab_and_keeps_the_choices(
+    app_with_agent: SeededApp, page: Page
+) -> None:
+    base = app_with_agent.base_url
+    refuse = {"key": "subagents_limit"}
+
+    def answer(route) -> None:  # noqa: ANN001
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        detail = [{"type": "value_error", "loc": [refuse["key"]], "msg": "Refused by the test."}]
+        route.fulfill(
+            status=422, content_type="application/json", body=json.dumps({"detail": detail})
+        )
+
+    page.route("**/api/agents", answer)
+    _new_form(page, base, "refused")
+    page.locator(LIMIT).fill("8")
+    page.locator('[data-testid="tab-general"]').click()
+    page.locator(SAVE).click()
+
+    # [refused limit]: the Tools tab, the message on the field, focus on it.
+    expect(page.locator('[data-testid="tab-tools"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator(SECTION).locator('[role="alert"]')).to_have_text("Refused by the test.")
+    page.wait_for_timeout(300)
+    expect(page.locator(LIMIT)).to_be_focused()
+    expect(page.locator(LIMIT)).to_have_value("8")
+    expect(page.locator(SAVE)).to_be_enabled()
+
+    # [refused switch]: the Tools tab, the message in the editor's header.
+    refuse["key"] = "subagents_enabled"
+    page.locator(LIMIT).fill("9")
+    page.locator('[data-testid="tab-general"]').click()
+    page.locator(SAVE).click()
+    expect(page.locator(ALERT).last).to_contain_text("Refused by the test.", timeout=8000)
+    expect(page.locator('[data-testid="tab-tools"]')).to_have_attribute("aria-selected", "true")
+    expect(page.locator(TOGGLE)).to_be_checked()
+    expect(page.locator(LIMIT)).to_have_value("9")
+    r = httpx.get(f"{base}/api/agents/refused", headers=auth_headers_for(base), timeout=5.0)
+    assert r.status_code == 404
+
+
+def test_a_stored_agent_without_the_key_reads_off(app_with_agent: SeededApp, page: Page) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    assert agent is not None
+
+    def strip(route) -> None:  # noqa: ANN001
+        body = route.fetch().json()
+        body.pop("subagents_enabled")
+        body.pop("subagents_limit")
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body))
+
+    page.route(f"**/api/agents/{agent}", strip)
+    _nav.goto_settled(page, base, f"agents/{_nav.seg(agent)}/tools")
+    expect(page.locator(TOGGLE)).not_to_be_checked(timeout=10000)
+    expect(page.locator(LIMIT)).to_have_value("5")
+
+
+def test_a_rename_with_a_staged_change(app_with_agent: SeededApp, page: Page) -> None:
+    base, agent = app_with_agent.base_url, app_with_agent.agent_name
+    assert agent is not None
 
     # [rename with a staged change, the PUT refused]: the remounted section holds the staged
     # change under the new name and Save is enabled.

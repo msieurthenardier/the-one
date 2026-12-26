@@ -303,8 +303,10 @@ class SQLiteAgentStore:
                     routines_require_approval,
                     secret_ids,
                     rich_visuals,
+                    subagents_enabled,
+                    subagents_limit,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     description=excluded.description,
                     provider_config_id=excluded.provider_config_id,
@@ -343,6 +345,8 @@ class SQLiteAgentStore:
                     int(config.routines_require_approval),
                     json.dumps(config.secret_ids),
                     int(config.rich_visuals),
+                    int(config.subagents_enabled),  # insert-only, as is the limit
+                    config.subagents_limit,
                     now,
                     now,
                 ),

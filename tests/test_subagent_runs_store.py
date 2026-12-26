@@ -319,21 +319,24 @@ def test_the_fields_default_and_are_validated_one_to_twenty() -> None:
             AgentConfig(name="x", subagents_limit=bad)
 
 
-def test_save_names_neither_column_in_its_sql() -> None:
+def test_save_inserts_both_columns_and_never_updates_them() -> None:
     import inspect
 
     source = inspect.getsource(SQLiteAgentStore.save)
     start, end = source.index("INSERT INTO agents"), source.index("updated_at=excluded")
-    sql = source[start:end]
-    assert "ON CONFLICT(name) DO UPDATE" in sql  # the whole statement was captured
-    assert "subagents_enabled" not in sql and "subagents_limit" not in sql
+    insert, update = source[start:end].split("ON CONFLICT(name) DO UPDATE")
+    assert "subagents_enabled" in insert and "subagents_limit" in insert
+    assert "subagents_enabled" not in update and "subagents_limit" not in update
 
 
-async def test_save_never_writes_the_fields(conn) -> None:
+async def test_save_writes_the_fields_on_a_new_row_only(conn) -> None:
     store = SQLiteAgentStore(conn)
+    await store.save(AgentConfig(name="plain"))
+    got = await store.load("plain")
+    assert (got.subagents_enabled, got.subagents_limit) == (False, 5)
     await store.save(AgentConfig(name="ag", subagents_enabled=True, subagents_limit=9))
     got = await store.load("ag")
-    assert (got.subagents_enabled, got.subagents_limit) == (False, 5)  # a new row: the DDL's
+    assert (got.subagents_enabled, got.subagents_limit) == (True, 9)
     await _subagent_runs.set_agent_settings(conn, "ag", enabled=True, limit=7)
     cfg = await store.load("ag")
     cfg.subagents_enabled, cfg.subagents_limit, cfg.description = False, 2, "changed"

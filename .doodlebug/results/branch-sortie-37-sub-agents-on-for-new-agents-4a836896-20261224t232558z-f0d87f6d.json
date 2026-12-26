@@ -1,0 +1,101 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/37-sub-agents-on-for-new-agents"
+  },
+  "run": {
+    "id": "20261224t232558z-f0d87f6d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "tree": "786a12ef9d156742fe67711bcbf76ad18605be8c",
+  "target": "main",
+  "target_source": "config",
+  "base": "14cb937fe9ccfa05343f36f9609fec68d2095008",
+  "created": "2026-12-24T23:25:58Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "e80067eb5ece863efd996bc4495f19c4daade3d205b2e07b33e964db8c41fe4b",
+      "counts": {
+        "cases": 542,
+        "passed": 542,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 10,
+        "hash": "3cdb2a2dd4c6042785f13a80644bf4d1b72665511fb0f04fb4f63811233e45d5",
+        "ids": [
+          "tests/test_area_module_size.py",
+          "tests/test_design_tokens_a11y.py",
+          "tests/test_gleepglorp_client_helpers.py",
+          "tests/test_gleepglorp_guide.py",
+          "tests/test_store_static.py",
+          "tests/test_token_definitions.py",
+          "tests/test_tool_categories.py",
+          "tests/test_ui_control_inventory.py",
+          "tests/test_ui_guards.py",
+          "tests/test_ui_ownership.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "677e8ef310df4d917b98c857066005f67e0e0d03",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "677e8ef310df4d917b98c857066005f67e0e0d03",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/conftest.py",
+      "the_one/agent/config.py",
+      "the_one/agent/service.py",
+      "the_one/db/_subagent_runs.py",
+      "the_one/db/repositories.py",
+      "the_one/gleepglorp/kinds/agent.py",
+      "the_one/gleepglorp/proposals/shape.py",
+      "the_one/interfaces/web/_subagents_wiring.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/gleepglorp_proposals_api.py",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-controller.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-extra-save.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-fill.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-follow.js",
+      "the_one/interfaces/web/static/js/areas/studio/agent-editor-save-errors.js",
+      "the_one/interfaces/web/static/js/areas/studio/subagents-section.js",
+      "the_one/interfaces/web/subagents_api.py",
+      "tests/browser/test_flow_agent_editor_follows_approval.py",
+      "tests/browser/test_flow_chat_drawer.py",
+      "tests/browser/test_flow_gleepglorp_fill.py",
+      "tests/browser/test_flow_studio_tools_subagents.py",
+      "tests/test_agent_service.py"
+    ],
+    "total": 40,
+    "unlisted": 18,
+    "withheld": 1
+  }
+}

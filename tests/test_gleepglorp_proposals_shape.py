@@ -55,7 +55,7 @@ def test_the_operator_only_fields_are_in_no_spec() -> None:
     stored = {f.stored for specs in shape.SPECS.values() for f in specs}
     for forbidden in shape.OPERATOR_ONLY_FIELDS:
         assert forbidden not in names and forbidden not in stored
-    # The agent's eight, the MCP server's three (Leg 4a), then the provider's api_key (Leg 5a;
+    # The agent's six, the MCP server's three (Leg 4a), then the provider's api_key (Leg 5a;
     # its ``secrets`` is the MCP server's too), the knowledge base's folders, items and path and
     # the secret's values and keys (its ``secret_ids`` is the agent's) (M36 F5 L3a), the tool
     # config's thirteen (every built-in Config field off the allowlist) and the app settings'
@@ -90,8 +90,6 @@ def test_the_operator_only_fields_are_in_no_spec() -> None:
         "self_revision_requires_approval",
         "routines_self_config_enabled",
         "routines_require_approval",
-        "subagents_enabled",
-        "subagents_limit",
         "cwd",
         "sandbox",
         "secrets",
@@ -112,6 +110,8 @@ def test_every_agent_field_maps_to_an_agent_config_field_of_a_compatible_type() 
         "knowledge_bases": "kb_ids",
         "rich_visuals": "rich_visuals",
         "notes_enabled": "notes_enabled",
+        "subagents_enabled": "subagents_enabled",
+        "subagents_limit": "subagents_limit",
         "max_iterations": "max_iterations",
         "chat_history_retention_days": "chat_history_retention_days",
     }

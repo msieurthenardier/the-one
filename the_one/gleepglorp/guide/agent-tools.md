@@ -27,7 +27,7 @@ The shell and Python tools ignore an agent's path lists; turn them off to keep t
 
 ## Sub-agents
 
-Switch on **Let this agent start sub-agents** to let it hand tasks to short-lived workers. They get this agent's tools and nothing more, and can use any provider and model you have set up, which can cost more. **Running at once** (1 to 20) caps how many run together; the rest wait. It can be changed only while the switch is on. Both take effect with **Save**.
+**Let this agent start sub-agents** (on for a new agent) lets it hand tasks to short-lived workers with this agent's tools and no more, on any provider and model you set up, which can cost more. **Running at once** (1 to 20, default 5) caps how many run together. Both save with **Create** or **Save**. GleepGlorp can propose or fill them.
 
 ## MCP servers
 

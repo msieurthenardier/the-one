@@ -1,8 +1,11 @@
 """Sub-agent routes (Mission 41 Flight 1, DD2 and DD12), in their own router like
 ``chat_read_api.py``.
 
-``PUT /api/agents/{name}/subagents`` is the operator's only way to set an agent's sub-agents
-switch and limit (the agent routes, ``change_agent`` and GleepGlorp never write them). The two
+``PUT /api/agents/{name}/subagents`` sets an existing agent's sub-agents switch and limit from
+the operator's editor. They are otherwise written only when an agent is created
+(``POST /api/agents``, on unless the body says otherwise) and by an approved GleepGlorp change
+(``change_agent``); ``PUT /api/agents/{name}`` keeps the stored values and no agent tool can
+write them. The two
 read routes serve the record: ``GET /api/chat/sessions/{session_id}/subagents`` lists a chat's
 runs (``task`` and ``report`` as previews) and ``.../subagents/{run_id}`` returns one run whole
 with its steps rendered as the transcript's own events.
@@ -81,10 +84,7 @@ async def set_agent_subagents(name: str, request: Request) -> dict[str, Any]:
         await _subagent_runs.set_agent_settings(conn, name, enabled=body.enabled, limit=body.limit)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Agent not found: {name}")
-    if body.enabled is False:
-        _subagents_wiring.stop_background(name)
-    elif body.enabled is True:
-        _subagents_wiring.allow_agent(name)
+    await _subagents_wiring.sync_mark(conn, name)
     _store, fresh = await _api._load_agent_or_404(name)
     return {"enabled": fresh.subagents_enabled, "limit": fresh.subagents_limit}
 

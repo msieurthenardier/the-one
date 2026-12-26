@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from the_one.agent.config import AgentConfig
 from the_one.agent.store import FilesystemConfigStore
 from the_one.config import settings
 from the_one.db.repositories import SQLiteAgentStore
@@ -39,7 +40,13 @@ async def migrate_json_to_sqlite(store: SQLiteAgentStore) -> int:
             if await store.exists(config.name):
                 logger.debug("Agent '%s' already in database, skipping", config.name)
                 continue
-            await store.save(config)
+            # An imported agent arrives with sub-agents off and the default limit, whatever
+            # the file says (SECURITY-MODEL.md "Sub-agents").
+            off = {
+                key: AgentConfig.model_fields[key].default
+                for key in ("subagents_enabled", "subagents_limit")
+            }
+            await store.save(config.model_copy(update=off))
             migrated += 1
             logger.info("Migrated agent config: %s", name)
         except Exception:
