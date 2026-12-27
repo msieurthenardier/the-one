@@ -182,6 +182,50 @@ def read_subagent_wake(value: Any) -> dict[str, Any] | None:
     return {"kind": value["kind"], "handles": list(handles), "names": list(names)}
 
 
+def _block_order(raw: Any) -> list[str | int] | None:
+    """Sortie 38: ``block_order`` as stored; anything else counts as absent."""
+    if not isinstance(raw, list):
+        return None
+    for part in raw:
+        if part in ("thinking", "tool"):
+            continue
+        if not (isinstance(part, int) and not isinstance(part, bool) and part >= 0):
+            return None
+    return list(raw)
+
+
+def _is_schema(raw: Any) -> bool:
+    return isinstance(raw, dict) and isinstance(raw.get("name"), str)
+
+
+def _tool_changes(raw: Any) -> list[dict[str, Any]] | None:
+    """Sortie 38: the stored tool changes; an entry of another shape is left out."""
+    if not isinstance(raw, list):
+        return None
+    changes = [
+        c
+        for c in raw
+        if isinstance(c, dict) and (_is_schema(c.get("add")) or isinstance(c.get("remove"), str))
+    ]
+    return changes or None
+
+
+def _prefix(raw: Any) -> dict[str, Any] | None:
+    """Sortie 38: a chat's record; a part of another shape is left out."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    if isinstance(raw.get("tools"), list) and all(_is_schema(s) for s in raw["tools"]):
+        out["tools"] = raw["tools"]
+    if isinstance(raw.get("sources"), dict):
+        out["sources"] = raw["sources"]
+    if isinstance(raw.get("rejected"), list):
+        out["rejected"] = [r for r in raw["rejected"] if _is_schema(r)]
+    # The notes block and the date line the model was last given.
+    out.update({k: raw[k] for k in ("notes", "date") if isinstance(raw.get(k), str)})
+    return out or None
+
+
 def _routine_sources(raw: Any) -> list[str] | None:
     if not isinstance(raw, list):
         return None
@@ -209,6 +253,17 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
     # emit-when-non-none convention (see the Message.thinking field comment).
     if msg.thinking:
         d["thinking"] = [_thinking_block_to_dict(tb) for tb in msg.thinking]
+    # Sortie 38: emitted only when set (legacy rows unchanged).
+    if msg.thinking_withheld:
+        d["thinking_withheld"] = True
+    if msg.block_order is not None:
+        d["block_order"] = list(msg.block_order)
+    if msg.prefix:
+        d["prefix"] = msg.prefix
+    if msg.tool_changes:
+        d["tool_changes"] = msg.tool_changes
+    if msg.context_update:
+        d["context_update"] = msg.context_update
     if msg.tool_result is not None:
         d["tool_result"] = _tool_result_to_dict(msg.tool_result)
     if msg.usage is not None:
@@ -317,6 +372,11 @@ def message_from_dict(d: dict[str, Any]) -> Message:
         content=content,
         tool_calls=tool_calls,
         thinking=thinking,
+        thinking_withheld=d.get("thinking_withheld") is True,
+        block_order=_block_order(d.get("block_order")),
+        prefix=_prefix(d.get("prefix")),
+        tool_changes=_tool_changes(d.get("tool_changes")),
+        context_update=(d["context_update"] if isinstance(d.get("context_update"), str) else None),
         tool_result=tool_result,
         usage=usage,
         # M10 F03 L02: visibility — None on legacy rows without the key.
@@ -363,6 +423,24 @@ def encode_messages_with_images(messages: list[Message]) -> tuple[str, list[Tool
         if im.stored and im.data and not im.persisted
     ]
     return encode_messages(messages), pending
+
+
+def public_messages(data: str) -> list[dict[str, Any]]:
+    """The stored message dicts as an API client sees them: without the chat record and
+    what it added to a message (sortie 38)."""
+    private = ("prefix", "tool_changes", "context_update")
+    return [
+        {k: v for k, v in d.items() if k not in private} if isinstance(d, dict) else d
+        for d in json.loads(data)
+    ]
+
+
+def notes_given(message: Message) -> str | None:
+    """The text holding the notes a chat's model was last given: the record's notes block,
+    else the system message itself (sortie 38)."""
+    record = message.prefix or {}
+    content = record.get("notes") or message.content
+    return content if isinstance(content, str) else None
 
 
 def decode_messages(data: str) -> list[Message]:

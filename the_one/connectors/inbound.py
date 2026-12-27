@@ -28,6 +28,7 @@ from the_one.agent._context import (
     current_chat_session_id,
     current_turn,
 )
+from the_one.agent.chat_prefix import adopt_history, appends
 from the_one.agent.factory import (
     AgentNotFoundError,
     ProviderNotConfiguredError,
@@ -474,8 +475,7 @@ async def dispatch_inbound(
             db_session = await chat_repo.get(session_row.id)
             stored = decode_messages(db_session.messages)
             if stored:
-                non_system = [m for m in stored if m.role != Role.SYSTEM]
-                agent.messages = agent.messages[:1] + non_system
+                adopt_history(agent, stored)
                 # Squawk 0353: a chat stored with an unanswered tool call heals.
                 repair_unanswered_tool_calls(agent.messages)
 
@@ -497,7 +497,10 @@ async def dispatch_inbound(
                 )
             )
             try:
-                async for _ in agent.step(envelope.text):
+                # Sortie 38: where the chat keeps a record, the name must be on the
+                # message from its first request, not added after the turn.
+                named = {"peer_name": envelope.peer_name} if appends(agent) else {}
+                async for _ in agent.step(envelope.text, **named):
                     pass
                 # DD8 F2: capture once, right after the turn's own loop.
                 hit_step_limit = bool(agent.stopped_at_step_limit)

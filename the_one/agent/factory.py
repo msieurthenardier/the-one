@@ -8,6 +8,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from the_one.agent._source_index import _build_source_index
+from the_one.agent.chat_prefix import built_from, read_sources
 from the_one.agent.config import AgentConfig
 from the_one.agent.core import CONTINUE_SCHEMA, SEARCH_TOOLS_SCHEMA, Agent
 from the_one.agent.platform_prompt import capabilities_from_registry
@@ -725,7 +726,10 @@ class AgentFactory:
                     loaded_schemas.append(registry.get(n).to_schema())
                     loaded_tool_names.add(n)
 
-        # 3. Resolve system prompt
+        # 3. Resolve system prompt. Its settings are hashed first (sortie 38), so a change
+        # made in between is still seen at the next adoption.
+        hashed = None if subagent else llm
+        sources = await read_sources(conn, config.name, hashed, gleepglorp=gleepglorp)
         if gleepglorp:
             from the_one.gleepglorp.prompt import build_prompts as _gg_prompts
 
@@ -768,6 +772,7 @@ class AgentFactory:
         )
         agent.tool_exposure = tool_exposure  # type: ignore[attr-defined]
         agent.rich_visuals = config.rich_visuals  # type: ignore[attr-defined]
+        built_from(agent, prompts, sources)
         # Mission 27 F2 (DD5/DD6): each notes tool reads its owning Agent's
         # messages at execute time to compute the untrusted flag. Bound after
         # construction (the Agent does not exist while tools are built).

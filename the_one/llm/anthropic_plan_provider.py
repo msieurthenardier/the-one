@@ -103,6 +103,10 @@ class AnthropicPlanProvider(AnthropicProvider):
         client.api_key = None
         return client
 
+    def _betas(self, features: list[str]) -> list[str]:
+        # Sortie 38: the request's header replaces the client's, which names this one.
+        return [OAUTH_BETA_HEADER, *features]
+
     async def _before_request(self) -> None:
         """Ensure a fresh OAuth access token before every request (DD-3/DD-4).
 

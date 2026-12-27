@@ -214,6 +214,8 @@ async def build_prompts(conn, *, tool_available: bool, now=None) -> SystemPrompt
         logger.warning("Could not build the date layer; omitting it", exc_info=True)
 
     return SystemPrompts(
+        notes=block,
+        date=date_line,
         tool_capable=compose(
             notes_block=block, date_line=date_line, base=base_prompt(tools=True, web=web)
         ),

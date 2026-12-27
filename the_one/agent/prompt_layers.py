@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from the_one import time_zones
 from the_one.agent.config import RenderedNote, compose_system_prompt
 from the_one.agent.platform_prompt import Capabilities, render_platform, render_tool_free
+from the_one.db._notes import render_notes_block
 
 if TYPE_CHECKING:
     import aiosqlite
@@ -68,6 +69,11 @@ class SystemPrompts:
 
     tool_capable: str
     tool_free: str
+    # Sortie 38: what a chat record keeps about the tool-capable prompt. ``unread`` names
+    # the layers left out because their read failed.
+    notes: str | None = None
+    date: str | None = None
+    unread: tuple[str, ...] = ()
 
 
 async def load_secrets_block(conn: "aiosqlite.Connection", agent_name: str) -> str:
@@ -162,12 +168,17 @@ async def build_system_prompts(
     )
     layers = {"rules": [r.text for r in rules], "notes": notes}
     # Sortie 10 DD8: the secrets layer is part of the tool-capable prompt only.
+    unread: tuple[str, ...] = ()
     try:
         secrets_block = await load_secrets_block(conn, agent_name)
     except Exception:  # noqa: BLE001 - omit the layer rather than fail the build
         logger.warning("Could not build the secrets layer; omitting it", exc_info=True)
         secrets_block = ""
+        unread = ("secrets",)
     return SystemPrompts(
+        notes=None if notes is None else render_notes_block(notes),
+        date=date_line,
+        unread=unread,
         tool_capable=compose_system_prompt(
             render_platform(caps), persona, secrets=secrets_block, date_line=date_line, **layers
         ),

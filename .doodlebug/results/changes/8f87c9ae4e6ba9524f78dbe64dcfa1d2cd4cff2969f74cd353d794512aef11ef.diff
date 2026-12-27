@@ -1,0 +1,1188 @@
+diff --git a/tests/_prefix_api.py b/tests/_prefix_api.py
+new file mode 100644
+index 00000000..2830649b
+--- /dev/null
++++ b/tests/_prefix_api.py
+@@ -0,0 +1,198 @@
++"""The Claude API's thinking-prefix rule, played at the transport (sortie 38).
++
++:class:`PrefixAPI` answers the real SDK client from memory. It signs every thinking block it
++returns, remembers what the block was made with, and answers a request that breaks the rule
++with the API's 400. The rule:
++
++- *content*: a sent block's system prompt, tools, earlier messages and earlier content of its
++  own reply are the ones it was made with, compared with every thinking block removed and any
++  message that leaves empty dropped; ``cache_control`` is ignored and a string equals a
++  one-item text list;
++- *thinking*: the blocks sent are one unbroken run, each one except the first following the
++  block it was made after. Older and newer blocks may be left out.
++
++Replies are scripted with :meth:`PrefixAPI.script`; a part is ``("thinking", text)``,
++``("redacted",)``, ``("text", text)`` or ``("tool", name, arguments)``. Thinking parts are
++returned only to a request that asked for thinking, as the API does.
++
++Every broken request is kept in ``violations`` (its kind: ``system``, ``tools``, ``messages``,
++``reply`` or ``thinking``), so a test reads the mismatch itself and not only its effect.
++"""
++
++from __future__ import annotations
++
++import json
++from collections import deque
++from typing import Any
++
++import httpx2
++import pytest
++from _sdk_wire import capture_sdk_requests
++
++MISMATCH = (
++    "messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a "
++    "different conversation. Remove the block, or set "
++    '`thinking.block_binding.prefix_mismatch_behavior` to "drop_block". '
++    "The `{}` list differs from the one this block was created with."
++)
++BINDING_REFUSED = "thinking.adaptive.block_binding: Extra inputs are not permitted"
++_THINKING = ("thinking", "redacted_thinking")
++
++
++def require(condition: Any, why: str) -> None:
++    """A precondition that fails as ``Failed``, never ``AssertionError``: an
++    ``xfail(raises=AssertionError)`` test cannot pass on a broken setup."""
++    if not condition:
++        pytest.fail(why)
++
++
++def recovery_warnings(caplog: Any) -> list[str]:
++    return [
++        r.getMessage()
++        for r in caplog.records
++        if r.levelname == "WARNING" and "different conversation" in r.getMessage()
++    ]
++
++
++def _clean(value: Any) -> Any:
++    if isinstance(value, dict):
++        return {k: _clean(v) for k, v in value.items() if k != "cache_control"}
++    if isinstance(value, list):
++        return [_clean(v) for v in value]
++    return value
++
++
++def _blocks(content: Any) -> list[dict[str, Any]]:
++    if content is None:
++        return []
++    if isinstance(content, str):
++        return [{"type": "text", "text": content}]
++    return content
++
++
++def _without_thinking(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
++    out = []
++    for m in messages:
++        content = [_clean(b) for b in _blocks(m["content"]) if b["type"] not in _THINKING]
++        if content:
++            out.append({"role": m["role"], "content": content})
++    return out
++
++
++def _identity(block: dict[str, Any]) -> str:
++    return block["signature"] if block["type"] == "thinking" else block["data"]
++
++
++def thinking_sent(body: dict[str, Any]) -> list[str]:
++    """The signatures of the thinking blocks a request body carries, in order."""
++    return [
++        _identity(b)
++        for m in body["messages"]
++        for b in _blocks(m["content"])
++        if b["type"] in _THINKING
++    ]
++
++
++class PrefixAPI:
++    """One fake endpoint. Call :meth:`install` before any provider is built."""
++
++    def __init__(self) -> None:
++        self.requests: list[dict[str, Any]] = []
++        self.headers: list[Any] = []
++        self.replies: list[list[str]] = []  # the signatures each answered request was given
++        self.violations: list[str] = []
++        self.refuse_binding = False
++        self._made: dict[str, dict[str, Any]] = {}
++        self._script: deque[list[tuple]] = deque()
++        self._failures: deque[str] = deque()
++
++    def install(self, monkeypatch: Any) -> PrefixAPI:
++        capture_sdk_requests(monkeypatch, self.handler)
++        return self
++
++    def script(self, *replies: list[tuple]) -> None:
++        self._script.extend(replies)
++
++    def fail_next(self, *messages: str) -> None:
++        """Answer the next request(s) with a 400 carrying each message."""
++        self._failures.extend(messages)
++
++    def assert_no_mismatch(self, kind: str) -> None:
++        """No request broke the rule. A break of another kind is a broken setup, not this one."""
++        require(set(self.violations) <= {kind}, f"expected {kind!r}, got {self.violations}")
++        assert self.violations == []
++
++    # ---- the transport ----------------------------------------------------
++
++    def handler(self, request: httpx2.Request) -> httpx2.Response:
++        path = request.url.path
++        if path.endswith("/models"):
++            return httpx2.Response(200, json={"data": [], "has_more": False})
++        if "/models/" in path:
++            model = path.rsplit("/", 1)[1]
++            return httpx2.Response(
++                200,
++                json={
++                    "type": "model",
++                    "id": model,
++                    "display_name": model,
++                    "created_at": "2026-01-01T00:00:00Z",
++                    "max_tokens": 64_000,
++                    "max_input_tokens": 1_000_000,
++                },
++            )
++        body = json.loads(request.content)
++        self.requests.append(body)
++        self.headers.append(request.headers)
++        if self._failures:
++            return self._refuse(self._failures.popleft())
++        if self.refuse_binding and "block_binding" in body.get("thinking", {}):
++            return self._refuse(BINDING_REFUSED)
++        kind = self.broken_rule(body)
++        if kind is not None:
++            self.violations.append(kind)
++            return self._refuse(MISMATCH.format(kind))
++        return self._reply(body)
++
++    @staticmethod
++    def _refuse(message: str) -> httpx2.Response:
++        error = {"type": "invalid_request_error", "message": message}
++        return httpx2.Response(400, json={"type": "error", "error": error})
++
++    # ---- the rule ---------------------------------------------------------
++
++    def broken_rule(self, body: dict[str, Any]) -> str | None:
++        system = _clean(_blocks(body.get("system")))
++        tools = _clean(body.get("tools") or [])
++        messages = body["messages"]
++        previous: str | None = None
++        for i, message in enumerate(messages):
++            content = _blocks(message["content"])
++            for j, block in enumerate(content):
++                if block["type"] not in _THINKING:
++                    continue
++                made = self._made.get(_identity(block))
++                if made is None or made["block"] != _clean(block):
++                    return "thinking"
++                if made["system"] != system:
++                    return "system"
++                if made["tools"] != tools:
++                    return "tools"
++                if made["messages"] != _without_thinking(messages[:i]):
++                    return "messages"
++                if made["reply"] != [_clean(b) for b in content[:j] if b["type"] not in _THINKING]:
++                    return "reply"
++                if previous is not None and made["previous"] != previous:
++                    return "thinking"
++                previous = _identity(block)
++        return None
++
++    # ---- the reply --------------------------------------------------------
++
++    def _reply(self, body: dict[str, Any]) -> httpx2.Response:
++        parts = self._script.popleft() if self._script else [("thinking", "t"), ("text", "ok")]
++        number = len(self.requests)
++        sent = thinking_sent(body)
++        previous = sent[-1] if sent else None
++        content: list[dict[str, Any]] = []
++        signed: list[str] = []
+diff --git a/the_one/db/codec.py b/the_one/db/codec.py
+index 29a66ba3..c0a66e2d 100644
+--- a/the_one/db/codec.py
++++ b/the_one/db/codec.py
+@@ -182,6 +182,18 @@ def read_subagent_wake(value: Any) -> dict[str, Any] | None:
+     return {"kind": value["kind"], "handles": list(handles), "names": list(names)}
+ 
+ 
++def _block_order(raw: Any) -> list[str | int] | None:
++    """Sortie 38: ``block_order`` as stored; anything else counts as absent."""
++    if not isinstance(raw, list):
++        return None
++    for part in raw:
++        if part in ("thinking", "tool"):
++            continue
++        if not (isinstance(part, int) and not isinstance(part, bool) and part >= 0):
++            return None
++    return list(raw)
++
++
+ def _routine_sources(raw: Any) -> list[str] | None:
+     if not isinstance(raw, list):
+         return None
+@@ -209,6 +221,11 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
+     # emit-when-non-none convention (see the Message.thinking field comment).
+     if msg.thinking:
+         d["thinking"] = [_thinking_block_to_dict(tb) for tb in msg.thinking]
++    # Sortie 38: emitted only when set (legacy rows unchanged).
++    if msg.thinking_withheld:
++        d["thinking_withheld"] = True
++    if msg.block_order is not None:
++        d["block_order"] = list(msg.block_order)
+     if msg.tool_result is not None:
+         d["tool_result"] = _tool_result_to_dict(msg.tool_result)
+     if msg.usage is not None:
+@@ -317,6 +334,8 @@ def message_from_dict(d: dict[str, Any]) -> Message:
+         content=content,
+         tool_calls=tool_calls,
+         thinking=thinking,
++        thinking_withheld=d.get("thinking_withheld") is True,
++        block_order=_block_order(d.get("block_order")),
+         tool_result=tool_result,
+         usage=usage,
+         # M10 F03 L02: visibility — None on legacy rows without the key.
+diff --git a/the_one/llm/_anthropic_append.py b/the_one/llm/_anthropic_append.py
+new file mode 100644
+index 00000000..9c661118
+--- /dev/null
++++ b/the_one/llm/_anthropic_append.py
+@@ -0,0 +1,195 @@
++"""Claude's "bound to a different conversation" check (sortie 38): which models run it, the
++request shape that asks for the error, reply order, and recovery.
++
++The API ties a thinking block to the system prompt, the tools, every earlier message, the
++earlier content of its own reply and the previous thinking block. A request that changed any
++of those is refused. Recovery marks all earlier thinking ``thinking_withheld`` (stored with
++the chat, never sent again; the transcript still shows it), rebuilds the request with the
++same converter later requests use, and sends it once more.
++
++Pure helpers over ``list[Message]`` and request kwargs; no provider import.
++"""
++
++from __future__ import annotations
++
++import logging
++import re
++from collections.abc import Callable
++from typing import TYPE_CHECKING, Any
++
++from the_one.llm import _image_wire
++from the_one.llm.base import Message, Role
++
++if TYPE_CHECKING:  # pragma: no cover
++    from the_one.llm.anthropic_provider import AnthropicProvider
++
++logger = logging.getLogger(__name__)
++
++# Asks for an error, never a silent drop, when a thinking block no longer matches.
++BINDING_BETA = "thinking-binding-controls-2026-08-01"
++
++_MISMATCH_TEXT = "bound to a different conversation"
++_BINDING_REFUSAL_TEXTS = ("thinking-binding-controls", "block_binding")
++
++_VERSION_RE = re.compile(r"^claude-([a-z]+)-(\d+)(?:-(\d{1,3}))?(?:-(?:\d{8}|latest))?$")
++_FIRST_CHECKING = {
++    "opus": (5, 5),
++    "sonnet": (5, 5),
++    "haiku": (5, 5),
++    "fable": (5, 1),
++    "mythos": (5, 1),
++}
++
++# ``(provider name, model)`` pairs whose endpoint refused the beta or the field
++# (process-wide, never persisted).
++_NO_BINDING: set[tuple[str, str]] = set()
++
++
++def clear_no_binding() -> None:
++    """Forget every endpoint that refused the binding beta (tests)."""
++    _NO_BINDING.clear()
++
++
++def checks_prefix(model: str) -> bool:
++    """True when ``model`` runs the check. An id that cannot be parsed is False."""
++    m = _VERSION_RE.match(model or "")
++    if m is None:
++        return False
++    first = _FIRST_CHECKING.get(m.group(1))
++    return first is not None and (int(m.group(2)), int(m.group(3) or 0)) >= first
++
++
++def add_binding(provider: AnthropicProvider, kwargs: dict[str, Any]) -> None:
++    """Ask for the mismatch error on a request that carries ``thinking``."""
++    if not provider.checks_prefix or (provider.name, provider.model) in _NO_BINDING:
++        return
++    kwargs["thinking"]["block_binding"] = {"prefix_mismatch_behavior": "error"}
++    kwargs["betas"] = provider._betas([BINDING_BETA])
++
++
++def messages_api(client: Any, kwargs: dict[str, Any]) -> Any:
++    """``client.beta.messages`` for a request that names betas, else ``client.messages``."""
++    return client.beta.messages if kwargs.get("betas") else client.messages
++
++
++# ---------------------------------------------------------------- reply order
++
++
++def block_order_of(blocks: list[Any]) -> list[str | int] | None:
++    """The order of a reply's parts (``"thinking"``, ``"tool"`` or a text part's length), or
++    ``None`` when the usual thinking, text, tool-calls order rebuilds it."""
++    order: list[str | int] = []
++    for block in blocks:
++        if block.type == "text":
++            order.append(len(block.text))
++        elif block.type == "tool_use":
++            order.append("tool")
++        elif block.type in ("thinking", "redacted_thinking"):
++            order.append("thinking")
++    if "thinking" not in order:
++        return None
++    last_thinking = max(i for i, part in enumerate(order) if part == "thinking")
++    interleaved = any(part != "thinking" for part in order[:last_thinking])
++    texts = sum(1 for part in order if isinstance(part, int))
++    return order if interleaved or texts > 1 else None
++
++
++def ordered_content(
++    msg: Message, thinking: list[dict[str, Any]], tool_uses: list[dict[str, Any]]
++) -> list[dict[str, Any]] | None:
++    """The reply's API content in its stored order, or ``None`` when ``block_order`` is absent
++    or does not match what the message holds now. An empty text part is left out."""
++    order = msg.block_order
++    if order is None or not isinstance(msg.content, str):
++        return None
++    lengths = [part for part in order if isinstance(part, int)]
++    if (
++        order.count("thinking") != len(thinking)
++        or order.count("tool") != len(tool_uses)
++        or sum(lengths) != len(msg.content)
++    ):
++        return None
++    next_thinking, next_tool = iter(thinking), iter(tool_uses)
++    out: list[dict[str, Any]] = []
++    at = 0
++    for part in order:
++        if part == "thinking":
++            out.append(next(next_thinking))
++        elif part == "tool":
++            out.append(next(next_tool))
++        elif part:
++            out.append({"type": "text", "text": msg.content[at : at + part]})
++            at += part
++    return out
++
++
++def first_ordered_index(messages: list[Message]) -> int:
++    """The index from which replies keep their stored order. Where earlier turns go without
++    thinking (tool images, ``_image_wire.drop_earlier_thinking``) they keep the usual one."""
++    if not _image_wire.has_earlier_images(messages):
++        return 0
++    return max((i for i, m in enumerate(messages) if m.role == Role.USER), default=0)
++
++
++# ---------------------------------------------------------------- recovery
++
++
++def withhold_thinking(messages: list[Message]) -> int:
++    """Mark every assistant message's thinking as never to be sent again; return how many
++    messages were newly marked (0: there is nothing left to recover)."""
++    marked = 0
++    for m in messages:
++        if m.role == Role.ASSISTANT and m.thinking and not m.thinking_withheld:
++            m.thinking_withheld = True
++            marked += 1
++    return marked
++
++
++class Attempt:
++    """One request's bounded retry loop: the kwargs, and what has been stripped from them.
++
++    Thinking and cache strips are remembered by the provider, so a rebuild repeats them.
++    The image and unknown-argument strips change only the built request, so they are recorded
++    here and applied again after a recovery rebuilds it.
++    """
++
++    def __init__(
++        self,
++        provider: AnthropicProvider,
++        messages: list[Message],
++        build: Callable[[], dict[str, Any]],
++    ) -> None:
++        self.provider = provider
++        self.messages = messages
++        self._build = build
++        self.kwargs = build()
++        self.had_images = _image_wire.has_image_blocks(self.kwargs["messages"])
++        self._images_stripped = False
++        self._dropped: set[str] = set()
++
++    def succeeded(self) -> None:
++        """A request that only went through without its images marks them withheld."""
++        if self.had_images and not _image_wire.has_image_blocks(self.kwargs["messages"]):
++            _image_wire.mark_withheld(self.messages)
++
++    def after_bad_request(self, exc: Exception) -> bool:
++        """True when the request changed and is worth sending again."""
++        text = str(exc).lower()
++        # First: the mismatch text itself names ``block_binding``.
++        if _MISMATCH_TEXT in text:
++            return self._recover()
++        if self.kwargs.get("betas") and any(t in text for t in _BINDING_REFUSAL_TEXTS):
++            self._refuse_binding()
++            return True
++        had = _image_wire.has_image_blocks(self.kwargs["messages"])
++        changed = self.provider._strip_for_bad_request(exc, self.kwargs)
++        if had and not _image_wire.has_image_blocks(self.kwargs["messages"]):
++            self._images_stripped = True
++        return changed
++
++    def after_type_error(self, exc: TypeError) -> bool:
++        before = set(self.kwargs)
++        if not self.provider._strip_for_type_error(exc, self.kwargs):
++            return False
++        self._dropped |= before - set(self.kwargs) - {"cache_control"}
++        if "thinking" in self._dropped:
+diff --git a/the_one/llm/_sdk_probe.py b/the_one/llm/_sdk_probe.py
+index 23539328..ea58d9ca 100644
+--- a/the_one/llm/_sdk_probe.py
++++ b/the_one/llm/_sdk_probe.py
+@@ -48,6 +48,50 @@ def _anthropic_reply(stream: bool) -> dict[str, Any]:
+     return {"text": _sse([(e["type"], json.dumps(e)) for e in events])}
+ 
+ 
++def _anthropic_thinking_reply(stream: bool) -> dict[str, Any]:
++    """A signed thinking block then text, so the beta thinking types load too (sortie 38)."""
++    thinking = {"type": "thinking", "thinking": "hm", "signature": "probe"}
++    message = {
++        "id": "msg_probe",
++        "type": "message",
++        "role": "assistant",
++        "model": "probe",
++        "content": [thinking, {"type": "text", "text": "ok"}],
++        "stop_reason": "end_turn",
++        "stop_sequence": None,
++        "usage": {"input_tokens": 1, "output_tokens": 1},
++    }
++    if not stream:
++        return {"json": message}
++    start = {**message, "content": [], "stop_reason": None}
++    empty = {"type": "thinking", "thinking": "", "signature": ""}
++    events = [
++        {"type": "message_start", "message": start},
++        {"type": "content_block_start", "index": 0, "content_block": empty},
++        {
++            "type": "content_block_delta",
++            "index": 0,
++            "delta": {"type": "thinking_delta", "thinking": "hm"},
++        },
++        {
++            "type": "content_block_delta",
++            "index": 0,
++            "delta": {"type": "signature_delta", "signature": "probe"},
++        },
++        {"type": "content_block_stop", "index": 0},
++        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
++        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "ok"}},
++        {"type": "content_block_stop", "index": 1},
++        {
++            "type": "message_delta",
++            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
++            "usage": {"output_tokens": 1},
++        },
++        {"type": "message_stop"},
++    ]
++    return {"text": _sse([(e["type"], json.dumps(e)) for e in events])}
++
++
+ def _openai_reply(stream: bool) -> dict[str, Any]:
+     base = {"id": "chatcmpl-probe", "created": 0, "model": "probe"}
+     text = {"role": "assistant", "content": "ok"}
+@@ -62,7 +106,7 @@ def _openai_reply(stream: bool) -> dict[str, Any]:
+     return {"text": _sse([(None, json.dumps(chunk)), (None, "[DONE]")])}
+ 
+ 
+-async def _exercise(provider: Any, factory: Any, reply: Any) -> None:
++async def _exercise(provider: Any, factory: Any, reply: Any, *, thinks: bool = False) -> None:
+     import httpx2
+ 
+     from the_one.llm._sdk_clients import build_client
+@@ -83,9 +127,12 @@ async def _exercise(provider: Any, factory: Any, reply: Any) -> None:
+     try:
+         messages = [Message.user("probe")]
+         answer = await provider.complete(messages, max_tokens=16)
+-        streamed = [c.content async for c in provider.stream(messages, max_tokens=16)]
+-        if answer.content != "ok" or "".join(streamed) != "ok":
++        chunks = [c async for c in provider.stream(messages, max_tokens=16)]
++        if answer.content != "ok" or "".join(c.content for c in chunks) != "ok":
+             raise RuntimeError(f"{provider.name}: unexpected reply from the fake transport")
++        final = next((c.message for c in chunks if c.is_final), None)
++        if thinks and not all(m is not None and m.thinking for m in (answer, final)):
++            raise RuntimeError(f"{provider.name}: the fake transport's thinking was lost")
+     finally:
+         await provider.aclose()
+ 
+@@ -102,6 +149,15 @@ async def _exercise_all() -> None:
+         anthropic.AsyncAnthropic,
+         _anthropic_reply,
+     )
++    # Sortie 38: thinking on a model that runs the prefix check goes through ``client.beta``.
++    await _exercise(
++        AnthropicProvider(
++            model="claude-sonnet-5-5", api_key=_KEY, config={"thinking_enabled": True}
++        ),
++        anthropic.AsyncAnthropic,
++        _anthropic_thinking_reply,
++        thinks=True,
++    )
+     await _exercise(OpenAIProvider(model="gpt-4o", api_key=_KEY), openai.AsyncOpenAI, _openai_reply)
+ 
+ 
+diff --git a/the_one/llm/_stop_reason.py b/the_one/llm/_stop_reason.py
+index 050b133c..4186abc4 100644
+--- a/the_one/llm/_stop_reason.py
++++ b/the_one/llm/_stop_reason.py
+@@ -11,6 +11,7 @@ import logging
+ from collections.abc import Callable, Sequence
+ from typing import Any, TypeVar
+ 
++from the_one.llm._anthropic_append import block_order_of
+ from the_one.llm.base import Message, Role, ThinkingBlock, TokenUsage, ToolCall
+ 
+ logger = logging.getLogger(__name__)
+@@ -158,10 +159,12 @@ def message_from_sdk(final: Any, *, provider_name: str, model: str) -> Message:
+     usage = _usage_from_sdk(final.usage) if final.usage else None
+     if reason is not None:
+         log_cut_off(provider_name, model, raw, reason, usage.output_tokens if usage else None)
+-    return Message.assistant(
++    msg = Message.assistant(
+         content=content,
+         tool_calls=tool_calls,
+         usage=usage,
+         thinking=thinking_blocks,
+         stop_reason=reason,
+     )
++    msg.block_order = block_order_of(blocks)  # sortie 38: after the unfinished-block drop
++    return msg
+diff --git a/the_one/llm/anthropic_plan_provider.py b/the_one/llm/anthropic_plan_provider.py
+index 68ae335e..c02a5597 100644
+--- a/the_one/llm/anthropic_plan_provider.py
++++ b/the_one/llm/anthropic_plan_provider.py
+@@ -103,6 +103,10 @@ class AnthropicPlanProvider(AnthropicProvider):
+         client.api_key = None
+         return client
+ 
++    def _betas(self, features: list[str]) -> list[str]:
++        # Sortie 38: the request's header replaces the client's, which names this one.
++        return [OAUTH_BETA_HEADER, *features]
++
+     async def _before_request(self) -> None:
+         """Ensure a fresh OAuth access token before every request (DD-3/DD-4).
+ 
+diff --git a/the_one/llm/anthropic_provider.py b/the_one/llm/anthropic_provider.py
+index eccc3cf9..a3b11b26 100644
+--- a/the_one/llm/anthropic_provider.py
++++ b/the_one/llm/anthropic_provider.py
+@@ -8,7 +8,7 @@ from typing import Any
+ 
+ import anthropic
+ 
+-from the_one.llm import _image_wire, output_limits
++from the_one.llm import _anthropic_append, _image_wire, output_limits
+ from the_one.llm._request_params import (
+     _coerce_effort,
+     _coerce_response_format,
+@@ -284,6 +284,15 @@ class AnthropicProvider(LLMProvider):
+         """
+         return None
+ 
++    @property
++    def checks_prefix(self) -> bool:
++        return _anthropic_append.checks_prefix(self.model)
++
++    def _betas(self, features: list[str]) -> list[str]:
++        """The ``betas`` of a request using ``features``. A request's ``anthropic-beta`` header
++        replaces the client's default one, so a subclass with its own adds it here."""
++        return list(features)
++
+     async def _resolve_max_context_tokens(self) -> None:
+         # Catalog-sourced (M16 F05): replaces the prior no-op that assumed all
+         # Claude models share 200k — false now that current models are natively
+@@ -359,11 +368,17 @@ class AnthropicProvider(LLMProvider):
+         system_prompt = ""
+         api_messages = []
+         sources = []
+-        for m in messages:
++        # Sortie 38: only a model that runs the check gets replies back in their own order.
++        ordered_from = (
++            _anthropic_append.first_ordered_index(messages) if self.checks_prefix else len(messages)
++        )
++        for i, m in enumerate(messages):
+             if m.role == Role.SYSTEM:
+                 system_prompt = m.content
+             else:
+-                api_messages.append(self._to_api_message(m, thinking_active, images))
++                api_messages.append(
++                    self._to_api_message(m, thinking_active, images, ordered=i >= ordered_from)
++                )
+                 sources.append(m)
+         if had_thinking:
+             api_messages = _image_wire.drop_earlier_thinking(sources, api_messages)
+@@ -429,6 +444,7 @@ class AnthropicProvider(LLMProvider):
+             # models; on Opus 4.6 / Sonnet 4.6 it's already the default and
+             # setting it explicitly is harmless.
+             kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
++            _anthropic_append.add_binding(self, kwargs)
+ 
+         # M16 F11 L02 (A4): stop / reasoning_effort / structured output from
+         # config surface. Independent top-level params — compose alongside
+@@ -472,27 +488,31 @@ class AnthropicProvider(LLMProvider):
+                 _NONSTREAMING_MAX,
+                 MODEL_NONSTREAMING_TOKENS.get(self.model, _NONSTREAMING_MAX),
+             )
+-        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
+-        had_images = _image_wire.has_image_blocks(kwargs["messages"])
++        attempt = _anthropic_append.Attempt(
++            self,
++            messages,
++            lambda: self._build_kwargs(messages, tools, max_tokens, enable_thinking),
++        )
+ 
+         # Sortie 14 DD5: a bounded attempt loop. Each strip (thinking, a named
+         # unexpected kwarg, the cache markers) removes its key and re-runs the whole
+         # attempt; a strip fires only while its key is still in kwargs, so a repeat
+         # failure naming an already-stripped key falls through to the re-raise.
++        # Sortie 38: a mismatch withholds the earlier thinking and rebuilds, once.
+         while True:
+             try:
+-                response = await self.client.messages.create(**kwargs)
+-                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
+-                    _image_wire.mark_withheld(messages)
++                api = _anthropic_append.messages_api(self.client, attempt.kwargs)
++                response = await api.create(**attempt.kwargs)
++                attempt.succeeded()
+                 break
+             except anthropic.BadRequestError as exc:
+-                if self._strip_for_bad_request(exc, kwargs):
++                if attempt.after_bad_request(exc):
+                     continue
+                 # tools.N -> tool-name mapping (DD6), else plain re-raise.
+-                named = _name_offending_tool(exc, kwargs.get("tools"))
++                named = _name_offending_tool(exc, attempt.kwargs.get("tools"))
+                 raise (named or exc) from exc
+             except TypeError as exc:
+-                if self._strip_for_type_error(exc, kwargs):
++                if attempt.after_type_error(exc):
+                     continue
+                 raise
+ 
+@@ -519,28 +539,30 @@ class AnthropicProvider(LLMProvider):
+         await self._resolve_max_context_tokens_if_needed()
+         if max_tokens is None:
+             max_tokens = await self._resolve_output_limit()
+-        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
+-        had_images = _image_wire.has_image_blocks(kwargs["messages"])
++        attempt = _anthropic_append.Attempt(
++            self,
++            messages,
++            lambda: self._build_kwargs(messages, tools, max_tokens, enable_thinking),
++        )
+         yielded_any = False
+         # Sortie 14 DD5: same bounded strip loop as complete(), gated by
+         # yielded_any - once a chunk has been emitted a retry would duplicate
+         # output, so the failure goes straight to the tools.N mapping / re-raise.
+         while True:
+             try:
+-                async for chunk in self._stream_inner(kwargs):
++                async for chunk in self._stream_inner(attempt.kwargs):
+                     yielded_any = True
+                     yield chunk
+-                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
+-                    _image_wire.mark_withheld(messages)
++                attempt.succeeded()
+                 return
+             except anthropic.BadRequestError as exc:
+-                if not yielded_any and self._strip_for_bad_request(exc, kwargs):
++                if not yielded_any and attempt.after_bad_request(exc):
+                     continue
+-                named = _name_offending_tool(exc, kwargs.get("tools"))
++                named = _name_offending_tool(exc, attempt.kwargs.get("tools"))
+                 raise (named or exc) from exc
+             except TypeError as exc:
+                 # A signature TypeError is raised at submission, before any delta.
+-                if not yielded_any and self._strip_for_type_error(exc, kwargs):
++                if not yielded_any and attempt.after_type_error(exc):
+                     continue
+                 raise
+ 
+@@ -569,6 +591,7 @@ class AnthropicProvider(LLMProvider):
+             # Sortie 17 DD2: the model cannot think; remember it and retry without.
+             _NO_THINKING_MODELS.add(self.model)
+             kwargs.pop("thinking", None)
++            kwargs.pop("betas", None)  # sortie 38: the binding beta goes with thinking
+             _strip_thinking_blocks(kwargs)
+             logger.warning(
+                 "anthropic: model %r does not support adaptive thinking; "
+@@ -607,7 +630,8 @@ class AnthropicProvider(LLMProvider):
+         # ``get_final_message``, not as streaming deltas. See module-level
+         # BYTES_PER_TOKEN_ANTHROPIC docstring for the cycle-1 trade-off.
+         acc = _StreamAccumulator(bytes_per_token=self.bytes_per_token)
+-        async with self.client.messages.stream(**kwargs) as stream:
++        api = _anthropic_append.messages_api(self.client, kwargs)
++        async with api.stream(**kwargs) as stream:
+             async for text in stream.text_stream:
+                 yield StreamChunk(content=text, is_final=False)
+                 if text:
+diff --git a/the_one/llm/base.py b/the_one/llm/base.py
+index 25f20014..903c84d4 100644
+--- a/the_one/llm/base.py
++++ b/the_one/llm/base.py
+@@ -205,6 +205,10 @@ class Message:
+     # byte-identity tripwire. ``StreamChunk`` gets no thinking field (DD2):
+     # capture is from the final message (Leg 02), not intermediate chunks.
+     thinking: list[ThinkingBlock] = field(default_factory=list)
++    # Sortie 38: this thinking is kept and shown, but never sent again; and the order of the
++    # reply's parts when it was not the usual one (``llm/_anthropic_append.py``).
++    thinking_withheld: bool = False
++    block_order: list[str | int] | None = None
+     tool_result: ToolResult | None = None
+     usage: TokenUsage | None = None
+     # M10 F03 L02: visibility tag for two-layer connector-session model.
+@@ -613,6 +617,10 @@ class LLMProvider(ABC):
+     # ``max_context_tokens`` is the model's actual window and not the class default.
+     context_window_known: bool = False
+ 
++    # Sortie 38: True when the model refuses thinking whose system prompt, tools or earlier
++    # messages changed since it was written.
++    checks_prefix: bool = False
++
+     def __init__(self) -> None:
+         self._init_provider_state()
+ 
+diff --git a/tests/test_prefix_findings.py b/tests/test_prefix_findings.py
+new file mode 100644
+index 00000000..3c144497
+--- /dev/null
++++ b/tests/test_prefix_findings.py
+@@ -0,0 +1,202 @@
++"""The sortie 38 findings, each driven through its own code path against ``PrefixAPI``.
++
++A request that changes what an earlier thinking block was made with is refused, the provider
++recovers, and here that recovery counts as a failure. Finding 5 (reply order) holds; 1, 2, 3,
++4 and 6 are fixed by leg 2 and are strict expected failures until then. Setup checks use
++``require`` (never ``assert``), so only the mismatch itself can be the expected failure.
++"""
++
++from __future__ import annotations
++
++import logging
++from unittest.mock import AsyncMock, patch
++
++import pytest
++from _prefix_api import PrefixAPI, recovery_warnings, require, thinking_sent
++
++from the_one.agent.config import AgentConfig
++from the_one.agent.factory import AgentFactory, set_factory
++from the_one.agent.store import SQLiteAgentStore
++from the_one.config import settings
++from the_one.connectors import inbound
++from the_one.connectors.manager import ConnectorManager
++from the_one.connectors.models import Connector, InboundEnvelope
++from the_one.connectors.registry import registry
++from the_one.connectors.types._stub import StubPlugin
++from the_one.db.connection import get_connection
++from the_one.db.models import LLMProviderConfig
++from the_one.db.repositories import (
++    AgentNoteRepository,
++    ConnectorRepository,
++    LLMProviderRepository,
++)
++from the_one.encryption import get_encryptor
++from the_one.interfaces.web import app as app_module
++from the_one.llm import _anthropic_append
++from the_one.self_configuration import pending
++from the_one.sessions.registry import clear_for_test as clear_sessions_registry
++
++MODEL = "claude-sonnet-5-6"
++LEG_2 = "leg 2 (one-start-per-chat) keeps the request's start unchanged"
++SEARCH = [("thinking", "look"), ("tool", "search_tools", {"query": "file"})]
++
++
++def later(finding: str):
++    return pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"{finding}: {LEG_2}")
++
++
++@pytest.fixture
++def api(monkeypatch, caplog):
++    _anthropic_append.clear_no_binding()
++    monkeypatch.delenv("THE_ONE_ANTHROPIC_EXTENDED_THINKING", raising=False)
++    caplog.set_level(logging.WARNING, logger="the_one.llm._anthropic_append")
++    yield PrefixAPI().install(monkeypatch)
++    app_module._sessions.clear()
++    clear_sessions_registry()
++    pending.clear_for_test()
++
++
++@pytest.fixture
++async def store(isolated_db, monkeypatch) -> SQLiteAgentStore:
++    conn = await get_connection()
++    providers = LLMProviderRepository(conn, get_encryptor(settings.data_dir))
++    await providers.create(
++        LLMProviderConfig(
++            id="prov-1",
++            name="claude",
++            type="anthropic",
++            api_key="sk-test",
++            config={"thinking_enabled": True},
++        )
++    )
++    agents = SQLiteAgentStore(conn)
++    await agents.save(AgentConfig(name="bot", provider_config_id="prov-1", llm_model=MODEL))
++    monkeypatch.setattr(app_module, "_get_factory", lambda: AgentFactory(store=agents))
++    return agents
++
++
++async def _step(agent, text: str) -> None:
++    async for _ in agent.step(text):
++        pass
++
++
++def _no_recovery(api: PrefixAPI, caplog, kind: str) -> None:
++    api.assert_no_mismatch(kind)
++    assert recovery_warnings(caplog) == []
++
++
++async def _web_turn(session_id: str, text: str) -> None:
++    """One turn of a reopened web chat: restore (as a join does), step, save."""
++    restored = await app_module._restore_session(session_id)
++    require(restored.session is not None, f"restore failed: {restored.status}")
++    await _step(restored.session.agent, text)
++    await app_module._save_session_to_db(restored.session)
++
++
++@later("finding 1")
++async def test_finding_1_a_tool_found_mid_turn(api, store, caplog, monkeypatch):
++    monkeypatch.setenv("THE_ONE_TOOL_EXPOSURE_FRACTION", "0")  # or every tool is sent up front
++    api.script(SEARCH)
++    agent = await AgentFactory(store=store).create("bot")
++    await _step(agent, "find a tool")
++
++    require(len(api.requests) >= 2 and thinking_sent(api.requests[1]), "no thinking was replayed")
++    require(len(api.requests[1]["tools"]) > len(api.requests[0]["tools"]), "no tool was found")
++    _no_recovery(api, caplog, "tools")
++
++
++@later("finding 2")
++async def test_finding_2_reopening_a_chat_drops_its_found_tools(api, store, caplog, monkeypatch):
++    monkeypatch.setenv("THE_ONE_TOOL_EXPOSURE_FRACTION", "0")
++    api.script(SEARCH)
++    session = await app_module._create_session(agent_name="bot", session_id="chat-2")
++    await _step(session.agent, "find a tool")
++    await app_module._save_session_to_db(session)
++    # Whatever the search itself cost is finding 1's; only the reopened turn counts here.
++    api.violations.clear()
++    caplog.clear()
++    before = len(api.requests)
++
++    await _web_turn("chat-2", "and now?")
++
++    require(thinking_sent(api.requests[before]), "the reopened chat replayed no thinking")
++    _no_recovery(api, caplog, "tools")
++
++
++@later("finding 3")
++async def test_finding_3_reopening_a_chat_rebuilds_its_system_prompt(api, store, caplog):
++    session = await app_module._create_session(agent_name="bot", session_id="chat-3")
++    await _step(session.agent, "hello")
++    await app_module._save_session_to_db(session)
++    await AgentNoteRepository(await get_connection()).create(
++        "bot",
++        "The user likes tea.",
++        untrusted=False,
++        sources=[],
++        origin_kind="other",
++        origin_session_id=None,
++        origin_label=None,
++        origin_platform=None,
++        origin_peer_id=None,
++        origin_peer_name=None,
++    )
++
++    await _web_turn("chat-3", "and now?")
++
++    require(thinking_sent(api.requests[1]), "the reopened chat replayed no thinking")
++    _no_recovery(api, caplog, "system")
++
++
++@later("finding 4")
++async def test_finding_4_an_agent_changes_its_own_instructions(api, store, caplog):
++    agent = await AgentFactory(store=store).create("bot")
++    await _step(agent, "hello")
++    pending.record("bot", system_prompt="Answer in French.")
++    require(await pending.apply_pending_revision("bot", agent), "nothing was applied")
++
++    await _step(agent, "and now?")
++
++    require(thinking_sent(api.requests[1]), "no thinking was replayed")
++    _no_recovery(api, caplog, "system")
++
++
++async def test_finding_5_a_reply_that_alternates_thinking_and_text(api, store, caplog):
++    api.script(
++        [("thinking", "a"), ("text", "Let me look."), ("thinking", "b"), ("tool", "current_time", {})]
++    )
++    session = await app_module._create_session(agent_name="bot", session_id="chat-5")
++    await _step(session.agent, "what time is it?")
++
++    require(len(api.requests) == 2 and len(thinking_sent(api.requests[1])) == 2, "no replay")
++    _no_recovery(api, caplog, "reply")
++    # And again from the stored chat.
++    await app_module._save_session_to_db(session)
++    app_module._sessions.clear()
++    await _web_turn("chat-5", "thanks")
++    require(len(thinking_sent(api.requests[2])) == 3, "the stored thinking was not replayed")
++    _no_recovery(api, caplog, "reply")
++
++
++@later("finding 6")
++async def test_finding_6_a_connector_message_is_renamed_after_its_turn(api, store, caplog):
++    from the_one.db.connector_entries import ConnectorEntryRepository
++
++    conn = await get_connection()
++    connectors = ConnectorRepository(conn, get_encryptor(settings.data_dir))
++    await connectors.create(Connector(id="conn-1", name="Test", type="stub"))
++    await ConnectorEntryRepository(conn).pair_peer("conn-1", "peer-1", "bot")
++    StubPlugin.reset_for_test()
++    registry.register_for_test("stub", StubPlugin())
++    envelope = InboundEnvelope(
++        platform="stub",
++        connector_id="conn-1",
++        channel_id="ch-1",
++        thread_id=None,
++        peer_id="peer-1",
++        peer_name="Alice",
++        text="hello",
++        is_dm=True,
++        mentions_bot=False,
++    )
++    set_factory(AgentFactory(store=store))
++    try:
+diff --git a/sorties/38-claude-keeps-its-train-of-thought/flight-log.md b/sorties/38-claude-keeps-its-train-of-thought/flight-log.md
+new file mode 100644
+index 00000000..cd550144
+--- /dev/null
++++ b/sorties/38-claude-keeps-its-train-of-thought/flight-log.md
+@@ -0,0 +1,36 @@
++# Flight Log: Claude keeps its train of thought
++
++**Sortie**: [flight.md](flight.md)
++
++## Leg Progress
++
++---
++
++## Flight Director Notes
++
++- 2026-12-26: Charter agreed by the operator as written. They chose the sortie over a separate quick-fix squawk first.
++- 2026-12-26: Reading the code found two causes beyond the two in the request: replies stored out of order, and the connector sender name added after the turn (findings 5 and 6).
++- 2026-12-26: Checked offline that the SDK replaces, not merges, the `anthropic-beta` header. This would have broken Claude Plan sign-in (DD8).
++- 2026-12-26: Design review, first round: approve with changes (4 high, 8 medium, 2 low). All were taken. The main changes:
++  - an agent's change to its own instructions is a cause too (finding 4);
++  - tools are withdrawn and replaced with the API's own messages, so an MCP outage no longer costs reasoning (DD3);
++  - a new record clears old additions and marks old thinking (DD4);
++  - recovery catches the error and retries once, instead of always sending `drop_block` (DD5, replaced);
++  - the connector sender name changes only for supported Claude models, as the charter requires (DD7).
++- DD3, DD4 and DD5 changed in substance, so they go back to the Architect for a second, limited round.
++- 2026-12-26: Design review, second and last round: approve with changes (2 high, 5 medium, 2 low), no third round needed. All were taken: the exact rule for available tools (DD3), the operator's switches in `sources` (DD2), a guarded rebuild (DD9), `checks_prefix` so Opus 4.8, Opus 5 and Fable 5 keep their thinking (DD4, DD5), rejected tools remembered (DD3), one converter for the retry (DD5), and the conditions for leg 1.
++- 2026-12-26: The operator agreed to every recommendation: the `core.py` edits, the live check on plan quota, the HAT leg, no new platform text in existing chats, and a fresh record when a note is deleted.
++- 2026-12-26: First live check, attempt 1: stopped after one request, nothing answered. Sonnet 5.6 on the eval plan token gave a bare `429 rate_limit_error` (`req_011CiR4kzhLvvHLH1XoSB1Qs`).
++  - Sortie 33's log records the same refusal of Sonnet 5.6 on a Claude plan, and Haiku 5.5 and Opus 5.6 working with an API key. Sortie 17 met it too.
++  - **Flight Director's mistake:** the plan was chosen for this check without reading those logs. Sortie 17's debrief had asked for one real request per model at design.
++  - The check needs an API key. Waiting for the operator, because it is a credential and costs API credit.
++- 2026-12-26: The operator saved an API key for the check, after being told the 35-request cap and the estimate of under $1.
++- 2026-12-26: First live check, attempt 2: **passed**. 26 requests, about $0.11. The Flight Director compared the recorded responses with the Developer's report: they match, and neither the script nor its log holds a key.
++  - Control: changing `tools` gave "The block is bound to a different conversation … The `tools` list differs" on Sonnet 5.6 (`req_011CiR5A8HPfaZEHu3zxaKZU`) and Opus 5.6 (`req_011CiR5DWkaYfAuCcqVELozu`).
++  - Tool added mid-chat, thinking kept: Sonnet 5.6 (`req_011CiR5Bez8FY4i2SZ8VmLgf`), Opus 5.6 (`req_011CiR5DPx46Bx5BL8BWBkZ7`).
++  - Tools removed, added back and redefined, thinking kept: Sonnet 5.6 (`req_011CiR5Bow8weZVFrdWg5T7f`, `req_011CiR5BuaxiedgQrByk57zE`, `req_011CiR5C2USnrgyDz4WyABCZ`).
++  - Recovery at an open tool call: Sonnet 5.6 (`req_011CiR5A92Y7pVSvuQKJzK3D`), Opus 5.6 (`req_011CiR5DXQWwKHizEocb7wSg`).
++  - Not settled: the Claude Plan route, and three cases left to the second run (DD10).
++- 2026-12-26: Leg 1 `replay-and-recover`: **high-risk** (changes the stored message shape, every Claude request, and the plan sign-in header), so the Developer reviews the design first.
++- 2026-12-26: Leg 1 narrows DD6: the original order is sent back only on models that run the check, because the charter says older Claude models behave as they do now.
++- 2026-12-26: Gate re-check: still one cluster of decisions, and two legs plus the HAT. Status set to `ready`, as agreed with the operator if the check passed.
+diff --git a/sorties/38-claude-keeps-its-train-of-thought/flight.md b/sorties/38-claude-keeps-its-train-of-thought/flight.md
+new file mode 100644
+index 00000000..4405523d
+--- /dev/null
++++ b/sorties/38-claude-keeps-its-train-of-thought/flight.md
+@@ -0,0 +1,64 @@
++# Sortie: Claude keeps its train of thought
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++Chats with Claude carry on without the "different conversation" error, and Claude keeps its earlier reasoning when it finds new tools or the user reopens the chat.
++
++### Why Now
++The operator hit this error in the installed app on 2026-12-26. The newest Claude models reject a chat if its tools, instructions or history changed after Claude's earlier thinking. The-one changes the first two during normal use.
++
++### Success Criteria
++- [ ] **Tool search.** Claude can find and use new tools mid-chat with no error and no lost reasoning.
++- [ ] **Reopening.** A chat reopened after an app restart or on a later day continues with no error and no lost reasoning.
++- [ ] **Edits still apply.** Changes to an agent's instructions, rules, notes or tools reach existing chats when they are reopened, as they do today.
++- [ ] **Stuck chats recover.** A chat that already has this error works on the next message. It may lose some earlier reasoning.
++
++### Constraints
++- Turning off a tool or revoking a secret still takes effect in existing chats, even if that costs some reasoning.
++- Other providers and older Claude models behave as they do now.
++- Tests never touch the operator's running app or its data. Any run that uses plan quota needs the operator's approval first. Two are expected: a small live check through both an API key and a Claude plan, and an eval run if prompt or tool text changes.
++
++---
++
++## Pre-Flight
++
++### Objective
++For Claude models that can take changes in the middle of a chat, send each chat's original system prompt and tools unchanged on every request, add routine changes at the end, and send every reply back in its original order. When the start of a chat has to change, or already has, stop sending the old reasoning instead of failing.
++
++### Findings
++The API ties a thinking block to the system prompt, the tools and every message before it. Traced at `98e6c2a5`, the-one changes that content in these ways:
++
++| # | What changes | Where |
++|---|---|---|
++| 1 | `search_tools` adds each match to the `tools` list | `agent/factory.py` `_on_search_match`, `agent/core.py` `_compute_visible_schemas` |
++| 2 | Opening a chat rebuilds the agent with its starting tools only, so found tools disappear. A connector chat does this on every message. A changed MCP tool or knowledge base also changes the list | `interfaces/web/app.py` `_restore_session`, `connectors/inbound.py` `dispatch_inbound` |
++| 3 | The same rebuild replaces the system prompt, which holds the date and the saved notes | the same two, and `prompt_layers.py` `build_system_prompts` |
++| 4 | An agent's change to its own instructions replaces the system prompt in an open chat | `self_configuration/pending.py` `apply_pending_revision` |
++| 5 | A reply that alternates thinking and text is stored as all thinking, then all text, then all tool calls | `llm/_stop_reason.py` `message_from_sdk`, `anthropic_provider.py` `_to_api_message` |
++| 6 | A connector message gets its `[from name]:` prefix after the turn, so the next request differs from the first | `connectors/inbound.py` `_bind_peer_name` |
++| 7 | Turning Extended thinking on later sends stored blocks that were produced without the ones before them | `anthropic_provider.py` `_build_kwargs` |
++
++The operator's error names the `tools` list, so it was 1 or 2. Number 7 and edits made through `PUT /api/chat/sessions/{id}` are not prevented; recovery (DD5) handles them.
++
++### Open Questions
++- [x] May this sortie change the frozen `the_one/agent/core.py`? Yes, within DD9's limits (operator, 2026-12-26).
++- [x] May a Developer run the first live check in DD10 on plan quota, before the design is locked? Yes (operator, 2026-12-26). The plan refused the model, so the operator supplied an API key and the check ran on that. The charter expected both routes; the plan route is tested offline only.
++- [x] Should an app update's new built-in prompt text reach existing chats, at the cost of their earlier reasoning? No, new chats only (operator, 2026-12-26; DD4).
++- [x] Should deleting a note start the chat's record fresh, so the note is really gone, at the cost of earlier reasoning? Yes (operator, 2026-12-26; DD4).
++- [x] Does the operator want the HAT leg? Yes (operator, 2026-12-26).
++- [x] Are edits to instructions added to the chat, or do they replace the old text? They replace it, as today (DD4).
++
++### Design Decisions
++
++**DD1. Which models: those that take system messages mid-chat.** A new provider property, `appends_changes`, is false by default. For Anthropic it is true for Opus 4.8 and later, Sonnet 5.5 and later (not Sonnet 5), Haiku 5.5 and later, and Fable and Mythos 5 and later. An id that cannot be parsed is false. DD2 to DD4 apply only where it is true.
++- Rationale: this is the docs' list, and it includes every model that runs the check. Every other model and provider keeps today's request. Recovery (DD5) covers all Claude models, so an unknown id is still safe.
++- If an endpoint refuses the tool messages or their beta header, the provider goes back to sending the full tool list for that provider and model until the app restarts, and logs it. The two beta headers are tracked separately, so losing one keeps the other. This check runs before the existing "thinking … not supported" rule in `_strip_for_bad_request`, which would otherwise mark the model as unable to think.
++- Trade-off: a chat moved to an unsupported model and back starts a new record, so it loses its earlier reasoning once.
++
++**DD2. The record lives on the chat's stored system message.** `messages[0]` is already stored with every chat but ignored on load. Its content becomes the exact system prompt to resend. A new optional field, `prefix`, is created at the first request and holds:
++- `tools`: the tool list of that request, never changed afterwards;
++- `sources`: a hash of the stored settings that shape the prompt: instructions, enabled rules, granted secrets, Rich visuals, notes on or off, whether a knowledge base is attached, whether execution tools are enabled, and for GleepGlorp its web access and memory switches;
++- `notes` and `date`: the last notes and the last whole date line (time zone included) the model was given;
+diff --git a/sorties/38-claude-keeps-its-train-of-thought/legs/01-replay-and-recover.md b/sorties/38-claude-keeps-its-train-of-thought/legs/01-replay-and-recover.md
+new file mode 100644
+index 00000000..bc27c5b3
+--- /dev/null
++++ b/sorties/38-claude-keeps-its-train-of-thought/legs/01-replay-and-recover.md
+@@ -0,0 +1,41 @@
++# Leg: replay-and-recover
++
++**Status**: in-flight
++**Sortie**: [Claude keeps its train of thought](../flight.md)
++
++## Objective
++A Claude chat that hits "The block is bound to a different conversation" recovers by itself on the same request, replies go back in the order Claude wrote them, and a test helper that enforces the API's rule exists for both legs.
++
++## Context
++- Design decisions: DD5 (recovery), DD6 (reply order), DD8 (beta requests, plan header, doctor), the `checks_prefix` half of DD1/DD5. The per-chat record, tool changes and `appends_changes` belong to leg 2; build nothing for them here.
++- Both legs ship together. Until leg 2, a found tool or a reopen still causes a mismatch, which this leg turns into one failed request, a warning and lost reasoning.
++- Facts from the first live check (flight log): the error text below; recovery works at an open tool call and after a finished turn; an earlier reply sent as a plain string or as a one-item text list is the same to the API.
++- From the docs: `cache_control` markers, key order and other parameters are not compared. The check applies only to blocks written by a model that runs it. A block needs the same previous block as when it was written, so leaving out all earlier thinking is valid and leaving out one in the middle is not. Sending `block_binding` with thinking off is a 400.
++
++Error text:
++```
++messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block". The `tools` list differs from the one this block was created with.
++```
++
++## Acceptance Criteria
++- [ ] **The rule, as a test double.** A helper under `tests/` acts as the API at the transport: it signs each thinking block it returns and remembers what it was made with. A request that breaks the rule gets a 400 carrying the error text above. The rule has two parts:
++  - *Content:* the system prompt, tools, earlier messages and earlier content of the same reply are the same, compared with all thinking blocks removed and any message that leaves empty dropped. `cache_control` is ignored, and a string equals a one-item text list.
++  - *Thinking:* the blocks sent are one unbroken run. Each one except the first follows the block it was made after. The first may have had older blocks left out, and newer ones may be left out too.
++
++  It scripts replies of thinking, text and tool calls, streamed or not, answers `/v1/models/{id}`, and has its own tests, one per way to break the rule and one per allowed omission.
++- [ ] **Findings shown.** Using the helper with recovery's warning counted as a failure, there is one test for each of findings 1 to 6, driven through the real code path named in the finding. Each was run and seen to fail before its fix. Finding 5 passes at the end of this leg; 1, 2, 3, 4 and 6 are `xfail(strict=True, raises=AssertionError)` with a reason naming leg 2, and assert on the mismatch itself (the helper's record), so a setup error cannot pass as the expected failure. This leg authorizes those marks and no others.
++- [ ] **Recovery.** On any Claude model, for `stream` and `complete`, that 400 marks every earlier assistant message with thinking `thinking_withheld`, logs one WARNING with the provider, model and number of messages marked (no content, no error body), and sends the request again once. Tested at an open tool call and after a finished turn.
++- [ ] The recovered chat, saved and loaded through the codec, sends its next ordinary request with no 400, and thinking written after the recovery is sent back.
++- [ ] A retry that fails or is cancelled leaves the marks on the `Message` objects, which the web paths then save. (A failed connector turn is not saved at all, as today, so its next message recovers again.) A second such 400 on the retry is raised, not looped. Nothing is retried once a chunk was yielded.
++- [ ] Other strips already applied to the request (thinking unsupported, cache markers, images, an unknown argument) survive the rebuild, and still work after a recovery.
++- [ ] The transcript and session events still show withheld thinking.
++- [ ] **Models that run the check** (`checks_prefix`: Opus, Sonnet, Haiku ≥ 5.5; Fable, Mythos ≥ 5.1; unparsable ids false) send `block_binding: {"prefix_mismatch_behavior": "error"}` and the beta `thinking-binding-controls-2026-08-01` when `thinking` is sent, through `client.beta.messages`. Without `thinking` they send neither.
++- [ ] If the endpoint refuses the beta or the field, the provider drops both, remembers it for that provider and model until the process ends, logs it, and retries. Recovery still works afterwards. The model is not marked unable to think.
++- [ ] **Plan sign-in** (both plan providers): the request's `anthropic-beta` header holds `oauth-2025-04-20` and the binding beta. Checked on the wire, after a token refresh too.
++- [ ] **Reply order.** A reply such as thinking, text, thinking, tool call is stored with `block_order` and sent back exactly in that order by a `checks_prefix` model, after a save and load. A `block_order` that does not match the content falls back to today's order.
++- [ ] **Others unchanged.** Request bodies and headers for Opus 5, Sonnet 5, Haiku 4.5, OpenAI, Ollama and OpenRouter are the same as before this leg for the same history, including one that holds `block_order`. OpenAI, Ollama and OpenRouter also ignore `thinking_withheld`. Every Claude model honours it, since recovery applies to all of them; it is only ever set after the 400. Messages without the new fields encode to the same JSON as before.
++- [ ] `the-one doctor` also exercises a `checks_prefix` model with thinking on, for `complete` and `stream`, with a signed thinking block in the reply.
++- [ ] `the_one/agents.md` describes recovery, the mark, `block_order`, `checks_prefix` and the beta helper. CLAUDE.md is not grown.
++- [ ] `make gate` passes.
++
++## Implementation Guidance
+diff --git a/sorties/38-claude-keeps-its-train-of-thought/legs/02-one-start-per-chat.md b/sorties/38-claude-keeps-its-train-of-thought/legs/02-one-start-per-chat.md
+new file mode 100644
+index 00000000..fb48bfde
+--- /dev/null
++++ b/sorties/38-claude-keeps-its-train-of-thought/legs/02-one-start-per-chat.md
+@@ -0,0 +1,50 @@
++# Leg: one-start-per-chat
++
++**Status**: planning
++**Sortie**: [Claude keeps its train of thought](../flight.md)
++
++## Objective
++On Claude models that take changes mid-chat, every request in a chat starts with the same system prompt and tools, and routine changes are added at the end, so Claude's earlier reasoning stays valid.
++
++## Context
++- Design decisions: DD1 to DD4, DD7, DD9, DD10 (second run), DD11.
++- The operator approved edits to the frozen `the_one/agent/core.py`, limited to one call before each request and the `peer_name` argument of `step`.
++- Operator's rulings: new built-in prompt text from an app update does not reach existing chats; deleting a note starts the chat's record fresh.
++- From leg 1: the test double that enforces the API's rule, and the strict `xfail` tests for findings 1, 2, 3, 4 and 6, which this leg must turn green and unmark.
++
++## Acceptance Criteria
++
++**The rule holds**
++- [ ] The leg 1 tests for findings 1, 2, 3, 4 and 6 pass with their `xfail` marks removed. Finding 4 passes because the old thinking is withheld, with no recovery warning.
++- [ ] A multi-step tool search, and a chat saved and reopened with a new agent, on a later date, after a note was added, and with an MCP server down and then back, all run with no mismatch, no recovery warning and no message marked `thinking_withheld`. Both for web and connector chats.
++
++**Edits still apply.** After each edit and a reopen, the next request has the new state and not the old one:
++- [ ] Persona, rules, granted secrets, Rich visuals, notes on or off, knowledge base attached or not, execution tools on or off, and GleepGlorp's web access and memory start a new record: fresh prompt, no `tool_changes` or `context_update` left on earlier messages, and earlier thinking withheld only on `checks_prefix` models.
++- [ ] A deleted note starts a new record, and its text is in no later request. An added or changed note does not start one and arrives as an update.
++- [ ] A tool turned off, including one found by search, is removed. A changed definition replaces the old one. A tool that comes back is offered again. `continue` is never removed.
++- [ ] A failed read of a layer, a changed platform text and a changed exposure decision do not start a record.
++- [ ] An agent's change to its own instructions applies at the next turn in the open chat.
++
++**Requests**
++- [ ] `appends_changes` is true for Opus ≥ 4.8, Sonnet ≥ 5.5, Haiku ≥ 5.5, Fable and Mythos ≥ 5, false for every other model, provider and unparsable id.
++- [ ] A tool change message is sent only after a user turn and before a reply or at the end; never first, and never between a tool call and its result, including with several tool calls in one reply, a stopped turn and a sign-in pause.
++- [ ] If the endpoint refuses `inline-tools-2026-09-15`, the full current tool list is sent instead, remembered for that provider and model until the process ends. The binding beta is unaffected.
++- [ ] A tool definition the API rejects is dropped by name, the request is retried once, and it is not offered again until it changes. One in the first list starts a new record without it.
++- [ ] The date and notes update is its own text before the user's text, with the date line and notes block worded as in the prompt. It waits for the next user message when the request ends with a tool result.
++- [ ] A connector message has its sender's name from the first request on `appends_changes` models. On others the request is as before.
++- [ ] For OpenAI, Ollama, OpenRouter, Sonnet 5 and Haiku 4.5, request bodies are the same as before the sortie for the same history, including a chat moved there from a supported model.
++- [ ] The system prompt and tool list of a new chat's first request are unchanged. `tests/_platform_prompt_pins.py` is not edited.
++
++**Around it**
++- [ ] `GET /api/chat/sessions/{id}` leaves out `prefix`, `tool_changes` and `context_update`. None of them shows in the transcript or is indexed for search.
++- [ ] The notes page's "pending" mark clears once a note was delivered as an update.
++- [ ] A web chat changed by a connector rebuilds its agent before a turn, within a time limit, and closes the old one. It does not rebuild for a title change, during a sign-in pause, or for `append_marked_message`. A failed or slow rebuild adopts the stored record without comparing.
++- [ ] Chats stored before this change open and continue. A chat saved by this version still opens in the previous version (unknown keys are ignored).
++- [ ] `the_one/agents.md`, and `SECURITY-MODEL.md` where it describes when a revoked secret or tool takes effect, match. No module passes its size limit.
++- [ ] `make gate` passes.
++- [ ] **Live (DD10, second run),** with the API key, only after the operator approves its cost: tool search, save and reopen with a later date and a new note, a tool turned off without telling Claude, a changed persona, a rejected definition, and a stuck chat, through the real provider class and agent. A recovery warning anywhere but the stuck chat fails it. Claude must give the new date and use the new note.
++
++## Implementation Guidance
++- **Order:** the record and tools first, then the date and notes, then the edges.
++- **One hook.** A single call in `_run_iterations`, before the stream call, can do all the agent-side work: create the record at the first request, work out tool changes and put them on the last message, put a pending `context_update` on the last message if it is a user message, and return the tools to send (`prefix.tools`). `Agent.system_prompt` stays the fresh prompt, so `reset` works as now.
++- **When things are compared.** Tools before every request, because search adds them mid-turn. `sources`, notes and date only on adoption, which matches when edits take effect today. Update the record's `notes` and `date` when the update is attached, not when it is found: a chat can be reopened many times with no turn.

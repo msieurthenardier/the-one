@@ -11,6 +11,7 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
+from the_one.llm._anthropic_append import block_order_of
 from the_one.llm.base import Message, Role, ThinkingBlock, TokenUsage, ToolCall
 
 logger = logging.getLogger(__name__)
@@ -158,10 +159,12 @@ def message_from_sdk(final: Any, *, provider_name: str, model: str) -> Message:
     usage = _usage_from_sdk(final.usage) if final.usage else None
     if reason is not None:
         log_cut_off(provider_name, model, raw, reason, usage.output_tokens if usage else None)
-    return Message.assistant(
+    msg = Message.assistant(
         content=content,
         tool_calls=tool_calls,
         usage=usage,
         thinking=thinking_blocks,
         stop_reason=reason,
     )
+    msg.block_order = block_order_of(blocks)  # sortie 38: after the unfinished-block drop
+    return msg

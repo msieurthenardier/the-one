@@ -1,0 +1,134 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/38-claude-keeps-its-train-of-thought"
+  },
+  "run": {
+    "id": "20261227t041228z-20e2476f",
+    "url": null,
+    "label": "runner",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "aacced8a50afeb1d53d5560730f2578636ad5427",
+  "tree": "71f700967d24c7ddc63846b407d61c2623ea4c24",
+  "target": "main",
+  "target_source": "config",
+  "base": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "created": "2026-12-27T04:12:28Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "chats.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "chats-subagents.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "c1b81e9e6c8b54013be005dc5fabb3146807671ac61098254b3c3ece383d1e21",
+      "counts": {
+        "cases": 5779,
+        "passed": 5772,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 268,
+        "hash": "9da50fbc4dc1179090fd1aec46aaeb38669a9d5f42d9c10ce1adcd4d55a0fcae",
+        "ids": [],
+        "skipped": [],
+        "truncated": 268,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "66cc51b18cc395273d6532a8f33eafa03449441a",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "66cc51b18cc395273d6532a8f33eafa03449441a",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "tests/_prefix_api.py",
+      "the_one/agent/chat_prefix.py",
+      "the_one/agent/core.py",
+      "the_one/agent/factory.py",
+      "the_one/agent/prompt_layers.py",
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/gleepglorp/prompt.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/llm/_anthropic_append.py",
+      "the_one/llm/_anthropic_tools.py",
+      "the_one/llm/_sdk_probe.py",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/anthropic_plan_provider.py",
+      "the_one/llm/anthropic_provider.py",
+      "the_one/llm/base.py",
+      "the_one/self_configuration/pending.py",
+      "tests/test_anthropic_append.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_chat_updates.py",
+      "tests/test_prefix_api.py",
+      "tests/test_prefix_findings.py",
+      "tests/test_prefix_other_providers.py",
+      "docs/releases/v1.7.2.md",
+      "sorties/38-claude-keeps-its-train-of-thought/flight-debrief.md",
+      "sorties/38-claude-keeps-its-train-of-thought/flight.md",
+      "squawks/0563-nothing-ties-prompt-settings-to-the-chat-record.md",
+      "squawks/0564-reset-during-a-resync-is-undone.md",
+      "SECURITY-MODEL.md"
+    ],
+    "total": 36,
+    "unlisted": 5,
+    "withheld": 1
+  }
+}

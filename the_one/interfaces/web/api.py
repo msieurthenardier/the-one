@@ -59,6 +59,7 @@ from the_one.db._rules import (
 )
 from the_one.db._session_changes import notify_sessions_changed
 from the_one.db._write_lock import write_transaction
+from the_one.db.codec import decode_messages, notes_given, public_messages
 from the_one.db.connection import get_connection
 from the_one.db.encryption_corpora import count_items_with_secrets, gather_corpora
 from the_one.db.models import (
@@ -1746,15 +1747,14 @@ def _notes_limits() -> dict[str, int]:
 
 
 async def _session_notes_map(name: str, session_id: str | None) -> dict[int, str] | None:
-    """The notes the open chat's CURRENT system prompt carries, or None.
+    """The notes the open chat's model was last given, or None.
 
     Reads the live web session's ``agent.messages[0]`` when it is loaded, else
     the persisted row's first message. None when there is nothing to compare:
-    no/unknown session, another agent's session, or a prompt with no notes block.
+    no/unknown session, another agent's session, or a chat with no notes block.
     """
     if not session_id:
         return None
-    from the_one.db.codec import decode_messages
     from the_one.interfaces.web.app import _sessions
 
     text: str | None = None
@@ -1763,8 +1763,8 @@ async def _session_notes_map(name: str, session_id: str | None) -> dict[int, str
         if live.agent_name != name:
             return None
         msgs = getattr(live.agent, "messages", None)
-        if msgs and isinstance(msgs[0].content, str):
-            text = msgs[0].content
+        if msgs:
+            text = notes_given(msgs[0])
     if text is None:
         try:
             row = await (await _chat_repo()).get(session_id)
@@ -1773,9 +1773,9 @@ async def _session_notes_map(name: str, session_id: str | None) -> dict[int, str
         if row.agent_name != name:
             return None
         msgs = decode_messages(row.messages)
-        if not msgs or not isinstance(msgs[0].content, str):
+        text = notes_given(msgs[0]) if msgs else None
+        if text is None:
             return None
-        text = msgs[0].content
     return parse_notes_block(text)
 
 
@@ -3607,13 +3607,12 @@ async def get_chat_session(session_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Chat session not found: {session_id}")
     return {
         **_session_summary(session),
-        "messages": json.loads(session.messages),
+        "messages": public_messages(session.messages),  # sortie 38: without the chat record
         # M11 F13 L5: routing-audit inspector. Surfaces session_metadata
         # ONLY on the detail endpoint composition — the shared
-        # _session_summary() helper at :3246 stays untouched, so list /
-        # create / update endpoints keep their summary-only response
-        # shape and the per-session routing payload does not bloat list
-        # responses.
+        # _session_summary() helper stays untouched, so list / create /
+        # update endpoints keep their summary-only response shape and the
+        # per-session routing payload does not bloat list responses.
         "session_metadata": session.session_metadata,
     }
 

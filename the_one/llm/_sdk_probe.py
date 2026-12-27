@@ -48,6 +48,50 @@ def _anthropic_reply(stream: bool) -> dict[str, Any]:
     return {"text": _sse([(e["type"], json.dumps(e)) for e in events])}
 
 
+def _anthropic_thinking_reply(stream: bool) -> dict[str, Any]:
+    """A signed thinking block then text, so the beta thinking types load too (sortie 38)."""
+    thinking = {"type": "thinking", "thinking": "hm", "signature": "probe"}
+    message = {
+        "id": "msg_probe",
+        "type": "message",
+        "role": "assistant",
+        "model": "probe",
+        "content": [thinking, {"type": "text", "text": "ok"}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+    }
+    if not stream:
+        return {"json": message}
+    start = {**message, "content": [], "stop_reason": None}
+    empty = {"type": "thinking", "thinking": "", "signature": ""}
+    events = [
+        {"type": "message_start", "message": start},
+        {"type": "content_block_start", "index": 0, "content_block": empty},
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": "hm"},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "signature_delta", "signature": "probe"},
+        },
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "ok"}},
+        {"type": "content_block_stop", "index": 1},
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 1},
+        },
+        {"type": "message_stop"},
+    ]
+    return {"text": _sse([(e["type"], json.dumps(e)) for e in events])}
+
+
 def _openai_reply(stream: bool) -> dict[str, Any]:
     base = {"id": "chatcmpl-probe", "created": 0, "model": "probe"}
     text = {"role": "assistant", "content": "ok"}
@@ -62,7 +106,7 @@ def _openai_reply(stream: bool) -> dict[str, Any]:
     return {"text": _sse([(None, json.dumps(chunk)), (None, "[DONE]")])}
 
 
-async def _exercise(provider: Any, factory: Any, reply: Any) -> None:
+async def _exercise(provider: Any, factory: Any, reply: Any, *, thinks: bool = False) -> None:
     import httpx2
 
     from the_one.llm._sdk_clients import build_client
@@ -83,9 +127,12 @@ async def _exercise(provider: Any, factory: Any, reply: Any) -> None:
     try:
         messages = [Message.user("probe")]
         answer = await provider.complete(messages, max_tokens=16)
-        streamed = [c.content async for c in provider.stream(messages, max_tokens=16)]
-        if answer.content != "ok" or "".join(streamed) != "ok":
+        chunks = [c async for c in provider.stream(messages, max_tokens=16)]
+        if answer.content != "ok" or "".join(c.content for c in chunks) != "ok":
             raise RuntimeError(f"{provider.name}: unexpected reply from the fake transport")
+        final = next((c.message for c in chunks if c.is_final), None)
+        if thinks and not all(m is not None and m.thinking for m in (answer, final)):
+            raise RuntimeError(f"{provider.name}: the fake transport's thinking was lost")
     finally:
         await provider.aclose()
 
@@ -101,6 +148,15 @@ async def _exercise_all() -> None:
         AnthropicProvider(model="claude-haiku-4-5", api_key=_KEY),
         anthropic.AsyncAnthropic,
         _anthropic_reply,
+    )
+    # Sortie 38: thinking on a model that runs the prefix check goes through ``client.beta``.
+    await _exercise(
+        AnthropicProvider(
+            model="claude-sonnet-5-5", api_key=_KEY, config={"thinking_enabled": True}
+        ),
+        anthropic.AsyncAnthropic,
+        _anthropic_thinking_reply,
+        thinks=True,
     )
     await _exercise(OpenAIProvider(model="gpt-4o", api_key=_KEY), openai.AsyncOpenAI, _openai_reply)
 

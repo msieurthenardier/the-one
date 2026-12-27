@@ -205,6 +205,17 @@ class Message:
     # byte-identity tripwire. ``StreamChunk`` gets no thinking field (DD2):
     # capture is from the final message (Leg 02), not intermediate chunks.
     thinking: list[ThinkingBlock] = field(default_factory=list)
+    # Sortie 38: this thinking is kept and shown, but never sent again; and the order of the
+    # reply's parts when it was not the usual one (``llm/_anthropic_append.py``).
+    thinking_withheld: bool = False
+    block_order: list[str | int] | None = None
+    # Sortie 38: on the system message, the chat's record (first tool list, settings hashes,
+    # refused definitions); elsewhere, the tool changes made at this point of the chat.
+    prefix: dict[str, Any] | None = None
+    tool_changes: list[dict[str, Any]] | None = None
+    # Sortie 38: a later date or notes, sent before this user message's text (Claude models
+    # that keep a chat record only). Never shown or indexed.
+    context_update: str | None = None
     tool_result: ToolResult | None = None
     usage: TokenUsage | None = None
     # M10 F03 L02: visibility tag for two-layer connector-session model.
@@ -612,6 +623,12 @@ class LLMProvider(ABC):
     # provider metadata (a catalog hit, ``/api/show``, a listed ``context_length``), so
     # ``max_context_tokens`` is the model's actual window and not the class default.
     context_window_known: bool = False
+
+    # Sortie 38: True when the model refuses thinking whose system prompt, tools or earlier
+    # messages changed since it was written.
+    checks_prefix: bool = False
+    # And True when it takes tool changes in the middle of a chat.
+    appends_changes: bool = False
 
     def __init__(self) -> None:
         self._init_provider_state()

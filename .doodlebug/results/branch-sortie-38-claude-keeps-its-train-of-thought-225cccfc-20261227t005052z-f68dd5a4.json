@@ -1,0 +1,118 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/38-claude-keeps-its-train-of-thought"
+  },
+  "run": {
+    "id": "20261227t005052z-f68dd5a4",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "tree": "bd69a1de0cef6def8e9ca9344826d094208d0824",
+  "target": "main",
+  "target_source": "config",
+  "base": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "created": "2026-12-27T00:50:52Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "ae01b15c7177c826609e9edfb1599c083e4bb16943c7121ec2f3db36fbe75371",
+      "counts": {
+        "cases": 15220,
+        "passed": 15202,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 573,
+        "hash": "a2e28637f697d89773a0b92c098fde8762739f11b2ad2241512d866c6582ec26",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 573,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "e79d4af5658c04fe78c7d649bbe629e25fa1665a",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_chat_updates.py",
+      "class": "tests.test_chat_updates",
+      "case": "test_no_rebuild[marked message]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.507,
+      "tag": "real",
+      "reason": "The assertion edited in this change was wrong (a restore already rebinds the agent); test fixed, product code unchanged",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "e79d4af5658c04fe78c7d649bbe629e25fa1665a",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "54bc61910ffaae5727a7b6462c6637ff121a2dc8cce2ca65ad1cbb75358616fe",
+    "bytes": 65345,
+    "files": 24,
+    "withheld": 1,
+    "cut": 6,
+    "against": "base",
+    "fingerprint": "e79d4af5658c04fe78c7d649bbe629e25fa1665a",
+    "fill": "tiers-shares/1",
+    "manifest": "32c73c9e4eecb37ca0c5e040432f38b9fca0339509e39460c04e614de0fc8c0b",
+    "truncated": 12,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}
