@@ -1,6 +1,6 @@
 # Leg: hat-and-alignment
 
-**Status**: planning
+**Status**: aborted (skipped by the operator before any step ran, 2026-12-26; no criterion below was checked by hand)
 **Sortie**: [Claude keeps its train of thought](../flight.md)
 
 ## Objective
@@ -8,7 +8,7 @@ The operator sees the fix work in a scratch copy of the app: a stuck chat recove
 
 ## Context
 - This leg is interactive. The Flight Director guides, and spawns a Developer only for setup and for fixes.
-- **Cost:** it makes real Claude calls, about 25 to 40 small requests on Sonnet 5.6. Agree the cost with the operator before starting.
+- **Cost:** it makes real Claude calls on Sonnet 5.6. The operator approved up to 40 requests and about $1 (2026-12-26).
 - **Credential:** the operator enters the key or signs in themselves, in the scratch app. Nobody else handles it.
 - Not proven live before this leg: the Claude Plan route, connector chats, and the web resync rebuild.
 

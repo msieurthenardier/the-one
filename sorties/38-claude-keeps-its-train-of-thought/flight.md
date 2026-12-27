@@ -1,6 +1,6 @@
 # Sortie: Claude keeps its train of thought
 
-**Status**: in-flight
+**Status**: landed
 
 ## Charter
 
@@ -11,10 +11,10 @@ Chats with Claude carry on without the "different conversation" error, and Claud
 The operator hit this error in the installed app on 2026-12-26. The newest Claude models reject a chat if its tools, instructions or history changed after Claude's earlier thinking. The-one changes the first two during normal use.
 
 ### Success Criteria
-- [ ] **Tool search.** Claude can find and use new tools mid-chat with no error and no lost reasoning.
-- [ ] **Reopening.** A chat reopened after an app restart or on a later day continues with no error and no lost reasoning.
-- [ ] **Edits still apply.** Changes to an agent's instructions, rules, notes or tools reach existing chats when they are reopened, as they do today.
-- [ ] **Stuck chats recover.** A chat that already has this error works on the next message. It may lose some earlier reasoning.
+- [x] **Tool search.** Claude can find and use new tools mid-chat with no error and no lost reasoning.
+- [x] **Reopening.** A chat reopened after an app restart or on a later day continues with no error and no lost reasoning.
+- [x] **Edits still apply.** Changes to an agent's instructions, rules, notes or tools reach existing chats when they are reopened, as they do today.
+- [x] **Stuck chats recover.** A chat that already has this error works on the next message. It may lose some earlier reasoning.
 
 ### Constraints
 - Turning off a tool or revoking a secret still takes effect in existing chats, even if that costs some reasoning.
@@ -170,7 +170,7 @@ Build the wire check first and see it fail on today's code. Then make replies go
 - [x] `replay-and-recover` - The wire check; beta requests, the plan header and the packaged-app probe (DD8); recovery and the `thinking_withheld` mark (DD5); the `checks_prefix` rule; reply order (DD6). It starts only after the first live check passes. The wire check marks the findings leg 2 fixes as expected failures. Existing tests that patch `client.messages` with 5.x model ids may need the beta client. It frees stuck chats on its own, but until leg 2, each found tool and most reopens would cost one failed request and the earlier reasoning. So both legs ship together unless the operator wants relief sooner; shipping it alone needs a short live recovery check.
 - [x] `one-start-per-chat` - The `appends_changes` rule and its fallback (DD1); the record, `adopt_history`, tool changes, and new records after edits (DD2, DD3, DD4, DD9).
 - [x] `updates-and-live-check` - Date and notes updates, a deleted note, the connector sender name, the notes "pending" mark, the resync rebuild (DD3, DD4, DD7, DD9), and the second live check (DD10). Split from the leg above at its design review: the same scope, with a gate in between.
-- [ ] `hat-and-alignment` - Guided HAT in a scratch instance: search for a tool mid-chat, restart and reopen, edit an agent's instructions, turn a tool off, and reopen a stuck chat.
+- [ ] `hat-and-alignment` - **Skipped by the operator (2026-12-26).** Was: guided HAT in a scratch instance: search for a tool mid-chat, restart and reopen, edit an agent's instructions, turn a tool off, and reopen a stuck chat.
 
 ---
 

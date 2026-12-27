@@ -249,4 +249,10 @@ No live calls. `core.py` not edited in this pass.
   - the re-sync sets the fingerprint before the history, which matters only if copying the messages raised;
   - the re-sync copies the chat even on models that never rebuild.
 - 2026-12-26: Legs 1 to 3 committed, with the final gate's fingerprint unchanged. The live run came before the review fixes, so those are proven offline only. The HAT runs the final code.
+- 2026-12-26: Draft PR #469 opened. The operator approved the HAT: a scratch copy, up to 40 requests and about $1 of API credit. They enter the key themselves.
+- 2026-12-26: The operator skipped the HAT after the scratch copy was opened and before any step: "I trust you were able to recreate and fix the issue". No model request was made. The scratch copy was stopped by its PID and removed, with its worktree.
+- 2026-12-26: Sortie landed on the unit and wire tests, the second live check, the gate and the review. What that leaves:
+  - The error was reproduced against the real API by the first live check's script and by the finished code on a stuck chat (400, then recovered). It was never reproduced by clicking through v1.7.1.
+  - Nobody has used the fix in the running app with a real model.
+  - Offline only: the review fixes, the Claude Plan route, connector chats, a time zone change, the web re-sync.
 - 2026-12-26: Gate re-check: still one cluster of decisions, and two legs plus the HAT. Status set to `ready`, as agreed with the operator if the check passed.
