@@ -8,7 +8,7 @@ from typing import Any
 
 import anthropic
 
-from the_one.llm import _image_wire, output_limits
+from the_one.llm import _anthropic_append, _image_wire, output_limits
 from the_one.llm._request_params import (
     _coerce_effort,
     _coerce_response_format,
@@ -284,6 +284,19 @@ class AnthropicProvider(LLMProvider):
         """
         return None
 
+    @property
+    def checks_prefix(self) -> bool:
+        return _anthropic_append.checks_prefix(self.model)
+
+    @property
+    def appends_changes(self) -> bool:
+        return _anthropic_append.appends_changes(self.model)
+
+    def _betas(self, features: list[str]) -> list[str]:
+        """The ``betas`` of a request using ``features``. A request's ``anthropic-beta`` header
+        replaces the client's default one, so a subclass with its own adds it here."""
+        return list(features)
+
     async def _resolve_max_context_tokens(self) -> None:
         # Catalog-sourced (M16 F05): replaces the prior no-op that assumed all
         # Claude models share 200k — false now that current models are natively
@@ -359,17 +372,31 @@ class AnthropicProvider(LLMProvider):
         system_prompt = ""
         api_messages = []
         sources = []
-        for m in messages:
+        # Sortie 38: only a model that runs the check gets replies back in their own order.
+        ordered_from = (
+            _anthropic_append.first_ordered_index(messages) if self.checks_prefix else len(messages)
+        )
+        for i, m in enumerate(messages):
             if m.role == Role.SYSTEM:
                 system_prompt = m.content
             else:
-                api_messages.append(self._to_api_message(m, thinking_active, images))
+                api_messages.append(
+                    self._to_api_message(m, thinking_active, images, ordered=i >= ordered_from)
+                )
+                if m.context_update and m.role == Role.USER and self.appends_changes:
+                    api_messages[-1] = _anthropic_append.with_update(
+                        api_messages[-1], m.context_update
+                    )
+                if m.tool_changes and self.appends_changes:
+                    # Taken off again once the messages that are left out have gone.
+                    api_messages[-1]["_changes"] = m.tool_changes
                 sources.append(m)
         if had_thinking:
             api_messages = _image_wire.drop_earlier_thinking(sources, api_messages)
         # Sortie 30 DD4 (squawk 0367): a stored reply with no text and no tool calls is never
         # sent, whatever the thinking setting. After the zip above, never before it.
         api_messages = [m for m in api_messages if not _image_wire.is_empty_assistant_api(m)]
+        entries = [(m, m.pop("_changes", None)) for m in api_messages]
 
         kwargs: dict[str, Any] = {
             "model": self.model,
@@ -429,6 +456,7 @@ class AnthropicProvider(LLMProvider):
             # models; on Opus 4.6 / Sonnet 4.6 it's already the default and
             # setting it explicitly is harmless.
             kwargs["thinking"] = {"type": "adaptive", "display": "summarized"}
+            _anthropic_append.add_binding(self, kwargs)
 
         # M16 F11 L02 (A4): stop / reasoning_effort / structured output from
         # config surface. Independent top-level params — compose alongside
@@ -452,6 +480,8 @@ class AnthropicProvider(LLMProvider):
                 )
         if output_config:
             kwargs["output_config"] = output_config
+        if any(changes for _, changes in entries):
+            _anthropic_append.add_tool_changes(self, kwargs, entries)
         return kwargs
 
     async def complete(
@@ -472,27 +502,31 @@ class AnthropicProvider(LLMProvider):
                 _NONSTREAMING_MAX,
                 MODEL_NONSTREAMING_TOKENS.get(self.model, _NONSTREAMING_MAX),
             )
-        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
-        had_images = _image_wire.has_image_blocks(kwargs["messages"])
+        attempt = _anthropic_append.Attempt(
+            self,
+            messages,
+            lambda: self._build_kwargs(messages, tools, max_tokens, enable_thinking),
+        )
 
         # Sortie 14 DD5: a bounded attempt loop. Each strip (thinking, a named
         # unexpected kwarg, the cache markers) removes its key and re-runs the whole
         # attempt; a strip fires only while its key is still in kwargs, so a repeat
         # failure naming an already-stripped key falls through to the re-raise.
+        # Sortie 38: a mismatch withholds the earlier thinking and rebuilds, once.
         while True:
             try:
-                response = await self.client.messages.create(**kwargs)
-                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
-                    _image_wire.mark_withheld(messages)
+                api = _anthropic_append.messages_api(self.client, attempt.kwargs)
+                response = await api.create(**attempt.kwargs)
+                attempt.succeeded()
                 break
             except anthropic.BadRequestError as exc:
-                if self._strip_for_bad_request(exc, kwargs):
+                if attempt.after_bad_request(exc):
                     continue
                 # tools.N -> tool-name mapping (DD6), else plain re-raise.
-                named = _name_offending_tool(exc, kwargs.get("tools"))
+                named = _name_offending_tool(exc, attempt.kwargs.get("tools"))
                 raise (named or exc) from exc
             except TypeError as exc:
-                if self._strip_for_type_error(exc, kwargs):
+                if attempt.after_type_error(exc):
                     continue
                 raise
 
@@ -519,28 +553,30 @@ class AnthropicProvider(LLMProvider):
         await self._resolve_max_context_tokens_if_needed()
         if max_tokens is None:
             max_tokens = await self._resolve_output_limit()
-        kwargs = self._build_kwargs(messages, tools, max_tokens, enable_thinking)
-        had_images = _image_wire.has_image_blocks(kwargs["messages"])
+        attempt = _anthropic_append.Attempt(
+            self,
+            messages,
+            lambda: self._build_kwargs(messages, tools, max_tokens, enable_thinking),
+        )
         yielded_any = False
         # Sortie 14 DD5: same bounded strip loop as complete(), gated by
         # yielded_any - once a chunk has been emitted a retry would duplicate
         # output, so the failure goes straight to the tools.N mapping / re-raise.
         while True:
             try:
-                async for chunk in self._stream_inner(kwargs):
+                async for chunk in self._stream_inner(attempt.kwargs):
                     yielded_any = True
                     yield chunk
-                if had_images and not _image_wire.has_image_blocks(kwargs["messages"]):
-                    _image_wire.mark_withheld(messages)
+                attempt.succeeded()
                 return
             except anthropic.BadRequestError as exc:
-                if not yielded_any and self._strip_for_bad_request(exc, kwargs):
+                if not yielded_any and attempt.after_bad_request(exc):
                     continue
-                named = _name_offending_tool(exc, kwargs.get("tools"))
+                named = _name_offending_tool(exc, attempt.kwargs.get("tools"))
                 raise (named or exc) from exc
             except TypeError as exc:
                 # A signature TypeError is raised at submission, before any delta.
-                if not yielded_any and self._strip_for_type_error(exc, kwargs):
+                if not yielded_any and attempt.after_type_error(exc):
                     continue
                 raise
 
@@ -569,6 +605,7 @@ class AnthropicProvider(LLMProvider):
             # Sortie 17 DD2: the model cannot think; remember it and retry without.
             _NO_THINKING_MODELS.add(self.model)
             kwargs.pop("thinking", None)
+            _anthropic_append.drop_binding(self, kwargs)  # it goes with thinking
             _strip_thinking_blocks(kwargs)
             logger.warning(
                 "anthropic: model %r does not support adaptive thinking; "
@@ -607,7 +644,8 @@ class AnthropicProvider(LLMProvider):
         # ``get_final_message``, not as streaming deltas. See module-level
         # BYTES_PER_TOKEN_ANTHROPIC docstring for the cycle-1 trade-off.
         acc = _StreamAccumulator(bytes_per_token=self.bytes_per_token)
-        async with self.client.messages.stream(**kwargs) as stream:
+        api = _anthropic_append.messages_api(self.client, kwargs)
+        async with api.stream(**kwargs) as stream:
             async for text in stream.text_stream:
                 yield StreamChunk(content=text, is_final=False)
                 if text:
@@ -675,7 +713,12 @@ class AnthropicProvider(LLMProvider):
         return {"type": "image", "source": source}
 
     def _to_api_message(
-        self, msg: Message, thinking_active: bool = False, images: dict | None = None
+        self,
+        msg: Message,
+        thinking_active: bool = False,
+        images: dict | None = None,
+        *,
+        ordered: bool = False,
     ) -> dict[str, Any]:
         if msg.role == Role.TOOL and msg.tool_result:
             # M11 F8 L2: ``ToolResult.__post_init__`` normalizes non-str
@@ -698,23 +741,21 @@ class AnthropicProvider(LLMProvider):
                     }
                 ],
             }
-        if msg.role == Role.ASSISTANT and (msg.tool_calls or (thinking_active and msg.thinking)):
-            content: list[dict[str, Any]] = []
-            # M16 F10 L04 (DD8): replay thinking (signatures intact) ONLY when
-            # thinking is active on THIS request; thinking must precede
-            # text/tool_use or Anthropic 400s the follow-up turn. When thinking
-            # is off, this loop is skipped → stored thinking is stripped,
-            # byte-identical to the pre-L03 projection.
-            if thinking_active:
-                for tb in msg.thinking:
-                    content.append(self._thinking_block_to_api(tb))
-            if msg.content:
-                content.append({"type": "text", "text": msg.content})
-            for tc in msg.tool_calls:
-                content.append(
-                    {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments}
-                )
-            return {"role": "assistant", "content": content}
+        # M16 F10 L04 (DD8): replay thinking (signatures intact) ONLY when thinking is
+        # active on THIS request. Sortie 38: and never once it has been withheld.
+        replay = bool(thinking_active and msg.thinking and not msg.thinking_withheld)
+        if msg.role == Role.ASSISTANT and (msg.tool_calls or replay):
+            thinking = [self._thinking_block_to_api(tb) for tb in msg.thinking] if replay else []
+            tool_uses = [
+                {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments}
+                for tc in msg.tool_calls
+            ]
+            if replay and ordered:
+                content = _anthropic_append.ordered_content(msg, thinking, tool_uses)
+                if content is not None:
+                    return {"role": "assistant", "content": content}
+            text = [{"type": "text", "text": msg.content}] if msg.content else []
+            return {"role": "assistant", "content": [*thinking, *text, *tool_uses]}
         # M11 F7 L4: project peer_name + channel_name as an inline prefix.
         # The helper handles all four absence variants; legacy back-compat
         # is preserved when both fields are None (byte-identical payload).

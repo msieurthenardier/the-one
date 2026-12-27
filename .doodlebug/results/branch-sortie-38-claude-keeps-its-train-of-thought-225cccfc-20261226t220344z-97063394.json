@@ -1,0 +1,104 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/38-claude-keeps-its-train-of-thought"
+  },
+  "run": {
+    "id": "20261226t220344z-97063394",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "tree": "bd69a1de0cef6def8e9ca9344826d094208d0824",
+  "target": "main",
+  "target_source": "config",
+  "base": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "created": "2026-12-26T22:03:44Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "5a5200bc062786e37cf8c61564c88d98969598f4d5578e83c7fed15e6f814174",
+      "counts": {
+        "cases": 1,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 1,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 0,
+        "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ids": [],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "0b70c88051f687b7545651557b8e417b6c147981",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": null,
+      "class": null,
+      "case": "tests.test_prefix_findings",
+      "file": null,
+      "expensive": null,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 0.0,
+      "tag": "broken_base",
+      "reason": "collection error: a new, uncommitted test file imported a name from the wrong module",
+      "verified": null,
+      "broken_by": null,
+      "new": null
+    }
+  ],
+  "state": {
+    "fingerprint": "0b70c88051f687b7545651557b8e417b6c147981",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "8f87c9ae4e6ba9524f78dbe64dcfa1d2cd4cff2969f74cd353d794512aef11ef",
+    "bytes": 64880,
+    "files": 13,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "0b70c88051f687b7545651557b8e417b6c147981",
+    "fill": "tiers-shares/1",
+    "manifest": "c663299caf24a08bfb08f24ea988df47dab831d7a5e29b1d06bff8f88c214b10",
+    "truncated": 7,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

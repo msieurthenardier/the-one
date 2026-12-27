@@ -35,6 +35,7 @@ from the_one.agent._context import (
     current_tool_call_id,  # noqa: F401  re-export for future consumers
     current_turn,
 )
+from the_one.agent.chat_prefix import adopt_history, resync_history
 from the_one.agent.factory import (
     AgentFactory,
     AgentNotFoundError,
@@ -2072,13 +2073,9 @@ async def _restore_session(session_id: str) -> RestoredSession:
     # Squawk 0353: a chat stored with an unanswered tool call heals on load.
     repair_unanswered_tool_calls(messages)
     if messages:
-        # Keep the freshly-built Agent's system message (reflects current
-        # agent_config); append only the non-system messages from the DB.
-        # Without this, the persisted-at-session-creation system prompt
-        # would clobber the freshly-built one and edits to the system
-        # prompt in Studio would never take effect.
-        non_system = [m for m in messages if m.role != Role.SYSTEM]
-        agent.messages = agent.messages[:1] + non_system
+        # The freshly built agent's system message, so that edits in Studio take effect,
+        # or (sortie 38) the chat's own record while no setting behind it has changed.
+        adopt_history(agent, messages)
     ui_events = messages_to_ui_events(messages)
 
     async with _sessions_lock:
@@ -2135,13 +2132,10 @@ async def _restore_session(session_id: str) -> RestoredSession:
     return RestoredSession(session, SESSION_STATUS_OK, db_session)
 
 
-async def _resync_session_from_db(session: Session) -> None:
-    """Re-sync a cached session whose stored row changed under it.
-
-    Called under the session lock at turn start. No baseline fingerprint
-    (None) or a missing row: no change. Equal fingerprint: no further work.
-    Otherwise replace the agent's non-system history, the UI history and the
-    title with the row's, keeping the agent's current system message.
+async def _resync_session_from_db(session: Session, *, rebuild: bool = True) -> None:
+    """Under the session lock, re-sync a cached session whose stored row changed: its
+    title, and its history if the messages did. ``rebuild`` (for a turn about to start)
+    first builds the agent afresh, to compare the row's chat record with it (sortie 38).
     """
     if session.db_fingerprint is None:
         return
@@ -2153,13 +2147,16 @@ async def _resync_session_from_db(session: Session) -> None:
     fp = _fingerprint(row.messages, row.title)
     if fp == session.db_fingerprint:
         return
+    if _fingerprint(row.messages, session.title) == session.db_fingerprint:  # a rename only
+        session.title, session.db_fingerprint = row.title, fp
+        return
     messages = decode_messages(row.messages)
     repair_unanswered_tool_calls(messages)  # squawk 0353
-    non_system = [m for m in messages if m.role != Role.SYSTEM]
-    session.agent.messages = session.agent.messages[:1] + non_system
     session.history = messages_to_ui_events(messages)
     session.title = row.title
     session.db_fingerprint = fp
+    resuming = session.id in mcp_oauth_flow._resuming
+    await resync_history(session, _get_factory, messages, rebuild=rebuild, resuming=resuming)
 
 
 async def _get_or_restore_session(session_id: str) -> RestoredSession:
@@ -2219,7 +2216,7 @@ class _RoutineTurnHost:
             return False
         async with hold_session_lock(session_id):
             with contextlib.suppress(Exception):
-                await _resync_session_from_db(session)
+                await _resync_session_from_db(session, rebuild=False)  # no turn starts
             await _append_marked_user_message(session, text, marks)
         return True
 

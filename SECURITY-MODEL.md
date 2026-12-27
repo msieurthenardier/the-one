@@ -1382,6 +1382,18 @@ An image an MCP tool returns (a browser screenshot, say) is untrusted input that
   sign-in branch, with fixed fields); a secret prompt layer is fixed when an
   Agent is built, so a newly granted key is substituted at once but only
   advertised to the model after the chat's next rebuild.
+  **Kept chat records (sortie 38).** On Claude models that take tool changes
+  mid-chat, a chat resends the system prompt and first tool list it started with.
+  Neither grants anything. Every call is dispatched against the built agent's live
+  tool registry (a tool that is not there cannot run, whatever the request listed,
+  and is withdrawn with a removal message), and every secret is substituted or
+  refused from the grants read at call time. A change to the granted secrets'
+  keys, names, descriptions or allowed tools starts the record afresh when the chat
+  is next adopted, so the advertised list follows. A web chat re-synced after a
+  connector turn gets a rebuilt agent and is compared then; where it cannot be
+  rebuilt (the rebuild fails or runs out of time, or a sign-in resume is in
+  progress) it keeps the other writer's record without comparing until it is next
+  rebuilt.
 - `.env` is gitignored.
 - No secrets land in any committed file (e.g. `.env.example`, which carries
   placeholders only).

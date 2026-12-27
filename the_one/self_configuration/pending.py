@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from the_one.agent.chat_prefix import built_from, read_sources, replace_prompt
 from the_one.agent.config import compose_system_prompt
 from the_one.agent.platform_prompt import (
     capabilities_from_registry,
@@ -35,7 +36,6 @@ from the_one.agent.prompt_layers import (
     load_secrets_block,
     time_tool_available,
 )
-from the_one.llm.base import Message
 from the_one.notes.tools import SAVE_NOTE_TOOL_NAME
 
 if TYPE_CHECKING:
@@ -100,9 +100,9 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
     persona + the agent's enabled rules (one indexed read).
 
     Mutates ``agent.system_prompt`` and replaces ``agent.messages[0]``
-    (always the system message — see ``Agent.__init__``/``reset``) with a
-    fresh ``Message.system(...)``; never touches the rest of ``agent.
-    messages`` (no history wipe). ``description`` is store-only — nothing
+    (always the system message — see ``Agent.__init__``/``reset``) through
+    ``chat_prefix.replace_prompt``; the history stays (on a model that keeps a
+    chat record the record starts afresh). ``description`` is store-only — nothing
     in the live conversation reflects it, so there is nothing to mutate for
     that field here.
 
@@ -137,6 +137,15 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
             tools_preloaded=bool(exposure and exposure.decided),
             visuals=getattr(agent, "rich_visuals", True),
         )
+        # Sortie 38: hashed before the prompt is built, as at a build.
+        try:
+            from the_one.db.connection import get_connection
+
+            sources = await read_sources(
+                await get_connection(), agent_name, getattr(agent, "llm", None)
+            )
+        except Exception:  # noqa: BLE001 - must never break the turn
+            sources = {}
         try:
             prompts = await build_system_prompts(
                 agent_name,
@@ -155,6 +164,8 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
                 agent_name,
                 exc_info=True,
             )
+            # What this composition lacks counts as unread, so the next adoption adds it.
+            unread: tuple[str, ...] = ("rules", "notes")
             # Sortie 10 DD8: try to keep the secrets layer; never raise from here.
             try:
                 from the_one.db.connection import get_connection
@@ -162,7 +173,9 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
                 secrets_block = await load_secrets_block(await get_connection(), agent_name)
             except Exception:  # noqa: BLE001 - the fallback must never raise
                 secrets_block = ""
+                unread = (*unread, "secrets")
             prompts = SystemPrompts(
+                unread=unread,
                 tool_capable=compose_system_prompt(
                     render_platform(caps), system_prompt, secrets=secrets_block
                 ),
@@ -171,7 +184,8 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
         composed = prompts.tool_capable
         agent.degraded_system_prompt = prompts.tool_free
         agent.system_prompt = composed
-        agent.messages[0] = Message.system(composed)
+        built_from(agent, prompts, sources)
+        replace_prompt(agent)
         logger.info(
             "self-configuration: applied pending system_prompt revision for agent %r",
             agent_name,

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 
 from the_one.agent._context import current_tool_call_id
 from the_one.agent._governor import govern_tool_content, governor_defaults
+from the_one.agent.chat_prefix import before_request
 from the_one.db.codec import truncate_for_event
 from the_one.llm.base import (
     ContentBlock,
@@ -230,6 +231,7 @@ class Agent:
         on_chunk: Callable[[str], Awaitable[None]] | None = None,
         on_usage: Callable[[TokenUsage], Awaitable[None]] | None = None,
         page: dict | None = None,
+        peer_name: str | None = None,
     ) -> AsyncIterator[Message]:
         """Process a user message through the agent loop.
 
@@ -251,9 +253,10 @@ class Agent:
         callback. Defaults to None.
 
         ``page``: M36 F3 L4 — optional ``{"line": str}`` stored on the appended user message.
+        ``peer_name``: sortie 38, a connector sender, on the message from its first request.
         """
         self.stopped_at_step_limit = False
-        self.messages.append(Message.user(user_input))
+        self.messages.append(Message.user(user_input, peer_name=peer_name))
         if page is not None:
             self.messages[-1].page = page
         # F5 L3: clear stale pause state at the start of a new step and
@@ -313,7 +316,7 @@ class Agent:
             # tool-free chat prompt (``degraded_system_prompt``). self.messages
             # is NOT mutated. The wire tools= stays None on this path.
             if supports_tools:
-                tool_schemas = self._compute_visible_schemas()
+                tool_schemas = before_request(self, self._compute_visible_schemas())
                 request_messages = self.messages
             else:
                 tool_schemas = []
