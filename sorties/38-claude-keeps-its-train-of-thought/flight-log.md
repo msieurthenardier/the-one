@@ -255,4 +255,6 @@ No live calls. `core.py` not edited in this pass.
   - The error was reproduced against the real API by the first live check's script and by the finished code on a stuck chat (400, then recovered). It was never reproduced by clicking through v1.7.1.
   - Nobody has used the fix in the running app with a real model.
   - Offline only: the review fixes, the Claude Plan route, connector chats, a time zone change, the web re-sync.
+- 2026-12-26: Debriefed and marked `completed`. Squawks 0563 and 0564 logged. The operator asked for the debrief, a patch bump, the merge and the release.
+- 2026-12-26: Release gate for v1.7.2: passed in both engines, fingerprint `4b85734a…f146` before and after. Only the release notes' wording changed after it (a sentence about turning off tools was wrong for the shell and Python tools).
 - 2026-12-26: Gate re-check: still one cluster of decisions, and two legs plus the HAT. Status set to `ready`, as agreed with the operator if the check passed.

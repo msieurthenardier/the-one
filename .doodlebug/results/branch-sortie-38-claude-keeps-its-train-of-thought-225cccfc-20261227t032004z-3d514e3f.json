@@ -1,0 +1,113 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/38-claude-keeps-its-train-of-thought"
+  },
+  "run": {
+    "id": "20261227t032004z-3d514e3f",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "aacced8a50afeb1d53d5560730f2578636ad5427",
+  "tree": "71f700967d24c7ddc63846b407d61c2623ea4c24",
+  "target": "main",
+  "target_source": "config",
+  "base": "98e6c2a5a2f2e5f0f3ca7d0418926efe45b72396",
+  "created": "2026-12-27T03:20:04Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "6fbf11f45a379a08ac1e163b418c633b04930ba79beb16cce93489e88e7116eb",
+      "counts": {
+        "cases": 15232,
+        "passed": 15215,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 573,
+        "hash": "a2e28637f697d89773a0b92c098fde8762739f11b2ad2241512d866c6582ec26",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 573,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "31092a30b49fd2dde8d95af33aa1701e00229777",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "31092a30b49fd2dde8d95af33aa1701e00229777",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "66cc51b18cc395273d6532a8f33eafa03449441a"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "tests/_prefix_api.py",
+      "the_one/agent/chat_prefix.py",
+      "the_one/agent/core.py",
+      "the_one/agent/factory.py",
+      "the_one/agent/prompt_layers.py",
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/gleepglorp/prompt.py",
+      "the_one/interfaces/web/api.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/llm/_anthropic_append.py",
+      "the_one/llm/_anthropic_tools.py",
+      "the_one/llm/_sdk_probe.py",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/anthropic_plan_provider.py",
+      "the_one/llm/anthropic_provider.py",
+      "the_one/llm/base.py",
+      "the_one/self_configuration/pending.py",
+      "tests/test_anthropic_append.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_chat_updates.py",
+      "tests/test_prefix_api.py",
+      "tests/test_prefix_findings.py",
+      "tests/test_prefix_other_providers.py",
+      "docs/releases/v1.7.2.md",
+      "SECURITY-MODEL.md",
+      "sorties/38-claude-keeps-its-train-of-thought/flight-log.md",
+      "sorties/38-claude-keeps-its-train-of-thought/flight.md",
+      "sorties/38-claude-keeps-its-train-of-thought/legs/01-replay-and-recover.md",
+      "sorties/38-claude-keeps-its-train-of-thought/legs/02-one-start-per-chat.md"
+    ],
+    "total": 33,
+    "unlisted": 2,
+    "withheld": 1
+  }
+}

@@ -1,6 +1,6 @@
 # Sortie: Claude keeps its train of thought
 
-**Status**: landed
+**Status**: completed
 
 ## Charter
 
