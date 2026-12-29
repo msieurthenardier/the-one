@@ -17,10 +17,13 @@ Completion rule (the SDK saves before it retries the original request, so
   ``auth_failed`` carries ``str(exc)``, or :data:`START_FAILED_DESCRIPTION` for a response;
   its ``error`` is ``access_denied`` for a cancelled sign-in, else ``start_failed``.
 
-Exactly once: :func:`_schedule_resume` checks the paused state, claims the session id in a
-module-level set and creates the task with no await in between; the task's done-callback
-releases the id. Two flows for the same session finishing together (two tabs) cannot both
-resume.
+Exactly once: :func:`_schedule_resume` checks the paused state, claims the pause (the agent's
+deferred-calls list, compared by identity) under the session id and creates the task with no
+await in between; the task's done-callback releases its own claim. Two flows for the same
+session finishing together (two tabs) cannot both resume; a second pause can be claimed while
+the first resume is still finishing. The resume is a turn (sortie 40, ``_resume``): registered
+in flight at once, it takes the chat's lock. With nothing to resume and the chat idle, the
+chat is told the wait was overtaken.
 
 Superseded flows: flows are tracked per (chat session id, source id). A resolved flow
 always reports and resumes (claimed), then cancels the other in-flight flows for its key.
@@ -46,8 +49,8 @@ from typing import Any
 
 import httpx2
 
-from the_one.interfaces.web._subagents_wake import wake_recheck
 from the_one.mcp.oauth.errors import SignInCancelled
+from the_one.sessions import is_session_busy
 
 logger = logging.getLogger(__name__)
 
@@ -71,25 +74,47 @@ class _Flow:
 # key -> in-flight flows, oldest first; key -> number of flows that resolved.
 _flows: dict[_FlowKey, list[_Flow]] = {}
 _resolved_count: dict[_FlowKey, int] = {}
-# Session ids with a resume scheduled and not yet finished.
-_resuming: set[str] = set()
+# Session id -> the deferred-calls list claimed by a resume not yet finished. The wake
+# scheduler holds this same object: never rebind it.
+_resuming: dict[str, list] = {}
 
 
 def _schedule_resume(chat_session_id: str, session: Any) -> None:
     """Resume the paused turn once: check, claim and schedule with no await between."""
+    from the_one.interfaces.web import _resume
     from the_one.interfaces.web import app as web_app
 
     agent = session.agent
-    if agent is None or agent._deferred_tool_calls is None:
+    if agent is None:
         return
-    if chat_session_id in _resuming:
+    deferred = agent._deferred_tool_calls
+    if deferred is None:
+        # Overtaken while it waited. A running turn sends its own ``done``.
+        if not is_session_busy(chat_session_id):
+            frame = _resume.wait_ended_frame(chat_session_id)
+            _track(web_app, asyncio.create_task(web_app._send_to_session(session, frame)))
         return
-    _resuming.add(chat_session_id)
-    task = asyncio.create_task(web_app._resume_paused_session(session))
+    if _resuming.get(chat_session_id) is deferred:
+        return
+    _resuming[chat_session_id] = deferred
+    task = asyncio.create_task(_resume.run_resume(session, deferred))
+
+    def release(done: asyncio.Task) -> None:
+        if _resuming.get(chat_session_id) is deferred:
+            del _resuming[chat_session_id]
+        if done.cancelled():  # also a task stopped before its first step
+            _resume.drop_wait(session, deferred)
+
+    # Before the registration: its callback wakes sub-agents, which skip a claimed chat.
+    task.add_done_callback(release)
+    _track(web_app, task)
+    web_app._register_turn_task(session, task)
+
+
+def _track(web_app: Any, task: asyncio.Task) -> None:
+    """Keep ``task`` where the shutdown drain finds it."""
     web_app._inflight_resume_tasks.add(task)
     task.add_done_callback(web_app._inflight_resume_tasks.discard)
-    task.add_done_callback(lambda _t: _resuming.discard(chat_session_id))
-    task.add_done_callback(lambda _t: wake_recheck(chat_session_id))  # M41 F3: look again
 
 
 async def _send(chat_session_id: str, frame: dict[str, Any]) -> Any:

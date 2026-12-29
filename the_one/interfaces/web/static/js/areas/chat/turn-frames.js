@@ -86,7 +86,41 @@
     //   - a held message: stays held until the last `done`, then goes out as before;
     //   - session-list refresh, refreshAfterTurn / rejoinForUpdate: wait for the last `done`.
     // `cancelled` and `system` (error) end the whole hold and are unchanged.
+    //
+    // Sortie 40 DD2: `wait_ended` ends a sign-in wait this chat moved past. No reply is built.
+    // Its line is drawn after a pending re-join (which redraws the log), and a held message is
+    // then sent by that re-join's reply; with no re-join pending both happen here.
+    function onWaitEnded() {
+      var sid = chatState.boundId();
+      state.pendingPageBubble = null;
+      state.pendingCutOff = null;
+      ctx.transcript.dropModelLoading();
+      ctx.turnWork.onWaitEnded();
+      ctx.proposalCards.turnEnded();
+      ctx.fillReceipts.turnEnded();
+      if (!sid) return;
+      var queued = !!state.refreshAfterTurn[sid];
+      var joining = !!(state.updateRejoin && state.updateRejoin.id === sid) || state.refreshAfterJoin === sid;
+      delete state.inFlightSessions[sid];
+      delete state.ownTurn[sid];
+      ctx.send.updateStopControl();
+      ctx.applyComposerState();
+      ctx.sessionFlow.refreshSessionList();
+      if (queued || joining) {
+        state.waitEnded = sid;
+        delete state.refreshAfterTurn[sid];
+        if (queued) ctx.sessionFlow.rejoinForUpdate(sid);
+        return;
+      }
+      ctx.transcript.addWaitEndedNotice();
+      ctx.send.sendHeld(sid);
+    }
+
     function onDone(data) {
+      if (data.wait_ended) {
+        onWaitEnded();
+        return;
+      }
       state.pendingPageBubble = null;
       ctx.transcript.dropModelLoading();
       // End of agent step: the reply lands now (only from "working"), before a held
@@ -235,6 +269,15 @@
         // reply so the notice sits directly under it. Broadcast-only; a re-join replays it.
         state.pendingCutOff = data;
       }
+      else if (data.type === 'turn_resumed') {
+        // Sortie 40 DD2: a paused turn carries on. Like a routine turn: busy here whoever
+        // started it (ownTurn is never written), Stop works and sends are held.
+        if (data.session_id !== chatState.boundId()) return;
+        state.inFlightSessions[data.session_id] = true;
+        ctx.send.updateStopControl();
+        ctx.applyComposerState();
+        ctx.turnWork.begin();
+      }
       else if (data.type === 'done') onDone(data);
       else if (data.type === 'cancelled') {
         // F7 L04: cancel — mirror the FULL done reset (binding per design review).
@@ -244,6 +287,8 @@
         state.pendingCutOff = null;
         ctx.transcript.dropModelLoading();
         ctx.turnWork.onCancelled();
+        // Sortie 40 DD5: a Stop ends a sign-in wait, so its card goes too.
+        if (ctx.signIn) ctx.signIn.clearLoginRequiredButton({});
         var cancelledActive = chatState.activeId();
         // B9: "Stopped." after the sealed reply, then "Queued message discarded." when a held
         // message went with it: the Stop click recorded one, or one is still held here (a Stop

@@ -1,0 +1,109 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t160051z-5c29d26d",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "tree": "b9b21fc83aa3d2266e024f7798611fab13a05398",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T16:00:51Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "d9d18e9c6258ffa03197dc6b714a54ce0649bc406aeb12d87b082b0cc3c1f3ac",
+      "counts": {
+        "cases": 385,
+        "passed": 385,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 16,
+        "hash": "1ba6132f444306624170dc4bb20cc96ef1d946cb3ae3ece93947ddd4e268a6bf",
+        "ids": [
+          "tests/browser/test_flow_chat_build_failed.py",
+          "tests/browser/test_flow_chat_composer_library.py",
+          "tests/browser/test_flow_chat_proposals.py",
+          "tests/browser/test_flow_chat_session_state.py",
+          "tests/browser/test_flow_chat_start_reconnect.py",
+          "tests/browser/test_flow_chat_widgets.py",
+          "tests/browser/test_flow_chats_subagent_view.py",
+          "tests/browser/test_flow_chats_subagents_dock.py",
+          "tests/browser/test_flow_context_overlay_thresholds.py",
+          "tests/browser/test_flow_hash_routing.py",
+          "tests/browser/test_flow_studio_mcp_editor_create.py",
+          "tests/browser/test_flow_studio_mcp_editor_status.py",
+          "tests/browser/test_oauth_modal_flow.py",
+          "tests/browser/test_router_items.py",
+          "tests/browser/test_ui_editor_contract.py",
+          "tests/browser/test_ui_page_header_contract.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "d88151e6364f5aaa1056ebcb8f135f3cfec11cfe",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "d88151e6364f5aaa1056ebcb8f135f3cfec11cfe",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "043799915db9802c772dade2945fa75ce19acd18"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_ws_storage_edge_shim_visibility.py",
+      "docs/ui-testid-registry.md",
+      "sorties/40-chats-carry-on-after-a-sign-in/flight-log.md",
+      "sorties/40-chats-carry-on-after-a-sign-in/flight.md"
+    ],
+    "total": 27,
+    "unlisted": 3,
+    "withheld": 1
+  }
+}

@@ -482,6 +482,17 @@
       scrollToBottomIfPinned();
     }
 
+    // Sortie 40 DD2: a sign-in finished for a wait the chat had already moved past.
+    function addWaitEndedNotice() {
+      messagesEl.appendChild(App.ui.notice({
+        tone: 'muted',
+        body: 'The sign-in worked, but this chat moved on while it waited, so the paused step ' +
+          'was not run. Send a message to continue.',
+        testid: 'chat-wait-ended'
+      }).el);
+      scrollToBottomIfPinned();
+    }
+
     function addDiscardedNotice(n) {
       messagesEl.appendChild(App.ui.notice({
         tone: 'muted',
@@ -650,6 +661,7 @@
       addAgentError: addAgentError,
       addStoppedNotice: addStoppedNotice,
       addDiscardedNotice: addDiscardedNotice,
+      addWaitEndedNotice: addWaitEndedNotice,
       addStepLimitNotice: addStepLimitNotice,
       addCutOffNotice: addCutOffNotice,
       setContinueEnabled: setContinueEnabled,

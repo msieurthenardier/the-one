@@ -69,6 +69,9 @@ def chat_repo(conn):
 class StubAgent:
     """Minimal Agent stub for WebSocket-layer testing."""
 
+    max_iterations = 20
+    stopped_at_step_limit = False
+
     def __init__(
         self,
         step_messages: list[Message] | None = None,

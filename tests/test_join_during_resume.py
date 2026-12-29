@@ -1,7 +1,7 @@
 """A join while a sign-in resume runs keeps the cached session (squawk 0568).
 
-The resume takes no chat lock and is not in ``_session_inflight``, so ``_restore_session`` has
-to look at ``mcp_oauth_flow._resuming`` or it swaps the agent under the running resume.
+Since sortie 40 the resume is a registered turn under the chat's lock, so ``_restore_session``
+sees it as any turn; before that it had to look at ``mcp_oauth_flow._resuming``.
 """
 
 from __future__ import annotations

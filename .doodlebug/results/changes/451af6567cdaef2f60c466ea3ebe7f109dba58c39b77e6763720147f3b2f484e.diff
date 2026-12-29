@@ -1,0 +1,911 @@
+diff --git a/the_one/db/_read_state.py b/the_one/db/_read_state.py
+index 6cc9b58b..92b24c09 100644
+--- a/the_one/db/_read_state.py
++++ b/the_one/db/_read_state.py
+@@ -109,7 +109,9 @@ def make_turn_end_hook(get_conn: ConnGetter) -> Callable[[str], Awaitable[None]]
+ 
+ 
+ async def record_resume(get_conn: ConnGetter, session: object) -> None:
+-    """Record the reply an MCP sign-in resume finished (it runs outside ``track_turn``).
++    """Record the reply an MCP sign-in resume finished. The resume holds the chat's lock through
++    ``track_turn(record_reply=False)`` and records here, so that a resume that pauses again
++    records nothing.
+ 
+     Never raises (a failed record must not read as a failed resume), except ``CancelledError``.
+     """
+diff --git a/the_one/db/codec.py b/the_one/db/codec.py
+index 25317d69..c24a5a4d 100644
+--- a/the_one/db/codec.py
++++ b/the_one/db/codec.py
+@@ -22,7 +22,7 @@ from the_one.llm.base import (
+ 
+ # M08 F6 L02: shared projection-time truncation for tool_result.content.
+ # Applied at every consumer that surfaces tool content to a client (live
+-# WS broadcast in app._broadcast_one + app._process_and_broadcast, HTTP API
++# WS broadcast in _resume.broadcast_one + app._process_and_broadcast, HTTP API
+ # result_messages, replay via messages_to_ui_events). DB persistence stays
+ # full-fidelity — encode_messages / decode_messages do NOT truncate.
+ MAX_TOOL_RESULT_INLINE_CONTENT = 4000
+@@ -511,7 +511,7 @@ def messages_to_ui_events(
+     ``parent_message_id`` is derived structurally from the index of
+     the most recent preceding ``Role.ASSISTANT`` message with
+     ``tool_calls`` — matching the projection rule on the live
+-    broadcast side (``app.py: _broadcast_one`` +
++    broadcast side (``_resume.py: broadcast_one`` +
+     ``_process_and_broadcast``). The frontend (L03) groups events by
+     ``parent_message_id`` into per-turn trace shells.
+ 
+diff --git a/the_one/interfaces/web/_resume.py b/the_one/interfaces/web/_resume.py
+new file mode 100644
+index 00000000..20807452
+--- /dev/null
++++ b/the_one/interfaces/web/_resume.py
+@@ -0,0 +1,200 @@
++"""The sign-in resume as a turn (sortie 40).
++
++``mcp_oauth_flow._schedule_resume`` claims the pause and spawns :func:`run_resume`, registered
++like any turn. It takes the chat's lock, checks that the wait was not overtaken, and drives
++``app._resume_paused_session``; a Stop, on it or on a chat that only waits, ends the wait here.
++Also here, because ``app.py`` is at its size ceiling: the resume's frames
++(:func:`broadcast_one`) and its settle (:func:`settle`).
++
++``app`` names are reached through the module at call time (``app`` imports this module, and
++tests patch those names).
++"""
++
++from __future__ import annotations
++
++import asyncio
++import contextlib
++import logging
++import time
++import weakref
++from typing import Any
++
++from the_one.interfaces.web import mcp_oauth_flow
++from the_one.interfaces.web._cut_off import send_cut_off, send_step_limit
++from the_one.llm._stop_reason import mark_step_limit, turn_cut_off
++from the_one.llm.base import (
++    OPERATOR_VISIBILITY,
++    Message,
++    Role,
++    tag_post_step_visibility,
++)
++from the_one.self_configuration import pending as _self_configuration_pending
++from the_one.sessions import hold_session_lock, track_turn
++
++logger = logging.getLogger(__name__)
++
++# Resume tasks whose ``done`` went out: a cancel from then on has nothing to answer.
++_answered: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
++
++
++def _app() -> Any:
++    from the_one.interfaces.web import app as web_app
++
++    return web_app
++
++
++def wait_ended_frame(session_id: str) -> dict[str, Any]:
++    """The ``done`` of an overtaken wait. It names its chat so that a window that is
++    re-joining it (and drops every unnamed frame) still takes it."""
++    return {"type": "done", "wait_ended": True, "session_id": session_id}
++
++
++def card_is_due(session: Any) -> bool:
++    """A new subscriber gets the **Sign in** card only for a pause no resume has claimed."""
++    deferred = session.agent._deferred_tool_calls
++    return deferred is not None and mcp_oauth_flow._resuming.get(session.id) is not deferred
++
++
++def _turn_start(messages: list[Message]) -> int:
++    """The index of the assistant message that made the deferred calls (else the end)."""
++    index = _app()._find_parent_assistant_index(messages)
++    return index if index >= 0 else len(messages)
++
++
++def drop_wait(session: Any, claimed: list) -> None:
++    """Forget the pause ``claimed`` names: no deferral, no unanswered call. In memory only.
++
++    A no-op when the agent has moved on (a later turn owns its history then).
++    """
++    agent = session.agent
++    if getattr(agent, "_deferred_tool_calls", None) is not claimed:
++        return
++    close_pause(session)
++
++
++def close_pause(session: Any) -> None:
++    """Drop any deferral, answer the calls left open and tag a connector chat's. In memory."""
++    app = _app()
++    agent = session.agent
++    start = _turn_start(agent.messages)
++    agent._deferred_tool_calls = None
++    app.repair_unanswered_tool_calls(agent.messages)
++    if session.platform is not None:
++        tag_post_step_visibility(agent.messages, start)
++
++
++async def _resync(session: Any) -> bool:
++    """Re-sync from the stored row; True when another writer had changed the messages."""
++    before = getattr(session, "history", None)
++    try:
++        await _app()._resync_session_from_db(session, rebuild=False)
++    except Exception:
++        logger.warning("re-sync of session %s failed; proceeding", session.id, exc_info=True)
++    return getattr(session, "history", None) is not before
++
++
++async def run_resume(session: Any, claimed: list) -> None:
++    """One resume turn, under the chat's lock. Stop cancels this task."""
++    app = _app()
++    me = asyncio.current_task()
++    app._started_tasks.add(me)
++    try:
++        async with track_turn(session.id, record_reply=False):
++            app._running_tasks.add(me)
++            session.last_activity = time.monotonic()
++            await _run_locked(session, claimed)
++    except asyncio.CancelledError:
++        # Cancelled while waiting on the lock. A running task has answered for itself.
++        if me not in app._running_tasks:
++            drop_wait(session, claimed)
++            token = app._cancel_tokens.get(session.id)
++            if not (token is not None and token["running"]):
++                await app._notify_cancelled_once(session)
++        raise
++    finally:
++        app._started_tasks.discard(me)
++        app._running_tasks.discard(me)
++
++
++async def _run_locked(session: Any, claimed: list) -> None:
++    app = _app()
++    synced = False
++    try:
++        if session.agent._deferred_tool_calls is claimed:
++            overtaken = await _resync(session)
++        else:
++            overtaken = True
++        synced = True
++        if overtaken or session.agent._deferred_tool_calls is not claimed:
++            await _wait_ended(session, claimed)
++            return
++        await app._send_to_session(session, {"type": "turn_resumed", "session_id": session.id})
++        # ``/reset`` or a REST message may have cleared the pause while that was sent.
++        if session.agent._deferred_tool_calls is claimed:
++            await app._resume_paused_session(session)
++        else:
++            await app._send_to_session(session, {"type": "done"})
++    except asyncio.CancelledError:
++        if asyncio.current_task() not in _answered:
++            await _stopped(session, synced)
++        raise
++    except Exception:
++        logger.exception("Resume failed for session %s", session.id)
++        await app._send_to_session(session, {"type": "done"})
++
++
++async def _wait_ended(session: Any, claimed: list) -> None:
++    """The wait was overtaken: the paused call is not run."""
++    app = _app()
++    if session.agent._deferred_tool_calls is claimed:
++        session.agent._deferred_tool_calls = None
++    # A newer pause shows its own card, and another turn sends its own ``done``.
++    if session.agent._deferred_tool_calls is not None:
++        return
++    others = app._session_inflight.get(session.id, set()) - {asyncio.current_task()}
++    if not others:
++        await app._send_to_session(session, wait_ended_frame(session.id))
++
++
++async def _stopped(session: Any, synced: bool) -> None:
++    """Stop, under the lock: end the wait, keep finished work, save, say ``cancelled``."""
++    app = _app()
++    # Never save over messages another writer stored while the chat waited.
++    if not synced:
++        await _resync(session)
++    with contextlib.suppress(Exception):
++        close_pause(session)
++    with contextlib.suppress(Exception):
++        await app._save_session_to_db(session)
++    await app._notify_cancelled_once(session)
++
++
++async def stop_chat(session: Any) -> None:
++    """The ``cancel`` action: cancel the chat's turns, else end a sign-in wait."""
++    app = _app()
++    if await app._cancel_session_tasks(session.id, session):
++        return
++    if getattr(session.agent, "_deferred_tool_calls", None) is None:
++        return
++    close_pause(session)  # at once, so a sign-in finishing now finds nothing to resume
++    task = asyncio.create_task(_save_stopped(session))
++    app._inflight_resume_tasks.add(task)
++    task.add_done_callback(app._inflight_resume_tasks.discard)
++
++
++async def _save_stopped(session: Any) -> None:
++    """Store a stopped wait, off the receive loop: a connector turn may hold the lock."""
++    app = _app()
++    async with hold_session_lock(session.id):
++        if not await _resync(session):
++            await app._save_session_to_db(session)
++    await app._send_to_session(session, {"type": "cancelled"})
++
++
++async def broadcast_one(session: Any, msg: Message) -> None:
++    """Send one message a resume yielded as its WebSocket event(s).
++
++    For the sign-in pause result, ``auth_required`` goes INSTEAD of ``tool_result``, and the
++    caller sends no ``done``. A connector chat's frames carry the visibility that is stored.
++    """
++    app = _app()
+diff --git a/the_one/interfaces/web/_subagents_wake.py b/the_one/interfaces/web/_subagents_wake.py
+index 661f1c65..d8bf8d6c 100644
+--- a/the_one/interfaces/web/_subagents_wake.py
++++ b/the_one/interfaces/web/_subagents_wake.py
+@@ -23,7 +23,7 @@ import asyncio
+ import contextvars
+ import itertools
+ import logging
+-from collections.abc import Awaitable, Callable, Coroutine
++from collections.abc import Awaitable, Callable, Container, Coroutine
+ from contextvars import ContextVar
+ from dataclasses import dataclass, field
+ from datetime import datetime, timezone
+@@ -143,7 +143,7 @@ class WakeScheduler:
+         *,
+         is_session_busy: Callable[[str], bool],
+         sessions: dict[str, Any],
+-        resuming: set[str],
++        resuming: Container[str],
+         get_or_restore: Callable[[str], Awaitable[Any]],
+         spawn: Callable[[Any, dict[str, Any]], Any],
+         read_rows: Callable[[str, list[str]], Awaitable[list[dict[str, Any]]]] = _read_rows,
+@@ -460,7 +460,7 @@ def install(
+     *,
+     is_session_busy: Callable[[str], bool],
+     sessions: dict[str, Any],
+-    resuming: set[str],
++    resuming: Container[str],
+     get_or_restore: Callable[[str], Awaitable[Any]],
+     spawn: Callable[[Any, dict[str, Any]], Any],
+ ) -> WakeScheduler:
+@@ -497,8 +497,8 @@ async def uninstall() -> None:
+ 
+ 
+ def wake_recheck(session_id: str) -> None:
+-    """A turn task or a sign-in resume ended: the scheduler looks at the chat again. A no-op
+-    with no scheduler; the two done-callbacks in ``app.py`` and ``mcp_oauth_flow.py`` call it."""
++    """A turn task (a sign-in resume is one) ended: the scheduler looks at the chat again. A
++    no-op with no scheduler; ``app._register_turn_task``'s done-callback calls it."""
+     scheduler = _scheduler
+     if scheduler is not None:
+         scheduler.turn_ended(session_id)
+diff --git a/the_one/interfaces/web/app.py b/the_one/interfaces/web/app.py
+index 711de49f..a33c8f15 100644
+--- a/the_one/interfaces/web/app.py
++++ b/the_one/interfaces/web/app.py
+@@ -82,7 +82,7 @@ from the_one.db.repositories import (
+ from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
+ from the_one.encryption import get_encryptor
+ from the_one.interfaces.web import _catalog_refresh as catalog_refresh
+-from the_one.interfaces.web import _subagents_wake, mcp_oauth_flow
++from the_one.interfaces.web import _resume, _subagents_wake, mcp_oauth_flow
+ from the_one.interfaces.web import _subagents_wiring as subagents_wiring
+ from the_one.interfaces.web._cut_off import send_cut_off, send_step_limit
+ from the_one.interfaces.web._sessions_push import _SessionsPushListener
+@@ -997,10 +997,8 @@ async def _notify_cancelled_once(session: Session) -> None:
+         await _send_to_session(session, {"type": "cancelled"})
+ 
+ 
+-# F5 L3: tasks driving ``_resume_paused_session`` after the OAuth-callback
+-# route resolves a paused agent. Tracked separately from ``_inflight_tasks``
+-# so the lifespan teardown can drain both in one pass; the OAuth-callback
+-# route adds tasks here via ``asyncio.create_task``.
++# F5 L3: sign-in flows, resume turns (also in ``_inflight_tasks``: a sign-in can finish while
++# shutdown drains that set) and the save of a stopped wait.
+ _inflight_resume_tasks: set[asyncio.Task] = set()
+ 
+ # M25 F4 L2 (DD1): per-id reservations for the WS `start_session` action.
+@@ -1611,8 +1609,8 @@ async def _reap_web_sessions_once() -> list[str]:
+         for sid, session in list(_sessions.items()):
+             if subscribers_for(sid):
+                 continue  # open chat tab — never reap
+-            if is_session_processing(sid):
+-                continue  # mid-turn tool call — belt-and-suspenders
++            if is_session_busy(sid):
++                continue  # mid-turn, or a turn (a sign-in resume too) spawned for it
+             if (now - session.last_activity) <= ttl:
+                 continue  # not idle yet
+             evicted.append((sid, session.agent))
+@@ -1957,11 +1955,6 @@ async def _create_session(
+     return session
+ 
+ 
+-def _turn_running(session_id: str) -> bool:
+-    """A turn holds the lock or is registered in flight, or a sign-in resume is running."""
+-    return is_session_busy(session_id) or session_id in mcp_oauth_flow._resuming
+-
+-
+ async def _restore_session(session_id: str) -> RestoredSession:
+     """Load a session from DB and (re)build the Agent from CURRENT config.
+ 
+@@ -2006,10 +1999,9 @@ async def _restore_session(session_id: str) -> RestoredSession:
+     # `_session_inflight` but does not hold the lock yet (spawned, not yet
+     # scheduled) — e.g. a `start_session` first turn — so a brand-new
+     # session is never rebuilt from its empty DB snapshot mid-turn.
+-    #
+-    # Squawk 0568: a sign-in resume takes neither, so `_resuming` counts too.
++    # A sign-in resume is registered the same way (`_resume.run_resume`).
+     cached = _sessions.get(session_id)
+-    if cached is not None and _turn_running(session_id):
++    if cached is not None and is_session_busy(session_id):
+         cached.last_activity = time.monotonic()  # F05 L01: touch on restore
+         return RestoredSession(cached, SESSION_STATUS_OK, db_session)
+ 
+@@ -2089,7 +2081,7 @@ async def _restore_session(session_id: str) -> RestoredSession:
+         # may have been spawned meanwhile; swapping the agent now would replace the
+         # one the turn is writing to, and its save would persist a bare system prompt.
+         racing = _sessions.get(session_id)
+-        if racing is not None and _turn_running(session_id):
++        if racing is not None and is_session_busy(session_id):
+             racing.last_activity = time.monotonic()
+             return RestoredSession(racing, SESSION_STATUS_OK, db_session)
+         if session_id in _sessions:
+@@ -2168,7 +2160,7 @@ async def _get_or_restore_session(session_id: str) -> RestoredSession:
+     Every join rebinds the cached Session's `.agent` to the current config, so
+     edits to the agent config (system_prompt, model, tools) and agent deletions
+     propagate at the next join. The one exception lives in _restore_session: while
+-    a turn is running or registered in flight, or a sign-in resume runs, the cached
++    a turn (a sign-in resume is one) is running or registered in flight, the cached
+     Session is returned as is (rebuilding mid-turn would replace live history with a
+     stale DB snapshot) and the rebind happens at the next join after the turn ends.
+     """
+@@ -2513,7 +2505,7 @@ def _parent_message_id_for(session: "Session", msg_index: int) -> str:
+ def _find_parent_assistant_index(messages: list[Message]) -> int:
+     """Walk backwards to find the index of the most recent Role.ASSISTANT message with tool_calls.
+ 
+-    F5 L02: used by ``_broadcast_one`` (resume path) and
++    F5 L02: used by ``_resume.broadcast_one`` (resume path) and
+     ``_send_pause_snapshot_if_needed`` to derive the
+     ``parent_message_id`` for a tool message when the caller hasn't
+     pre-computed one. Returns -1 if no assistant message with
+@@ -2529,7 +2521,7 @@ def _find_parent_assistant_index(messages: list[Message]) -> int:
+ def _auth_required_event_from_metadata(meta: dict[str, Any]) -> dict[str, Any]:
+     """Build the ``auth_required`` WebSocket event payload from ``ToolResult.metadata``.
+ 
+-    Used by ``_broadcast_one`` (lazy-path step + resume) and the
++    Used by ``_resume.broadcast_one`` (resume path) and the
+     WebSocket reconnect snapshot. Field set must match L2's
+     ``redirect_handler`` payload in
+     ``the_one/mcp/oauth/handlers.py`` — they share the UI consumer.
+diff --git a/the_one/interfaces/web/mcp_oauth_flow.py b/the_one/interfaces/web/mcp_oauth_flow.py
+index 6461c6ec..48dc2259 100644
+--- a/the_one/interfaces/web/mcp_oauth_flow.py
++++ b/the_one/interfaces/web/mcp_oauth_flow.py
+@@ -17,10 +17,13 @@ Completion rule (the SDK saves before it retries the original request, so
+   ``auth_failed`` carries ``str(exc)``, or :data:`START_FAILED_DESCRIPTION` for a response;
+   its ``error`` is ``access_denied`` for a cancelled sign-in, else ``start_failed``.
+ 
+-Exactly once: :func:`_schedule_resume` checks the paused state, claims the session id in a
+-module-level set and creates the task with no await in between; the task's done-callback
+-releases the id. Two flows for the same session finishing together (two tabs) cannot both
+-resume.
++Exactly once: :func:`_schedule_resume` checks the paused state, claims the pause (the agent's
++deferred-calls list, compared by identity) under the session id and creates the task with no
++await in between; the task's done-callback releases its own claim. Two flows for the same
++session finishing together (two tabs) cannot both resume; a second pause can be claimed while
++the first resume is still finishing. The resume is a turn (sortie 40, ``_resume``): registered
++in flight at once, it takes the chat's lock. With nothing to resume and the chat idle, the
++chat is told the wait was overtaken.
+ 
+ Superseded flows: flows are tracked per (chat session id, source id). A resolved flow
+ always reports and resumes (claimed), then cancels the other in-flight flows for its key.
+@@ -46,8 +49,8 @@ from typing import Any
+ 
+ import httpx2
+ 
+-from the_one.interfaces.web._subagents_wake import wake_recheck
+ from the_one.mcp.oauth.errors import SignInCancelled
++from the_one.sessions import is_session_busy
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -71,25 +74,47 @@ class _Flow:
+ # key -> in-flight flows, oldest first; key -> number of flows that resolved.
+ _flows: dict[_FlowKey, list[_Flow]] = {}
+ _resolved_count: dict[_FlowKey, int] = {}
+-# Session ids with a resume scheduled and not yet finished.
+-_resuming: set[str] = set()
++# Session id -> the deferred-calls list claimed by a resume not yet finished. The wake
++# scheduler holds this same object: never rebind it.
++_resuming: dict[str, list] = {}
+ 
+ 
+ def _schedule_resume(chat_session_id: str, session: Any) -> None:
+     """Resume the paused turn once: check, claim and schedule with no await between."""
++    from the_one.interfaces.web import _resume
+     from the_one.interfaces.web import app as web_app
+ 
+     agent = session.agent
+-    if agent is None or agent._deferred_tool_calls is None:
++    if agent is None:
+         return
+-    if chat_session_id in _resuming:
++    deferred = agent._deferred_tool_calls
++    if deferred is None:
++        # Overtaken while it waited. A running turn sends its own ``done``.
++        if not is_session_busy(chat_session_id):
++            frame = _resume.wait_ended_frame(chat_session_id)
++            _track(web_app, asyncio.create_task(web_app._send_to_session(session, frame)))
+         return
+-    _resuming.add(chat_session_id)
+-    task = asyncio.create_task(web_app._resume_paused_session(session))
++    if _resuming.get(chat_session_id) is deferred:
++        return
++    _resuming[chat_session_id] = deferred
++    task = asyncio.create_task(_resume.run_resume(session, deferred))
++
++    def release(done: asyncio.Task) -> None:
++        if _resuming.get(chat_session_id) is deferred:
++            del _resuming[chat_session_id]
++        if done.cancelled():  # also a task stopped before its first step
++            _resume.drop_wait(session, deferred)
++
++    # Before the registration: its callback wakes sub-agents, which skip a claimed chat.
++    task.add_done_callback(release)
++    _track(web_app, task)
++    web_app._register_turn_task(session, task)
++
++
++def _track(web_app: Any, task: asyncio.Task) -> None:
++    """Keep ``task`` where the shutdown drain finds it."""
+     web_app._inflight_resume_tasks.add(task)
+     task.add_done_callback(web_app._inflight_resume_tasks.discard)
+-    task.add_done_callback(lambda _t: _resuming.discard(chat_session_id))
+-    task.add_done_callback(lambda _t: wake_recheck(chat_session_id))  # M41 F3: look again
+ 
+ 
+ async def _send(chat_session_id: str, frame: dict[str, Any]) -> Any:
+diff --git a/tests/test_resume_is_a_turn.py b/tests/test_resume_is_a_turn.py
+new file mode 100644
+index 00000000..bd896a4d
+--- /dev/null
++++ b/tests/test_resume_is_a_turn.py
+@@ -0,0 +1,238 @@
++"""A sign-in resume runs as a turn (sortie 40 leg 1).
++
++Everything goes through the real ``_schedule_resume``, ``track_turn``, ``Agent``, database and
++subscriber registry. The gates below only hold a real call at a point where Stop or another
++message arrives. A connector turn is stood in for by what ``dispatch_inbound`` does to a chat:
++take its lock with ``track_turn`` and rewrite the stored row.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import time
++from types import SimpleNamespace
++from typing import Any
++from unittest.mock import AsyncMock
++
++import pytest
++from conftest import FakeLLM, StubTool
++
++from tests._schema_template import connect_template_db
++from the_one.agent.core import Agent
++from the_one.db.codec import decode_messages, encode_messages
++from the_one.db.repositories import ChatSessionRepository
++from the_one.interfaces.web import _resume, mcp_oauth_flow
++from the_one.interfaces.web import app as web_app
++from the_one.llm.base import OPERATOR_VISIBILITY, Message, Role, ToolCall
++from the_one.mcp.errors import MCPAuthRequired
++from the_one.sessions import (
++    add_subscriber,
++    is_session_busy,
++    is_session_processing,
++    remove_subscriber,
++    session_locks,
++    track_turn,
++)
++from the_one.tools.base import ToolRegistry
++
++SID = "s-resume-turn"
++SEND = "send_to_platform_channel"
++
++
++class Gate:
++    """Holds the first caller of :meth:`pass_` once armed."""
++
++    def __init__(self) -> None:
++        self.armed = False
++        self.reached = asyncio.Event()
++        self.release = asyncio.Event()
++
++    async def pass_(self) -> None:
++        if self.armed:
++            self.armed = False
++            self.reached.set()
++            await self.release.wait()
++
++    async def wait(self) -> None:
++        await asyncio.wait_for(self.reached.wait(), 5)
++
++
++class _SignInTool(StubTool):
++    """Refuses with "sign in" until the sign-in is done."""
++
++    signed_in = False
++
++    async def execute(self, **kwargs):
++        self.calls.append(kwargs)
++        if not self.signed_in:
++            raise MCPAuthRequired("src1")
++        return "signed-in result"
++
++
++class _OtherTool(StubTool):
++    gate: Gate
++    refuses = False
++
++    async def execute(self, **kwargs):
++        self.calls.append(kwargs)
++        await self.gate.pass_()
++        if self.refuses:
++            raise MCPAuthRequired("src2")
++        return "[platform-send-ok] sent" if self.name == SEND else "second result"
++
++
++class _LLM(FakeLLM):
++    def __init__(self, rig) -> None:
++        super().__init__([])
++        self.rig = rig
++
++    async def complete(self, *args, **kwargs):
++        await self.rig.llm_gate.pass_()
++        if self.rig.llm_error:
++            raise RuntimeError("model is down")
++        self.responses = self.rig.replies
++        return await super().complete(*args, **kwargs)
++
++
++class _Socket:
++    def __init__(self, rig) -> None:
++        self.rig = rig
++
++    async def send_json(self, frame: dict[str, Any]) -> None:
++        self.rig.frames.append(frame)
++        self.rig.log.append(frame["type"])
++        if self.rig.on_frame is not None:
++            await self.rig.on_frame(frame)
++
++
++@pytest.fixture
++async def rig(tmp_path, monkeypatch):
++    conn = await connect_template_db(tmp_path / "resume.db")
++    state = SimpleNamespace(
++        repo=ChatSessionRepository(conn),
++        llm_gate=Gate(),
++        tool_gate=Gate(),
++        model_gate=Gate(),
++        save_gate=Gate(),
++        llm_error=False,
++        on_frame=None,
++        frames=[],
++        log=[],
++        replies=[],
++        builds=[],
++    )
++    connect = _SignInTool(name="connect")
++    other = _OtherTool(name="other")
++    send = _OtherTool(name=SEND)
++    other.gate = send.gate = state.tool_gate
++    state.connect, state.other, state.send = connect, other, send
++
++    async def create(name="alpha"):
++        tools = ToolRegistry()
++        for tool in (connect, other, send):
++            tools.register(tool)
++        agent = Agent(llm=_LLM(state), tools=tools, system_prompt="sys")
++        state.builds.append(agent)
++        return agent
++
++    async def chat_repo():
++        return state.repo
++
++    async def load_model(session) -> None:
++        await state.model_gate.pass_()
++
++    real_save = web_app._save_session_to_db
++
++    async def save(session) -> None:
++        await state.save_gate.pass_()
++        await real_save(session)
++        state.log.append("saved")
++
++    monkeypatch.setattr(web_app, "_sessions", {})
++    monkeypatch.setattr(web_app, "_chat_repo", chat_repo)
++    monkeypatch.setattr(web_app, "_get_factory", lambda: SimpleNamespace(create=create))
++    monkeypatch.setattr(web_app, "get_connection", AsyncMock(return_value=conn))
++    monkeypatch.setattr(web_app, "_ensure_ollama_model_loaded", load_model)
++    monkeypatch.setattr(web_app, "_save_session_to_db", save)
++    socket = _Socket(state)
++    add_subscriber(SID, socket)
++    session_locks.pop(SID, None)
++    yield state
++    for gate in (state.llm_gate, state.tool_gate, state.model_gate, state.save_gate):
++        gate.armed = False
++        gate.release.set()
++    await _finished()
++    remove_subscriber(SID, socket)
++    session_locks.pop(SID, None)
++    await conn.close()
++
++
++async def _finished() -> None:
++    """Every turn, resume and stop-save spawned for the chat has ended."""
++
++    async def drain():
++        while True:
++            tasks = [t for t in web_app._inflight_resume_tasks | web_app._inflight_tasks]
++            if not tasks:
++                return
++            await asyncio.wait(tasks)
++            await asyncio.sleep(0)
++
++    await asyncio.wait_for(drain(), 5)
++
++
++def _calls(*names: str) -> Message:
++    return Message.assistant(
++        "", tool_calls=[ToolCall(id=f"tc-{n}", name=n, arguments={}) for n in names]
++    )
++
++
++async def _paused(rig, *names: str, platform: str | None = None):
++    """A stored chat paused for a sign-in that has just been completed."""
++    session = await web_app._create_session("alpha", session_id=SID)
++    session.platform = platform
++    rig.replies[:] = [_calls(*(names or ("connect",))), Message.assistant("all done")]
++    await web_app._process_and_broadcast(session, "go")
++    assert session.agent._deferred_tool_calls is not None
++    rig.connect.signed_in = True
++    rig.frames.clear()
++    rig.log.clear()
++    return session
++
++
++def _sign_in_done(session) -> None:
++    mcp_oauth_flow._schedule_resume(SID, session)
++
++
++def _of(rig, type_: str) -> list[dict[str, Any]]:
++    return [f for f in rig.frames if f["type"] == type_]
++
++
++async def _stored(rig) -> list[Message]:
++    return decode_messages((await rig.repo.get(SID)).messages)
++
++
++def _assert_one_result_per_call_in_order(messages: list[Message]) -> None:
++    """Every assistant tool call is followed at once by exactly its results, in call order."""
++    for i, msg in enumerate(messages):
++        if msg.role == Role.ASSISTANT and msg.tool_calls:
++            ids = [tc.id for tc in msg.tool_calls]
++            got = [m.tool_result.tool_call_id for m in messages[i + 1 : i + 1 + len(ids)]]
++            assert got == ids
++    results = [m.tool_result.tool_call_id for m in messages if m.role == Role.TOOL]
++    assert len(results) == len(set(results))
++
++
++async def _other_writer(rig, text: str, hold: Gate | None = None) -> None:
++    """What a connector turn does to the chat: lock, then rewrite the stored row."""
++    async with track_turn(SID, record_reply=False):
++        if hold is not None:
++            await hold.pass_()
++        row = await rig.repo.get(SID)
++        messages = decode_messages(row.messages)
++        messages += [Message.user(text, peer_name="peer"), Message.assistant("to the peer")]
++        await rig.repo.update(row.model_copy(update={"messages": encode_messages(messages)}))
++
++
++# ── AC1, AC12: the claim and the registration ────────────────────────────
++
+diff --git a/sorties/40-chats-carry-on-after-a-sign-in/flight-log.md b/sorties/40-chats-carry-on-after-a-sign-in/flight-log.md
+new file mode 100644
+index 00000000..bcd1bdfc
+--- /dev/null
++++ b/sorties/40-chats-carry-on-after-a-sign-in/flight-log.md
+@@ -0,0 +1,19 @@
++# Flight Log: Chats carry on after a sign-in
++
++**Sortie**: [flight.md](flight.md)
++
++## Leg Progress
++
++## Decisions
++
++### Flight Director Notes
++- 2026-12-29: planned from the five neighbours in squawk 0568 and squawk 0565. One outcome and one cluster of decisions (how a resume counts as a turn), so a sortie. No active mission or sortie overlaps.
++- 2026-12-29: the operator agreed the charter and asked for the work to be taken through to v1.7.4. That is taken as approval for the design, the merge and the release. A new product choice still goes to the operator.
++- 2026-12-29, Architect (Opus), cycle 1: approve with changes. All three high and all seven medium issues taken, and the low ones. Main changes: the wait is kept only for joins, not routines or REST; Stop ends a wait; the overtaken-wait line rides on `done`, so a re-join cannot wipe it; claims are compared by identity.
++- Flight Director's own decision from M4: Stop on a chat that only waits ends the wait. Today it is shown and does nothing. The charter's constraint on sending a message was imprecise and is corrected; the operator is told.
++- No second Architect cycle: the changes are the reviewer's own fixes or follow from them, and the Developer checks the design against the code before building.
++- Two legs and one cluster of decisions: still a sortie. Both legs are high risk.
++
++## Deviations
++
++## Anomalies
+diff --git a/sorties/40-chats-carry-on-after-a-sign-in/flight.md b/sorties/40-chats-carry-on-after-a-sign-in/flight.md
+new file mode 100644
+index 00000000..3021ff04
+--- /dev/null
++++ b/sorties/40-chats-carry-on-after-a-sign-in/flight.md
+@@ -0,0 +1,72 @@
++# Sortie: Chats carry on after a sign-in
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++When a chat stops to ask for a sign-in, it always picks up where it left off, and it behaves like any other running chat while it does.
++
++### Why Now
++Fixing squawk 0568 (v1.7.4) turned up more ways for a sign-in to go wrong. The worst is that reloading the chat before the sign-in is finished means it never carries on. Sortie 05 recorded that edge and left it.
++
++### Success Criteria
++- [ ] A chat waiting for a sign-in can be reloaded, switched away from or opened in a second window. The Sign in card is still there, and the chat carries on once the sign-in is done.
++- [ ] While it carries on, the chat shows as working wherever it is open, and Stop works. The Sign in card does not come back unless another sign-in is needed.
++- [ ] A message that arrives while it carries on, from the operator or from Discord or Telegram, waits its turn. Nothing is lost or put out of order.
++- [ ] In Discord and Telegram chats, the first result after a sign-in is marked as seen only by the operator (squawk 0565).
++
++### Constraints
++- A message that reaches the server instead of a sign-in still abandons the wait. (Corrected after the design review: the window that started the turn holds a typed message until the turn ends, today and after this. A reloaded window sends it at once.)
++- Chats without a sign-in behave as they do now.
++- No prompt or tool text changes, so no eval run.
++
++### Out of Scope
++- A waiting sign-in after the **app** restarts. The wait lives in memory; keeping it means storing it.
++
++The operator agreed this charter on 2026-12-29 and asked for it to be taken through to the v1.7.4 release, with squawk 0568.
++
++---
++
++## Pre-Flight
++
++### Objective
++Run the resume as an ordinary turn (same lock, same register, same settle order, same frames), and keep a paused chat's agent when the chat is opened again.
++
++### Open Questions
++- [x] Does this need the frozen `agent/core.py`? No.
++- [x] Can the pause move to a rebuilt agent, so that settings edits apply at once? Not chosen (DD3).
++- [x] Do resumed turns leave sub-agents running, as web turns do? No, unchanged (DD1).
++- [x] A mockup? No. Every surface exists; one new sentence is in DD2.
++- [x] A HAT leg? No. The operator asked for it to go straight to release.
++
++### Design Decisions
++
++**DD1. The resume is a turn.** `_schedule_resume` keeps its claim (check, claim and schedule with no await between) and registers the task with `_register_turn_task`, so it is in `_session_inflight`. The task runs a new wrapper, `run_resume(session)`, in a new module `interfaces/web/_resume.py`, which takes the chat's lock through `track_turn(session.id, record_reply=False)` and then calls `_resume_paused_session`.
++- What this gives, with no other change: Stop finds the task; a web message, a routine, a sub-agent wake or a connector turn waits for the lock; a join keeps the cached session and reports `is_processing: true`; the Chats list shows it busy; deleting the chat cancels it.
++- The idle reaper checks only the lock today. It checks `is_session_busy` from now on, and a resume that starts touches `last_activity`.
++- The task also stays in `_inflight_resume_tasks`, because shutdown drains `_inflight_tasks` first and a sign-in can finish during that drain.
++- `_turn_running` (squawk 0568) goes away: `is_session_busy` now covers the resume. Its three tests pass unchanged in leg 1.
++- `_resuming` stays as the once-only claim. It becomes a dict from the session id to the deferred-calls list that was claimed. It must stay the same object, because the wake scheduler holds it. **The claim is compared by identity everywhere:** `_schedule_resume` refuses only when the claimed list is the agent's current one, so a second pause can be claimed while the first resume is still finishing; the done-callback removes only its own entry. The second, duplicate `wake_recheck` callback goes.
++- `record_resume` keeps recording the reply inside `_resume_paused_session`, so `track_turn` is told not to. A resume that pauses again records nothing, as today.
++- No sub-agent hold: a resumed turn still stops its sub-agents when it ends (Mission 41). Changing that means running continuations here too. Recorded, not fixed.
++- `_resume_paused_session` stays in `app.py`, where the guards and many tests find it. New helpers go in `_resume.py`: `app.py` is 4114 of 4115 lines and its ceiling is not raised.
++
++**DD2. What the wrapper does under the lock.**
++1. If the agent's deferred list is not the claimed one, the wait was overtaken: go to "A wait that was overtaken".
++2. Re-sync from the stored row. If another writer changed the chat's **messages** during the wait (a Discord or Telegram message), the wait was overtaken: take the stored history and drop the deferral. Running the call now would put its result after later messages, which providers refuse. A rename alone does not end the wait. A re-sync that cannot read the row is logged and the resume goes on, as a turn does.
++3. Send a new frame, `{"type": "turn_resumed", "session_id": ...}`, then run the resume. The browser treats it like the `user` frame of a routine turn: `inFlightSessions` set (never `ownTurn`), Stop shown, sends held, work group `working`.
++4. The wrapper guarantees that `done`, `cancelled` or `auth_required` follows, also when `/reset` or a REST message clears the deferral in the gap.
++- `auth_resolved` cannot carry this, because it is sent before the claim and also when no resume follows.
++
++**A wait that was overtaken** ends with one frame, `{"type": "done", "wait_ended": true}`. The browser ends the turn as for any `done` (a held message is sent) and draws this line, after the pending re-join if there is one, because a re-join redraws the log:
++> The sign-in worked, but this chat moved on while it waited, so the paused step was not run. Send a message to continue.
++
++- A plain `system` frame cannot do this: it discards held messages, and the re-join that follows wipes the line.
++- `_schedule_resume` sends the same frame when there is nothing to resume and the chat is not busy: a reloaded window already re-joined after a Discord message, or a finished web message took over. While another turn runs it sends nothing, because that turn sends its own `done`.
++
++**DD3. Opening a paused chat keeps its agent.** `_restore_session` gets an argument, `keep_wait` (default false), passed as true only by the WebSocket `join` and the `start_session` lookup. With it there is a second reason to keep the cached session, after the busy check: the agent waits for a sign-in, and the stored row's messages are the ones this session last saved (`db_fingerprint`, ignoring a rename; no fingerprint means rebuild). It then takes the row's title, agent name, platform and metadata, rebuilds `history` from the agent's messages without the sign-in placeholder, and touches `last_activity`. If the row's messages differ, the wait was overtaken and the join rebuilds as today.
++- Routines, REST and proposals do not keep the wait: their message abandons it anyway, and a routine that pauses every night in one chat would otherwise never see its agent's edits.
++- The check under `_sessions_lock` after the factory await: if the cached session waits on a deferred list that is not the one seen at the first check, a turn ran and paused during the await, so the cached session is kept.
++- The placeholder is left out because the resume removes it and adds the real result. Keeping it would show two results for one call until the next join.
++- Consequence: settings edits reach a paused chat on the first join after the wait ends. The resume, or a web message that ends the wait, still runs with the settings the turn began with. This is the existing rule for a running turn. A provider or agent that has become unusable shows when the resume fails, not on the join.
+diff --git a/sorties/40-chats-carry-on-after-a-sign-in/legs/01-the-resume-is-a-turn.md b/sorties/40-chats-carry-on-after-a-sign-in/legs/01-the-resume-is-a-turn.md
+new file mode 100644
+index 00000000..249315ac
+--- /dev/null
++++ b/sorties/40-chats-carry-on-after-a-sign-in/legs/01-the-resume-is-a-turn.md
+@@ -0,0 +1,43 @@
++# Leg: the-resume-is-a-turn
++
++**Status**: in-flight
++**Flight**: [Chats carry on after a sign-in](../flight.md)
++
++## Objective
++A chat that carries on after a sign-in runs under the chat's lock as an ordinary turn: it shows as working, Stop ends it, other messages wait, and it settles in the ordinary order.
++
++## Context
++Flight DD1, DD2, DD4 and DD5 are the design. `_spawn_message_processing`, `_locked_message_processing` and the end of `_process_and_broadcast` are the pattern to follow. Risk: high (turn lifecycle). The Developer checks this design against the code first and stops only for a high-severity finding.
++
++## Acceptance Criteria
++- [ ] AC1: The resume task is in `_session_inflight` from the moment it is scheduled and holds the chat's lock while it runs. Two sign-ins that finish together start one resume. A second pause can be claimed while the first resume is still finishing.
++- [ ] AC2: A web message sent during the resume starts after it, and the stored history has one result per call, in order. The same holds for a connector turn.
++- [ ] AC3: Stop sends exactly one `cancelled` in each case: task not started, waiting for the lock, before `resume_after_auth`, during it, during the save, and on a chat that only waits. Afterwards `_deferred_tool_calls is None`, no call is unanswered, finished work is kept, and a join shows no card.
++- [ ] AC4: An overtaken wait never runs the paused call. With the chat idle it sends one `done` with `wait_ended`; with another turn running it sends nothing. Cases: a connector turn before the sign-in finishes, a connector turn that holds the lock when it finishes, and a web message. The later messages are kept and the next message works.
++- [ ] AC5: A rename during the wait does not end it.
++- [ ] AC6: After `turn_resumed`, `done`, `cancelled` or `auth_required` always follows: on a failure, and when `/reset` lands in the gap.
++- [ ] AC7: In the browser, after `turn_resumed` the chat shows Stop and the working group, a typed message is held and sent after `done`, and a window that joins during the resume shows the same.
++- [ ] AC8: In the browser, `wait_ended` draws the DD2 line, it is still there after the re-join that a connector turn causes, and a held message is sent, not discarded.
++- [ ] AC9: The Sign in card is not replayed for a claimed pause (a join while the model loads), and is replayed for a new pause in the same resume.
++- [ ] AC10: In a connector chat, every message the resume adds is stored with the right visibility: the first result is operator-only, and a deferred `send_to_platform_channel` that succeeds is not. The live frames carry the same value (squawk 0565).
++- [ ] AC11: The settle order is DD5's. The save lands before `done`. `_broadcast_one` sends `thinking`.
++- [ ] AC12: `_turn_running` is gone and squawk 0568's three tests pass (their docstring is updated). The reaper skips a resume that is scheduled but has no lock yet.
++- [ ] AC13: The documents in the flight's "Contracts that change on purpose" are true for this leg, `_subagents_wake.py`'s annotation and `record_resume`'s docstring included.
++
++## Verification Steps
++- Unit tests go through the real `_schedule_resume`, `track_turn`, `Agent` and database (`tests/test_join_during_resume.py` has the rig). Stubs only where a stub proves something the real parts cannot.
++- Browser tests through a real server and the stub sign-in service; `tests/browser/test_flow_chat_start_flow.py` and `tests/test_mcp_oauth_chat_sign_in_completion.py` show the two halves. The stub connector gives the connector turn.
++- Each new test is seen to fail once.
++- `make gate` closes the leg.
++
++## Edge Cases
++- The resume waits for a connector turn that holds the lock: the re-sync comes after the lock is taken, never before.
++- The save at the pause failed: the fingerprint and the row are both old and equal, so the wait goes on.
++- `/reset`, a delete or an eviction during the wait or the resume.
++- A message already queued on the server when a resume pauses again: it runs and abandons the second wait, as for any turn.
++
++## Files Affected
++- `the_one/interfaces/web/_resume.py` (new), `app.py` (ceiling 4115, not raised), `mcp_oauth_flow.py`, `_subagents_wake.py`, `the_one/db/_read_state.py` (docstring)
++- `static/js/areas/chat/turn-frames.js`, `socket.js`, and `sign-in.js` if needed
++- `the_one/agents.md`, squawk 0565
++- Tests: a new unit file and a new browser file, plus the existing tests whose contract changes
+diff --git a/sorties/40-chats-carry-on-after-a-sign-in/legs/02-the-wait-survives-a-join.md b/sorties/40-chats-carry-on-after-a-sign-in/legs/02-the-wait-survives-a-join.md
+new file mode 100644
+index 00000000..8f8e5d3c
+--- /dev/null
++++ b/sorties/40-chats-carry-on-after-a-sign-in/legs/02-the-wait-survives-a-join.md
+@@ -0,0 +1,38 @@
++# Leg: the-wait-survives-a-join
++
++**Status**: ready
++**Flight**: [Chats carry on after a sign-in](../flight.md)
++
++## Objective
++Opening a chat that waits for a sign-in, from any window and any number of times, keeps its place, shows the Sign in card, and lets it carry on.
++
++## Context
++Flight DD3 and DD6. It builds on leg 1: the resume holds the lock and re-syncs first. Risk: high (it changes what a join keeps).
++
++## Acceptance Criteria
++- [ ] AC1: After a join while the chat waits, `_deferred_tool_calls`, the remaining steps and the loaded tools are the same objects, the new window gets the Sign in card, and the finished sign-in resumes the chat with nothing lost.
++- [ ] AC2: The same with two windows. Both show the resumed work.
++- [ ] AC3: The joined history shows the chat as it did before this leg, thinking included, except that the sign-in placeholder is not shown as a result. After the resume, no window shows two results for one call.
++- [ ] AC4: If another writer changed the chat's messages during the wait, the join rebuilds from the stored row and shows no Sign in card; a sign-in that finishes later draws leg 1's `wait_ended` line. A rename of the chat or its agent keeps the wait and shows the new name.
++- [ ] AC4b: Only the WebSocket `join` and the `start_session` lookup keep the wait. A routine, a REST message and a proposal rebuild the agent as today.
++- [ ] AC5: A turn that starts and pauses while a join awaits the factory keeps its agent.
++- [ ] AC6: After the wait ends, by a resume or a new message, the next join rebuilds the agent, so settings edits apply.
++- [ ] AC7: The reaper keeps a paused chat with no window open for 24 hours, then closes it. Other chats keep their limit.
++- [ ] AC8: A paused chat deleted while it waits is gone, and a sign-in that finishes later does nothing.
++- [ ] AC9: In the browser: reload while waiting, sign in, and the reply arrives. The same after a chat switch.
++- [ ] AC10: The documents are true.
++
++## Verification Steps
++- `tests/test_join_during_resume.py::test_a_resume_that_starts_while_the_join_builds_keeps_its_agent` needs a new setup: a join of a paused chat no longer calls the factory. A changed stored row still does. Keep what it proves.
++- Unit and browser as in leg 1. Each new test is seen to fail once.
++- `make gate` closes the leg.
++
++## Edge Cases
++- The provider or agent became unusable during the wait: the join shows the chat; the resume fails with its sentence and `done`.
++- A sign-in that fails or is cancelled leaves the wait in place, and a join still shows the card.
++- A routine's chat that paused, opened later by the operator.
++
++## Files Affected
++- `the_one/interfaces/web/app.py` (`_restore_session`, the reaper), `_resume.py`
++- `the_one/agents.md`
++- The leg 1 test files

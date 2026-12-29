@@ -195,7 +195,7 @@ async def test_a_step_limit_turn_sends_no_cut_off(sink) -> None:
     assert "cut_off" not in _types(sink)
 
 
-async def test_resume_settle_sends_cut_off_before_done_without_visibility(sink) -> None:
+async def test_resume_settle_sends_cut_off_before_done_with_the_stored_visibility(sink) -> None:
     auth = AuthRequiredStubTool(name="tool_b", auth_required_calls=1)
     agent = _agent([_call(1, "tool_b"), _cut("after login")], 5, auth)
     _install_auth_required_executor(agent, {"tool_b": auth})
@@ -208,7 +208,13 @@ async def test_resume_settle_sends_cut_off_before_done_without_visibility(sink) 
     types = _types(sink)
     assert types.index("cut_off") == types.index("done") - 1
     (frame,) = _frames(sink)
-    assert frame == {"type": "cut_off", "reason": "max_tokens", "output_tokens": 16384}
+    # Sortie 40 DD5: the resume tags before it sends, as an ordinary turn does.
+    assert frame == {
+        "type": "cut_off",
+        "reason": "max_tokens",
+        "output_tokens": 16384,
+        "visibility": "operator",
+    }
 
 
 async def test_re_paused_resume_sends_no_cut_off(sink) -> None:

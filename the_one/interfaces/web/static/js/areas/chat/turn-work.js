@@ -17,6 +17,7 @@
 //
 // Exposes (all but create are called by other chat modules; names in the flight log):
 //   begin, onText, onThinking, onToolCall, onToolResult, onDone, onCancelled, onSystemEnd,
+//   onWaitEnded,
 //   onStepLimit, onAuthRequired, onAuthResolved, onUserEvent, stopClicked, dropEmpty,
 //   hideForLoading, groupEl, isOpen, replay, reset.
 (function () {
@@ -390,6 +391,21 @@
       open = null;
     }
 
+    // Sortie 40 DD2: a sign-in wait that was overtaken. The text from before the pause stays
+    // narration (no reply bubble); the group closes.
+    function onWaitEnded() {
+      var g = open;
+      if (!g) return;
+      fold(g);
+      if (g.h.isEmpty()) {
+        removeGroup(g);
+      } else {
+        renderLatest(g);
+        setGroupState(g, 'done');
+      }
+      open = null;
+    }
+
     function onSystemEnd() {
       var g = open;
       if (!g) return;
@@ -605,6 +621,7 @@
       onDone: onDone,
       onCancelled: onCancelled,
       onSystemEnd: onSystemEnd,
+      onWaitEnded: onWaitEnded,
       onStepLimit: onStepLimit,
       onAuthRequired: onAuthRequired,
       onAuthResolved: onAuthResolved,

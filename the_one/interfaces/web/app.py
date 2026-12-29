@@ -82,7 +82,7 @@ from the_one.db.repositories import (
 from the_one.embeddings import schedule_warm_up as _schedule_embedding_warm_up
 from the_one.encryption import get_encryptor
 from the_one.interfaces.web import _catalog_refresh as catalog_refresh
-from the_one.interfaces.web import _subagents_wake, mcp_oauth_flow
+from the_one.interfaces.web import _resume, _subagents_wake, mcp_oauth_flow
 from the_one.interfaces.web import _subagents_wiring as subagents_wiring
 from the_one.interfaces.web._cut_off import send_cut_off, send_step_limit
 from the_one.interfaces.web._sessions_push import _SessionsPushListener
@@ -997,10 +997,8 @@ async def _notify_cancelled_once(session: Session) -> None:
         await _send_to_session(session, {"type": "cancelled"})
 
 
-# F5 L3: tasks driving ``_resume_paused_session`` after the OAuth-callback
-# route resolves a paused agent. Tracked separately from ``_inflight_tasks``
-# so the lifespan teardown can drain both in one pass; the OAuth-callback
-# route adds tasks here via ``asyncio.create_task``.
+# F5 L3: sign-in flows, resume turns (also in ``_inflight_tasks``: a sign-in can finish while
+# shutdown drains that set) and the save of a stopped wait.
 _inflight_resume_tasks: set[asyncio.Task] = set()
 
 # M25 F4 L2 (DD1): per-id reservations for the WS `start_session` action.
@@ -1611,8 +1609,8 @@ async def _reap_web_sessions_once() -> list[str]:
         for sid, session in list(_sessions.items()):
             if subscribers_for(sid):
                 continue  # open chat tab — never reap
-            if is_session_processing(sid):
-                continue  # mid-turn tool call — belt-and-suspenders
+            if is_session_busy(sid):
+                continue  # mid-turn, or a turn (a sign-in resume too) spawned for it
             if (now - session.last_activity) <= ttl:
                 continue  # not idle yet
             evicted.append((sid, session.agent))
@@ -1957,11 +1955,6 @@ async def _create_session(
     return session
 
 
-def _turn_running(session_id: str) -> bool:
-    """A turn holds the lock or is registered in flight, or a sign-in resume is running."""
-    return is_session_busy(session_id) or session_id in mcp_oauth_flow._resuming
-
-
 async def _restore_session(session_id: str) -> RestoredSession:
     """Load a session from DB and (re)build the Agent from CURRENT config.
 
@@ -2006,10 +1999,9 @@ async def _restore_session(session_id: str) -> RestoredSession:
     # `_session_inflight` but does not hold the lock yet (spawned, not yet
     # scheduled) — e.g. a `start_session` first turn — so a brand-new
     # session is never rebuilt from its empty DB snapshot mid-turn.
-    #
-    # Squawk 0568: a sign-in resume takes neither, so `_resuming` counts too.
+    # A sign-in resume is registered the same way (`_resume.run_resume`).
     cached = _sessions.get(session_id)
-    if cached is not None and _turn_running(session_id):
+    if cached is not None and is_session_busy(session_id):
         cached.last_activity = time.monotonic()  # F05 L01: touch on restore
         return RestoredSession(cached, SESSION_STATUS_OK, db_session)
 
@@ -2089,7 +2081,7 @@ async def _restore_session(session_id: str) -> RestoredSession:
         # may have been spawned meanwhile; swapping the agent now would replace the
         # one the turn is writing to, and its save would persist a bare system prompt.
         racing = _sessions.get(session_id)
-        if racing is not None and _turn_running(session_id):
+        if racing is not None and is_session_busy(session_id):
             racing.last_activity = time.monotonic()
             return RestoredSession(racing, SESSION_STATUS_OK, db_session)
         if session_id in _sessions:
@@ -2168,7 +2160,7 @@ async def _get_or_restore_session(session_id: str) -> RestoredSession:
     Every join rebinds the cached Session's `.agent` to the current config, so
     edits to the agent config (system_prompt, model, tools) and agent deletions
     propagate at the next join. The one exception lives in _restore_session: while
-    a turn is running or registered in flight, or a sign-in resume runs, the cached
+    a turn (a sign-in resume is one) is running or registered in flight, the cached
     Session is returned as is (rebuilding mid-turn would replace live history with a
     stale DB snapshot) and the rebind happens at the next join after the turn ends.
     """
@@ -2513,7 +2505,7 @@ def _parent_message_id_for(session: "Session", msg_index: int) -> str:
 def _find_parent_assistant_index(messages: list[Message]) -> int:
     """Walk backwards to find the index of the most recent Role.ASSISTANT message with tool_calls.
 
-    F5 L02: used by ``_broadcast_one`` (resume path) and
+    F5 L02: used by ``_resume.broadcast_one`` (resume path) and
     ``_send_pause_snapshot_if_needed`` to derive the
     ``parent_message_id`` for a tool message when the caller hasn't
     pre-computed one. Returns -1 if no assistant message with
@@ -2529,7 +2521,7 @@ def _find_parent_assistant_index(messages: list[Message]) -> int:
 def _auth_required_event_from_metadata(meta: dict[str, Any]) -> dict[str, Any]:
     """Build the ``auth_required`` WebSocket event payload from ``ToolResult.metadata``.
 
-    Used by ``_broadcast_one`` (lazy-path step + resume) and the
+    Used by ``_resume.broadcast_one`` (resume path) and the
     WebSocket reconnect snapshot. Field set must match L2's
     ``redirect_handler`` payload in
     ``the_one/mcp/oauth/handlers.py`` — they share the UI consumer.
@@ -2562,94 +2554,6 @@ def _is_auth_required_pause(msg: Message) -> bool:
         and msg.tool_result.metadata
         and msg.tool_result.metadata.get("is_auth_required")
     )
-
-
-async def _broadcast_one(
-    session: Session,
-    msg: Message,
-    source: str = "step",
-    chunks_seen: bool = False,
-) -> None:
-    """Translate a single yielded ``Message`` to its WebSocket event(s).
-
-    Used by both ``_process_and_broadcast`` (step path) and
-    ``_resume_paused_session`` (resume path). For the auth_required
-    pause surface, broadcasts the ``auth_required`` event INSTEAD of
-    ``tool_result``; callers must check ``_is_auth_required_pause(msg)``
-    after invoking this helper to decide whether to skip the trailing
-    ``done`` event.
-
-    ``chunks_seen``: assistant-streaming flag from the caller. When
-    True (chunks already fanned out via ``assistant_chunk``), the
-    legacy ``assistant`` event is suppressed to avoid a duplicate
-    render in the chat UI.
-
-    ``source``: included in the user event for chat-UI provenance
-    (only forwarded into the user echo by ``_process_and_broadcast``;
-    ``_broadcast_one`` itself only handles assistant + tool messages).
-    """
-    # F5 L02: resolve parent_message_id for any tool_call/tool_result on
-    # this msg. For ASSISTANT messages with tool_calls: the parent is THIS
-    # message (just-yielded → agent.messages[-1] per the append-before-yield
-    # invariant in the_one/agent/core.py:195-196). For TOOL messages: walk
-    # agent.messages backwards for the most recent ASSISTANT with tool_calls.
-    parent_idx: int = -1
-    if msg.role == Role.ASSISTANT and msg.tool_calls:
-        parent_idx = len(session.agent.messages) - 1
-    elif msg.role == Role.TOOL and msg.tool_result is not None:
-        parent_idx = _find_parent_assistant_index(session.agent.messages)
-    parent_id: str | None = _parent_message_id_for(session, parent_idx) if parent_idx >= 0 else None
-
-    if msg.role == Role.ASSISTANT:
-        if msg.usage:
-            usage_event = {
-                "type": "usage",
-                "input_tokens": msg.usage.input_tokens,
-                "output_tokens": msg.usage.output_tokens,
-                "context_tokens": msg.usage.input_tokens,
-                "max_context_tokens": session.agent.llm.max_context_tokens,
-            }
-            await _send_to_session(session, usage_event)
-
-        if msg.content:
-            event: dict[str, Any] = {"type": "assistant", "content": msg.content}
-            session.add_event(event)
-            if not chunks_seen:
-                await _send_to_session(session, event)
-        if msg.tool_calls:
-            for tc in msg.tool_calls:
-                tc_event = {
-                    "type": "tool_call",
-                    "name": tc.name,
-                    "arguments": tc.arguments,
-                    "parent_message_id": parent_id,
-                    "tool_call_id": tc.id,
-                }
-                session.add_event(tc_event)
-                await _send_to_session(session, tc_event)
-
-    elif msg.role == Role.TOOL and msg.tool_result is not None:
-        meta = msg.tool_result.metadata
-        if meta and meta.get("is_auth_required"):
-            # F5 L3: pause path — broadcast ``auth_required`` INSTEAD of
-            # ``tool_result``. Caller is responsible for skipping the
-            # trailing ``done`` event (the step is paused, not finished).
-            # F5 L02: inject parent_message_id (Option A — caller-side
-            # injection keeps the helper signature stable; the discriminator
-            # is caller context, not part of ToolResult.metadata).
-            event = _auth_required_event_from_metadata(meta)
-            event["parent_message_id"] = parent_id
-            await _send_to_session(session, event)
-            return
-        tr_event = {
-            "type": "tool_result",
-            "content": truncate_for_event(msg.tool_result.content),
-            "is_error": msg.tool_result.is_error,
-            "parent_message_id": parent_id,
-            "tool_call_id": msg.tool_result.tool_call_id,
-        }
-        session.add_event(tr_event)
-        await _send_to_session(session, tr_event)
 
 
 def _routine_turn_sources(routine: dict[str, Any] | None) -> list[str]:
@@ -2926,10 +2830,8 @@ async def _process_and_broadcast(
                 partial_text = ""
                 if msg.usage:
                     # Per-step usage accumulators are tracked here (NOT in
-                    # ``_broadcast_one``) because they are step-scoped —
-                    # resume re-enters the iteration loop with a fresh
-                    # ``_broadcast_one`` that emits per-iteration usage
-                    # events without double-counting.
+                    # ``_resume.broadcast_one``) because they are step-scoped:
+                    # a resume sends per-message usage and counts its own.
                     total_input += msg.usage.input_tokens
                     total_output += msg.usage.output_tokens
                     last_input = msg.usage.input_tokens
@@ -3226,14 +3128,11 @@ async def _process_and_broadcast(
 
 
 async def _resume_paused_session(session: Session) -> None:
-    """Drive ``Agent.resume_after_auth`` and broadcast its yielded messages.
+    """Drive ``Agent.resume_after_auth``, broadcast what it yields and settle.
 
-    Called from the OAuth-callback route via ``asyncio.create_task``.
-    Guarded by the caller — only invoked when the session's agent has
-    ``_deferred_tool_calls != None`` — but we re-check on entry for
-    race protection (cycle-1 D13: another resume may have cleared the
-    state between the route's ``create_task`` and this coroutine
-    actually running).
+    Runs inside ``_resume.run_resume``, which holds the chat's lock, is registered in flight
+    and answers a Stop. The pause is re-checked on entry: ``/reset`` or a REST message may
+    have cleared it.
 
     Cycle-2 NEW-M3: ``_ensure_ollama_model_loaded`` is called before
     re-issuing LLM calls. Operator may have walked away long enough
@@ -3244,16 +3143,13 @@ async def _resume_paused_session(session: Session) -> None:
     if session.agent._deferred_tool_calls is None:
         return  # race protection — another resume already cleared state
 
-    # Operator may have been away long enough for Ollama to evict the
-    # model. Re-load before resume re-enters the iteration loop.
-    await _ensure_ollama_model_loaded(session)
-
-    # F5 L4: capture pre-resume length so we can tag any
-    # messages appended during resume_after_auth on a connector-
-    # attached session. Mirrors the shim in
-    # _process_and_broadcast — same helper, no USER override
-    # (resume has no new WS-typed USER message).
-    pre_resume_len = len(session.agent.messages)
+    # The assistant message that made the deferred calls, and the length without the sign-in
+    # placeholders the resume removes (squawk 0565).
+    turn_start = _find_parent_assistant_index(session.agent.messages)
+    if turn_start < 0:
+        turn_start = len(session.agent.messages)
+    placeholders = sum(map(_is_auth_required_pause, session.agent.messages[turn_start:]))
+    reply_from = len(session.agent.messages) - placeholders
 
     # F5 L5: bind chat_session_id for any pool / OAuth provider construction
     # the resumed tool dispatch may trigger. Symmetric with
@@ -3272,17 +3168,16 @@ async def _resume_paused_session(session: Session) -> None:
     resume_input = 0
     resume_output = 0
     resume_last_input = 0
-    settled = False  # M38 F1 DD2: the resume finished a reply (not re-paused, not cancelled)
+    re_paused = failed = False
 
     try:
-        re_paused = False
+        # Operator may have been away long enough for Ollama to evict the model.
+        await _ensure_ollama_model_loaded(session)
         async for msg in session.agent.resume_after_auth():
-            await _broadcast_one(session, msg, source="resumed")
+            await _resume.broadcast_one(session, msg)
             # M16 F06 L01: accumulate usage from each resumed assistant
             # message. ``context_tokens`` is the LAST assistant message's
-            # ``input_tokens`` (not the sum) — mirrors ``_broadcast_one``'s
-            # ``"context_tokens": msg.usage.input_tokens`` at :1290 and the
-            # non-paused path's ``last_input`` at :1444.
+            # ``input_tokens`` (not the sum), as for an ordinary turn.
             if msg.role == Role.ASSISTANT and msg.usage:
                 resume_input += msg.usage.input_tokens
                 resume_output += msg.usage.output_tokens
@@ -3290,29 +3185,11 @@ async def _resume_paused_session(session: Session) -> None:
             if _is_auth_required_pause(msg):
                 re_paused = True
                 break
-        if not re_paused:
-            # M21 F01 L03 (LD1): the resumed turn is genuinely settling now
-            # — apply any pending next_turn self-revision here too. NOT in
-            # the unconditional tail below `_save_session_to_db`, which
-            # also runs when the resume re-pauses (that is not a settle).
-            if session.agent_name:
-                await _self_configuration_pending.apply_pending_revision(
-                    session.agent_name, session.agent
-                )
-            # Sortie 39 DD2, DD3: marked and sent immediately before this branch's ``done``. No
-            # visibility yet: the tag below runs after ``done``, as for ``cut_off``.
-            stopped = None
-            if session.agent.stopped_at_step_limit:
-                stopped = mark_step_limit(session.agent.messages, session.agent.max_iterations)
-            await send_step_limit(_send_to_session, session, stopped)
-            await send_cut_off(
-                _send_to_session, session, turn_cut_off(session.agent.messages, pre_resume_len)
-            )
-            await _send_to_session(session, {"type": "done"})
-            settled = True
     except Exception:
-        settled = True
+        failed = True
         logger.exception("Resume after auth failed for session %s", session.id)
+        # The wait ends here too: no call stays unanswered and the card does not come back.
+        _resume.close_pause(session)
         with contextlib.suppress(Exception):
             await _send_to_session(
                 session,
@@ -3327,32 +3204,15 @@ async def _resume_paused_session(session: Session) -> None:
         current_chat_session_id.reset(csid_token)
         subagents_wiring.end_turn(resume_ctx)  # synchronous, no await (M41 DD13)
 
-    # F5 L4: symmetric storage-edge shim for the resume path.
-    # No USER override here — resume has no new WS-typed USER message;
-    # the original USER was tagged in the initial-step shim.
-    if session.platform is not None:
-        tag_post_step_visibility(session.agent.messages, pre_resume_len)
-
-    # Persist the resumed exchange so re-joiners see the new messages.
-    try:
-        await _save_session_to_db(session)
-    except Exception:
-        logger.warning("Failed to save session %s after resume", session.id, exc_info=True)
-
-    # M16 F06 L01: persist the resume-segment usage snapshot. Placed
-    # outside the try/except (next to _save_session_to_db) so a partial
-    # resume exception still persists whatever usage accumulated before it.
-    # ``resume_last_input`` is the zero-usage guard — 0 means no assistant
-    # usage event arrived; we leave the prior snapshot intact in that case.
-    if resume_last_input:
-        await _persist_last_usage(
-            session,
-            input_tokens=resume_input,
-            output_tokens=resume_output,
-            context_tokens=resume_last_input,
-        )
-
-    if settled:
+    await _resume.settle(
+        session,
+        turn_start,
+        reply_from,
+        paused=re_paused,
+        failed=failed,
+        usage=(resume_input, resume_output, resume_last_input),
+    )
+    if not re_paused:  # M38 F1 DD2: the resume finished a reply
         await _read_state.record_resume(get_connection, session)
 
 
@@ -3380,7 +3240,7 @@ async def _send_pause_snapshot_if_needed(session: Session, websocket: WebSocket)
 
     Called immediately after ``add_subscriber(session.id, websocket)`` in
     any branch (join, start_session, auto-create). No-op if the session's
-    agent has no pending pause. Existing subscribers don't receive
+    agent has no pending pause, or a resume has claimed it. Existing subscribers don't receive
     duplicates because the send targets only the new websocket.
 
     Walks ``agent.messages`` BACKWARDS to find the last tool message
@@ -3390,7 +3250,7 @@ async def _send_pause_snapshot_if_needed(session: Session, websocket: WebSocket)
     additional non-tool messages were appended between the pause and
     the reconnect.
     """
-    if session.agent._deferred_tool_calls is None:
+    if not _resume.card_is_due(session):
         return
     # F5 L02: walk via enumerate(reversed(...)) so we preserve the
     # original first-hit-wins reverse-walk semantics while also knowing
@@ -4043,7 +3903,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
             # the race with natural completion.
             if action == "cancel":
                 if session is not None:
-                    await _cancel_session_tasks(session.id, session)
+                    await _resume.stop_chat(session)  # the turns, else a sign-in wait
                 continue
 
             # M38 F1 DD5: the client says whether the shown chat is on screen. No reply frame.

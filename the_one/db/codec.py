@@ -22,7 +22,7 @@ from the_one.llm.base import (
 
 # M08 F6 L02: shared projection-time truncation for tool_result.content.
 # Applied at every consumer that surfaces tool content to a client (live
-# WS broadcast in app._broadcast_one + app._process_and_broadcast, HTTP API
+# WS broadcast in _resume.broadcast_one + app._process_and_broadcast, HTTP API
 # result_messages, replay via messages_to_ui_events). DB persistence stays
 # full-fidelity — encode_messages / decode_messages do NOT truncate.
 MAX_TOOL_RESULT_INLINE_CONTENT = 4000
@@ -511,7 +511,7 @@ def messages_to_ui_events(
     ``parent_message_id`` is derived structurally from the index of
     the most recent preceding ``Role.ASSISTANT`` message with
     ``tool_calls`` — matching the projection rule on the live
-    broadcast side (``app.py: _broadcast_one`` +
+    broadcast side (``_resume.py: broadcast_one`` +
     ``_process_and_broadcast``). The frontend (L03) groups events by
     ``parent_message_id`` into per-turn trace shells.
 

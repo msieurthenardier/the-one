@@ -23,7 +23,7 @@ import asyncio
 import contextvars
 import itertools
 import logging
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Container, Coroutine
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -143,7 +143,7 @@ class WakeScheduler:
         *,
         is_session_busy: Callable[[str], bool],
         sessions: dict[str, Any],
-        resuming: set[str],
+        resuming: Container[str],
         get_or_restore: Callable[[str], Awaitable[Any]],
         spawn: Callable[[Any, dict[str, Any]], Any],
         read_rows: Callable[[str, list[str]], Awaitable[list[dict[str, Any]]]] = _read_rows,
@@ -460,7 +460,7 @@ def install(
     *,
     is_session_busy: Callable[[str], bool],
     sessions: dict[str, Any],
-    resuming: set[str],
+    resuming: Container[str],
     get_or_restore: Callable[[str], Awaitable[Any]],
     spawn: Callable[[Any, dict[str, Any]], Any],
 ) -> WakeScheduler:
@@ -497,8 +497,8 @@ async def uninstall() -> None:
 
 
 def wake_recheck(session_id: str) -> None:
-    """A turn task or a sign-in resume ended: the scheduler looks at the chat again. A no-op
-    with no scheduler; the two done-callbacks in ``app.py`` and ``mcp_oauth_flow.py`` call it."""
+    """A turn task (a sign-in resume is one) ended: the scheduler looks at the chat again. A
+    no-op with no scheduler; ``app._register_turn_task``'s done-callback calls it."""
     scheduler = _scheduler
     if scheduler is not None:
         scheduler.turn_ended(session_id)

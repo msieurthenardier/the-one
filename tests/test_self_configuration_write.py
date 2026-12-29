@@ -506,6 +506,9 @@ class _StubAgent:
     ``_resume_paused_session`` directly (mirrors
     ``tests/test_app_websocket_pause_resume.py::StubAgent``)."""
 
+    max_iterations = 20
+    stopped_at_step_limit = False
+
     def __init__(
         self,
         step_messages: list[Message] | None = None,

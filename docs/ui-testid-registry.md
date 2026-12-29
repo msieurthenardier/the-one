@@ -208,6 +208,7 @@ factory test id option.
 | `chat-row` | chat | A Chats list row: an `App.ui.listPane` `<a href="#chats/{id}">` with `data-id` (rowStyle `chats`: title, time, agent, a connector's platform badge), or the pending chat's row (`data-pending="true"`, no `data-id`, href `#chats/~new/{agent}`) (M25 F4 L4a) |
 | `chat-row-delete` | chat | A Chats list row's delete action ("Delete chat: {title}"; arm, then confirm through `App.ui.confirm`); never on the pending row (M25 F4 L4a) |
 | `chat-stopped` | chat | The muted "Stopped." line after a `cancelled` frame; never stored, so a re-join shows none (M31 F6 L05c, B9) |
+| `chat-wait-ended` | chat | The muted line for a sign-in that finished after the chat had moved past its wait (`done` with `wait_ended`): the paused step was not run; never stored, so a re-join shows none (sortie 40) |
 | `chat-step-limit` | chat | The muted step-limit line: drawn live from the `step_limit` frame, and on replay from the stored `step_limit` event after the turn's work group (M31 F6 L06, DD8; sortie 39, DD4) |
 | `chat-cut-off` | chat | The framed notice after a reply that ran out of room (output limit or context window): drawn at `done` from the `cut_off` frame, and on replay from the stored `cut_off` event; sits directly after the reply, or after the turn's work group when the reply has no text (sortie 30, DD5) |
 | `chat-cut-off-continue` | chat | The cut-off notice's Continue button: sends `continue` through `send.sendText`; only the chat's latest turn carries one, a new user message or log wipe removes it (sortie 30, DD5) |
