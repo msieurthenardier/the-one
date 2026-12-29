@@ -522,6 +522,8 @@ every model.
 Compare with `compare --baseline evals/baselines/m41-subagents.json --same-prompt <run-dir>...`
 (the prompt fingerprint is the default prompt's, unchanged), and re-run the digest first: a changed
 sub-agent text needs new run directories, never a compare against this file by fingerprint alone.
+The text changed on 2026-12-28 without an eval run, by operator decision (squawk 0567), so
+`m41-subagents.json` describes the old text.
 
 **Record the text digest with every run.** The prompt fingerprint leaves extra configurations
 out, so it cannot see an edit to the four tools' descriptions and schemas or to `SUBAGENT_PROMPT`,

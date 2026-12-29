@@ -15,7 +15,7 @@ You need at least one model provider first. If you have none, add one in the Lib
 - **Provider** and **Model**: where the agent's answers come from. The model list loads from the provider you choose. **Test** checks only that the provider can be reached.
 - **System prompt**: the instructions that shape how the agent behaves.
 - **Chat history retention (days)**: how long its chats are kept: 30 by default, 1 to 365.
-- **Max iterations**: the most steps the agent can take on one message, from 1 to 100 (default 20). When an agent reaches it, or a reply runs out of room before it finishes, the chat shows a notice with a **Continue** button.
+- **Max iterations**: the most steps the agent can take on one message, from 1 to 100 (default 20). When an agent reaches it, or a reply runs out of room, the chat keeps a notice; the latest has a **Continue** button.
 - **Rich visuals**: when on, the agent is told it can answer with charts and widgets. When off, it isn't told, but any chart, widget or tool image it still writes is shown.
 
 Choose **Save** to keep your changes. If you leave with unsaved changes, the app asks first.

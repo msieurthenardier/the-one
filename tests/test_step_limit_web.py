@@ -66,12 +66,11 @@ async def test_step_path_sends_step_limit_after_save_before_done(sink) -> None:
     assert info == {"step_limit": True, "cut_off": None}
 
 
-async def test_step_limit_is_broadcast_only(sink) -> None:
+async def test_the_notice_is_never_message_text(sink) -> None:
     session = _session(_agent([_call(1), _call(2)], 2))
     await _process_and_broadcast(session, "go")
-    assert all(e.get("type") != "step_limit" for e in session.history)
-    # No stored message carries the notice either.
-    assert all("step limit" not in (m.content or "").lower() for m in session.agent.messages)
+    texts = [(m.content or "").lower() for m in session.agent.messages]
+    assert not [t for t in texts if "step limit" in t or "stopped:" in t]
 
 
 async def test_normal_turn_sends_no_step_limit(sink) -> None:

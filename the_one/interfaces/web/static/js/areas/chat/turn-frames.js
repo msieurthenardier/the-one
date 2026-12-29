@@ -223,8 +223,8 @@
       else if (data.type === 'step_limit') {
         // DD8 F2: arrives immediately before `done`. The work group folds and reads "Paused at
         // the step limit"; the `done` that follows promotes nothing. A muted line follows.
-        // Broadcast-only server side, so a re-join renders none; a held queued message at
-        // `done` leaves it in place.
+        // The stop is also stored, so a re-join draws it again from the replayed `step_limit`
+        // event (sortie 39 DD4); a held queued message at `done` leaves it in place.
         ctx.turnWork.onStepLimit();
         ctx.transcript.addStepLimitNotice(data.steps, state.currentAgentName);
         ctx.proposalCards.turnEnded();

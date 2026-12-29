@@ -23,6 +23,7 @@ from the_one.connectors import inbound, registry
 from the_one.connectors.base import InboundEnvelope
 from the_one.connectors.manager import ConnectorManager
 from the_one.connectors.stub import StubPlugin
+from the_one.db._subagent_runs import set_agent_settings
 from the_one.db.codec import decode_messages, encode_messages, message_from_dict
 from the_one.db.connection import get_connection
 from the_one.db.models import Connector
@@ -353,6 +354,35 @@ async def test_an_edit_starts_a_new_record(api, agents, searching, caplog, field
         assert [r for r in caplog.records if "different conversation" in r.getMessage()] == []
 
 
+@pytest.mark.parametrize(
+    "before,after", [(False, False), (True, True), (False, True), (True, False)]
+)
+async def test_a_record_from_before_the_sub_agent_hash(api, agents, caplog, before, after):
+    """Squawk 0567: updating restarts nothing; a switch flipped before the first turn after
+    it starts one new record."""
+    await set_agent_settings(await get_connection(), "bot", enabled=before)
+    session = await _new()
+    await _turn(session, "hello")
+    first = api.requests[0]
+    del session.agent.messages[0].prefix["sources"]["subagents"]
+    await app_module._save_session_to_db(session)
+
+    await set_agent_settings(await get_connection(), "bot", enabled=after)
+    await _reopen("after the update?")
+    body = api.requests[-1]
+    assert _systems(body) == []
+    if before is after:
+        assert body["system"] == first["system"] and thinking_sent(body)
+    else:
+        assert thinking_sent(body) == []  # a new record
+        assert ("Sub-agents: use" in body["system"][0]["text"]) is after
+        assert ("start_subagent" in _names(body)) is after
+    assert "subagents" in (await _stored())[0].prefix["sources"]
+    await _reopen("and again?")
+    assert api.requests[-1]["system"] == body["system"] and thinking_sent(api.requests[-1])
+    assert api.violations == []
+
+
 @pytest.mark.parametrize("change", [{"web_access": False}, {"memory": False}])
 async def test_gleepglorp_web_access_and_memory_start_a_new_record(
     api,
@@ -366,6 +396,7 @@ async def test_gleepglorp_web_access_and_memory_start_a_new_record(
     session = await _new(agent="GleepGlorp")
     await _turn(session, "hello")
     assert "fetch_url" in _names(api.requests[0])
+    assert "Sub-agents: use" not in api.requests[0]["system"][0]["text"]
     await _reopen("same?")
     assert thinking_sent(api.requests[-1])
 
@@ -769,6 +800,23 @@ async def test_a_revoked_secret_cannot_be_used_in_a_chat_that_listed_it(api, age
     result = await session.agent._execute_tool(call)
 
     assert result.is_error and "Bath" not in result.content
+
+
+def test_the_old_sub_agent_switch_is_read_from_what_the_record_shows():
+    """Squawk 0567: a tool added or removed mid-chat counts, and so does a refused one."""
+    start = {"name": "start_subagent"}
+    added, removed = Message.user("a"), Message.user("b")
+    added.tool_changes = [{"add": start}]
+    removed.tool_changes = [{"remove": "start_subagent"}]
+
+    def had(first, history, rejected=()) -> bool:
+        record = {"tools": first, "sources": {}, "rejected": list(rejected)}
+        current = {"subagents": chat_prefix._digest(True)}
+        out = chat_prefix._with_subagents_field(record, history, current)
+        return out["sources"]["subagents"] == current["subagents"]
+
+    assert had([], [added]) and not had([start], [removed])
+    assert had([], [], rejected=[{"name": "start_subagent", "hash": "h"}])
 
 
 def test_the_record_round_trips_and_other_shapes_are_left_out():

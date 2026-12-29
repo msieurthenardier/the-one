@@ -1,0 +1,104 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t045922z-34151173",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:59:22Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "f5b70359034b081e98d5f26c0921bb6b464e4f0f00786e8ce0b288dfa57f52d6",
+      "counts": {
+        "cases": 15258,
+        "passed": 15241,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 574,
+        "hash": "22928b1ec2050d4165521455a0e3b7af2a737e2a0e9c7f99f2440d9209d90c24",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 574,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "1bb385e073d9fad1dc8348664626869c934feb3b",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "1bb385e073d9fad1dc8348664626869c934feb3b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_step_limit_record.py",
+      "tests/test_step_limit_web.py",
+      "docs/ui-testid-registry.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight-log.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight.md",
+      "sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md",
+      "squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md",
+      "squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md",
+      "squawks/0567-sub-agent-instructions-are-long-and-never-say-when.md",
+      "tests/behavior/agent-step-limit-notice.md"
+    ],
+    "total": 23,
+    "unlisted": 1,
+    "withheld": 1
+  }
+}

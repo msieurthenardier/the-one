@@ -84,7 +84,7 @@ from the_one.encryption import get_encryptor
 from the_one.interfaces.web import _catalog_refresh as catalog_refresh
 from the_one.interfaces.web import _subagents_wake, mcp_oauth_flow
 from the_one.interfaces.web import _subagents_wiring as subagents_wiring
-from the_one.interfaces.web._cut_off import send_cut_off
+from the_one.interfaces.web._cut_off import send_cut_off, send_step_limit
 from the_one.interfaces.web._sessions_push import _SessionsPushListener
 from the_one.interfaces.web.api import read_execution_sandbox
 from the_one.interfaces.web.api import router as api_router
@@ -101,7 +101,7 @@ from the_one.knowledge.manager import set_manager as _set_module_indexing_manage
 from the_one.knowledge.watcher import WatchManager
 from the_one.knowledge.watcher import set_manager as _set_module_watch_manager
 from the_one.llm import ollama_library
-from the_one.llm._stop_reason import cut_off_reason, turn_cut_off
+from the_one.llm._stop_reason import cut_off_reason, mark_step_limit, turn_cut_off
 from the_one.llm.base import (
     OPERATOR_VISIBILITY,
     ContentBlock,
@@ -3174,6 +3174,9 @@ async def _process_and_broadcast(
     # The helper SKIPS USER messages; it binds the operator mark (connector
     # chat) and the routine marker onto the typed message at pre_step_len.
     _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
+    # Sortie 39 DD2: after the tag, so the event carries the visibility; before the save.
+    stop = session.agent.max_iterations if hit_step_limit else None
+    stopped = None if stop is None else mark_step_limit(session.agent.messages, stop)
 
     # Save to DB after each complete exchange
     try:
@@ -3209,12 +3212,8 @@ async def _process_and_broadcast(
                 session.agent_name, session.agent
             )
 
-        # DD8 F2: broadcast-only (never add_event), so neither Session.history
-        # nor the DB holds it; immediately before ``done``, after the save.
-        if hit_step_limit:
-            await _send_to_session(
-                session, {"type": "step_limit", "steps": session.agent.max_iterations}
-            )
+        # Sortie 39 DD3: immediately before ``done``, after the save that stored the record.
+        await send_step_limit(_send_to_session, session, stopped)
         await send_cut_off(_send_to_session, session, cut_off_msg)
         await _send_to_session(session, _subagents_wake.done_frame(hold))
     if turn_info is not None:
@@ -3297,12 +3296,12 @@ async def _resume_paused_session(session: Session) -> None:
                 await _self_configuration_pending.apply_pending_revision(
                     session.agent_name, session.agent
                 )
-            # DD8 F2: broadcast-only, immediately before this branch's ``done``.
+            # Sortie 39 DD2, DD3: marked and sent immediately before this branch's ``done``. No
+            # visibility yet: the tag below runs after ``done``, as for ``cut_off``.
+            stopped = None
             if session.agent.stopped_at_step_limit:
-                await _send_to_session(
-                    session,
-                    {"type": "step_limit", "steps": session.agent.max_iterations},
-                )
+                stopped = mark_step_limit(session.agent.messages, session.agent.max_iterations)
+            await send_step_limit(_send_to_session, session, stopped)
             await send_cut_off(
                 _send_to_session, session, turn_cut_off(session.agent.messages, pre_resume_len)
             )

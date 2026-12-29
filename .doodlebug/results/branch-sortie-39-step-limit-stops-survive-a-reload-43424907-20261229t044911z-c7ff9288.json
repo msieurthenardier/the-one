@@ -1,0 +1,303 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044911z-c7ff9288",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:49:11Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "3e14c6955354b979101fec395664a7932e99c53f670cc4c498d42dbdb8455de7",
+      "counts": {
+        "cases": 10,
+        "passed": 1,
+        "failed": 9,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "47d8f45a1af6c0fb06b1580ffae03a7b47a40dde9c10fa1bec76ef51b3db091a",
+        "ids": [
+          "tests/browser/test_flow_chat_step_limit_replay.py",
+          "tests/browser/test_flow_chat_transcript_library.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "6f800b59e72ab4b36eb84d077246922292ead22c",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_a_blocked_chat_has_no_usable_button_and_does_not_offer_one[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.651,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_a_connector_chat_keeps_operator_only_text_in_the_group[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.695,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_a_connector_chat_keeps_the_delivered_text_in_a_bubble[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.699,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_continue_after_a_reload_sends_once_and_the_older_notice_stays_without_it[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 21.246,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_reopening_a_replayed_stopped_turn_leaves_no_stale_notice[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 5.72,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_the_link_appears_when_the_agents_list_loads_after_the_replay[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 11.436,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_the_link_is_there_after_a_reload[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 11.024,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_step_limit_replay.py",
+      "class": "tests.browser.test_flow_chat_step_limit_replay",
+      "case": "test_the_notice_survives_a_reload_and_a_chat_switch[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 12.783,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/browser/test_flow_chat_transcript_library.py",
+      "class": "tests.browser.test_flow_chat_transcript_library",
+      "case": "test_the_step_limit_notice_links_to_the_agent_and_is_redrawn_after_a_reload[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 11.309,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "6f800b59e72ab4b36eb84d077246922292ead22c",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 22,
+    "against": "base",
+    "fingerprint": "6f800b59e72ab4b36eb84d077246922292ead22c",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_step_limit_record.py",
+      "tests/test_step_limit_web.py",
+      "docs/ui-testid-registry.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight-log.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight.md",
+      "sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md",
+      "squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md",
+      "squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md",
+      "tests/behavior/agent-step-limit-notice.md",
+      "the_one/gleepglorp/guide/agents.md"
+    ],
+    "total": 22,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

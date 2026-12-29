@@ -1,0 +1,134 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044726z-20888ce7",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:47:26Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "1cdad09e4d247f378f06dd069973c2100358d5e27ea60b06654c06a2d6293158",
+      "counts": {
+        "cases": 24,
+        "passed": 23,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "c4223b457a545da47abc7e02aa28d6c2967900174099077089f912b0bd43419f",
+        "ids": [
+          "tests/test_step_limit_record.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "50321a2aaba5ded631dd91937f8d8698d84c1ae8",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_message_without_the_record_encodes_as_before",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "50321a2aaba5ded631dd91937f8d8698d84c1ae8",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 22,
+    "against": "base",
+    "fingerprint": "50321a2aaba5ded631dd91937f8d8698d84c1ae8",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_step_limit_record.py",
+      "tests/test_step_limit_web.py",
+      "docs/ui-testid-registry.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight-log.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight.md",
+      "sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md",
+      "squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md",
+      "squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md",
+      "tests/behavior/agent-step-limit-notice.md",
+      "the_one/gleepglorp/guide/agents.md"
+    ],
+    "total": 22,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

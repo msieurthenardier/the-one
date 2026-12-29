@@ -165,8 +165,15 @@ def platform_prompt_sections(text: str, *, strict: bool = False) -> list[tuple[s
     from the_one.agent.platform_prompt import Capabilities, render_platform, sections_for
 
     combos = [
-        Capabilities(tools=True, knowledge=kb, exec_tools=ex, tools_preloaded=pre, visuals=vis)
-        for kb, ex, pre, vis in itertools.product((True, False), repeat=4)
+        Capabilities(
+            tools=True,
+            knowledge=kb,
+            exec_tools=ex,
+            tools_preloaded=pre,
+            visuals=vis,
+            subagents=sub,
+        )
+        for kb, ex, pre, vis, sub in itertools.product((True, False), repeat=5)
     ] + [
         Capabilities(tools=False, knowledge=False, exec_tools=False, visuals=vis)
         for vis in (True, False)

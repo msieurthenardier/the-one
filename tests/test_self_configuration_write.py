@@ -733,6 +733,17 @@ class TestRulesAtSettle:
         assert agent2.system_prompt == compose_system_prompt(platform, "NEW")
         assert ("`chart`" in agent2.degraded_system_prompt) is visuals
 
+    async def test_settle_recompose_keeps_the_sub_agent_sentence(self, isolated_db) -> None:
+        """Squawk 0567: the rebuild reads it from the live agent's tools."""
+        from types import SimpleNamespace
+
+        agent = _StubAgent(step_messages=[], system_prompt="OLD")
+        agent.tools = SimpleNamespace(tool_names=["start_subagent"])
+        pending.record("default", system_prompt="NEW")
+        assert await pending.apply_pending_revision("default", agent) is True
+        assert "Sub-agents: use" in agent.system_prompt
+        assert "Sub-agents: use" not in agent.degraded_system_prompt
+
     async def test_settle_recompose_keeps_the_notes_block(self, isolated_db) -> None:
         """M27 F2 (AC11): the next_turn recompose goes through build_system_prompt,
         so the notes block (and the precedence sentence) survives it."""

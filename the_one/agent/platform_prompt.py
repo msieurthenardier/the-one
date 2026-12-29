@@ -41,6 +41,9 @@ class Capabilities:
     tools_preloaded: bool = False
     # Mission 35 DD12: the agent's Rich visuals switch; the chart-writing instructions.
     visuals: bool = True
+    # Squawk 0567: the agent has the sub-agent tools. Off by default, so ``all_on()`` (the
+    # default prompt, which the pins and the evals' fingerprint measure) does not include it.
+    subagents: bool = False
 
     @classmethod
     def all_on(cls) -> "Capabilities":
@@ -82,6 +85,10 @@ def _no_tools(caps: Capabilities) -> bool:
 
 def _exec_tools(caps: Capabilities) -> bool:
     return caps.tools and caps.exec_tools
+
+
+def _subagents(caps: Capabilities) -> bool:
+    return caps.tools and caps.subagents
 
 
 _IDENTITY_TOOLS = (
@@ -135,6 +142,11 @@ files or network."""
 _TOOL_USE_TAIL = (
     "\n- To keep working in another step, call `continue`; otherwise your text reply "
     "ends the turn.\n"
+)
+
+_SUBAGENTS = (
+    "\nSub-agents: use `start_subagent` for independent parts of a job that can run in "
+    "parallel. Do small or sequential work yourself.\n"
 )
 
 _FORMATTING = "\nWrite replies in Markdown, and write links as [text](url).\n"
@@ -213,6 +225,13 @@ SECTIONS: tuple[Section, ...] = (
         _tools,
         _const(_TOOL_USE_TAIL),
     ),
+    Section(
+        "subagents",
+        "Using sub-agents",
+        "tool-capable agents that have the sub-agent tools",
+        _subagents,
+        _const(_SUBAGENTS),
+    ),
     Section("formatting", "Formatting", "always", _always, _const(_FORMATTING)),
     Section(
         "visuals",
@@ -264,12 +283,12 @@ PRELOADED_FRAGMENTS: tuple[Fragment, ...] = (
 def platform_sections_for_ui() -> list[dict[str, str]]:
     """Rows for Settings \u203a Prompts: ``{id, title, applies_when, text, variant}``.
 
-    The ``tools`` rows are the sections that apply to an all-on agent (text in its
-    all-on form) with the knowledge fragment after Tool discovery; the
-    ``tool_free`` rows are the sections of the tool-free render.
+    The ``tools`` rows are the sections that apply to an agent with everything on,
+    sub-agents included (text in its all-on form), with the knowledge fragment after
+    Tool discovery; the ``tool_free`` rows are the sections of the tool-free render.
     """
     rows: list[dict[str, str]] = []
-    on = Capabilities.all_on()
+    on = replace(Capabilities.all_on(), subagents=True)
     for sec in SECTIONS:
         if sec.applies(on):
             rows.append(_row(sec.id, sec.title, sec.applies_when, sec.text(on), "tools"))
@@ -322,6 +341,7 @@ def tool_free_capabilities(caps: Capabilities) -> Capabilities:
         time_tool=False,
         exec_tools=False,
         tools_preloaded=False,
+        subagents=False,
     )
 
 
@@ -359,4 +379,7 @@ def capabilities_from_registry(
         exec_tools=any(n in _EXEC_TOOL_NAMES for n in names),
         tools_preloaded=tools_preloaded,
         visuals=visuals,
+        # Registered by SubagentToolProvider only: never for a sub-agent, a reserved name
+        # or an agent with the switch off.
+        subagents="start_subagent" in names,
     )

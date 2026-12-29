@@ -723,8 +723,10 @@ def test_platform_prompt_sections_handle_every_conditional_render(caplog):
     from the_one.agent.platform_prompt import render_platform
 
     combos = [
-        Capabilities(tools=True, knowledge=kb, exec_tools=ex, time_tool=tt, visuals=vis)
-        for kb, ex, tt, vis in itertools.product((True, False), repeat=4)
+        Capabilities(
+            tools=True, knowledge=kb, exec_tools=ex, time_tool=tt, visuals=vis, subagents=sub
+        )
+        for kb, ex, tt, vis, sub in itertools.product((True, False), repeat=5)
     ] + [Capabilities(tools=False, visuals=vis) for vis in (True, False)]
     for caps in combos:
         text = render_platform(caps)
@@ -799,7 +801,8 @@ async def test_subagents_on_adds_the_four_schemas_and_leaves_the_prompt_fingerpr
     doc = await build(evals_isolation, "s1")
     on, base = doc["configs"]["subagents-on"], doc["configs"]["all-on"]
     assert "subagents-on" in tokens.EXTRA_CONFIGS
-    assert on["totals"]["prompt_sections"] == base["totals"]["prompt_sections"]
+    # Squawk 0567: its system prompt has the sub-agent sentence as well.
+    assert on["totals"]["prompt_sections"] > base["totals"]["prompt_sections"]
     four = {"list_subagent_models", "start_subagent", "wait_for_subagents", "stop_subagent"}
     assert four <= set(on["tools_full_names"]) and not four & set(base["tools_full_names"])
     assert on["totals"]["tools_full"] > base["totals"]["tools_full"]

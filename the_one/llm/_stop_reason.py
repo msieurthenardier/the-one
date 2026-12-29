@@ -55,6 +55,20 @@ def turn_cut_off(messages: Sequence[Message], start: int) -> Message | None:
     return None
 
 
+def mark_step_limit(messages: Sequence[Message], steps: int) -> Message | None:
+    """Record on the last message that its turn ended at the step limit (sortie 39 DD2).
+
+    Call only when the turn that just ended set ``Agent.stopped_at_step_limit``: that flag is
+    the proof, so there is no start index (a resume removes the sign-in placeholder before it
+    adds the real result, so "the messages added since" can be empty). A system message is
+    never marked. Returns the marked message, else ``None``.
+    """
+    if not messages or messages[-1].role == Role.SYSTEM:
+        return None
+    messages[-1].step_limit = steps
+    return messages[-1]
+
+
 def log_cut_off(
     provider_name: str,
     model: str,

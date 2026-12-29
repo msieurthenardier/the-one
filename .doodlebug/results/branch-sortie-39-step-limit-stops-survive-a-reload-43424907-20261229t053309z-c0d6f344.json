@@ -1,0 +1,110 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t053309z-c0d6f344",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "6886402adb7cd9d992bc5cc131fa9f9d0ec5a860",
+  "tree": "f091d0975edf23e7fb48a3abdce3ec27a61ecf33",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T05:33:09Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "9997028cd13c2491bf2a7c77565e830d544636f35a06db5e194d259e55ce73c2",
+      "counts": {
+        "cases": 433,
+        "passed": 433,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 12,
+        "hash": "d69b8934591c8c8dc5a1569e58ee38b05f6a9e9ff43589562bc4f1119bc2c9fd",
+        "ids": [
+          "tests/test_about.py",
+          "tests/test_desktop_split_guard.py",
+          "tests/test_desktop_takeover.py",
+          "tests/test_doctor.py",
+          "tests/test_index_asset_cache_busting.py",
+          "tests/test_packaging_metadata.py",
+          "tests/test_packaging_stage.py",
+          "tests/test_release_check.py",
+          "tests/test_release_notes.py",
+          "tests/test_release_workflow.py",
+          "tests/test_windows_build_recipe.py",
+          "tests/test_windows_packages_workflow.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "8ed87d6806f855c7546953fd6c39c6a21ab4710e",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "8ed87d6806f855c7546953fd6c39c6a21ab4710e",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "the_one/agent/chat_prefix.py",
+      "the_one/agent/factory.py",
+      "the_one/agent/platform_prompt.py",
+      "the_one/agent/prompt_layers.py",
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "the_one/self_configuration/pending.py",
+      "the_one/subagents/tools.py",
+      "the_one/subagents/wait_tools.py",
+      "tests/browser/test_flow_admin_settings_nav.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_thinking_disclosure.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_evals_subagents.py",
+      "tests/test_evals_tokens.py",
+      "tests/test_platform_prompt.py",
+      "tests/test_prompt_layers.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_step_limit_record.py"
+    ],
+    "total": 42,
+    "unlisted": 13,
+    "withheld": 1
+  }
+}

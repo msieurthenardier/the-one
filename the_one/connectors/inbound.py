@@ -53,7 +53,7 @@ from the_one.connectors.delivery import (  # noqa: F401  (the line constants re-
 from the_one.db.codec import decode_messages, encode_messages_with_images
 from the_one.db.connector_entries import ConnectorEntryRepository
 from the_one.db.models import ChatSession, Connector, now_iso
-from the_one.llm._stop_reason import turn_cut_off
+from the_one.llm._stop_reason import mark_step_limit, turn_cut_off
 from the_one.llm.base import Message, Role, tag_post_step_visibility
 from the_one.sessions import broadcast_to_session, track_turn
 
@@ -510,6 +510,9 @@ async def dispatch_inbound(
                 await _auto_deliver_reply(
                     agent.messages, pre_step_len, envelope, connector_id, manager
                 )
+                # Sortie 39 DD2: the web app draws the notice from this record.
+                if hit_step_limit:
+                    mark_step_limit(agent.messages, agent.max_iterations)
                 encoded, images = encode_messages_with_images(agent.messages)
                 updated = db_session.model_copy(update={"messages": encoded})
                 await chat_repo.update(updated, images)

@@ -1,0 +1,942 @@
+diff --git a/the_one/connectors/inbound.py b/the_one/connectors/inbound.py
+index 27a47202..60b7cab0 100644
+--- a/the_one/connectors/inbound.py
++++ b/the_one/connectors/inbound.py
+@@ -53,7 +53,7 @@ from the_one.connectors.delivery import (  # noqa: F401  (the line constants re-
+ from the_one.db.codec import decode_messages, encode_messages_with_images
+ from the_one.db.connector_entries import ConnectorEntryRepository
+ from the_one.db.models import ChatSession, Connector, now_iso
+-from the_one.llm._stop_reason import turn_cut_off
++from the_one.llm._stop_reason import mark_step_limit, turn_cut_off
+ from the_one.llm.base import Message, Role, tag_post_step_visibility
+ from the_one.sessions import broadcast_to_session, track_turn
+ 
+@@ -510,6 +510,9 @@ async def dispatch_inbound(
+                 await _auto_deliver_reply(
+                     agent.messages, pre_step_len, envelope, connector_id, manager
+                 )
++                # Sortie 39 DD2: the web app draws the notice from this record.
++                if hit_step_limit:
++                    mark_step_limit(agent.messages, agent.max_iterations)
+                 encoded, images = encode_messages_with_images(agent.messages)
+                 updated = db_session.model_copy(update={"messages": encoded})
+                 await chat_repo.update(updated, images)
+diff --git a/the_one/db/codec.py b/the_one/db/codec.py
+index c8cbcd1a..25317d69 100644
+--- a/the_one/db/codec.py
++++ b/the_one/db/codec.py
+@@ -276,6 +276,9 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
+     # Sortie 30 DD1: stop_reason only when non-None (a cut-off reply); legacy rows unchanged.
+     if msg.stop_reason is not None:
+         d["stop_reason"] = msg.stop_reason
++    # Sortie 39 DD1: the steps used, only on the last message of a turn stopped at its limit.
++    if msg.step_limit is not None:
++        d["step_limit"] = msg.step_limit
+     # M11 F06 L01: emit peer_name only when non-None. Pre-F6 rows had no
+     # peer_name key; preserve that shape for back-compat and storage
+     # efficiency. Mirrors the visibility pattern above and the
+@@ -382,6 +385,8 @@ def message_from_dict(d: dict[str, Any]) -> Message:
+         # M10 F03 L02: visibility — None on legacy rows without the key.
+         visibility=d.get("visibility"),
+         stop_reason=d.get("stop_reason") if isinstance(d.get("stop_reason"), str) else None,
++        # Sortie 39 DD1: anything but a non-boolean int reads as None.
++        step_limit=d["step_limit"] if type(d.get("step_limit")) is int else None,
+         # M11 F06 L01: peer_name — None on pre-F6 rows without the key.
+         peer_name=d.get("peer_name"),
+         # M11 F07 L02: channel_id — None on pre-F7 rows without the key.
+@@ -479,6 +484,20 @@ def cut_off_event(msg: Message) -> dict[str, Any]:
+     }
+ 
+ 
++def step_limit_event(msg: Message) -> dict[str, Any]:
++    """The ``step_limit`` UI event for a turn that ended at its step limit (sortie 39 DD1).
++
++    ``msg`` is the turn's last message, marked by ``mark_step_limit``. The same payload is sent
++    live at the settle point and emitted by ``messages_to_ui_events`` after that message's own
++    events.
++    """
++    return {
++        "type": "step_limit",
++        "steps": msg.step_limit,
++        **({"visibility": msg.visibility} if msg.visibility is not None else {}),
++    }
++
++
+ def messages_to_ui_events(
+     messages: list[Message],
+     *,
+@@ -655,4 +674,6 @@ def messages_to_ui_events(
+                 )
+         if cut_off_reason(msg):
+             events.append(cut_off_event(msg))
++        if msg.step_limit is not None:
++            events.append(step_limit_event(msg))
+     return events
+diff --git a/the_one/interfaces/web/_cut_off.py b/the_one/interfaces/web/_cut_off.py
+index 3d8de8c1..5996cb2f 100644
+--- a/the_one/interfaces/web/_cut_off.py
++++ b/the_one/interfaces/web/_cut_off.py
+@@ -1,6 +1,11 @@
+-"""The live ``cut_off`` event (sortie 30 DD5): broadcast-only, never stored.
++"""The two live frames that say a turn stopped short: ``cut_off`` and ``step_limit``.
+ 
+-Kept out of ``app.py`` (at its module-size ceiling) so each settle point is one line.
++``cut_off`` (sortie 30 DD5) is broadcast-only: a re-join replays it from the stored message.
++``step_limit`` (sortie 39 DD3) is also added to ``Session.history``, because a join during the
++next turn replays the cached history instead of rebuilding it from the messages.
++
++Both are built by the codec from the stored message, so the live frame and the replayed event
++agree. Kept out of ``app.py`` (at its module-size ceiling) so each settle point is one line.
+ """
+ 
+ from __future__ import annotations
+@@ -8,7 +13,7 @@ from __future__ import annotations
+ from collections.abc import Awaitable, Callable
+ from typing import Any
+ 
+-from the_one.db.codec import cut_off_event
++from the_one.db.codec import cut_off_event, step_limit_event
+ from the_one.llm.base import Message
+ 
+ 
+@@ -21,3 +26,17 @@ async def send_cut_off(
+     """
+     if msg is not None:
+         await send(session, cut_off_event(msg))
++
++
++async def send_step_limit(
++    send: Callable[[Any, dict[str, Any]], Awaitable[None]], session: Any, msg: Message | None
++) -> None:
++    """Add ``step_limit_event(msg)`` to the session's history and send it to its subscribers.
++
++    Called immediately before ``done``; ``msg`` is the message ``mark_step_limit`` marked, or
++    ``None`` for a turn that did not end at its step limit.
++    """
++    if msg is not None:
++        event = step_limit_event(msg)
++        session.add_event(event)
++        await send(session, event)
+diff --git a/the_one/interfaces/web/app.py b/the_one/interfaces/web/app.py
+index dfa9e48a..c24d9be5 100644
+--- a/the_one/interfaces/web/app.py
++++ b/the_one/interfaces/web/app.py
+@@ -84,7 +84,7 @@ from the_one.encryption import get_encryptor
+ from the_one.interfaces.web import _catalog_refresh as catalog_refresh
+ from the_one.interfaces.web import _subagents_wake, mcp_oauth_flow
+ from the_one.interfaces.web import _subagents_wiring as subagents_wiring
+-from the_one.interfaces.web._cut_off import send_cut_off
++from the_one.interfaces.web._cut_off import send_cut_off, send_step_limit
+ from the_one.interfaces.web._sessions_push import _SessionsPushListener
+ from the_one.interfaces.web.api import read_execution_sandbox
+ from the_one.interfaces.web.api import router as api_router
+@@ -101,7 +101,7 @@ from the_one.knowledge.manager import set_manager as _set_module_indexing_manage
+ from the_one.knowledge.watcher import WatchManager
+ from the_one.knowledge.watcher import set_manager as _set_module_watch_manager
+ from the_one.llm import ollama_library
+-from the_one.llm._stop_reason import cut_off_reason, turn_cut_off
++from the_one.llm._stop_reason import cut_off_reason, mark_step_limit, turn_cut_off
+ from the_one.llm.base import (
+     OPERATOR_VISIBILITY,
+     ContentBlock,
+@@ -3174,6 +3174,9 @@ async def _process_and_broadcast(
+     # The helper SKIPS USER messages; it binds the operator mark (connector
+     # chat) and the routine marker onto the typed message at pre_step_len.
+     _bind_turn_user_marks(session, pre_step_len, routine, proposal, wake)
++    # Sortie 39 DD2: after the tag, so the event carries the visibility; before the save.
++    stop = session.agent.max_iterations if hit_step_limit else None
++    stopped = None if stop is None else mark_step_limit(session.agent.messages, stop)
+ 
+     # Save to DB after each complete exchange
+     try:
+@@ -3209,12 +3212,8 @@ async def _process_and_broadcast(
+                 session.agent_name, session.agent
+             )
+ 
+-        # DD8 F2: broadcast-only (never add_event), so neither Session.history
+-        # nor the DB holds it; immediately before ``done``, after the save.
+-        if hit_step_limit:
+-            await _send_to_session(
+-                session, {"type": "step_limit", "steps": session.agent.max_iterations}
+-            )
++        # Sortie 39 DD3: immediately before ``done``, after the save that stored the record.
++        await send_step_limit(_send_to_session, session, stopped)
+         await send_cut_off(_send_to_session, session, cut_off_msg)
+         await _send_to_session(session, _subagents_wake.done_frame(hold))
+     if turn_info is not None:
+@@ -3289,6 +3288,10 @@ async def _resume_paused_session(session: Session) -> None:
+                 re_paused = True
+                 break
+         if not re_paused:
++            # Sortie 39 DD2: marked before a pending revision can change the step count.
++            stopped = None
++            if session.agent.stopped_at_step_limit:
++                stopped = mark_step_limit(session.agent.messages, session.agent.max_iterations)
+             # M21 F01 L03 (LD1): the resumed turn is genuinely settling now
+             # — apply any pending next_turn self-revision here too. NOT in
+             # the unconditional tail below `_save_session_to_db`, which
+@@ -3297,12 +3300,9 @@ async def _resume_paused_session(session: Session) -> None:
+                 await _self_configuration_pending.apply_pending_revision(
+                     session.agent_name, session.agent
+                 )
+-            # DD8 F2: broadcast-only, immediately before this branch's ``done``.
+-            if session.agent.stopped_at_step_limit:
+-                await _send_to_session(
+-                    session,
+-                    {"type": "step_limit", "steps": session.agent.max_iterations},
+-                )
++            # Sortie 39 DD3: immediately before this branch's ``done``. No visibility yet:
++            # the tag below runs after ``done``, as for ``cut_off``; the replayed event has it.
++            await send_step_limit(_send_to_session, session, stopped)
+             await send_cut_off(
+                 _send_to_session, session, turn_cut_off(session.agent.messages, pre_resume_len)
+             )
+diff --git a/the_one/interfaces/web/static/js/areas/chat/transcript.js b/the_one/interfaces/web/static/js/areas/chat/transcript.js
+index 7f318034..5c9b84be 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/transcript.js
++++ b/the_one/interfaces/web/static/js/areas/chat/transcript.js
+@@ -491,9 +491,10 @@
+       scrollToBottomIfPinned();
+     }
+ 
+-    // DD8 F2: the agent ran out of steps. A muted line after the reply, never stored (a re-join
+-    // renders none). "Max iterations" links to the agent's settings only when the agent has a
+-    // stored record (the default agent and a deleted agent get plain text).
++    // DD8 F2: the agent ran out of steps. A muted line after the turn, drawn live from the
++    // `step_limit` frame and on replay from the stored `step_limit` event (sortie 39 DD4).
++    // "Max iterations" links to the agent's settings only when the agent has a stored record
++    // (the default agent and a deleted agent get plain text).
+     // L10d: a live Continue button follows the notice (web chats only) unless the composer is
+     // blocked or the hold queue is non-empty (it drains at once). One live handle at a time.
+     var liveContinue = null;
+@@ -502,7 +503,11 @@
+       liveContinue = null;
+     }
+     function setContinueEnabled(enabled) {
+-      if (liveContinue && !liveContinue.busy) liveContinue.btn.disabled = !enabled;
++      if (!liveContinue || liveContinue.busy) return;
++      liveContinue.btn.disabled = !enabled;
++      // The step-limit notice's sentence follows its button (never "Click Continue" beside a
++      // disabled one).
++      if (liveContinue.settle) liveContinue.settle(enabled);
+     }
+     // Sortie 30: the step-limit notice and the cut-off notice each offer one Continue.
+     // `cutOff` picks the cut-off notice's testid and wrapper class; each id stays a literal in
+@@ -533,28 +538,61 @@
+       return wrap;
+     }
+ 
+-    function addStepLimitNotice(steps, agentName) {
++    // The words "max iterations": a link to the agent's settings when it has a stored record.
++    // A replay can run before the agents list has loaded; the words are then plain text and
++    // become the link if the list, once read, names a stored agent.
++    function maxIterationsWords(agentName) {
++      function linkFor(info) {
++        if (info.kind !== 'agent' && info.kind !== 'gleepglorp') return null;
++        var link = document.createElement('a');
++        link.href = info.settingsHref;
++        link.textContent = 'max iterations';
++        link.setAttribute('data-testid', 'chat-step-limit-link');
++        return link;
++      }
++      // M36 F1 L04: through App.chat.agentKind; GleepGlorp's link goes to its settings page.
++      var info = agentName ? App.chat.agentKind(agentName) : { kind: 'unknown' };
++      var link = linkFor(info);
++      if (link) return link;
++      var words = document.createTextNode('max iterations');
++      if (info.kind === 'loading') {
++        App.store.get('agents').then(function () {
++          if (!words.isConnected) return;
++          var late = linkFor(App.chat.agentKind(agentName));
++          if (late) words.replaceWith(late);
++        }, function () { /* the words stay plain text */ });
++      }
++      return words;
++    }
++
++    // `opts.replay` draws the notice from a stored event: on the chat's latest turn
++    // (`opts.latest`) Continue is built ungated, as the cut-off notice's is, and
++    // setContinueEnabled settles the button and the sentence once the composer state is
++    // applied; an older turn states the stop with no button and no instruction.
++    function addStepLimitNotice(steps, agentName, opts) {
++      opts = opts || {};
+       dropContinue();
+       var n = Number(steps);
+       var used = n >= 1 ? 'used its ' + n + ' steps' : 'reached its step limit';
+-      // M36 F1 L04: through App.chat.agentKind; GleepGlorp's link goes to its settings page.
+-      var kindInfo = agentName ? App.chat.agentKind(agentName) : { kind: 'unknown' };
+-      var hasRecord = kindInfo.kind === 'agent' || kindInfo.kind === 'gleepglorp';
+-      var canContinue = canContinueNow();
++      var stopped = 'Stopped: this agent ' + used + ' for this message.';
+       var body = document.createDocumentFragment();
+-      body.appendChild(document.createTextNode('Stopped: this agent ' + used + ' for this message. ' +
+-        (canContinue ? 'Click Continue or raise ' : 'Send another message to continue, or raise ')));
+-      if (hasRecord) {
+-        var link = document.createElement('a');
+-        link.href = kindInfo.settingsHref;
+-        link.textContent = 'max iterations';
+-        link.setAttribute('data-testid', 'chat-step-limit-link');
+-        body.appendChild(link);
++      if (opts.replay && !opts.latest) {
++        body.appendChild(document.createTextNode(stopped));
+       } else {
+-        body.appendChild(document.createTextNode('max iterations'));
++        var canContinue = opts.replay ? !opts.noContinue : canContinueNow();
++        var sentence = function (enabled) {
++          return stopped +
++            (enabled ? ' Click Continue or raise ' : ' Send another message to continue, or raise ');
++        };
++        var lead = document.createTextNode(sentence(canContinue));
++        body.appendChild(lead);
++        body.appendChild(maxIterationsWords(agentName));
++        body.appendChild(document.createTextNode(' in its settings.'));
++        if (canContinue) {
++          body.appendChild(buildContinue(false));
++          liveContinue.settle = function (enabled) { lead.nodeValue = sentence(enabled); };
++        }
+       }
+-      body.appendChild(document.createTextNode(' in its settings.'));
+-      if (canContinue) body.appendChild(buildContinue(false));
+       messagesEl.appendChild(App.ui.notice({ tone: 'muted', body: body, testid: 'chat-step-limit' }).el);
+       scrollToBottomIfPinned();
+     }
+diff --git a/the_one/interfaces/web/static/js/areas/chat/turn-frames.js b/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
+index 28db45ec..285e945d 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
++++ b/the_one/interfaces/web/static/js/areas/chat/turn-frames.js
+@@ -223,8 +223,8 @@
+       else if (data.type === 'step_limit') {
+         // DD8 F2: arrives immediately before `done`. The work group folds and reads "Paused at
+         // the step limit"; the `done` that follows promotes nothing. A muted line follows.
+-        // Broadcast-only server side, so a re-join renders none; a held queued message at
+-        // `done` leaves it in place.
++        // The stop is also stored, so a re-join draws it again from the replayed `step_limit`
++        // event (sortie 39 DD4); a held queued message at `done` leaves it in place.
+         ctx.turnWork.onStepLimit();
+         ctx.transcript.addStepLimitNotice(data.steps, state.currentAgentName);
+         ctx.proposalCards.turnEnded();
+diff --git a/the_one/interfaces/web/static/js/areas/chat/turn-work.js b/the_one/interfaces/web/static/js/areas/chat/turn-work.js
+index beb199a3..28027631 100644
+--- a/the_one/interfaces/web/static/js/areas/chat/turn-work.js
++++ b/the_one/interfaces/web/static/js/areas/chat/turn-work.js
+@@ -473,9 +473,21 @@
+           break;
+         }
+       }
++      // Sortie 39 DD4: a closed turn that stopped at its step limit looks as it did live: its
++      // group reads "Paused at the step limit" and keeps every text, with no reply bubble. In a
++      // connector chat the last text keeps its bubble unless it is operator-only, because it
++      // may have been sent to the person on the platform. A working turn draws no stored stop.
++      var stepLimit = null;
++      for (i = 0; i < events.length && !live; i++) {
++        if (events[i].type === 'step_limit') stepLimit = events[i];
++      }
++      if (stepLimit && textIdx !== -1 &&
++          (!state.currentSessionPlatform || events[textIdx].visibility === 'operator')) {
++        textIdx = -1;
++      }
+       var g = null;
+       function grp() {
+-        if (!g) g = makeGroup(live ? trailing : 'done');
++        if (!g) g = makeGroup(live ? trailing : (stepLimit ? 'step-limit' : 'done'));
+         return g;
+       }
+       var replyOpts = null;
+@@ -538,6 +550,11 @@
+         transcript().addCutOffNotice(cutOff.reason, cutOff.output_tokens,
+           { withContinue: !!isLastTurn && !ro.noContinue });
+       }
++      // Sortie 39 DD4: after the group (or alone, when the turn has none).
++      if (stepLimit) {
++        transcript().addStepLimitNotice(stepLimit.steps, ro.agentName,
++          { replay: true, latest: !!isLastTurn, noContinue: !!ro.noContinue });
++      }
+     }
+ 
+     // opts: trailing, agentName, and the sub-agent view's reply (false: no reply bubble),
+diff --git a/the_one/llm/_stop_reason.py b/the_one/llm/_stop_reason.py
+index 4186abc4..2f4668c4 100644
+--- a/the_one/llm/_stop_reason.py
++++ b/the_one/llm/_stop_reason.py
+@@ -55,6 +55,20 @@ def turn_cut_off(messages: Sequence[Message], start: int) -> Message | None:
+     return None
+ 
+ 
++def mark_step_limit(messages: Sequence[Message], steps: int) -> Message | None:
++    """Record on the last message that its turn ended at the step limit (sortie 39 DD2).
++
++    Call only when the turn that just ended set ``Agent.stopped_at_step_limit``: that flag is
++    the proof, so there is no start index (a resume removes the sign-in placeholder before it
++    adds the real result, so "the messages added since" can be empty). A system message is
++    never marked. Returns the marked message, else ``None``.
++    """
++    if not messages or messages[-1].role == Role.SYSTEM:
++        return None
++    messages[-1].step_limit = steps
++    return messages[-1]
++
++
+ def log_cut_off(
+     provider_name: str,
+     model: str,
+diff --git a/the_one/llm/base.py b/the_one/llm/base.py
+index 7ecd79d4..b4879c24 100644
+--- a/the_one/llm/base.py
++++ b/the_one/llm/base.py
+@@ -228,6 +228,9 @@ class Message:
+     # Sortie 30 DD1: why a reply stopped, set only when it was cut off ("max_tokens" or
+     # "context_window"); None for every other reply. Emit-when-non-None in the codec.
+     stop_reason: str | None = None
++    # Sortie 39 DD1: the steps used, set only on the last message of a turn that ended at its
++    # step limit (``mark_step_limit``). Emit-when-non-None in the codec; never sent to a model.
++    step_limit: int | None = None
+     # M11 F06 L01: peer_name attribution for connector-attached sessions.
+     # None = no peer attribution (operator-typed, agent-internal, or
+     # non-connector session — the default for every Message constructed
+diff --git a/tests/test_connectors_inbound.py b/tests/test_connectors_inbound.py
+index 4942db9d..88cd0562 100644
+--- a/tests/test_connectors_inbound.py
++++ b/tests/test_connectors_inbound.py
+@@ -1364,6 +1364,21 @@ async def test_step_limit_line_sent_once_and_not_stored(conn_repo, chat_repo) ->
+     assert "step limit" not in _persisted_text(sessions)
+ 
+ 
++async def test_step_limit_turn_stores_the_count_on_its_last_message(conn_repo, chat_repo) -> None:
++    # Sortie 39 DD2: the web app draws the notice from this record.
++    await _run_one_turn(conn_repo, _always_tool_call())
++    persisted = decode_messages((await chat_repo.list())[0].messages)
++    assert [m.step_limit for m in persisted[:-1]] == [None] * (len(persisted) - 1)
++    assert persisted[-1].step_limit == 1
++    assert persisted[-1].role == Role.TOOL
++
++
++async def test_a_normal_connector_turn_stores_no_step_count(conn_repo, chat_repo) -> None:
++    await _run_one_turn(conn_repo, [Message.assistant(content="fine")], max_iterations=2)
++    persisted = decode_messages((await chat_repo.list())[0].messages)
++    assert persisted and all(m.step_limit is None for m in persisted)
++
++
+ async def test_step_limit_line_sent_after_send_to_platform_channel_turn(
+     conn_repo, chat_repo
+ ) -> None:
+diff --git a/tests/test_step_limit_record.py b/tests/test_step_limit_record.py
+new file mode 100644
+index 00000000..d787f7c0
+--- /dev/null
++++ b/tests/test_step_limit_record.py
+@@ -0,0 +1,214 @@
++"""The stored step-limit record (sortie 39): the codec field, the mark on the web and resume
++settle points, the replayed ``step_limit`` event and the provider requests that never carry it.
++
++The connector path is in ``test_connectors_inbound.py``; the live frames' order is in
++``test_step_limit_web.py``.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from typing import Any
++from unittest.mock import AsyncMock
++
++import pytest
++from conftest import FakeLLM, StubTool
++
++from tests._schema_template import connect_template_db
++from tests.test_agent import AuthRequiredStubTool, _install_auth_required_executor
++from the_one.agent.config import AgentConfig
++from the_one.agent.core import Agent
++from the_one.db.codec import (
++    decode_messages,
++    encode_messages,
++    message_from_dict,
++    message_to_dict,
++    messages_to_ui_events,
++)
++from the_one.db.models import ChatSession
++from the_one.db.repositories import ChatSessionRepository, SQLiteAgentStore
++from the_one.interfaces.web import app as web_app
++from the_one.interfaces.web.app import (
++    Session,
++    _process_and_broadcast,
++    _restore_session,
++    _resume_paused_session,
++    _sessions,
++)
++from the_one.llm._stop_reason import mark_step_limit
++from the_one.llm.anthropic_provider import AnthropicProvider
++from the_one.llm.base import OPERATOR_VISIBILITY, Message, ToolCall, ToolResult
++from the_one.llm.ollama_provider import OllamaProvider
++from the_one.llm.openai_provider import OpenAIProvider
++from the_one.tools.base import ToolRegistry
++
++_SID = "sl-record"
++
++
++# ── AC1: the codec ────────────────────────────────────────────────────────────
++
++
++def _turn() -> list[Message]:
++    return [
++        Message.user("go"),
++        Message.assistant("", tool_calls=[ToolCall(id="c1", name="tool_a", arguments={})]),
++        Message.tool(ToolResult(tool_call_id="c1", content="ok")),
++    ]
++
++
++def test_codec_round_trips_the_step_count() -> None:
++    msgs = _turn()
++    msgs[-1].step_limit = 20
++    assert message_to_dict(msgs[-1])["step_limit"] == 20
++    assert decode_messages(encode_messages(msgs))[-1].step_limit == 20
++
++
++def test_a_message_without_the_record_encodes_as_before() -> None:
++    for msg in _turn():
++        assert "step_limit" not in message_to_dict(msg)
++        assert message_to_dict(message_from_dict(message_to_dict(msg))) == message_to_dict(msg)
++
++
++@pytest.mark.parametrize("bad", ["20", 20.0, True, False, None, [20], {"steps": 20}])
++def test_anything_but_an_int_decodes_to_none(bad: Any) -> None:
++    row = message_to_dict(_turn()[-1])
++    row["step_limit"] = bad
++    assert message_from_dict(row).step_limit is None
++
++
++def test_mark_step_limit_marks_the_last_message_but_never_a_system_one() -> None:
++    msgs = _turn()
++    assert mark_step_limit(msgs, 3) is msgs[-1]
++    assert [m.step_limit for m in msgs] == [None, None, 3]
++    system = [Message.system("s")]
++    assert mark_step_limit(system, 3) is None and system[0].step_limit is None
++    assert mark_step_limit([], 3) is None
++
++
++def test_replay_emits_the_event_after_the_marked_messages_own_events() -> None:
++    msgs = _turn()
++    msgs[-1].step_limit = 2
++    msgs.append(Message.user("next"))
++    events = messages_to_ui_events(msgs)
++    assert [e["type"] for e in events] == [
++        "user",
++        "tool_call",
++        "tool_result",
++        "step_limit",
++        "user",
++    ]
++    assert events[3] == {"type": "step_limit", "steps": 2}
++    msgs[2].visibility = OPERATOR_VISIBILITY
++    assert messages_to_ui_events(msgs)[3]["visibility"] == OPERATOR_VISIBILITY
++
++
++# ── AC5: no provider request carries the record ───────────────────────────────
++
++
++def _marked_and_plain() -> tuple[list[Message], list[Message]]:
++    """One history with the record on a user, an assistant and a tool message, one without."""
++
++    def build() -> list[Message]:
++        msgs = [Message.system("s"), *_turn(), Message.assistant("done"), Message.user("more")]
++        for m in msgs:
++            m.created_at = None
++        return msgs
++
++    marked = build()
++    for m in marked[1:]:
++        m.step_limit = 7
++    return marked, build()
++
++
++def test_the_anthropic_request_is_the_same_with_and_without_the_record() -> None:
++    marked, plain = _marked_and_plain()
++    provider = AnthropicProvider(model="claude-sonnet-4-6", api_key="test-key")
++    a = provider._build_kwargs(marked, None, 1024)
++    assert a == provider._build_kwargs(plain, None, 1024)
++    assert "step_limit" not in json.dumps(a, default=str)
++
++
++def test_the_openai_format_request_is_the_same_with_and_without_the_record() -> None:
++    marked, plain = _marked_and_plain()
++    provider = OpenAIProvider(model="gpt-4o", api_key="test-key")
++    a = [provider._to_api_message(m) for m in marked]
++    assert a == [provider._to_api_message(m) for m in plain]
++    assert "step_limit" not in json.dumps(a, default=str)
++
++
++@pytest.mark.parametrize("converter", ["_to_api_message", "_to_native_message"])
++def test_the_ollama_requests_are_the_same_with_and_without_the_record(converter: str) -> None:
++    marked, plain = _marked_and_plain()
++    provider = OllamaProvider(model="m", base_url="http://127.0.0.1:1/v1")
++    convert = getattr(provider, converter)
++    a = [convert(m) for m in marked]
++    assert a == [convert(m) for m in plain]
++    assert "step_limit" not in json.dumps(a, default=str)
++
++
++# ── AC2, AC3, AC4, AC6: the web and resume settle points, against a real database ──
++
++
++def _call(i: int, name: str = "tool_a") -> Message:
++    return Message.assistant("", tool_calls=[ToolCall(id=f"c{i}", name=name, arguments={})])
++
++
++def _agent(responses: list[Message], max_iterations: int, *tools: Any) -> Agent:
++    reg = ToolRegistry()
++    for t in tools or (StubTool("tool_a"),):
++        reg.register(t)
++    return Agent(
++        llm=FakeLLM(responses), tools=reg, system_prompt="t", max_iterations=max_iterations
++    )
++
++
++@pytest.fixture
++async def repo(tmp_path, monkeypatch):
++    conn = await connect_template_db(tmp_path / "steps.db")
++    chats = ChatSessionRepository(conn)
++    await SQLiteAgentStore(conn).save(AgentConfig(name="agent1"))
++    monkeypatch.setattr(web_app, "get_connection", AsyncMock(return_value=conn))
++    monkeypatch.setattr(web_app, "_ensure_ollama_model_loaded", AsyncMock(return_value=None))
++    _sessions.pop(_SID, None)
++    yield chats
++    _sessions.pop(_SID, None)
++    await conn.close()
++
++
++@pytest.fixture
++def frames(monkeypatch) -> list[dict[str, Any]]:
++    sent: list[dict[str, Any]] = []
++
++    async def send(session, payload, exclude=None):  # noqa: ARG001
++        sent.append(payload)
++
++    monkeypatch.setattr(web_app, "_send_to_session", send)
++    return sent
++
++
++async def _session(repo, agent: Agent, platform: str | None = None) -> Session:
++    await repo.create(ChatSession(id=_SID, agent_name="agent1", platform=platform))
++    return Session(id=_SID, agent=agent, created="2026-12-28T00:00:00+00:00", platform=platform)
++
++
++async def _stored(repo) -> list[Message]:
++    return decode_messages((await repo.get(_SID)).messages)
++
++
++def _marks(msgs: list[Message]) -> list[int]:
++    return [i for i, m in enumerate(msgs) if m.step_limit is not None]
++
++
++def _of_type(events: list[dict[str, Any]], kind: str = "step_limit") -> list[dict[str, Any]]:
++    return [e for e in events if e.get("type") == kind]
++
++
++@pytest.mark.parametrize("platform", [None, "discord"])
++async def test_a_web_turn_stores_the_count_and_replays_the_live_frame(
++    repo, frames, platform
++) -> None:
++    session = await _session(repo, _agent([_call(1), _call(2)], 2), platform)
++    await _process_and_broadcast(session, "go")
++
++    stored = await _stored(repo)
+diff --git a/tests/test_step_limit_web.py b/tests/test_step_limit_web.py
+index 1a14062e..14344366 100644
+--- a/tests/test_step_limit_web.py
++++ b/tests/test_step_limit_web.py
+@@ -66,11 +66,14 @@ async def test_step_path_sends_step_limit_after_save_before_done(sink) -> None:
+     assert info == {"step_limit": True, "cut_off": None}
+ 
+ 
+-async def test_step_limit_is_broadcast_only(sink) -> None:
++async def test_step_limit_is_recorded_as_a_number_never_as_text(sink) -> None:
+     session = _session(_agent([_call(1), _call(2)], 2))
+     await _process_and_broadcast(session, "go")
+-    assert all(e.get("type") != "step_limit" for e in session.history)
+-    # No stored message carries the notice either.
++    assert [e for e in session.history if e.get("type") == "step_limit"] == [
++        {"type": "step_limit", "steps": 2}
++    ]
++    assert session.agent.messages[-1].step_limit == 2
++    # No stored message carries the notice's text.
+     assert all("step limit" not in (m.content or "").lower() for m in session.agent.messages)
+ 
+ 
+diff --git a/docs/ui-testid-registry.md b/docs/ui-testid-registry.md
+index 70466b4e..2857148d 100644
+--- a/docs/ui-testid-registry.md
++++ b/docs/ui-testid-registry.md
+@@ -208,7 +208,7 @@ factory test id option.
+ | `chat-row` | chat | A Chats list row: an `App.ui.listPane` `<a href="#chats/{id}">` with `data-id` (rowStyle `chats`: title, time, agent, a connector's platform badge), or the pending chat's row (`data-pending="true"`, no `data-id`, href `#chats/~new/{agent}`) (M25 F4 L4a) |
+ | `chat-row-delete` | chat | A Chats list row's delete action ("Delete chat: {title}"; arm, then confirm through `App.ui.confirm`); never on the pending row (M25 F4 L4a) |
+ | `chat-stopped` | chat | The muted "Stopped." line after a `cancelled` frame; never stored, so a re-join shows none (M31 F6 L05c, B9) |
+-| `chat-step-limit` | chat | The muted step-limit line after a `step_limit` frame; never stored, so a re-join shows none (M31 F6 L06, DD8) |
++| `chat-step-limit` | chat | The muted step-limit line: drawn live from the `step_limit` frame, and on replay from the stored `step_limit` event after the turn's work group (M31 F6 L06, DD8; sortie 39, DD4) |
+ | `chat-cut-off` | chat | The framed notice after a reply that ran out of room (output limit or context window): drawn at `done` from the `cut_off` frame, and on replay from the stored `cut_off` event; sits directly after the reply, or after the turn's work group when the reply has no text (sortie 30, DD5) |
+ | `chat-cut-off-continue` | chat | The cut-off notice's Continue button: sends `continue` through `send.sendText`; only the chat's latest turn carries one, a new user message or log wipe removes it (sortie 30, DD5) |
+ | `chat-step-limit-link` | chat | Its "max iterations" link to `#agents/{name}`; absent for the default or a deleted agent (M31 F6 L06) |
+@@ -251,7 +251,7 @@ factory test id option.
+ | `provider-approved-change-note` | studio | Model provider editor — the follow note under the header after an approved GleepGlorp change for the open provider landed in it ("Changed by a change you approved in a GleepGlorp chat · {time} · Open chat"), or, when the approval changed the provider's type while the editor holds unsaved edits, "This provider's type changed; Cancel to see it"; gone after Save, Cancel and a remount (M36 F4 L5b) |
+ | `agent-filled-note` | studio | Agent editor — a quiet caption ("Filled by GleepGlorp · {time}", bot icon) under each control a GleepGlorp form fill wrote, in create and edit mode; `data-field` is the stored key (`name`, `description`, `llm_model` for the provider and model pair, `system_prompt`, `max_iterations`, `chat_history_retention_days`, `rich_visuals`, `subagents_enabled`, `subagents_limit`, or `tools` / `mcp_source_ids` / `kb_ids` with `data-item`). Coexists with `agent-approved-change-note`; drawn by `agent-editor-fill.js` at every mount and after a fill, only for a control that still holds the written value; gone after Save, Cancel, a patch and closing the editor (M36 F3 L6 Part B), except that the two sub-agents notes (Tools tab) survive a patch and a refused sub-agents save while the value is staged (sortie 37) |
+ | `fill-receipt-announce` | chat | The receipt's one polite `role=status` node (visually hidden): it says the headline, title, field count and (partly filled) the kept sentence once per status change, and "Still being applied in another window." once per Fill now press that produces it; silent on a reload or replay draw |
+-| `chat-step-limit-continue` | chat | The step-limit notice's Continue button: sends `continue` through `send.sendText`; only the latest notice carries one, a new user message or log wipe removes it (M31 F6 L10d) |
++| `chat-step-limit-continue` | chat | The step-limit notice's Continue button: sends `continue` through `send.sendText`; only the latest notice carries one (on replay, only the chat's latest turn), a new user message or log wipe removes it (M31 F6 L10d; sortie 39) |
+ | `chat-telemetry` | chat | The context-usage readout (`App.ui.telemetry`) in the composer's telemetry row; `role=status`, `tabindex=0`, shown only while a chat is joined; the chat area's `_telemetry()` is its handle (M31 F6 L05c) |
+ | `chat-send-btn` | chat | The composer's Send (`btn-filled-primary`, the send icon and label, `aria-keyshortcuts="Enter"`), at the toolbar's end |
+ | `chat-stop-btn` | chat | The composer's Stop (`btn-muted-destructive`), hidden unless the open chat has a turn in flight; just before Send when shown |
+diff --git a/sorties/39-step-limit-stops-survive-a-reload/flight-log.md b/sorties/39-step-limit-stops-survive-a-reload/flight-log.md
+new file mode 100644
+index 00000000..9b2964f4
+--- /dev/null
++++ b/sorties/39-step-limit-stops-survive-a-reload/flight-log.md
+@@ -0,0 +1,19 @@
++# Flight Log: Step-limit stops survive a reload
++
++**Sortie**: [flight.md](flight.md)
++
++## Leg Progress
++
++## Decisions
++
++### Flight Director Notes
++- 2026-12-28: logging this as a squawk was refused. It reverses a recorded operator decision (Mission 31 Flight 6 DD8) and needs a design call, so it became a sortie.
++- 2026-12-28: the operator agreed the charter, then asked for the work to be taken through to a patch release. That is taken as approval for the design, the merge and the release. A new product choice still goes to the operator.
++- 2026-12-28, Architect (Opus), cycle 1: approve with changes. Every issue was taken except 7 (a dismissed proposal), which DD4 accepts. DD2 lost its start index, DD3 now adds the event to the in-memory history, and DD4 keeps text delivered to a platform visible. No second cycle: each change is the reviewer's own fix.
++- Two existing defects from that review are outside the charter: squawks 0565 (visibility after a resume) and 0566 (the cut-off notice's mid-turn gap).
++- 2026-12-28, gate re-check: one cluster of decisions, one leg. Still a sortie.
++- Leg 01 risk tier: high (it reverses a stored contract). The Developer checks the leg design first and stops only for a high-severity finding, since the Architect already covered the leg's criteria.
++
++## Deviations
++
++## Anomalies
+diff --git a/sorties/39-step-limit-stops-survive-a-reload/flight.md b/sorties/39-step-limit-stops-survive-a-reload/flight.md
+new file mode 100644
+index 00000000..9671c7bb
+--- /dev/null
++++ b/sorties/39-step-limit-stops-survive-a-reload/flight.md
+@@ -0,0 +1,81 @@
++# Sortie: Step-limit stops survive a reload
++
++**Status**: in-flight
++
++## Charter
++
++### Outcome
++A chat that stopped at its step limit still says so, and still offers Continue, whenever you come back to it.
++
++### Why Now
++On 2026-12-28 the operator's Sonos Agent chat used all 20 of its steps partway through a job. On return it ended after a tool call with no explanation, and read as a crash. Mission 31 Flight 6 (DD8) chose not to store the notice. Sortie 30 later made the "ran out of room" notice survive a reload, so the two now behave differently.
++
++### Success Criteria
++- [ ] After a web chat stops at its step limit, reloading, switching away and back, or restarting the app still shows the notice with the number of steps used.
++- [ ] If that was the chat's latest turn, Continue is there and works. Once another message is sent, the older notice stays but its button does not.
++- [ ] A Discord or Telegram chat that hit the limit shows the same notice when opened in the web app.
++- [ ] A chat that was cancelled, failed or finished normally never shows it.
++
++### Constraints
++- The stop record never reaches the model, so prompts do not change and no eval run is needed.
++- Existing chats load unchanged.
++- The one-line message sent to Discord and Telegram stays as it is.
++
++### Out of Scope
++- Raising older agents from 20 steps: a separate behavior and cost choice, already editable per agent.
++- Marking chats that stopped before this ships: they hold no reliable record.
++
++The operator agreed this charter on 2026-12-28 and asked for it to be taken through to a patch release.
++
++---
++
++## Pre-Flight
++
++### Objective
++Store the number of steps used on the last message of a turn that ended at its step limit, project it as a `step_limit` event when the chat is replayed, and draw the existing notice from it. This supersedes the "broadcast-only, not stored" part of Mission 31 Flight 6 DD8. The rest of DD8 stands.
++
++### Open Questions
++- [x] Where is the stop recorded? On the turn's last message (DD1).
++- [x] Do connector chats show it in the web app? Yes (charter).
++- [x] Does this need the frozen `agent/core.py`? No (DD2).
++- [x] Does it need a mockup? No. It is the approved notice (M31 F6 L10 HAT), drawn at one more moment. DD4 records the one shorter wording.
++- [x] Is there a HAT leg? No. The operator asked for it to go straight to release, and every criterion is proven by automated tests.
++
++### Design Decisions
++
++**DD1. The record is an optional field on the turn's last message: `Message.step_limit: int | None`.** It holds the agent's `max_iterations` at the time of the stop. The codec writes it only when it is not `None`, and reads anything but a non-boolean `int` as `None`. `messages_to_ui_events` emits `{"type": "step_limit", "steps": N}`, plus `visibility` when the message has one, after that message's own events. One codec function, `step_limit_event(msg)`, builds it.
++- Rationale: this is how `stop_reason` and `cut_off_event` work (sortie 30 DD5). It needs no schema migration, saves in the same write as the messages, and keeps an old notice in its place. The count is stored because the agent's setting can change later.
++- The last message is normally a tool result, so the event is emitted for any role.
++- Not chosen: `session_metadata`. It holds one value per chat, so older notices would vanish, and it is a separate write that can disagree with the messages.
++- Not chosen: working it out from a history that ends on a tool result. A cancelled or interrupted turn looks the same.
++- Trade-off: chats stored before this version gain nothing (charter).
++- `GET /api/chat/sessions/{id}` shows the field, as it shows `stop_reason`. It is not private data, so `public_messages` is unchanged, and a client that writes the messages back keeps it.
++
++**DD2. It is set where each turn settles, not in the agent loop.** One helper, `mark_step_limit(messages, steps)`, sits beside `turn_cut_off` in `the_one/llm/_stop_reason.py`. It sets the field on the last message, unless that is a system message. It takes no start index: the flag already proves that the turn just ended, and on a resume the index is wrong. `resume_after_auth` removes the sign-in placeholder before it adds the real result, so `messages[pre_resume_len:]` can be empty. Three callers:
++
++| Path | Where | Condition |
++|---|---|---|
++| Web turn, `_process_and_broadcast` | After the `try`, once visibility is tagged and before `_save_session_to_db` | `hit_step_limit` |
++| Resume after sign-in, `_resume_paused_session` | In `if not re_paused:`, before the `step_limit` frame | `stopped_at_step_limit` |
++| Connector, `dispatch_inbound` | After `_auto_deliver_reply` and before `encode_messages_with_images` | `hit_step_limit` |
++
++- Rationale: `agent/core.py` is frozen without the operator's approval, and it does not need to change. Sub-agents use the loop directly and report their own ending, so they stay unmarked. Routines and GleepGlorp go through the web path and are covered.
++- Marking after the `try` means a cancelled turn, which re-raises, is never marked. A paused turn leaves the flag false.
++- The CLI keeps its printed line. It stores no chat.
++- Accepted: a cancel that lands during the final save can leave the record of a turn that did reach its limit. The record is still true.
++- Accepted: the resume path saves after `done`, as today, so a join in that instant sees neither the new messages nor the record. The next join does.
++
++**DD3. The live frame stays, built from the same function, and is also added to `Session.history`.** `step_limit` is still sent immediately before `done`. The two web settle points now also add it to the in-memory history. A join normally rebuilds that history from the messages, but while a turn runs `_restore_session` returns the cached one. Without this, clicking Continue and reloading during the new turn would lose the older notice until another join.
++- The frame keeps its `type` and `steps`. In connector chats it gains `visibility`, except on the resume path, where the frame is sent before visibility is tagged (as `cut_off` today).
++- A small sender beside `send_cut_off` in `interfaces/web/_cut_off.py` does both steps and keeps `app.py` within its ceiling of 4115 lines (it is at 4112).
++- No doubled notice: a join while the stopped turn is still settling replays it as `working`, and a `working` turn draws no stored notice (as for `cut_off`), so the live frame draws the only one. A join with no turn running replaces the history completely.
++- `cut_off` has the same gap. It is outside this charter: squawk 0566.
++- Accepted: a join exactly between the `step_limit` and `done` frames shows no notice until the next join, as for `cut_off`.
++
++**DD4. On replay, a marked turn looks as it did live.** In `turn-work.js::renderTurn`, a closed turn with a `step_limit` event:
++- sets its work group to `step-limit` ("Paused at the step limit"), rather than `done`;
++- keeps all its text in the group and adds no reply bubble, as `onStepLimit` does live. Today a reload lifts the last text out as if it were the reply. No text is lost, and it now matches the live view. **Exception:** in a chat with a platform (`state.currentSessionPlatform`), the last text keeps its bubble unless its `visibility` is `operator`, because `deliver_final_reply` may have sent that text to the person;
++- draws the notice after the group (or alone, when there is no group), through `addStepLimitNotice(steps, agentName, opts)`.
++
++The notice on replay:
++- **Latest turn:** today's button wording, with Continue. It is built ungated, because the replay runs before the composer's state is known. `setContinueEnabled` then settles both the button and the sentence, so a blocked chat never says "Click Continue" beside a disabled button: it uses today's other sentence, "Send another message to continue, or raise …". `noContinue` is honoured.
+diff --git a/sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md b/sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md
+new file mode 100644
+index 00000000..f0be674c
+--- /dev/null
++++ b/sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md
+@@ -0,0 +1,43 @@
++# Leg: the-stop-is-stored
++
++**Status**: in-flight
++**Flight**: [Step-limit stops survive a reload](../flight.md)
++
++## Objective
++A turn that ends at its step limit records that on its last stored message, and the chat draws the same notice from that record whenever it is opened again.
++
++## Context
++Flight DD1 to DD5 are the design. Sortie 30's `cut_off` is the pattern to follow at each layer: `stop_reason`, `cut_off_event`, `send_cut_off`, `addCutOffNotice`.
++
++## Acceptance Criteria
++- [ ] AC1. `Message.step_limit` round-trips through the codec. A message without it encodes exactly as before, and a stored value that is not an `int` (a boolean included) decodes to `None` - verify: unit test
++- [ ] AC2. A web turn, a resumed turn and a connector turn that end at the step limit each store the count on the turn's last message. The resume case includes no steps left and one deferred call - verify: unit test per path, reading the saved row or the encoded messages
++- [ ] AC3. A cancelled, failed, paused or normal turn stores nothing, and never marks an earlier turn's message - verify: unit test per case
++- [ ] AC4. The replayed `step_limit` event equals the live frame of the same web turn, and follows the marked message's own events. The live frame is still sent immediately before `done`, and `Session.history` gains exactly one such event - verify: unit test
++- [ ] AC5. The requests built by the Anthropic, OpenAI-format and Ollama converters are identical with and without the field - verify: unit test
++- [ ] AC6. A session restored from the database into an empty session cache (an app restart) has the event in its history - verify: unit test
++- [ ] AC7. After a reload, and after switching to another chat and back, the notice shows the same count, the work group reads "Paused at the step limit", and a web chat has no reply bubble the live view did not have - verify: browser test against a real stopped turn
++- [ ] AC8. After a reload, Continue on the latest turn sends exactly one `continue`. An older stopped turn keeps its notice with no button and no instruction, also when the reload happens while the next turn runs. A blocked chat has no usable button and does not say "Click Continue" - verify: browser test
++- [ ] AC9. A connector chat that hit the limit shows the notice when opened in the web app. Text delivered to the platform keeps its bubble, and operator-only text stays in the group - verify: browser test
++- [ ] AC10. After a reload, "max iterations" links to the agent's settings, also when the agents list loads only after the replay. For a deleted agent it is plain text - verify: browser test. Holding back `/api/agents` also holds back the join, so fail the first read and let a later one succeed
++- [ ] AC11. A cancelled turn shows no step-limit notice after a reload, and a live frame that reopens a replayed stopped turn leaves no stale notice - verify: browser test
++- [ ] AC12. No test, comment or document still says the notice is not stored: the list in DD5, plus a search for `never stored`, `not stored`, `stores no reason` and `broadcast-only` near `step_limit` or `step-limit` - verify: that search
++
++## Implementation Guidance
++- `app.py` may not grow past 4115 lines (it is at 4112). Put the sender in `interfaces/web/_cut_off.py` and update that module's docstring. Do not raise the ceiling.
++- Do not edit `the_one/agent/core.py`. It is frozen.
++- `mark_step_limit` must run before the save on the web and connector paths, and after visibility is tagged on the web path.
++- In `renderTurn`, find the `step_limit` event before the main loop: the reply index is chosen before that event is reached.
++- Test ids must stay literal strings in the JS (a static guard). `buildContinue(false)` already carries the step-limit id.
++- `test_flow_chat_transcript_library.py` counts step-limit notices in several tests. A re-join now redraws old ones, so check every such count for a changed meaning.
++- Show each new test failing once: break the code by edit, see the failure, and restore by edit.
++- `cut_off`'s same mid-turn gap (squawk 0566) and the resume visibility tag (squawk 0565) are out of scope.
++- No version bump and no release notes in this leg.
++
++## Citation Audit
++The flight's audit applies. No earlier leg edits these files.
++
++---
++
++## Post-Completion
++Completion steps are Flight Control protocol, driven by the execution workflow. Not repeated here.
+diff --git a/squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md b/squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md
+new file mode 100644
+index 00000000..cc35c6ea
+--- /dev/null
++++ b/squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md
+@@ -0,0 +1,17 @@
++# Squawk 0565: A resumed connector turn can miss its visibility tag
++
++**Status**: open
++**Type**: defect
++**Severity**: routine
++**Reported**: 2026-12-28
++
++## Report
++In a connector chat, a turn that resumes after a sign-in can leave its first new message without the operator-only mark, so the web app can show it as if the person on the platform saw it. Traced in the code, not reproduced.
++
++## Evidence
++`the_one/interfaces/web/app.py::_resume_paused_session` takes `pre_resume_len`, and then `the_one/agent/core.py::Agent.resume_after_auth` removes the sign-in placeholder before it adds the real result. `tag_post_step_visibility(session.agent.messages, pre_resume_len)` therefore starts one message too late. Sortie 39 Architect review, issue 1.
++
++## Corrective Action
++
++## Verification
++A test resumes a connector chat with one deferred call, and the real tool result is stored with the operator mark.
+diff --git a/squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md b/squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md
+new file mode 100644
+index 00000000..f6262188
+--- /dev/null
++++ b/squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md
+@@ -0,0 +1,17 @@
++# Squawk 0566: The "ran out of room" notice goes missing during the next turn
++
++**Status**: open
++**Type**: defect
++**Severity**: routine
++**Reported**: 2026-12-28
++
++## Report
++Reload a chat while the turn after a cut-off reply is running, and the older reply's "ran out of room" notice is missing. It comes back at the next join after that turn ends. Traced in the code, not reproduced.
++
++## Evidence
++`the_one/interfaces/web/_cut_off.py::send_cut_off` never adds the event to `Session.history`, and `the_one/interfaces/web/app.py::_restore_session` returns the cached session while a turn runs. Sortie 39 fixes the same gap for `step_limit` (DD3). Sortie 39 Architect review, issue 2.
++
++## Corrective Action
++
++## Verification
++A test joins during the turn after a cut-off reply, and the history holds one `cut_off` event. `tests/test_cut_off_notice.py::test_cut_off_is_broadcast_only` changes with it.
+diff --git a/tests/behavior/agent-step-limit-notice.md b/tests/behavior/agent-step-limit-notice.md
+index 5775fc47..c5b80f31 100644
+--- a/tests/behavior/agent-step-limit-notice.md
++++ b/tests/behavior/agent-step-limit-notice.md
+@@ -2,13 +2,13 @@
+ 
+ **Slug**: `agent-step-limit-notice`
+ **Status**: active
+-**Updated**: 2026-11-14 (sortie 16: steps 1, 1b and 4 read the turn's work group state instead of "tool activity")
++**Updated**: 2026-12-28 (sortie 39: the stop is stored, so steps 4 and 5, the Intent and Out of Scope are re-authored). Previous: 2026-11-14 (sortie 16: steps 1, 1b and 4 read the turn's work group state instead of "tool activity")
+ **Created**: 2026-10-27
+-**Last Run**: 2026-10-28-14-36-06 — pass (7/7; re-run after the M31 F6 L10 HAT re-author: Continue button, button-aware copy; port 8497; [run log](agent-step-limit-notice/runs/2026-10-28-14-36-06.md)). Previous: 2026-10-28-02-28-33 — pass (6/6; first run, M31 F6 close sweep, port 8498; draft → active)
++**Last Run**: not run since the sortie 39 re-author. The last run was of the earlier spec: 2026-10-28-14-36-06 — pass (7/7; re-run after the M31 F6 L10 HAT re-author: Continue button, button-aware copy; port 8497; [run log](agent-step-limit-notice/runs/2026-10-28-14-36-06.md)). Previous: 2026-10-28-02-28-33 — pass (6/6; first run, M31 F6 close sweep, port 8498; draft → active)
+ 
+ ## Intent
+ 
+-Verifies Mission 31 Flight 6's F2 end to end (DD8): when an agent stops because it ran out of steps (`max_iterations`), every interface says so, and the notice is a projection that is never stored. The web chat shows a muted notice line after the reply, with "Max iterations" linking to the agent's settings; a connector chat gets one neutral plain line on the platform; a reload, a second browser context and the stored session (`GET /api/chat/sessions/{id}`) show no notice. This turns on real-environment observables (the live WebSocket `step_limit` frame, the DOM, the stub connector's outbound record, the stored history) across the agent loop, the web app and the connector pipeline, which no unit test witnesses in one piece. The unit tests (`tests/test_agent_step_limit.py`, `tests/test_step_limit_web.py`, `tests/test_connectors_inbound.py`) prove the mechanics with scripted models; this spec proves the live wiring. Run in Flight 6 leg 09b.
++Verifies Mission 31 Flight 6's F2 end to end (DD8): when an agent stops because it ran out of steps (`max_iterations`), every interface says so, and (sortie 39) the web app still says so later: the stop is stored as a number on the turn's last message and the notice is drawn from it. The web chat shows a muted notice line after the turn's work, with "Max iterations" linking to the agent's settings; a connector chat gets one neutral plain line on the platform and shows the same notice in the web app; a reload and a second browser context draw the notice again, and no notice *text* is stored (`GET /api/chat/sessions/{id}`). This turns on real-environment observables (the live WebSocket `step_limit` frame, the DOM, the stub connector's outbound record, the stored history) across the agent loop, the web app and the connector pipeline, which no unit test witnesses in one piece. The unit tests (`tests/test_agent_step_limit.py`, `tests/test_step_limit_web.py`, `tests/test_connectors_inbound.py`) prove the mechanics with scripted models; this spec proves the live wiring. Run in Flight 6 leg 09b.
+ 
+ ## Preconditions
+ 
+@@ -32,12 +32,12 @@ Verifies Mission 31 Flight 6's F2 end to end (DD8): when an agent stops because
+ | 1b | Click **Continue**. | Exactly one new user bubble reads `continue` and is stored; focus is in the message box; the old button is gone (a DOM capture showing the first notice's `chat-step-limit-continue` absent, or a mid-turn screenshot of it gone, is accepted evidence), and the new turn gets its own work group (the first group stays "Paused at the step limit"); when the turn ends at the limit again a fresh notice with its own Continue button is the last child. (Re-authored in M31 F6 L10d: the notice gained this button; step 1's text assertion changed to match. Re-authored again at the L10 HAT: the button-aware copy and the button below the sentence; a notice with no button, for a blocked composer or a held message, reads "Send another message to continue, or raise max iterations in its settings.") |
+ | 2 | Click the "max iterations" link. | The hash becomes `#agents/limit-agent` (a `/general` suffix, `#agents/limit-agent/general`, is accepted) and the agent's editor opens. |
+ | 3 | Via the seam, inject an inbound DM from `peer-1`: `POST /api/_test/stub/inbound` with `{"connector_id":"{ID}","peer_id":"peer-1","peer_name":"peer-1","text":"go","is_dm":true}`. First `GET /api/_test/stub/outbound` and record the baseline (the records already present, normally none) before injecting. Poll it every ~2s for up to 30s, and keep polling for at least 3 further polls after the first new record appears. | Against that baseline, the outbound records hold exactly one new entry for this turn: `connector_id=="{ID}"`, `peer_id=="peer-1"`, `content == "(Stopped: reached its step limit for this message.)"`. No second copy appears on any of the further polls. |
+-| 4 | In the first browser context, reload the page (the chat re-joins). Then open a second browser context (a fresh handoff mint), go to **Chats** and open the same session from the list. | Both show the rendered conversation (the user bubbles and the replies are present: at least one user bubble reading `hello`, so a count of 0 cannot pass on an empty log) with no step-limit notice (`chat-step-limit` count 0): it was broadcast only. (The server stores no reason a turn ended, so after a reload each turn's group reads "Work · N tool calls", not "Paused at the step limit": an accepted reload difference, not a failure.) |
+-| 5 | `GET /api/chat/sessions/{id}` for the web chat's session (the id from `#chats/{id}`), then for the connector chat's session (`GET /api/chat/sessions?agent_name=limit-agent`). | In both, no message in `messages` contains "step limit" or "Stopped:": the notice and the connector line are not stored. |
++| 4 | In the first browser context, reload the page (the chat re-joins). Then open a second browser context (a fresh handoff mint), go to **Chats** and open the same session from the list. | Both show the rendered conversation (at least one user bubble reading `hello`) with one step-limit notice (`chat-step-limit`) per stopped turn, each after its turn's work group, which reads "Paused at the step limit" with no reply bubble after it. Only the latest notice has a Continue button and the sentence "Click Continue or raise max iterations in its settings."; each older one reads just "Stopped: this agent used its 2 steps for this message." with no button. |
++| 5 | `GET /api/chat/sessions/{id}` for the web chat's session (the id from `#chats/{id}`), then for the connector chat's session (`GET /api/chat/sessions?agent_name=limit-agent`). | In both, no message in `messages` contains the text "step limit" or "Stopped:": neither the notice nor the connector line is stored as text. The last message of each stopped turn carries `"step_limit": 2`, and no other message carries the field. |
+ | 6 | `POST /api/chat` with `{"message": "go", "agent_name": "limit-agent"}`; then `POST /api/chat` with a plain message on an agent with the default step budget (`max_iterations` 20, so create it without that field) and a mock reply of plain text (create a second agent and provider for it). | The first result JSON has `"step_limit": true`. The second has no `step_limit` key. |
+ 
+ ## Out of Scope
+ 
+-- A connector chat opened in the web UI: it gets only `session_updated` and a re-join, so it shows no notice (DD8, by design).
++- A connector chat opened in the web UI: it shows the notice from the stored record (sortie 39); covered by `tests/browser/test_flow_chat_step_limit_replay.py`, not by this spec.
+ - The CLI line (covered by `tests/test_cli_step_limit.py`).
+ - The Copy button and the other chat-transcript surfaces (`stub-connector-round-trip.md`, the chat browser lanes).
+diff --git a/the_one/gleepglorp/guide/agents.md b/the_one/gleepglorp/guide/agents.md
+index fc91473c..229c9b89 100644
+--- a/the_one/gleepglorp/guide/agents.md
++++ b/the_one/gleepglorp/guide/agents.md
+@@ -15,7 +15,7 @@ You need at least one model provider first. If you have none, add one in the Lib
+ - **Provider** and **Model**: where the agent's answers come from. The model list loads from the provider you choose. **Test** checks only that the provider can be reached.
+ - **System prompt**: the instructions that shape how the agent behaves.
+ - **Chat history retention (days)**: how long its chats are kept: 30 by default, 1 to 365.
+-- **Max iterations**: the most steps the agent can take on one message, from 1 to 100 (default 20). When an agent reaches it, or a reply runs out of room before it finishes, the chat shows a notice with a **Continue** button.
++- **Max iterations**: the most steps the agent can take on one message, from 1 to 100 (default 20). When an agent reaches it, or a reply runs out of room before it finishes, the chat shows a notice with a **Continue** button. The notice stays in the chat when you come back to it; only the latest one has the button.
+ - **Rich visuals**: when on, the agent is told it can answer with charts and widgets. When off, it isn't told, but any chart, widget or tool image it still writes is shown.
+ 
+ Choose **Save** to keep your changes. If you leave with unsaved changes, the app asks first.

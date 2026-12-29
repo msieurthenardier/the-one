@@ -214,6 +214,10 @@ async def test_the_built_sub_agent_has_the_parents_tools_less_four_families(env,
     assert _notes.NOTES_HEADING not in text and "<saved_notes>" not in text
     # the parent's own text still has them: the difference is the build, not the data
     assert PERSONA in parent.system_prompt and NOTE in parent.system_prompt
+    # Squawk 0567: the sentence is the parent's alone, and not for a model without tools.
+    assert "Sub-agents: use" in parent.system_prompt
+    assert "Sub-agents: use" not in text
+    assert "Sub-agents: use" not in parent.degraded_system_prompt
     assert sub.max_iterations == 7
     assert sub._secrets is not None and sub._secrets.agent_name == "parent"
 

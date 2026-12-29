@@ -1,0 +1,304 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044714z-2765ca11",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:47:14Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "59c186577a9930d11a5fe335192e4c6dd4c0ed62b097764025a30d63c068f8f1",
+      "counts": {
+        "cases": 108,
+        "passed": 99,
+        "failed": 9,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 3,
+        "hash": "947e2846b284df1d35f107cc50fc428fdb52abc71948a20e3bdcbc8e9035b4be",
+        "ids": [
+          "tests/test_connectors_inbound.py",
+          "tests/test_step_limit_record.py",
+          "tests/test_step_limit_web.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "b1263ee1b30e7392f3f96af5d9a52edd18ba72b2",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_connectors_inbound.py",
+      "class": "tests.test_connectors_inbound",
+      "case": "test_step_limit_turn_stores_the_count_on_its_last_message",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.12,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_restart_replays_the_record",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.017,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_resumed_turn_with_no_steps_left_stores_the_count",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.023,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_web_turn_stores_the_count_and_replays_the_live_frame[None]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.105,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_web_turn_stores_the_count_and_replays_the_live_frame[discord]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.016,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_codec_round_trips_the_step_count",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.008,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_each_stopped_turn_keeps_its_own_record",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.029,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_replay_emits_the_event_after_the_marked_messages_own_events",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_web.py",
+      "class": "tests.test_step_limit_web",
+      "case": "test_step_limit_is_recorded_as_a_number_never_as_text",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "b1263ee1b30e7392f3f96af5d9a52edd18ba72b2",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 22,
+    "against": "base",
+    "fingerprint": "b1263ee1b30e7392f3f96af5d9a52edd18ba72b2",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_step_limit_record.py",
+      "tests/test_step_limit_web.py",
+      "docs/ui-testid-registry.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight-log.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight.md",
+      "sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md",
+      "squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md",
+      "squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md",
+      "tests/behavior/agent-step-limit-notice.md",
+      "the_one/gleepglorp/guide/agents.md"
+    ],
+    "total": 22,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

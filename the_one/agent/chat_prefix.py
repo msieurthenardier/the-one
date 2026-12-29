@@ -18,6 +18,7 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from the_one.agent.tool_names import START_SUBAGENT_TOOL_NAME
 from the_one.db._notes import parse_notes_block
 from the_one.llm._anthropic_append import withhold_thinking
 from the_one.llm._anthropic_tools import (
@@ -27,6 +28,7 @@ from the_one.llm._anthropic_tools import (
     offered_tools,
 )
 from the_one.llm.base import Message, Role
+from the_one.naming import is_reserved_agent_name
 
 if TYPE_CHECKING:  # pragma: no cover
     import aiosqlite
@@ -66,6 +68,8 @@ async def _agent_fields(conn: aiosqlite.Connection, name: str) -> dict[str, Any]
         "rich_visuals": config.rich_visuals,
         "notes": config.notes_enabled,
         "knowledge": bool(config.kb_ids),
+        # Whether the agent gets the tools: a reserved name never does.
+        "subagents": config.subagents_enabled and not is_reserved_agent_name(name),
     }
 
 
@@ -138,6 +142,23 @@ async def read_sources(
 
 def _changed(recorded: dict[str, Any], current: dict[str, str]) -> bool:
     return any(recorded.get(field) != digest for field, digest in current.items())
+
+
+def _with_subagents_field(
+    record: dict[str, Any], history: list[Message], current: dict[str, str]
+) -> dict[str, Any]:
+    """A record from before the Sub-agents switch was hashed (squawk 0567), given the value
+    its tools show: the switch was on if ``start_subagent`` is on offer, or was refused.
+    Unchanged while the switch cannot be read."""
+    recorded = record.get("sources", {})
+    if "subagents" not in current or "subagents" in recorded or "tools" not in record:
+        return record
+    had = set(offered_tools(record["tools"], history))
+    had |= {r["name"] for r in record.get("rejected", [])}
+    return {
+        **record,
+        "sources": {**recorded, "subagents": _digest(START_SUBAGENT_TOOL_NAME in had)},
+    }
 
 
 # ---------------------------------------------------------------- the record
@@ -284,6 +305,8 @@ def adopt_history(agent: Agent, stored: list[Message], *, compare: bool = True) 
     record = (system.prefix if system is not None else None) or {}
     _load_offered(agent, record, history)
     current = getattr(agent, "sources", None) or {}
+    if compare:
+        record = _with_subagents_field(record, history, current)
     edited = compare and (
         _changed(record.get("sources", {}), current) or _note_deleted(agent, record)
     )

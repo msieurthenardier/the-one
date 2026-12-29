@@ -491,9 +491,10 @@
       scrollToBottomIfPinned();
     }
 
-    // DD8 F2: the agent ran out of steps. A muted line after the reply, never stored (a re-join
-    // renders none). "Max iterations" links to the agent's settings only when the agent has a
-    // stored record (the default agent and a deleted agent get plain text).
+    // DD8 F2: the agent ran out of steps. A muted line after the turn, drawn live from the
+    // `step_limit` frame and on replay from the stored `step_limit` event (sortie 39 DD4).
+    // "Max iterations" links to the agent's settings only when the agent has a stored record
+    // (the default agent and a deleted agent get plain text).
     // L10d: a live Continue button follows the notice (web chats only) unless the composer is
     // blocked or the hold queue is non-empty (it drains at once). One live handle at a time.
     var liveContinue = null;
@@ -502,7 +503,11 @@
       liveContinue = null;
     }
     function setContinueEnabled(enabled) {
-      if (liveContinue && !liveContinue.busy) liveContinue.btn.disabled = !enabled;
+      if (!liveContinue || liveContinue.busy) return;
+      liveContinue.btn.disabled = !enabled;
+      // The step-limit notice's sentence follows its button (never "Click Continue" beside a
+      // disabled one).
+      if (liveContinue.settle) liveContinue.settle(enabled);
     }
     // Sortie 30: the step-limit notice and the cut-off notice each offer one Continue.
     // `cutOff` picks the cut-off notice's testid and wrapper class; each id stays a literal in
@@ -533,28 +538,61 @@
       return wrap;
     }
 
-    function addStepLimitNotice(steps, agentName) {
+    // The words "max iterations": a link to the agent's settings when it has a stored record.
+    // A replay can run before the agents list has loaded; the words are then plain text and
+    // become the link if the list, once read, names a stored agent.
+    function maxIterationsWords(agentName) {
+      function linkFor(info) {
+        if (info.kind !== 'agent' && info.kind !== 'gleepglorp') return null;
+        var link = document.createElement('a');
+        link.href = info.settingsHref;
+        link.textContent = 'max iterations';
+        link.setAttribute('data-testid', 'chat-step-limit-link');
+        return link;
+      }
+      // M36 F1 L04: through App.chat.agentKind; GleepGlorp's link goes to its settings page.
+      var info = agentName ? App.chat.agentKind(agentName) : { kind: 'unknown' };
+      var link = linkFor(info);
+      if (link) return link;
+      var words = document.createTextNode('max iterations');
+      if (info.kind === 'loading') {
+        App.store.get('agents').then(function () {
+          if (!words.isConnected) return;
+          var late = linkFor(App.chat.agentKind(agentName));
+          if (late) words.replaceWith(late);
+        }, function () { /* the words stay plain text */ });
+      }
+      return words;
+    }
+
+    // `opts.replay` draws the notice from a stored event: on the chat's latest turn
+    // (`opts.latest`) Continue is built ungated, as the cut-off notice's is, and
+    // setContinueEnabled settles the button and the sentence once the composer state is
+    // applied; an older turn states the stop with no button and no instruction.
+    function addStepLimitNotice(steps, agentName, opts) {
+      opts = opts || {};
       dropContinue();
       var n = Number(steps);
       var used = n >= 1 ? 'used its ' + n + ' steps' : 'reached its step limit';
-      // M36 F1 L04: through App.chat.agentKind; GleepGlorp's link goes to its settings page.
-      var kindInfo = agentName ? App.chat.agentKind(agentName) : { kind: 'unknown' };
-      var hasRecord = kindInfo.kind === 'agent' || kindInfo.kind === 'gleepglorp';
-      var canContinue = canContinueNow();
+      var stopped = 'Stopped: this agent ' + used + ' for this message.';
       var body = document.createDocumentFragment();
-      body.appendChild(document.createTextNode('Stopped: this agent ' + used + ' for this message. ' +
-        (canContinue ? 'Click Continue or raise ' : 'Send another message to continue, or raise ')));
-      if (hasRecord) {
-        var link = document.createElement('a');
-        link.href = kindInfo.settingsHref;
-        link.textContent = 'max iterations';
-        link.setAttribute('data-testid', 'chat-step-limit-link');
-        body.appendChild(link);
+      if (opts.replay && !opts.latest) {
+        body.appendChild(document.createTextNode(stopped));
       } else {
-        body.appendChild(document.createTextNode('max iterations'));
+        var canContinue = opts.replay ? !opts.noContinue : canContinueNow();
+        var sentence = function (enabled) {
+          return stopped +
+            (enabled ? ' Click Continue or raise ' : ' Send another message to continue, or raise ');
+        };
+        var lead = document.createTextNode(sentence(canContinue));
+        body.appendChild(lead);
+        body.appendChild(maxIterationsWords(agentName));
+        body.appendChild(document.createTextNode(' in its settings.'));
+        if (canContinue) {
+          body.appendChild(buildContinue(false));
+          liveContinue.settle = function (enabled) { lead.nodeValue = sentence(enabled); };
+        }
       }
-      body.appendChild(document.createTextNode(' in its settings.'));
-      if (canContinue) body.appendChild(buildContinue(false));
       messagesEl.appendChild(App.ui.notice({ tone: 'muted', body: body, testid: 'chat-step-limit' }).el);
       scrollToBottomIfPinned();
     }
