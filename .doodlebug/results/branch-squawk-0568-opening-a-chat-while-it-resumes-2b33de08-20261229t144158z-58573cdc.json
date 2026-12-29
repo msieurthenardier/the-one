@@ -1,0 +1,85 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0568-opening-a-chat-while-it-resumes"
+  },
+  "run": {
+    "id": "20261229t144158z-58573cdc",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "tree": "613e10af4df059518eefd149f4793b627b0d35e1",
+  "target": "main",
+  "target_source": "config",
+  "base": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "created": "2026-12-29T14:41:58Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "fb2fefe31bf6c9d5b63659e026fe78aebc26b15950f16228d958040325fe8a7d",
+      "counts": {
+        "cases": 15269,
+        "passed": 15252,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 575,
+        "hash": "1d81909de442baf1681bed5d4830709cc8fb17fd49b64d452a34293ed13fe664",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 575,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "6a6873021d30e9aa50378ba3aa6288cfa63fa961",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "6a6873021d30e9aa50378ba3aa6288cfa63fa961",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/app.py",
+      "tests/test_join_during_resume.py",
+      "squawks/0568-opening-a-chat-while-it-resumes-can-lose-the-reply.md"
+    ],
+    "total": 3,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

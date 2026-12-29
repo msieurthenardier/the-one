@@ -1,0 +1,127 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0568-opening-a-chat-while-it-resumes"
+  },
+  "run": {
+    "id": "20261229t143559z-d0fbf8e2",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "tree": "613e10af4df059518eefd149f4793b627b0d35e1",
+  "target": "main",
+  "target_source": "config",
+  "base": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "created": "2026-12-29T14:35:59Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "fa7ae7be1cc2a0e4000b829762321efad084bed0d821512020f6fe619520a5e6",
+      "counts": {
+        "cases": 3,
+        "passed": 1,
+        "failed": 2,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "880970cc1681c7184241b70e5e7df8efbc1ed896349343438e58c46c5fe60724",
+        "ids": [
+          "tests/test_join_during_resume.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "82a7ef1ced4876d0eb824928fc058af255a15136",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_join_during_resume.py",
+      "class": "tests.test_join_during_resume",
+      "case": "test_a_join_during_a_resume_loses_nothing",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 2.178,
+      "tag": "broken_base",
+      "reason": "deliberate: reproduction on unfixed code or falsification of squawk 0568",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_join_during_resume.py",
+      "class": "tests.test_join_during_resume",
+      "case": "test_a_resume_that_starts_while_the_join_builds_keeps_its_agent",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.026,
+      "tag": "broken_base",
+      "reason": "deliberate: reproduction on unfixed code or falsification of squawk 0568",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "82a7ef1ced4876d0eb824928fc058af255a15136",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "44b661d71d415a965249dd4591c14c76d913d5c0d04bf726e62bb5324473fabd",
+    "bytes": 5817,
+    "files": 1,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "82a7ef1ced4876d0eb824928fc058af255a15136",
+    "fill": "tiers-shares/1",
+    "manifest": "a096c9616ee5f2d861e9274235094c3fbcfcc5a6d6131c5fe8d5315ad29019df",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}
