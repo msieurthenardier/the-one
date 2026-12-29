@@ -27,6 +27,9 @@ from pathlib import Path
 import httpx
 from browser._credential_registry import auth_headers_for
 
+# A seeding call is setup, never a timing assertion: give a loaded host the room it needs.
+SEED_TIMEOUT = 30.0
+
 
 @dataclass
 class SeededApp:
@@ -63,7 +66,10 @@ def seed_mock_provider(
         "config": config or {},
     }
     r = httpx.post(
-        f"{base_url}/api/providers", json=payload, headers=auth_headers_for(base_url), timeout=5.0
+        f"{base_url}/api/providers",
+        json=payload,
+        headers=auth_headers_for(base_url),
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 201, f"seed_mock_provider failed: {r.status_code} {r.text}"
     return r.json()["id"]
@@ -101,7 +107,10 @@ def seed_mock_agent(
     if max_iterations is not None:
         payload["max_iterations"] = max_iterations
     r = httpx.post(
-        f"{base_url}/api/agents", json=payload, headers=auth_headers_for(base_url), timeout=5.0
+        f"{base_url}/api/agents",
+        json=payload,
+        headers=auth_headers_for(base_url),
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 201, f"seed_mock_agent failed: {r.status_code} {r.text}"
     return r.json()["name"]
@@ -123,7 +132,9 @@ def seed_mock_agents(
     filter matches comes from ``provider_id``'s provider.
     """
     names = [f"{prefix} {i:02d}" for i in range(1, n + 1)]
-    with httpx.Client(base_url=base_url, headers=auth_headers_for(base_url), timeout=10.0) as c:
+    with httpx.Client(
+        base_url=base_url, headers=auth_headers_for(base_url), timeout=SEED_TIMEOUT
+    ) as c:
         for name in names:
             r = c.post(
                 "/api/agents",
@@ -170,7 +181,7 @@ def seed_tool_config(
         f"{base_url}/api/tools/configs/{name}",
         json=body,
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 200, f"seed_tool_config failed: {r.status_code} {r.text}"
 
@@ -184,7 +195,7 @@ def seed_knowledge_base(base_url: str, name: str, description: str = "") -> str:
         f"{base_url}/api/knowledge-bases",
         json={"name": name, "description": description},
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_knowledge_base failed: {r.status_code} {r.text}"
     return r.json()["id"]
@@ -228,7 +239,7 @@ def seed_mcp_source(
         f"{base_url}/api/mcp-sources",
         json={"name": name, "type": type, "config": config, "secrets": {}},
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_mcp_source failed: {r.status_code} {r.text}"
     return r.json()["id"]
@@ -250,7 +261,7 @@ def seed_connector(
         f"{base_url}/api/connectors",
         json={"name": name, "type": "discord", "config": {"enabled": False}, "secrets": {}},
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_connector failed: {r.status_code} {r.text}"
     connector_id = r.json()["id"]
@@ -262,7 +273,7 @@ def seed_connector(
             f"{base_url}/api/connectors/{connector_id}/channels",
             json=body,
             headers=auth_headers_for(base_url),
-            timeout=5.0,
+            timeout=SEED_TIMEOUT,
         )
         assert added.status_code == 201, f"seed_connector channel failed: {added.status_code}"
     return connector_id
@@ -291,7 +302,7 @@ def seed_secret(
             "allowed_tools": allowed_tools or ["shell"],
         },
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_secret failed: {r.status_code} {r.text}"
     return r.json()["id"]
@@ -336,7 +347,7 @@ def seed_stub_connector(
             "secrets": {"token": "stub-token"},
         },
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_stub_connector failed: {r.status_code} {r.text}"
     connector_id = r.json()["id"]
@@ -345,7 +356,7 @@ def seed_stub_connector(
             f"{base_url}/api/connectors/{connector_id}/pairing-code",
             json={"agent": agent},
             headers=auth_headers_for(base_url),
-            timeout=5.0,
+            timeout=SEED_TIMEOUT,
         )
         assert code.status_code == 200, f"seed_stub_connector pairing failed: {code.status_code}"
         stub_inbound(base_url, connector_id, code.json()["code"], peer_id=pid, peer_name=pid)
@@ -469,7 +480,7 @@ def pair_peer(
         f"{base_url}/api/connectors/{connector_id}/pairing-code",
         json={"agent": agent} if agent else None,
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 200, f"pair_peer code failed: {r.status_code} {r.text}"
     stub_inbound(
@@ -506,7 +517,7 @@ def seed_connector_world(base_url: str, data_dir: Path) -> ConnectorWorld:
             f"{base_url}/api/connectors/{cid}/channels",
             json=body,
             headers=auth_headers_for(base_url),
-            timeout=5.0,
+            timeout=SEED_TIMEOUT,
         )
         assert r.status_code == 201, f"seed channel failed: {r.status_code} {r.text}"
         seed_directory(data_dir, cid, "channel", channel_id, name, group="Home")
@@ -529,7 +540,7 @@ def seed_stub_connector_empty(base_url: str, name: str) -> str:
             "secrets": {"token": "stub-token"},
         },
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code in (200, 201), f"seed_stub_connector_empty failed: {r.status_code}"
     return r.json()["id"]
@@ -538,7 +549,9 @@ def seed_stub_connector_empty(base_url: str, name: str) -> str:
 def connector_rows(base_url: str, connector_id: str) -> dict:
     """GET one connector's record (``peers`` and ``channels`` with their owners)."""
     r = httpx.get(
-        f"{base_url}/api/connectors/{connector_id}", headers=auth_headers_for(base_url), timeout=5.0
+        f"{base_url}/api/connectors/{connector_id}",
+        headers=auth_headers_for(base_url),
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 200, r.text
     return r.json()
@@ -563,7 +576,7 @@ def seed_agent_with_attachments(
             "mcp_source_ids": mcp_source_ids or [],
         },
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 201, f"seed_agent_with_attachments failed: {r.status_code} {r.text}"
     return r.json()["name"]
@@ -620,7 +633,7 @@ def seed_session(
         f"{base_url}/api/chat/sessions",
         json=body,
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 201, f"seed_session failed: {r.status_code} {r.text}"
     return r.json()["id"]
@@ -632,7 +645,7 @@ def enable_notes(base_url: str, agent_name: str, enabled: bool = True) -> None:
         f"{base_url}/api/agents/{agent_name}/notes/settings",
         json={"enabled": enabled},
         headers=auth_headers_for(base_url),
-        timeout=5.0,
+        timeout=SEED_TIMEOUT,
     )
     assert r.status_code == 200, f"enable_notes failed: {r.status_code} {r.text}"
 

@@ -269,6 +269,53 @@ def test_stop_on_a_waiting_chat_takes_the_card_away(signin_app: SignInApp, page:
     expect(page.locator(SEND)).to_be_enabled()
 
 
+def test_the_wait_ended_line_survives_an_error_in_the_turn_that_overtook_it(
+    signin_app: SignInApp, page: Page
+) -> None:
+    """A turn still running when the chat is re-joined ends in an error: the line owed to the
+    chat is drawn by the re-join that follows. The server's frames are scripted: the real
+    sequence needs a platform turn that fails at the right moment."""
+    socket: dict = {}
+    armed: list[bool] = []
+
+    def on_connect(ws) -> None:
+        server = ws.connect_to_server()
+        socket["page"] = ws
+
+        def from_server(message) -> None:
+            data = json.loads(message)
+            if armed and data.get("type") == "session_joined":
+                armed.clear()
+                # Lands while the chat is joining, then the reply says a turn is running.
+                ended = {"type": "done", "wait_ended": True, "session_id": data["session_id"]}
+                ws.send(json.dumps(ended))
+                data["is_processing"] = True
+                message = json.dumps(data)
+            ws.send(message)
+
+        server.on_message(from_server)
+        ws.on_message(server.send)
+
+    page.route_web_socket("**/ws", on_connect)
+    _new_chat(signin_app, page)
+    signin_app.require_a_token("nothing")
+    page.locator(INPUT).fill("hi")
+    page.locator(INPUT).press("Enter")
+    expect(page.locator(ASSISTANT_MSG)).to_have_count(1, timeout=15000)
+    expect(page.locator(STOP)).to_be_hidden()
+    chat_id = _chats.current_session_id(page)
+    armed.append(True)
+    socket["page"].send(json.dumps({"type": "session_updated", "session_id": chat_id}))
+    expect(page.locator(STOP)).to_be_visible(timeout=15000)  # re-joined, a turn running
+    line = page.locator('[data-testid="chat-wait-ended"]')
+    expect(line).to_have_count(0)
+
+    socket["page"].send(json.dumps({"type": "system", "content": "Error: the turn failed"}))
+
+    expect(page.locator(STOP)).to_be_hidden(timeout=15000)
+    expect(line).to_have_count(1, timeout=15000)
+
+
 def test_a_stop_from_another_window_keeps_focus_on_the_page(
     signin_app: SignInApp, page: Page
 ) -> None:

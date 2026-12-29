@@ -95,6 +95,18 @@
 - `__version__` 1.7.4 and `docs/releases/v1.7.4.md`. The notes say **Stop** ends a wait only where the button shows (the sending window, until it reopens the chat): a window that opens a waiting chat has no Stop button.
 - Checks: ruff and format clean; the 29 unit files for version, release notes, chat JS, UI and size guards, 1096 passed; the 35 browser files that touch the sign-in card, Stop or cancel, 848 passed. No standard gate; the release gate runs on the final commit.
 
+### Release gate on 72e5413b: not passed, and three fixes (Developer, 2026-12-29)
+
+`make gate-release`, exit 2, 47 min 4 s, load 5.88 before and 5.07 after (12.24 on the 15-minute figure). Unit 15301 passed, 17 skipped. `PARALLEL_RESULT rc=1 total=2499s lanes=27 engines=chromium,webkit failed=routing,agents`. Browser 5794: 5785 passed, 7 skipped, 1 failed, 1 error. HEAD and tree unchanged apart from doodlebug records.
+- `test_store.py::test_invalidate_during_flight_does_not_cache_stale_response[chromium]`, tagged **flaky**: `page.wait_for_function("() => true")` does not wait for the route handler, so `held` could still be empty (the squawk 0171 pattern in a sibling test). Passed alone; `store.js` unchanged.
+- `test_flow_agents_root_heading.py::test_start_pages_do_not_overflow_at_1024[chromium]`, tagged **infra**: setup only, `seed_mock_agent`'s 5 s `POST /api/agents` timed out with three lanes running. Passed alone.
+
+Fixes before the next run:
+- The store test polls for the captured request; 20 runs alone, 20 passed. The file had no other use of the no-op wait.
+- `tests/browser/seeders.py`: every setup call that had 5 or 10 s now has `SEED_TIMEOUT` (30 s). No asserted timeout touched.
+- Lost wait-ended line (accessibility re-check): a system error that ends the turn ran `clearLiveRefresh`, which dropped the owed line before the re-join that should draw it. `handleSystem` now keeps it for that re-join, or draws it at once when none follows (not reachable today, so untested). The `cancelled` branch does not clear it: nothing to change. New browser test with scripted frames; seen to fail first (no line), records tagged infra.
+- Checks: ruff and format clean; the sign-in file and `test_store.py`, 29 passed; 23 unit files (chat JS, UI, size, navigation and release guards), 912 passed; `test_flow_agents_root_heading.py` (unchanged, uses the seeder), 13 passed.
+
 ## Decisions
 
 ### Flight Director Notes
