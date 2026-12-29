@@ -29,8 +29,6 @@ LINK = '[data-testid="chat-step-limit-link"]'
 CONTINUE = '[data-testid="chat-step-limit-continue"]'
 INPUT = '[data-testid="chat-input"]'
 SEND = '[data-testid="chat-send-btn"]'
-STOP = '[data-testid="chat-stop-btn"]'
-STOPPED = '[data-testid="chat-stopped"]'
 
 _WITH_BUTTON = (
     "Stopped: this agent used its 2 steps for this message. "
@@ -135,6 +133,10 @@ def test_the_notice_survives_a_reload_and_a_chat_switch(app_clean: str, page: Pa
     expect(notice).to_have_count(0)
     _chats.open_chat(page, sid)
     check()
+    # AC10: the settings link is there on a replayed notice, and goes there.
+    expect(page.locator(LINK)).to_have_text("max iterations")
+    page.locator(LINK).click()
+    _nav.expect_route(page, f"agents/{_nav.seg(agent)}/general")
 
 
 # ── AC8: Continue, older turns and a blocked chat ─────────────────────────────
@@ -222,15 +224,6 @@ def test_a_connector_chat_keeps_operator_only_text_in_the_group(app_clean: str, 
 # ── AC10: the settings link ───────────────────────────────────────────────────
 
 
-def test_the_link_is_there_after_a_reload(app_clean: str, page: Page) -> None:
-    agent = _agent(app_clean)
-    _stopped_chat(page, app_clean, agent)
-    _reload(page, agent)
-    expect(page.locator(LINK)).to_have_text("max iterations", timeout=10000)
-    page.locator(LINK).click()
-    _nav.expect_route(page, f"agents/{_nav.seg(agent)}/general")
-
-
 def test_the_link_appears_when_the_agents_list_loads_after_the_replay(
     app_clean: str, page: Page
 ) -> None:
@@ -267,20 +260,7 @@ def test_the_link_appears_when_the_agents_list_loads_after_the_replay(
     assert errors == []
 
 
-# ── AC11: a cancelled turn, and a reopened stopped turn ───────────────────────
-
-
-def test_a_cancelled_turn_shows_no_notice_after_a_reload(app_clean: str, page: Page) -> None:
-    agent = _agent(app_clean, delay_ms=5000)
-    _nav.goto_root(page, app_clean)
-    _chats.start_chat(page, agent)
-    _chats.send_first(page, "hello")
-    page.locator(STOP).click()
-    expect(page.locator(STOPPED)).to_have_count(1, timeout=15000)
-    _reload(page, agent)
-    expect(_chats.messages(page, "user").first).to_be_visible(timeout=10000)
-    expect(page.locator(SEND)).to_be_visible()
-    expect(page.locator(NOTICE)).to_have_count(0)
+# ── AC11: a reopened stopped turn ─────────────────────────────────────────────
 
 
 def test_reopening_a_replayed_stopped_turn_leaves_no_stale_notice(

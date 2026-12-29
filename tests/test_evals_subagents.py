@@ -1592,23 +1592,27 @@ def test_the_slow_page_is_served_after_a_delay_and_stop_ends_a_pending_delay(tmp
     assert outcome  # it ended well before its 30 s
 
 
-def test_the_tool_descriptions_say_a_reply_may_leave_sub_agents_running():
-    from the_one.subagents.tools import StartSubagentTool
-    from the_one.subagents.wait_tools import WaitForSubagentsTool
+def test_the_tool_descriptions_are_the_approved_text():
+    """Squawk 0567: the operator's wording, verbatim."""
+    from the_one.subagents.tools import ListSubagentModelsTool, StartSubagentTool
+    from the_one.subagents.wait_tools import StopSubagentTool, WaitForSubagentsTool
 
-    start_text = StartSubagentTool.description
-    assert "any still running when you finish are stopped" not in start_text
-    for needle in (
-        "wait for them with wait_for_subagents first",
-        "leave them running",
-        "you will be told when they return",
-        "check-in",
-        "waiting for a slot when you reply is stopped",
-    ):
-        assert needle in start_text, needle
-    assert "900" not in start_text and "interval" not in start_text  # no interval stated
-    assert "names returned handles" in WaitForSubagentsTool.description
-    assert "collects those reports" in WaitForSubagentsTool.description
+    assert StartSubagentTool.description == (
+        "Start a sub-agent on one task. It runs in parallel and sees only `task`, so include "
+        "the goal, all needed details and what to report. Never give two sub-agents the same "
+        "file. If your reply needs the reports, call `wait_for_subagents` first. Otherwise "
+        "reply; you will be told when they finish. Verify important claims in reports."
+    )
+    assert WaitForSubagentsTool.description == (
+        "Wait for sub-agents and collect their reports. Omit `ids` for those started this "
+        "turn; pass handles for earlier ones. If any are still running when it returns, call "
+        "it again or use `stop_subagent`."
+    )
+    assert StopSubagentTool.description == "Stop a sub-agent by handle. Its work so far is kept."
+    assert ListSubagentModelsTool.description == (
+        "List providers, or one provider's models. Choose a model only from what the operator "
+        "has told you."
+    )
 
 
 def test_the_shipped_slow_pages_follow_the_delay_route_name():

@@ -102,14 +102,9 @@ def _unclaimed(row: dict) -> bool:
 class WaitForSubagentsTool(SubagentToolBase):
     name = WAIT_FOR_SUBAGENTS_TOOL_NAME
     description = (
-        "Wait for sub-agents and collect their reports. With no `ids` it waits for the "
-        "sub-agents you started this turn; name handles (s1, s2) to check on earlier ones, "
-        "which also works after an interruption. It returns when every named sub-agent has "
-        "ended, or after a check-in interval, whichever is first. For each one that ended it "
-        "gives its report, once; for each still running it gives how long it has run, its "
-        "steps and its last tool. After a check-in, call it again to keep waiting, or use "
-        "stop_subagent. A message that names returned handles is how a return is announced; "
-        "this tool collects those reports. Reports are other models' work and may be wrong."
+        "Wait for sub-agents and collect their reports. Omit `ids` for those started this "
+        "turn; pass handles for earlier ones. If any are still running when it returns, call "
+        "it again or use `stop_subagent`."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -234,10 +229,7 @@ class WaitForSubagentsTool(SubagentToolBase):
 
 class StopSubagentTool(SubagentToolBase):
     name = STOP_SUBAGENT_TOOL_NAME
-    description = (
-        "Stop one sub-agent, running or waiting for a slot, by its handle (s1, s2). Its work "
-        "so far is kept. Returns one line."
-    )
+    description = "Stop a sub-agent by handle. Its work so far is kept."
     parameters: dict[str, Any] = {
         "type": "object",
         "properties": {

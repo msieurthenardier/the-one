@@ -42,6 +42,17 @@
 
 **Files**: `tests/browser/test_flow_chat_thinking_disclosure.py`, `the_one/llm/base.py`, `the_one/llm/_stop_reason.py`, `the_one/db/codec.py`, `the_one/interfaces/web/_cut_off.py`, `the_one/interfaces/web/app.py` (still 4112 lines), `the_one/connectors/inbound.py`, `static/js/areas/chat/{transcript,turn-work,turn-frames}.js`, `the_one/gleepglorp/guide/agents.md`, `the_one/agents.md`, `docs/ui-testid-registry.md`, `tests/test_step_limit_record.py` (new), `tests/test_step_limit_web.py`, `tests/test_connectors_inbound.py`, `tests/browser/test_flow_chat_step_limit_replay.py` (new), `tests/browser/test_flow_chat_transcript_library.py`, `tests/behavior/agent-step-limit-notice.md`, this log and the leg file.
 
+### Squawk 0567: terse sub-agent instructions (Developer, 2026-12-28)
+
+Carried on this branch for v1.7.3, outside the sortie's legs. The record is `squawks/0567-sub-agent-instructions-are-long-and-never-say-when.md`; it shares the gate below with the review cleanups.
+
+### Review cleanups (Developer, 2026-12-28)
+
+From the leg 01 code and accessibility reviews, after commit 4347fdc9:
+- `turn-work.js`: the `opts` comment says `noContinue` covers the step-limit notice too.
+- `tests/test_step_limit_web.py`: the record test is now `test_the_notice_is_never_message_text`; the asserts `test_step_limit_record.py` already makes are gone.
+- `tests/browser/test_flow_chat_step_limit_replay.py`: the link assertion moved into `test_the_notice_survives_a_reload_and_a_chat_switch`; `test_the_link_is_there_after_a_reload` and `test_a_cancelled_turn_shows_no_notice_after_a_reload` are deleted. AC11's cancelled half is now proven by `test_a_cancelled_turn_stores_nothing` (`tests/test_step_limit_record.py`) plus the replay drawing only stored events.
+
 ## Decisions
 
 ### Flight Director Notes

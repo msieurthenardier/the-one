@@ -188,6 +188,7 @@ def test_fragments_do_not_tile_and_ui_rows():
         "tool_use",
         "execution",
         "tool_use_tail",
+        "subagents",
         "formatting",
         "visuals",
     ]
@@ -195,11 +196,11 @@ def test_fragments_do_not_tile_and_ui_rows():
     assert set(rows[0]) == {"id", "title", "applies_when", "text", "variant"}
     knowledge = next(r for r in rows if r["id"] == "knowledge")
     assert KB_LINE.strip() == knowledge["text"]
-    # The tools rows' texts tile the all-on render (the fragment rows are extra).
+    # The tools rows' texts tile the render with everything on (fragment rows are extra).
     extra = {"knowledge", "tool_discovery_preloaded", "knowledge_preloaded"}
     assert "".join(
         r["text"] for r in rows if r["variant"] == "tools" and r["id"] not in extra
-    ) == render_platform(Capabilities.all_on())
+    ) == render_platform(Capabilities(subagents=True))
     # The preloaded rows (sortie 11 AC10): titles, applies-when, and the signed-off texts.
     pre = next(r for r in rows if r["id"] == "tool_discovery_preloaded")
     assert pre["title"] == "Tool discovery (tools preloaded)"
@@ -289,6 +290,26 @@ def test_section_ids_unique_and_sections_for_matches_render():
 class _Reg:
     def __init__(self, names):
         self.tool_names = names
+
+
+def test_subagents_sentence_follows_the_registered_tools():
+    """Squawk 0567: only with the sub-agent tools, never tool-free, default text unmoved."""
+    sentence = (
+        "\nSub-agents: use `start_subagent` for independent parts of a job that can run in "
+        "parallel. Do small or sequential work yourself.\n"
+    )
+
+    def caps(*names):
+        return capabilities_from_registry(
+            _Reg(list(names)), notes=False, rules=True, time_tool=False
+        )
+
+    with_tools, without = caps("start_subagent"), caps("search_tools")
+    assert dict(sections_for(with_tools))["subagents"] == sentence
+    assert render_platform(with_tools).replace(sentence, "") == render_platform(without)
+    assert sentence not in render_platform(without)
+    assert sentence not in render_tool_free(with_tools)
+    assert not Capabilities.all_on().subagents
 
 
 def test_capabilities_from_registry():

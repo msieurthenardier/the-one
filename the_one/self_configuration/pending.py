@@ -156,6 +156,7 @@ async def apply_pending_revision(agent_name: str, agent: "Agent") -> bool:
                 exec_tools=caps.exec_tools,
                 tools_preloaded=caps.tools_preloaded,
                 visuals=caps.visuals,
+                subagents=caps.subagents,
             )
         except Exception:
             logger.warning(

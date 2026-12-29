@@ -754,6 +754,7 @@ class AgentFactory:
                 tools_preloaded=caps.tools_preloaded,
                 visuals=caps.visuals,
                 include_notes=not subagent,
+                subagents=caps.subagents,
             )
 
         # 4. Create agent

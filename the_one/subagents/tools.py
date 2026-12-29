@@ -194,21 +194,10 @@ async def _undo(run_id: str, agent: Agent | None, session_id: str, *, end_row: b
 class StartSubagentTool(SubagentToolBase):
     name = START_SUBAGENT_TOOL_NAME
     description = (
-        "Start a sub-agent: another model run that works on one task while you carry on, then "
-        "reports back. It sees only `task`, nothing else of this chat, so put everything it "
-        "needs in `task`: the goal, the details, where things are and what to report. Give "
-        "each sub-agent its own files; two writing the same file will collide. It has your "
-        "tools (but not these sub-agent tools, notes or routines) and runs on your provider "
-        "and model unless you name `model` (your provider) or both `provider` and `model`; "
-        "`provider` alone is refused. The app does not know which model is good at what. This "
-        "returns at once with a handle (s1, s2, ...). When your reply needs their reports, wait "
-        "for them with wait_for_subagents first. Otherwise you may reply and leave them "
-        "running: you will be told when they return, then collect their reports with "
-        "wait_for_subagents and their handles. You will also be told at each check-in while "
-        "they run. One still waiting for a slot when you reply is stopped. After an "
-        "interruption, check on earlier sub-agents by naming their handles to "
-        "wait_for_subagents. A report is another model's work and may be wrong; check what "
-        "matters."
+        "Start a sub-agent on one task. It runs in parallel and sees only `task`, so include "
+        "the goal, all needed details and what to report. Never give two sub-agents the same "
+        "file. If your reply needs the reports, call `wait_for_subagents` first. Otherwise "
+        "reply; you will be told when they finish. Verify important claims in reports."
     )
     parameters: dict[str, Any] = {
         "type": "object",
@@ -373,11 +362,8 @@ def _model_line(model: dict[str, Any]) -> str:
 class ListSubagentModelsTool(SubagentToolBase):
     name = LIST_SUBAGENT_MODELS_TOOL_NAME
     description = (
-        "List the providers and models a sub-agent can run on. With no arguments it names the "
-        "app's providers and the provider and model you run on. With `provider` it lists that "
-        "provider's models, with the context size and tool support where the provider reports "
-        "them; `search` keeps the models whose id or name contains that text. The app does "
-        "not know which model is good at what: choose from what your operator has told you."
+        "List providers, or one provider's models. Choose a model only from what the operator "
+        "has told you."
     )
     parameters: dict[str, Any] = {
         "type": "object",

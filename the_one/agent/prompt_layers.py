@@ -119,6 +119,7 @@ async def build_system_prompts(
     tools_preloaded: bool = False,
     visuals: bool = True,
     include_notes: bool = True,
+    subagents: bool = False,
 ) -> SystemPrompts:
     """Return both system prompts: platform + persona + rules + notes + date line.
 
@@ -165,6 +166,7 @@ async def build_system_prompts(
         exec_tools=exec_tools,
         tools_preloaded=tools_preloaded,
         visuals=visuals,
+        subagents=subagents,
     )
     layers = {"rules": [r.text for r in rules], "notes": notes}
     # Sortie 10 DD8: the secrets layer is part of the tool-capable prompt only.
@@ -200,6 +202,7 @@ async def build_system_prompt(
     exec_tools: bool = True,
     tools_preloaded: bool = False,
     visuals: bool = True,
+    subagents: bool = False,
 ) -> str:
     """The tool-capable system prompt (see :func:`build_system_prompts`)."""
     return (
@@ -214,5 +217,6 @@ async def build_system_prompt(
             exec_tools=exec_tools,
             tools_preloaded=tools_preloaded,
             visuals=visuals,
+            subagents=subagents,
         )
     ).tool_capable

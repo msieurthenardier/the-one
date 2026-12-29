@@ -558,7 +558,8 @@
     }
 
     // opts: trailing, agentName, and the sub-agent view's reply (false: no reply bubble),
-    // noContinue (true: the cut-off notice never offers Continue), replyTs, replySuffix.
+    // noContinue (true: the cut-off and step-limit notices never offer Continue), replyTs,
+    // replySuffix.
     function replay(history, agentLabel, opts) {
       opts = opts || {};
       var trailing = opts.trailing || 'closed';

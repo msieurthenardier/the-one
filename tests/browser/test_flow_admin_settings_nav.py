@@ -271,6 +271,7 @@ def test_general_pages_each_render_their_own_block(app_clean: str, page: Page) -
         "tool_use",
         "execution",
         "tool_use_tail",
+        "subagents",
         "formatting",
         "visuals",
     ):

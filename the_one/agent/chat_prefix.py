@@ -43,6 +43,9 @@ _EXEC_TOOLS = ("shell", "python_exec")
 REBUILD_TIMEOUT_S = 10.0
 _NOTES_REPLACED = "[Update: these saved notes replace the earlier ones.]"
 _closing: set[asyncio.Task] = set()
+# ``sources`` fields added after chats were recorded: a record without one has not been
+# edited by it (squawk 0567).
+_ADDED_FIELDS = frozenset({"subagents"})
 
 
 def appends(agent: Any) -> bool:
@@ -66,6 +69,7 @@ async def _agent_fields(conn: aiosqlite.Connection, name: str) -> dict[str, Any]
         "rich_visuals": config.rich_visuals,
         "notes": config.notes_enabled,
         "knowledge": bool(config.kb_ids),
+        "subagents": config.subagents_enabled,
     }
 
 
@@ -137,7 +141,18 @@ async def read_sources(
 
 
 def _changed(recorded: dict[str, Any], current: dict[str, str]) -> bool:
-    return any(recorded.get(field) != digest for field, digest in current.items())
+    return any(
+        recorded.get(field) != digest
+        for field, digest in current.items()
+        if field in recorded or field not in _ADDED_FIELDS
+    )
+
+
+def _with_added_fields(record: dict[str, Any], current: dict[str, str]) -> dict[str, Any]:
+    """A kept record given the added fields it lacks, so a later change of one is seen."""
+    recorded = record.get("sources", {})
+    added = {f: current[f] for f in _ADDED_FIELDS if f in current and f not in recorded}
+    return {**record, "sources": {**recorded, **added}} if added else record
 
 
 # ---------------------------------------------------------------- the record
@@ -289,7 +304,7 @@ def adopt_history(agent: Agent, stored: list[Message], *, compare: bool = True) 
     )
     if "tools" in record and not edited:
         head = Message.system(system.content)
-        head.prefix = record
+        head.prefix = _with_added_fields(record, current) if compare else record
         agent.messages = [head, *history]
         if compare:
             agent.pending_update = _update_for(agent, record)

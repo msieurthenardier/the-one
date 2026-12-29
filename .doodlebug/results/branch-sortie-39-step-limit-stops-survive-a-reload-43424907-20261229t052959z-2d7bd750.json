@@ -1,0 +1,111 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t052959z-2d7bd750",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "4347fdc943d5b9dbcc1c7e991d321b4a65473ece",
+  "tree": "f6646f0a09339c20a3d8180c705977a671bf260d",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T05:29:59Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "7be5037c8c3a59115d2e8f69ac34ba0d45c870ba6c7f6d36dee7f7500f2ac758",
+      "counts": {
+        "cases": 15262,
+        "passed": 15245,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 574,
+        "hash": "22928b1ec2050d4165521455a0e3b7af2a737e2a0e9c7f99f2440d9209d90c24",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 574,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "292c158001e510ebe3e0c3e3cf09df0d60ddfcd0",
+      "changed": true
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "292c158001e510ebe3e0c3e3cf09df0d60ddfcd0",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "bd7d2a234bd9c7cad7640e227f41f6c73f36d969"
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/agent/chat_prefix.py",
+      "the_one/agent/factory.py",
+      "the_one/agent/platform_prompt.py",
+      "the_one/agent/prompt_layers.py",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/self_configuration/pending.py",
+      "the_one/subagents/tools.py",
+      "the_one/subagents/wait_tools.py",
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_admin_settings_nav.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_evals_subagents.py",
+      "tests/test_evals_tokens.py",
+      "tests/test_platform_prompt.py",
+      "tests/test_prompt_layers.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_step_limit_web.py",
+      "tests/test_subagents_build.py",
+      "tests/browser/test_flow_chat_thinking_disclosure.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py"
+    ],
+    "total": 40,
+    "unlisted": 11,
+    "withheld": 1
+  }
+}

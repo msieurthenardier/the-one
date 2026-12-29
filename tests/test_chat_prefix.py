@@ -23,6 +23,7 @@ from the_one.connectors import inbound, registry
 from the_one.connectors.base import InboundEnvelope
 from the_one.connectors.manager import ConnectorManager
 from the_one.connectors.stub import StubPlugin
+from the_one.db._subagent_runs import set_agent_settings
 from the_one.db.codec import decode_messages, encode_messages, message_from_dict
 from the_one.db.connection import get_connection
 from the_one.db.models import Connector
@@ -353,6 +354,32 @@ async def test_an_edit_starts_a_new_record(api, agents, searching, caplog, field
         assert [r for r in caplog.records if "different conversation" in r.getMessage()] == []
 
 
+@pytest.mark.parametrize("on", [True, False])
+async def test_a_record_from_before_the_sub_agent_hash_is_kept_until_the_switch_changes(
+    api, agents, caplog, on
+):
+    """Squawk 0567: updating restarts nothing; turning the switch afterwards does."""
+    session = await _new()  # the switch is off, so the prompt is the one an old chat has
+    await _turn(session, "hello")
+    first = api.requests[0]
+    del session.agent.messages[0].prefix["sources"]["subagents"]
+    await app_module._save_session_to_db(session)
+
+    await set_agent_settings(await get_connection(), "bot", enabled=on)
+    await _reopen("after the update?")
+    body = api.requests[-1]
+    assert body["system"] == first["system"] and thinking_sent(body)
+    assert "subagents" in (await _stored())[0].prefix["sources"]
+
+    await set_agent_settings(await get_connection(), "bot", enabled=not on)
+    await _reopen("switched?")
+    body = api.requests[-1]
+    assert _systems(body) == [] and thinking_sent(body) == []  # a new record
+    assert ("Sub-agents: use" in body["system"][0]["text"]) is (not on)
+    assert ("start_subagent" in _names(body)) is (not on)
+    assert api.violations == []
+
+
 @pytest.mark.parametrize("change", [{"web_access": False}, {"memory": False}])
 async def test_gleepglorp_web_access_and_memory_start_a_new_record(
     api,
@@ -366,6 +393,7 @@ async def test_gleepglorp_web_access_and_memory_start_a_new_record(
     session = await _new(agent="GleepGlorp")
     await _turn(session, "hello")
     assert "fetch_url" in _names(api.requests[0])
+    assert "Sub-agents: use" not in api.requests[0]["system"][0]["text"]
     await _reopen("same?")
     assert thinking_sent(api.requests[-1])
 
