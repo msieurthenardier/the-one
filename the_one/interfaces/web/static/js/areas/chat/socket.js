@@ -304,6 +304,13 @@
               { trailing: data.is_processing ? 'working' : 'closed' });
           }
           state.startBubbleNodes = [];
+          // Sortie 40 DD2: under the redrawn log, and above a held message sent below. Left to
+          // a later reply when another re-join is about to redraw the log again (now, or when
+          // the running turn ends), so it is announced once.
+          if (state.waitEnded === joinedId && !again && !(upd && data.is_processing)) {
+            ctx.transcript.addWaitEndedNotice();
+            state.waitEnded = null;
+          }
           // M16 F06 L02: synchronously restore persisted last_usage into
           // the overlay so the token counts aren't lost on session reopen.
           // Uses a defensive read pattern (session_metadata may be absent).
@@ -454,6 +461,14 @@
         // only the inline rendering below is gated (AC3).
         if (data.type === 'auth_resolved' || data.type === 'auth_failed') {
           if (ctx.signIn) ctx.signIn.settleClose(data);
+        }
+
+        // Sortie 40 DD2: a `wait_ended` done can land while its chat is being re-joined (the
+        // gate below drops unnamed frames then): keep the line for the join's reply.
+        if (data.type === 'done' && data.wait_ended && chatState.state().name === 'joining' &&
+            chatState.boundId() === data.session_id) {
+          state.waitEnded = data.session_id;
+          return;
         }
 
         // AC3, the frame gate: every other frame is session-scoped (it

@@ -133,6 +133,8 @@
       refreshAfterTurn: Object.create(null),
       updateRejoin: null,
       refreshAfterJoin: null,
+      // Sortie 40 DD2: the session whose "this chat moved on" line waits for a re-join.
+      waitEnded: null,
       // The drawer profile: a conversation the drawer asked to re-join before its socket was
       // open; onopen consumes it (null otherwise).
       pendingRejoinId: null,

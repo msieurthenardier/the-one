@@ -1,0 +1,107 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t172920z-256ab473",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "72e5413bd4b3172112a03cc61e1144dc8cb84aa5",
+  "tree": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T17:29:20Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "aa6b2a90b16c14e3b0e247baf2e79608e44527cfcb22514944f1250c39a19bb6",
+      "counts": {
+        "cases": 15318,
+        "passed": 15301,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 577,
+        "hash": "2ddb9d52375d56d524427ce789f7e5b6d11566e344cf7880c4ecde4e40e53d96",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 577,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+    "dirty": false,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/sign-in.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_subagents_wiring_sites.py",
+      "tests/test_wait_survives_a_join.py",
+      "tests/test_ws_start_session.py"
+    ],
+    "total": 37,
+    "unlisted": 12,
+    "withheld": 1
+  }
+}

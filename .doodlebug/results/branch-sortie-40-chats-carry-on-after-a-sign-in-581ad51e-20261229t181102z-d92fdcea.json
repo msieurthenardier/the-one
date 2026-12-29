@@ -1,0 +1,191 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t181102z-d92fdcea",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "72e5413bd4b3172112a03cc61e1144dc8cb84aa5",
+  "tree": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T18:11:02Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "chats.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "chats-subagents.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "a4eabb4d8e96f2224c0507fdee22ef126643b9864fbcfb502cd42ba7859ccb9a",
+      "counts": {
+        "cases": 5794,
+        "passed": 5785,
+        "failed": 1,
+        "errors": 1,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 270,
+        "hash": "4ebc8f1ca06ec8131a8009636a57a2f8a4f7bc88abd03a969a14d8a2db7215f5",
+        "ids": [],
+        "skipped": [],
+        "truncated": 270,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_agents_root_heading.py",
+      "class": "tests.browser.test_flow_agents_root_heading",
+      "case": "test_start_pages_do_not_overflow_at_1024[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 5.303,
+      "tag": "infra",
+      "reason": "setup only: the seeder 5 s POST /api/agents timed out under host load with three lanes; passes alone",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/browser/test_store.py",
+      "class": "tests.browser.test_store",
+      "case": "test_invalidate_during_flight_does_not_cache_stale_response[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 1.475,
+      "tag": "flaky",
+      "reason": "test race: wait_for_function(() => true) does not wait for the route handler, the squawk 0171 pattern in a sibling test; passes alone; store.js unchanged",
+      "verified": false,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+    "dirty": false,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 37,
+    "against": "base",
+    "fingerprint": "1dfefb8b05d5711519a24f079e4e6595fb1f99ba",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/sign-in.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_subagents_wiring_sites.py",
+      "tests/test_wait_survives_a_join.py",
+      "tests/test_ws_start_session.py"
+    ],
+    "total": 37,
+    "unlisted": 12,
+    "withheld": 1
+  }
+}

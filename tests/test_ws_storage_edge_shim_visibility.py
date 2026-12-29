@@ -60,6 +60,9 @@ class _ShimStubAgent:
         user-append on the resume seam).
     """
 
+    max_iterations = 20
+    stopped_at_step_limit = False
+
     def __init__(
         self,
         step_messages: list[Message] | None = None,

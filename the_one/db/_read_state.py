@@ -109,7 +109,9 @@ def make_turn_end_hook(get_conn: ConnGetter) -> Callable[[str], Awaitable[None]]
 
 
 async def record_resume(get_conn: ConnGetter, session: object) -> None:
-    """Record the reply an MCP sign-in resume finished (it runs outside ``track_turn``).
+    """Record the reply an MCP sign-in resume finished. The resume holds the chat's lock through
+    ``track_turn(record_reply=False)`` and records here, so that a resume that pauses again
+    records nothing.
 
     Never raises (a failed record must not read as a failed resume), except ``CancelledError``.
     """

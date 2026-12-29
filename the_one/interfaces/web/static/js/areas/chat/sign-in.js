@@ -5,7 +5,7 @@
 //
 // settleClose is the popup close that runs above the socket's frame gate (any session's
 // settle closes its own popup); the three on* handlers run behind the gate.
-// Exposes: clearLoginRequiredButton, renderLoginRequiredButton, settleClose, onAuthRequired,
+// Exposes: removeCard, renderLoginRequiredButton, settleClose, onAuthRequired,
 // onAuthResolved, onAuthFailed.
 (function () {
   'use strict';
@@ -16,6 +16,7 @@
     var chatState = ctx.chatState;
     var messagesEl = ctx.messagesEl;
     var composer = ctx.composer;
+    var resumingLine = null; // the "Resuming…" line, while nothing says more
 
     // F5 L5: Login-required inline button helpers.
     //
@@ -254,7 +255,15 @@
       // re-running. The eventual tool_result event renders normally; this
       // placeholder is purely cosmetic so the chat doesn't go silent
       // between auth_resolved and the resumed tool_result arrival.
-      ctx.transcript.addMsg('system', 'Resuming…');
+      dropResuming();
+      resumingLine = ctx.transcript.addMsg('system', 'Resuming…');
+    }
+
+    // The line stays until the resumed turn puts something out or ends (long enough for a
+    // screen reader to say it); a wait that ended takes it at once.
+    function dropResuming() {
+      if (resumingLine) resumingLine.remove();
+      resumingLine = null;
     }
 
     // Above the frame gate: the popup close and the login-flow cleanup for a settled flow.
@@ -305,13 +314,18 @@
       }
     }
 
-    function onAuthResolved(data) {
-      var ar = document.activeElement;
-      var arLost = !!(ar && ar.closest && ar.closest('.login-required-group'));
+    // Remove the card; focus that was inside it goes to the composer.
+    function removeCard(data) {
+      var focused = document.activeElement;
+      var lost = !!(focused && focused.closest && focused.closest('.login-required-group'));
       clearLoginRequiredButton(data);
+      if (lost && !composer.input.disabled) composer.focus();
+    }
+
+    function onAuthResolved(data) {
+      removeCard(data);
       ctx.turnWork.onAuthResolved();
       renderResumingPlaceholder(data);
-      if (arLost && !composer.input.disabled) composer.focus();
     }
 
     function onAuthFailed(data) {
@@ -331,11 +345,12 @@
     }
 
     return {
-      clearLoginRequiredButton: clearLoginRequiredButton,
+      removeCard: removeCard,
       renderLoginRequiredButton: renderLoginRequiredButton,
       settleClose: settleClose,
       onAuthRequired: onAuthRequired,
       onAuthResolved: onAuthResolved,
+      dropResuming: dropResuming,
       onAuthFailed: onAuthFailed
     };
   }

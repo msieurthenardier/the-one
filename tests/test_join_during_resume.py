@@ -1,7 +1,7 @@
 """A join while a sign-in resume runs keeps the cached session (squawk 0568).
 
-The resume takes no chat lock and is not in ``_session_inflight``, so ``_restore_session`` has
-to look at ``mcp_oauth_flow._resuming`` or it swaps the agent under the running resume.
+Since sortie 40 the resume is a registered turn under the chat's lock, so ``_restore_session``
+sees it as any turn; before that it had to look at ``mcp_oauth_flow._resuming``.
 """
 
 from __future__ import annotations
@@ -151,6 +151,8 @@ async def test_a_resume_that_starts_while_the_join_builds_keeps_its_agent(rig):
         await _start_resume(rig, session)
 
     rig.during_build = resume_starts
+    # A join of a waiting chat builds nothing (sortie 40 leg 2); a lookup that does not keep
+    # the wait (a routine, REST) still builds, and a resume can start under it.
     joined = await web_app._restore_session(SID)
 
     assert joined.session.agent is agent
@@ -166,7 +168,7 @@ async def test_the_join_after_a_resume_rebuilds_the_agent(rig):
     rig.release.set()
     await _resume_finished()
 
-    joined = await web_app._restore_session(SID)
+    joined = await web_app._restore_session(SID, keep_wait=True)
 
     assert joined.session is session
     assert session.agent is rig.builds[-1] is not agent

@@ -1,0 +1,241 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t162317z-1989c308",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "384faf13b69336868306fed5f1e47f2da5ddda06",
+  "tree": "b997c6b0208571fefc02dc620a4e1287d7797ba0",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T16:23:17Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "cb2939029b4a097c41b78cea1269d23661fb2654543811c329ba07484f76b03b",
+      "counts": {
+        "cases": 10,
+        "passed": 4,
+        "failed": 6,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "1234f76dbb79aade841d545f28be945641f86e487f0fe148ae1a47a5dcbe01bc",
+        "ids": [
+          "tests/test_wait_survives_a_join.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "b8b25178acaecb50125a0a771b6a17cbcf27d038",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_a_rename_of_the_chat_and_of_its_agent_keeps_the_wait",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.061,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_a_turn_that_pauses_while_a_join_is_under_way_keeps_its_agent[build]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.033,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_a_turn_that_pauses_while_a_join_is_under_way_keeps_its_agent[row_read]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.035,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_the_reaper_keeps_a_waiting_chat_for_a_day",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.055,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_the_start_session_lookup_keeps_the_wait",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.045,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_wait_survives_a_join.py",
+      "class": "tests.test_wait_survives_a_join",
+      "case": "test_two_windows_join_a_waiting_chat_and_the_sign_in_carries_it_on",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 3.239,
+      "tag": "infra",
+      "reason": "leg 02 tests run before the server code (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "b8b25178acaecb50125a0a771b6a17cbcf27d038",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 29,
+    "against": "base",
+    "fingerprint": "b8b25178acaecb50125a0a771b6a17cbcf27d038",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/test_wait_survives_a_join.py",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_ws_storage_edge_shim_visibility.py",
+      "squawks/0570-stop-while-a-reply-saves-leaves-the-chat-busy.md",
+      "docs/ui-testid-registry.md"
+    ],
+    "total": 29,
+    "unlisted": 5,
+    "withheld": 1
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t163703z-cfbfaf12",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "384faf13b69336868306fed5f1e47f2da5ddda06",
+  "tree": "b997c6b0208571fefc02dc620a4e1287d7797ba0",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T16:37:03Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "e80a30947d4f90a4d6cd169e8a5d59526470d2581971ccd85ee71e1f7690c20e",
+      "counts": {
+        "cases": 1504,
+        "passed": 1503,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 49,
+        "hash": "5d91f8a3d9760794814031ac87dc987a0482339fc9be7fb06530557f463774f2",
+        "ids": [
+          "tests/test_agent.py",
+          "tests/test_agent_context.py",
+          "tests/test_agent_step_limit.py",
+          "tests/test_agent_visibility_filter.py",
+          "tests/test_app_websocket_pause_resume.py",
+          "tests/test_area_module_size.py",
+          "tests/test_cancel.py",
+          "tests/test_chat_prefix.py",
+          "tests/test_chat_updates.py",
+          "tests/test_cut_off_notice.py",
+          "tests/test_db_codec.py",
+          "tests/test_design_tokens_a11y.py",
+          "tests/test_gleepglorp_proposals_card_payload.py",
+          "tests/test_governor.py",
+          "tests/test_history_repair.py",
+          "tests/test_join_during_resume.py",
+          "tests/test_last_usage_persistence.py",
+          "tests/test_last_usage_round_trip.py",
+          "tests/test_mcp_agent_build_oauth_refusal.py",
+          "tests/test_mcp_agent_test_route.py",
+          "tests/test_mcp_client.py",
+          "tests/test_mcp_connection_reset.py",
+          "tests/test_mcp_fresh_check_and_late_sign_ins.py",
+          "tests/test_mcp_last_check.py",
+          "tests/test_mcp_library_test_missing_values.py",
+          "tests/test_mcp_oauth_chat_sign_in_completion.py",
+          "tests/test_mcp_oauth_integration.py",
+          "tests/test_mcp_oauth_non_interactive.py",
+          "tests/test_mcp_pool_teardown_cancel.py",
+          "tests/test_mcp_signin_detection.py",
+          "tests/test_mcp_test_connection_negotiation.py",
+          "tests/test_mcp_test_connection_stale_tokens.py",
+          "tests/test_mcp_tool_provider.py",
+          "tests/test_notes_tools.py",
+          "tests/test_oauth_handlers.py",
+          "tests/test_oauth_test_connection_endpoint.py",
+          "tests/test_prefix_findings.py",
+          "tests/test_process_and_broadcast_image_content.py",
+          "tests/test_process_and_broadcast_live_read.py",
+          "tests/test_provider_api.py",
+          "tests/test_python_module_size.py",
+          "tests/test_resume_is_a_turn.py",
+          "tests/test_resume_records_reply.py",
+          "tests/test_routine_tools_taint.py",
+          "tests/test_routine_turn_path.py",
+          "tests/test_routines_runner.py",
+          "tests/test_schema.py",
+          "tests/test_secret_loop.py",
+          "tests/test_self_configuration_write.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "e140dd0781ea04419193f8e7fe0e68ed6eb08dde",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "class": "tests.test_mcp_oauth_chat_sign_in_completion",
+      "case": "test_a_save_wins_over_a_failed_retry",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.024,
+      "tag": "real",
+      "reason": "a stub agent lacked messages, which the resume now reads; stub fixed",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "e140dd0781ea04419193f8e7fe0e68ed6eb08dde",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 32,
+    "against": "base",
+    "fingerprint": "e140dd0781ea04419193f8e7fe0e68ed6eb08dde",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/sign-in.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_subagents_wiring_sites.py",
+      "tests/test_wait_survives_a_join.py",
+      "tests/test_ws_start_session.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_self_configuration_write.py"
+    ],
+    "total": 32,
+    "unlisted": 8,
+    "withheld": 1
+  }
+}

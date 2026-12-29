@@ -34,7 +34,8 @@ so the original surface is unchanged. ``OAuthASStub(**config)`` accepts:
     grant (code and refresh; sortie 22: proves nothing resumes before the save).
   - ``token_gate`` - a :class:`Gate` that holds the answer of ``POST /token``
     (sortie 36: orders a save against a sign-in or a renewal in flight).
-  - ``mcp_gate`` - the same for ``POST /mcp``, after the request was recorded.
+  - ``mcp_gate`` - the same for ``POST /mcp``, after the request was recorded;
+    ``mcp_gate_methods`` narrows it to those JSON-RPC methods (sortie 40).
   - ``auth_required_methods`` - the set of JSON-RPC methods that need a bearer
     token (default: every method), so a test can make only ``tools/list`` 401
     and have the sign-in happen mid-operation (AC7c).
@@ -132,7 +133,10 @@ class _OAuthASHandler(BaseHTTPRequestHandler):
         method = rpc.get("method")
         self.server.mcp_requests.append((method, authorized))
         self.server.credentials_seen.append(self.headers.get("Authorization"))
-        if (gate := self.server.cfg.get("mcp_gate")) is not None:
+        held = self.server.cfg.get("mcp_gate_methods")
+        if (gate := self.server.cfg.get("mcp_gate")) is not None and (
+            held is None or method in held
+        ):
             gate.hold()
         needs_auth = self.server.cfg.get("auth_required_methods")
         if not authorized and (needs_auth is None or method in needs_auth):

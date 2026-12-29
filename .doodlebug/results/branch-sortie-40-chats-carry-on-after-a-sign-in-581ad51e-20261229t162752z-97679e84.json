@@ -1,0 +1,201 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t162752z-97679e84",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "384faf13b69336868306fed5f1e47f2da5ddda06",
+  "tree": "b997c6b0208571fefc02dc620a4e1287d7797ba0",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T16:27:52Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "d39660bb7a4117d21f6cc7868cd672f830b65b8cb8ed8593b6fb6cf24639b10d",
+      "counts": {
+        "cases": 46,
+        "passed": 42,
+        "failed": 3,
+        "errors": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "bcf5db94da6426ed64dcd82bc89d90ca1e3a689dcbf90a1f57a35626e6e543e9",
+        "ids": [
+          "tests/test_resume_is_a_turn.py",
+          "tests/test_wait_survives_a_join.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "c3acb7c761cd9847004400d748a7393ca161396b",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_resume_is_a_turn.py",
+      "class": "tests.test_resume_is_a_turn",
+      "case": "test_a_connector_resume_cut_short_stays_operator_only[stop]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.025,
+      "tag": "infra",
+      "reason": "leg 01 review tests run before the fix (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_resume_is_a_turn.py",
+      "class": "tests.test_resume_is_a_turn",
+      "case": "test_a_second_stop_cannot_interrupt_the_first[before]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.011,
+      "tag": "infra",
+      "reason": "leg 01 review tests run before the fix (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_resume_is_a_turn.py",
+      "class": "tests.test_resume_is_a_turn",
+      "case": "test_a_second_stop_cannot_interrupt_the_first[during]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.013,
+      "tag": "infra",
+      "reason": "leg 01 review tests run before the fix (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_resume_is_a_turn.py",
+      "class": "tests.test_resume_is_a_turn",
+      "case": "test_stop_on_a_waiting_chat_answers_before_a_connector_turn_ends",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed",
+            "error"
+          ]
+        }
+      ],
+      "duration": 5.013,
+      "tag": "infra",
+      "reason": "leg 01 review tests run before the fix (expected to fail)",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "c3acb7c761cd9847004400d748a7393ca161396b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 29,
+    "against": "base",
+    "fingerprint": "c3acb7c761cd9847004400d748a7393ca161396b",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/app.py",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_wait_survives_a_join.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_ws_storage_edge_shim_visibility.py",
+      "squawks/0570-stop-while-a-reply-saves-leaves-the-chat-busy.md",
+      "docs/ui-testid-registry.md"
+    ],
+    "total": 29,
+    "unlisted": 5,
+    "withheld": 1
+  }
+}

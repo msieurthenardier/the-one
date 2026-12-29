@@ -12,6 +12,8 @@ Several web-turn and resume tests use a stub agent that lacks `stopped_at_step_l
 - `the_one/interfaces/web/app.py::_process_and_broadcast` reads `session.agent.stopped_at_step_limit`, then logs "Agent step failed for session"; `_resume_paused_session` does the same and logs "Resume after auth failed for session".
 - No mention of the attribute in `tests/test_self_configuration_write.py`, `test_last_usage_persistence.py`, `test_last_usage_round_trip.py`, `test_ws_storage_edge_shim_visibility.py` or `test_tool_result_truncation_alignment.py`.
 - Traced in the code by the sortie 39 debrief, not run. It is why that sortie's first gate failed.
+- Sortie 40 gave the attribute to the stubs in `test_self_configuration_write.py`, `test_last_usage_persistence.py` and `test_ws_storage_edge_shim_visibility.py`: they had been passing on the failure path. The other two files and the shared guard remain.
+- Do this before squawk 0570, which changes the code these tests skip.
 
 ## Corrective Action
 

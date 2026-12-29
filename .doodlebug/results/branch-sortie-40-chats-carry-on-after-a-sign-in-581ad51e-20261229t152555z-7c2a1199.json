@@ -1,0 +1,106 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t152555z-7c2a1199",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "tree": "b9b21fc83aa3d2266e024f7798611fab13a05398",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T15:25:55Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "786340e20dc695e2e2fda9c0e5e7443078c3448b77e9d018e4a8a3c90163fc84",
+      "counts": {
+        "cases": 23,
+        "passed": 22,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "9153c82fff49cb2e0af6139b1ab1bc06d2053fe1f0df78b3622c71754a4db91b",
+        "ids": [
+          "tests/test_resume_is_a_turn.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "eea8423519a3a39816e6194a8cf730d5200a3b42",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_resume_is_a_turn.py",
+      "class": "tests.test_resume_is_a_turn",
+      "case": "test_the_resume_saves_before_done_and_sends_thinking",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.016,
+      "tag": "infra",
+      "reason": "new test built a thinking block wrongly",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    }
+  ],
+  "state": {
+    "fingerprint": "eea8423519a3a39816e6194a8cf730d5200a3b42",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "6f549f3f538998d1e040b7c67c336d3923019da7addebaeb8a617ce4e2dea14e",
+    "bytes": 47993,
+    "files": 11,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "eea8423519a3a39816e6194a8cf730d5200a3b42",
+    "fill": "tiers-shares/1",
+    "manifest": "12b49569d40ff92c43210fc727db488c6b4ca1ddd4b51fab3f57e526354b9f40",
+    "truncated": 4,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

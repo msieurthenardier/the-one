@@ -279,7 +279,7 @@ async def reset_rest_chat(sid: str) -> None:
 
 
 async def reset_websocket(sid: str, monkeypatch) -> None:
-    async def restored(session_id: str) -> RestoredSession:
+    async def restored(session_id: str, **_kwargs) -> RestoredSession:
         return RestoredSession(web_app._sessions[session_id], web_app.SESSION_STATUS_OK)
 
     monkeypatch.setattr(web_app, "_get_or_restore_session", restored)

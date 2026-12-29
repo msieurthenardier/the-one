@@ -1,0 +1,104 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t152544z-8601b9d5",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "tree": "b9b21fc83aa3d2266e024f7798611fab13a05398",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T15:25:44Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "8455eda93ccb2e129dbf76dc6fac6de286d394922c7c584350e23251cf152659",
+      "counts": {
+        "cases": 1,
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 1,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 0,
+        "hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "ids": [],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "b912e70edd4b5a43967fba6e4625f4405ad8f743",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": null,
+      "class": null,
+      "case": "tests.test_resume_is_a_turn",
+      "file": null,
+      "expensive": null,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "error"
+          ]
+        }
+      ],
+      "duration": 0.0,
+      "tag": "infra",
+      "reason": "new test file did not import yet",
+      "verified": null,
+      "broken_by": null,
+      "new": null
+    }
+  ],
+  "state": {
+    "fingerprint": "b912e70edd4b5a43967fba6e4625f4405ad8f743",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "451af6567cdaef2f60c466ea3ebe7f109dba58c39b77e6763720147f3b2f484e",
+    "bytes": 47984,
+    "files": 11,
+    "withheld": 0,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "b912e70edd4b5a43967fba6e4625f4405ad8f743",
+    "fill": "tiers-shares/1",
+    "manifest": "1f7388712f2392384fdcb38033227808779de02d331522e73572523b0dc7b422",
+    "truncated": 4,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    }
+  }
+}

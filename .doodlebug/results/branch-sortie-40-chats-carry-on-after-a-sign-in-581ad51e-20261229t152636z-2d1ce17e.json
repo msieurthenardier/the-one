@@ -1,0 +1,131 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t152636z-2d1ce17e",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "tree": "b9b21fc83aa3d2266e024f7798611fab13a05398",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T15:26:36Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "b8e3b14743b1852a882e738a0f1fb1ba822cd91cf66940d81855b30ea17a63a8",
+      "counts": {
+        "cases": 184,
+        "passed": 183,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 9,
+        "hash": "1dc67034f7bff33d385682be266b5ed48ceedcf5c524d98e7a84bff0ccae73dc",
+        "ids": [
+          "tests/test_agent.py",
+          "tests/test_agent_context.py",
+          "tests/test_agent_step_limit.py",
+          "tests/test_agent_visibility_filter.py",
+          "tests/test_app_websocket_pause_resume.py",
+          "tests/test_cancel.py",
+          "tests/test_chat_prefix.py",
+          "tests/test_chat_updates.py",
+          "tests/test_cut_off_notice.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "98e16bd817fbf6a123a27e6a96ac5128c8a593c4",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_cut_off_notice.py",
+      "class": "tests.test_cut_off_notice",
+      "case": "test_resume_settle_sends_cut_off_before_done_without_visibility",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.005,
+      "tag": "real",
+      "reason": "sortie 40 changed the resume contract or what it reads from the agent",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "98e16bd817fbf6a123a27e6a96ac5128c8a593c4",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 0,
+    "cut": 11,
+    "against": "base",
+    "fingerprint": "98e16bd817fbf6a123a27e6a96ac5128c8a593c4",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 0,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 0
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "tests/test_resume_is_a_turn.py",
+      "sorties/40-chats-carry-on-after-a-sign-in/flight-log.md",
+      "sorties/40-chats-carry-on-after-a-sign-in/flight.md",
+      "sorties/40-chats-carry-on-after-a-sign-in/legs/01-the-resume-is-a-turn.md",
+      "sorties/40-chats-carry-on-after-a-sign-in/legs/02-the-wait-survives-a-join.md"
+    ],
+    "total": 11,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

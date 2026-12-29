@@ -403,9 +403,13 @@ def _resp(status: int) -> Any:
 class _Paused:
     """Stand-in session whose resume clears the pause after a short hold."""
 
+    # What the resume turn reads before it resumes: no stored row to re-sync from.
+    db_fingerprint = None
+    history: tuple = ()
+
     def __init__(self, sid: str) -> None:
         self.id = sid
-        self.agent = type("A", (), {"_deferred_tool_calls": [object()]})()
+        self.agent = type("A", (), {"_deferred_tool_calls": [object()], "messages": []})()
 
 
 @pytest.fixture
@@ -478,7 +482,8 @@ async def test_a_save_wins_over_a_failed_retry(flow_rig):
     with patch("the_one.interfaces.web.mcp_oauth_flow.httpx2.AsyncClient", _client_class(answer)):
         _start_flow(_Provider(saved=True))
         await _settle()
-    assert [f["type"] for f in frames] == ["auth_resolved", "done"] and resumes == ["cs-u"]
+    assert [f["type"] for f in frames] == ["auth_resolved", "turn_resumed", "done"]
+    assert resumes == ["cs-u"]
 
 
 async def test_a_missing_or_unusable_provider_reports_a_fixed_failure(flow_rig):
@@ -572,7 +577,7 @@ async def test_completing_the_older_flow_resumes_once_and_cancels_the_newer(flow
         gate.set()
         await _settle()
     assert resumes == ["cs-u"]
-    assert [f["type"] for f in frames] == ["auth_resolved", "done"]
+    assert [f["type"] for f in frames] == ["auth_resolved", "turn_resumed", "done"]
     assert mcp_oauth_flow._flows == {}
 
 

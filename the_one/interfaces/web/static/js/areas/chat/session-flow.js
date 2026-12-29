@@ -67,8 +67,10 @@
         for (k in state.refreshAfterTurn) delete state.refreshAfterTurn[k];
         state.updateRejoin = null;
         state.refreshAfterJoin = null;
+        state.waitEnded = null;
         return;
       }
+      if (state.waitEnded === id) state.waitEnded = null;
       delete state.ownTurn[id];
       delete state.refreshAfterTurn[id];
       if (state.updateRejoin && state.updateRejoin.id === id) state.updateRejoin = null;

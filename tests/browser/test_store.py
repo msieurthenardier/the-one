@@ -156,7 +156,10 @@ def test_invalidate_during_flight_does_not_cache_stale_response(
 
     page.route("**/api/agents", handler)
     page.evaluate("() => { window.__p1 = App.store.get('agents', {force: true}); }")
-    page.wait_for_function("() => true")
+    for _ in range(100):  # wait on the capture itself, not on a no-op predicate
+        if held:
+            break
+        page.wait_for_timeout(50)
     assert len(held) == 1
     second = page.evaluate(
         "async () => { App.store.invalidate('agents'); "
