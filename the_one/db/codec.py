@@ -276,6 +276,9 @@ def message_to_dict(msg: Message) -> dict[str, Any]:
     # Sortie 30 DD1: stop_reason only when non-None (a cut-off reply); legacy rows unchanged.
     if msg.stop_reason is not None:
         d["stop_reason"] = msg.stop_reason
+    # Sortie 39 DD1: the steps used, only on the last message of a turn stopped at its limit.
+    if msg.step_limit is not None:
+        d["step_limit"] = msg.step_limit
     # M11 F06 L01: emit peer_name only when non-None. Pre-F6 rows had no
     # peer_name key; preserve that shape for back-compat and storage
     # efficiency. Mirrors the visibility pattern above and the
@@ -382,6 +385,8 @@ def message_from_dict(d: dict[str, Any]) -> Message:
         # M10 F03 L02: visibility — None on legacy rows without the key.
         visibility=d.get("visibility"),
         stop_reason=d.get("stop_reason") if isinstance(d.get("stop_reason"), str) else None,
+        # Sortie 39 DD1: anything but a non-boolean int reads as None.
+        step_limit=d["step_limit"] if type(d.get("step_limit")) is int else None,
         # M11 F06 L01: peer_name — None on pre-F6 rows without the key.
         peer_name=d.get("peer_name"),
         # M11 F07 L02: channel_id — None on pre-F7 rows without the key.
@@ -475,6 +480,20 @@ def cut_off_event(msg: Message) -> dict[str, Any]:
         "type": "cut_off",
         "reason": cut_off_reason(msg),
         "output_tokens": msg.usage.output_tokens if msg.usage else None,
+        **({"visibility": msg.visibility} if msg.visibility is not None else {}),
+    }
+
+
+def step_limit_event(msg: Message) -> dict[str, Any]:
+    """The ``step_limit`` UI event for a turn that ended at its step limit (sortie 39 DD1).
+
+    ``msg`` is the turn's last message, marked by ``mark_step_limit``. The same payload is sent
+    live at the settle point and emitted by ``messages_to_ui_events`` after that message's own
+    events.
+    """
+    return {
+        "type": "step_limit",
+        "steps": msg.step_limit,
         **({"visibility": msg.visibility} if msg.visibility is not None else {}),
     }
 
@@ -655,4 +674,6 @@ def messages_to_ui_events(
                 )
         if cut_off_reason(msg):
             events.append(cut_off_event(msg))
+        if msg.step_limit is not None:
+            events.append(step_limit_event(msg))
     return events

@@ -1364,6 +1364,21 @@ async def test_step_limit_line_sent_once_and_not_stored(conn_repo, chat_repo) ->
     assert "step limit" not in _persisted_text(sessions)
 
 
+async def test_step_limit_turn_stores_the_count_on_its_last_message(conn_repo, chat_repo) -> None:
+    # Sortie 39 DD2: the web app draws the notice from this record.
+    await _run_one_turn(conn_repo, _always_tool_call())
+    persisted = decode_messages((await chat_repo.list())[0].messages)
+    assert [m.step_limit for m in persisted[:-1]] == [None] * (len(persisted) - 1)
+    assert persisted[-1].step_limit == 1
+    assert persisted[-1].role == Role.TOOL
+
+
+async def test_a_normal_connector_turn_stores_no_step_count(conn_repo, chat_repo) -> None:
+    await _run_one_turn(conn_repo, [Message.assistant(content="fine")], max_iterations=2)
+    persisted = decode_messages((await chat_repo.list())[0].messages)
+    assert persisted and all(m.step_limit is None for m in persisted)
+
+
 async def test_step_limit_line_sent_after_send_to_platform_channel_turn(
     conn_repo, chat_repo
 ) -> None:

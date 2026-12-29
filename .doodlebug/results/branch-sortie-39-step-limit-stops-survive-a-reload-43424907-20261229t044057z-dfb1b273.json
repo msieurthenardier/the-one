@@ -1,0 +1,117 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044057z-dfb1b273",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:40:57Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "0288f1bc58af0e54240b8dfe89dcb7add9f20c33abe0ae0dc38c7d52fcaad465",
+      "counts": {
+        "cases": 657,
+        "passed": 656,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 12,
+        "hash": "61cdfd55d0f88f3209ae5d043718682d7e8d48a3bfef9f925814608b7b572d36",
+        "ids": [
+          "tests/test_area_module_size.py",
+          "tests/test_chat_search_index.py",
+          "tests/test_connectors_inbound.py",
+          "tests/test_cut_off_notice.py",
+          "tests/test_design_tokens_a11y.py",
+          "tests/test_gleepglorp_guide.py",
+          "tests/test_python_module_size.py",
+          "tests/test_step_limit_record.py",
+          "tests/test_step_limit_web.py",
+          "tests/test_token_definitions.py",
+          "tests/test_ui_guards.py",
+          "tests/test_ui_mechanism_testids.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "af8826d40c167892ec8d0f50f98e2e729edbcc39",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_gleepglorp_guide.py",
+      "class": "tests.test_gleepglorp_guide",
+      "case": "test_the_real_topic_follows_the_rules[agents]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.005,
+      "tag": "real",
+      "reason": "new guide sentence took the agents topic over its 600 word limit; shortened",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "af8826d40c167892ec8d0f50f98e2e729edbcc39",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "44f84b2885ad5dd2aa5811b2efafe7ee72802853c2f2c733345c7362b2dbcced",
+    "bytes": 62012,
+    "files": 20,
+    "withheld": 1,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "af8826d40c167892ec8d0f50f98e2e729edbcc39",
+    "fill": "tiers-shares/1",
+    "manifest": "16b4c7103d763452aca46ea6ffe638278a9152cf935368cbed1c1d215391e121",
+    "truncated": 2,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

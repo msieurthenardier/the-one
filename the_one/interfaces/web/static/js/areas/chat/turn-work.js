@@ -473,9 +473,21 @@
           break;
         }
       }
+      // Sortie 39 DD4: a closed turn that stopped at its step limit looks as it did live: its
+      // group reads "Paused at the step limit" and keeps every text, with no reply bubble. In a
+      // connector chat the last text keeps its bubble unless it is operator-only, because it
+      // may have been sent to the person on the platform. A working turn draws no stored stop.
+      var stepLimit = null;
+      for (i = 0; i < events.length && !live; i++) {
+        if (events[i].type === 'step_limit') stepLimit = events[i];
+      }
+      if (stepLimit && textIdx !== -1 &&
+          (!state.currentSessionPlatform || events[textIdx].visibility === 'operator')) {
+        textIdx = -1;
+      }
       var g = null;
       function grp() {
-        if (!g) g = makeGroup(live ? trailing : 'done');
+        if (!g) g = makeGroup(live ? trailing : (stepLimit ? 'step-limit' : 'done'));
         return g;
       }
       var replyOpts = null;
@@ -537,6 +549,11 @@
       if (!live && cutOff) {
         transcript().addCutOffNotice(cutOff.reason, cutOff.output_tokens,
           { withContinue: !!isLastTurn && !ro.noContinue });
+      }
+      // Sortie 39 DD4: after the group (or alone, when the turn has none).
+      if (stepLimit) {
+        transcript().addStepLimitNotice(stepLimit.steps, ro.agentName,
+          { replay: true, latest: !!isLastTurn, noContinue: !!ro.noContinue });
       }
     }
 

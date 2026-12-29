@@ -686,7 +686,7 @@ def _step_limit_agent(base: str) -> str:
     return seed_mock_agent(base, provider_id, name=f"sl-{provider_suffix()}", max_iterations=2)
 
 
-def test_the_step_limit_notice_links_to_the_agent_and_is_not_stored(
+def test_the_step_limit_notice_links_to_the_agent_and_is_redrawn_after_a_reload(
     app_clean: str, page: Page
 ) -> None:
     agent = _step_limit_agent(app_clean)
@@ -711,11 +711,13 @@ def test_the_step_limit_notice_links_to_the_agent_and_is_not_stored(
     expect(link).to_have_text("max iterations")
     # After the turn's last tool result, in the log.
     assert page.evaluate(_KINDS_JS)[-1] == "chat-step-limit"
-    # Not stored: a re-join renders none.
+    # Stored (sortie 39): a re-join draws it again, last in the log.
     page.reload()
     expect(page.locator(MESSAGES)).to_be_visible(timeout=10000)
     expect(_chats.messages(page, "user").first).to_be_visible(timeout=10000)
-    expect(page.locator(STEP_LIMIT)).to_have_count(0)
+    expect(page.locator(STEP_LIMIT)).to_have_count(1, timeout=10000)
+    expect(notice).to_contain_text(_STEP_TEXT)
+    assert page.evaluate(_KINDS_JS)[-1] == "chat-step-limit"
 
 
 def test_the_step_limit_link_goes_to_the_agent_settings(app_clean: str, page: Page) -> None:

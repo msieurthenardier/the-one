@@ -1,0 +1,92 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044359z-785a71e4",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:43:59Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "999c9dd78905a7698bccee5e586ef43f1ad7a9ba2fdcce961b5b1cfbd65d5f81",
+      "counts": {
+        "cases": 9,
+        "passed": 9,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 1,
+        "hash": "1052b72b3dabdae73d100968dc3cbaf087521c86a3c07e7b72e784c96ed4fbb9",
+        "ids": [
+          "tests/browser/test_flow_chat_step_limit_replay.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "063c52661f05205eb2d6cd87ba9de09fc397cee3",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "063c52661f05205eb2d6cd87ba9de09fc397cee3",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/connectors/inbound.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_cut_off.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "the_one/llm/_stop_reason.py",
+      "the_one/llm/base.py",
+      "tests/browser/test_flow_chat_step_limit_replay.py",
+      "tests/browser/test_flow_chat_transcript_library.py",
+      "tests/test_connectors_inbound.py",
+      "tests/test_step_limit_record.py",
+      "tests/test_step_limit_web.py",
+      "docs/ui-testid-registry.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight-log.md",
+      "sorties/39-step-limit-stops-survive-a-reload/flight.md",
+      "sorties/39-step-limit-stops-survive-a-reload/legs/01-the-stop-is-stored.md",
+      "squawks/0565-a-resumed-connector-turn-misses-its-visibility-tag.md",
+      "squawks/0566-the-cut-off-notice-goes-missing-during-the-next-turn.md",
+      "tests/behavior/agent-step-limit-notice.md",
+      "the_one/gleepglorp/guide/agents.md"
+    ],
+    "total": 22,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

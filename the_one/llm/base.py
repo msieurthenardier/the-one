@@ -228,6 +228,9 @@ class Message:
     # Sortie 30 DD1: why a reply stopped, set only when it was cut off ("max_tokens" or
     # "context_window"); None for every other reply. Emit-when-non-None in the codec.
     stop_reason: str | None = None
+    # Sortie 39 DD1: the steps used, set only on the last message of a turn that ended at its
+    # step limit (``mark_step_limit``). Emit-when-non-None in the codec; never sent to a model.
+    step_limit: int | None = None
     # M11 F06 L01: peer_name attribution for connector-attached sessions.
     # None = no peer attribution (operator-typed, agent-internal, or
     # non-connector session — the default for every Message constructed

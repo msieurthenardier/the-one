@@ -1,0 +1,507 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/39-step-limit-stops-survive-a-reload"
+  },
+  "run": {
+    "id": "20261229t044651z-a132221f",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "tree": "05991a766fc2a056e265bcd51181de8dac6c6697",
+  "target": "main",
+  "target_source": "config",
+  "base": "81d9e29544bf80b547ecf9e16d79d69f272697b9",
+  "created": "2026-12-29T04:46:51Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "d36430f9d2bf5e5b5b31de6863fd5c44707cbcee6c677b64c3dded6506f4e7b2",
+      "counts": {
+        "cases": 108,
+        "passed": 88,
+        "failed": 20,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 3,
+        "hash": "947e2846b284df1d35f107cc50fc428fdb52abc71948a20e3bdcbc8e9035b4be",
+        "ids": [
+          "tests/test_connectors_inbound.py",
+          "tests/test_step_limit_record.py",
+          "tests/test_step_limit_web.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "fa1336f199becfc4a091e861fb32d69e60647c9a",
+      "changed": false
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/test_connectors_inbound.py",
+      "class": "tests.test_connectors_inbound",
+      "case": "test_a_normal_connector_turn_stores_no_step_count",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.158,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_cancelled_turn_stores_nothing",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.027,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_failed_turn_stores_nothing",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.031,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_normal_turn_stores_nothing",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.025,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_re_paused_resume_stores_nothing",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.034,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_a_resumed_turn_with_no_steps_left_stores_the_count",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.024,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[20.0]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[20]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[False]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[True]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[bad5]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_anything_but_an_int_decodes_to_none[bad6]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_each_stopped_turn_keeps_its_own_record",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.033,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_mark_step_limit_marks_the_last_message_but_never_a_system_one",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_the_anthropic_request_is_the_same_with_and_without_the_record",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.04,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_the_ollama_requests_are_the_same_with_and_without_the_record[_to_api_message]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_the_ollama_requests_are_the_same_with_and_without_the_record[_to_native_message]",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.001,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_record.py",
+      "class": "tests.test_step_limit_record",
+      "case": "test_the_openai_format_request_is_the_same_with_and_without_the_record",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.016,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": true
+    },
+    {
+      "id": "tests/test_step_limit_web.py",
+      "class": "tests.test_step_limit_web",
+      "case": "test_agent_error_sends_no_step_limit",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    },
+    {
+      "id": "tests/test_step_limit_web.py",
+      "class": "tests.test_step_limit_web",
+      "case": "test_normal_turn_sends_no_step_limit",
+      "file": null,
+      "expensive": false,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 0.002,
+      "tag": "infra",
+      "reason": "deliberate falsification edit, restored after the run",
+      "verified": null,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "fa1336f199becfc4a091e861fb32d69e60647c9a",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": {
+    "hash": "5fda2a204909fd56b0a46fee9e8d6723794683f4cab0fded01c328dcca552f9d",
+    "bytes": 64457,
+    "files": 25,
+    "withheld": 1,
+    "cut": 0,
+    "against": "base",
+    "fingerprint": "fa1336f199becfc4a091e861fb32d69e60647c9a",
+    "fill": "tiers-shares/1",
+    "manifest": "90fe5d020151ffddfd1fc66af1000b795acc318cc4b0abd27460e94800efa340",
+    "truncated": 6,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    }
+  }
+}

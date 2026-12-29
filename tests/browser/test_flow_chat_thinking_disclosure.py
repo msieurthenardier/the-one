@@ -99,7 +99,8 @@ def test_thinking_item_in_collapsed_work_group_expands_and_survives_reopen(
     expect(_chats.turn_groups(page)).to_have_count(1, timeout=10000)
     replayed = _chats.turn_group(page)
     expect(replayed).to_be_visible(timeout=10000)
-    assert replayed.get_attribute("data-state") == "done"
+    # The turn ended at its step limit, and the replay says so (sortie 39 DD4).
+    assert replayed.get_attribute("data-state") == "step-limit"
     # Collapsed again on replay (a fresh group — no persisted open-state).
     assert not _chats.turn_is_open(replayed), "the replayed group should be collapsed"
     # Thinking above the tool call, as live; expanding reveals the reasoning text.
