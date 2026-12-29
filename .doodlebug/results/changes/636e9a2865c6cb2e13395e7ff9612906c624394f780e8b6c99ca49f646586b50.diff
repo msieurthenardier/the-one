@@ -1,0 +1,506 @@
+diff --git a/the_one/interfaces/web/app.py b/the_one/interfaces/web/app.py
+index 16be77ee..2ef07ca4 100644
+--- a/the_one/interfaces/web/app.py
++++ b/the_one/interfaces/web/app.py
+@@ -1910,311 +1910,314 @@ async def _create_session(
+     factory = _get_factory()
+     agent = await factory.create(agent_name)
+     now = datetime.now(timezone.utc).isoformat()
+     session = Session(
+         id=sid,
+         agent=agent,
+         created=now,
+         source=source,
+         agent_name=db_agent_name,
+         last_activity=time.monotonic(),
+     )
+     if title:
+         session.title = title
+     async with _sessions_lock:
+         _sessions[sid] = session
+ 
+     # Persist to DB
+     try:
+         repo = await _chat_repo()
+         db_session = ChatSessionModel(
+             id=sid,
+             agent_name=db_agent_name,
+             title=session.title,
+             messages="[]",
+             created_at=now,
+             updated_at=now,
+         )
+         await repo.create(db_session)
+         session.db_fingerprint = _fingerprint(db_session.messages, db_session.title)
+     except BaseException as exc:
+         if strict:
+             # BaseException, not Exception: a disconnect cancelling the
+             # handler during `repo.create` must not leave the session in
+             # memory with no row. The `finally` covers a second cancel
+             # landing while waiting for the lock.
+             try:
+                 async with _sessions_lock:
+                     if _sessions.get(sid) is session:
+                         del _sessions[sid]
+             finally:
+                 if _sessions.get(sid) is session:
+                     del _sessions[sid]
+             raise
+         if not isinstance(exc, Exception):
+             raise
+         logger.warning("Failed to persist new session %s to DB", sid, exc_info=True)
+ 
+     return session
+ 
+ 
++def _turn_running(session_id: str) -> bool:
++    """A turn holds the lock or is registered in flight, or a sign-in resume is running."""
++    return True
++
++
+ async def _restore_session(session_id: str) -> RestoredSession:
+     """Load a session from DB and (re)build the Agent from CURRENT config.
+ 
+     Health is re-evaluated on every call. If a Session is already cached for
+     this id, the existing object is updated in place — preserving identity —
+     but its `.agent` is replaced with a freshly-constructed one
+     from the current agent_config row. This way edits to system_prompt, model,
+     or tools propagate at the next join, and deletions surface as agent_deleted
+     on the next join.
+ 
+     Subscriber preservation is implicit: the WS subscriber registry lives in
+     ``the_one.sessions`` and is keyed by session id, so a refresh of the
+     cached ``Session`` dataclass does not perturb the subscriber set.
+ 
+     Degraded states (agent_deleted, provider_missing) drop the entry from the
+     cache so the next successful join starts clean.
+     """
+     try:
+         repo = await _chat_repo()
+         db_session = await repo.get(session_id)
+     except KeyError:
+         # If we had a cached session for this id, drop it — the row is gone.
+         # Not while a start_session holds the id: `_create_session` caches
+         # the session before `repo.create` lands, so a plain join from
+         # another socket must not evict it from under the create.
+         async with _sessions_lock:
+             if session_id not in _start_reservations:
+                 _sessions.pop(session_id, None)
+         return RestoredSession(None, SESSION_STATUS_NOT_FOUND, None)
+ 
+     # If a message is actively being processed on this session, skip the
+     # rebuild: the in-memory `Session.agent`/`history` are mid-mutation by
+     # the spawned task, and the DB snapshot is stale (the user's message
+     # and any in-flight assistant chunks haven't been persisted yet).
+     # Replacing history with the empty DB snapshot would render the chat
+     # blank on rejoin (bug surfaced post-F4 HAT). The "rebind agent for
+     # config edits" property of restore is intentionally suspended for the
+     # duration of the in-flight turn — the next join after the turn
+     # completes will pick up any config edits as before.
+     #
+     # M25 F4 L2 (AC8b): also skip while a turn is registered in
+     # `_session_inflight` but does not hold the lock yet (spawned, not yet
+     # scheduled) — e.g. a `start_session` first turn — so a brand-new
+     # session is never rebuilt from its empty DB snapshot mid-turn.
++    #
++    # Squawk 0568: a sign-in resume takes neither, so `_resuming` counts too.
+     cached = _sessions.get(session_id)
+-    if cached is not None and (
+-        is_session_processing(session_id) or bool(_session_inflight.get(session_id))
+-    ):
++    if cached is not None and _turn_running(session_id):
+         cached.last_activity = time.monotonic()  # F05 L01: touch on restore
+         return RestoredSession(cached, SESSION_STATUS_OK, db_session)
+ 
+     factory = _get_factory()
+     agent_name_for_factory = db_session.agent_name
+     try:
+         if not agent_name_for_factory:
+             # Impossible after schema v53; defensive.
+             raise AgentNotFoundError("The chat names no agent.")
+         agent = await factory.create(agent_name_for_factory)
+     except GleepGlorpUnavailableError as exc:
+         # Before the generic ProviderNotConfiguredError catch (its parent class).
+         logger.warning("Session %s degraded: GleepGlorp is %s", session_id, exc.state)
+         async with _sessions_lock:
+             _sessions.pop(session_id, None)
+         return RestoredSession(
+             None,
+             _GLEEPGLORP_STATUS_BY_STATE.get(exc.state, SESSION_STATUS_BUILD_FAILED),
+             db_session,
+         )
+     except ProviderNotFoundError as exc:
+         logger.warning(
+             "Session %s degraded: status=provider_missing agent=%r exc=%s",
+             session_id,
+             db_session.agent_name,
+             exc,
+         )
+         async with _sessions_lock:
+             _sessions.pop(session_id, None)
+         return RestoredSession(None, SESSION_STATUS_PROVIDER_MISSING, db_session)
+     except ProviderNotConfiguredError as exc:
+         logger.warning(
+             "Session %s degraded: status=provider_missing agent=%r exc=%s",
+             session_id,
+             db_session.agent_name,
+             exc,
+         )
+         async with _sessions_lock:
+             _sessions.pop(session_id, None)
+         return RestoredSession(None, SESSION_STATUS_PROVIDER_MISSING, db_session)
+     except AgentNotFoundError as exc:
+         logger.warning(
+             "Session %s degraded: status=agent_deleted agent=%r exc=%s",
+             session_id,
+             db_session.agent_name,
+             exc,
+         )
+         async with _sessions_lock:
+             _sessions.pop(session_id, None)
+         return RestoredSession(None, SESSION_STATUS_AGENT_DELETED, db_session)
+     except Exception:
+         # Any other build failure (sortie 07 DD7): the history still shows, with a
+         # fixed reason. The exception text goes to the log, never to a client.
+         logger.exception(
+             "Session %s degraded: status=build_failed agent=%r",
+             session_id,
+             db_session.agent_name,
+         )
+         async with _sessions_lock:
+             _sessions.pop(session_id, None)
+         return RestoredSession(
+             None, SESSION_STATUS_BUILD_FAILED, db_session, reason=BUILD_FAILED_REASON
+         )
+ 
+     messages = decode_messages(db_session.messages)
+     # Squawk 0353: a chat stored with an unanswered tool call heals on load.
+     repair_unanswered_tool_calls(messages)
+     if messages:
+         # The freshly built agent's system message, so that edits in Studio take effect,
+         # or (sortie 38) the chat's own record while no setting behind it has changed.
+         adopt_history(agent, messages)
+     ui_events = messages_to_ui_events(messages)
+ 
+     async with _sessions_lock:
+         # F-H1-1: the in-flight check above ran BEFORE `factory.create` awaited. A turn
+         # (a startup catch-up routine run, restoring at the same time as a browser join)
+         # may have been spawned meanwhile; swapping the agent now would replace the
+         # one the turn is writing to, and its save would persist a bare system prompt.
+         racing = _sessions.get(session_id)
+-        if racing is not None and (
+-            is_session_processing(session_id) or bool(_session_inflight.get(session_id))
+-        ):
++        if racing is not None and _turn_running(session_id):
+             racing.last_activity = time.monotonic()
+             return RestoredSession(racing, SESSION_STATUS_OK, db_session)
+         if session_id in _sessions:
+             # Update existing Session in place — keeps identity. Subscribers
+             # live in the neutral session registry keyed by session id, so
+             # the in-place update preserves the subscriber set implicitly.
+             existing = _sessions[session_id]
+             existing.agent = agent
+             existing.title = db_session.title
+             existing.agent_name = db_session.agent_name
+             existing.history = ui_events
+             existing.db_fingerprint = _fingerprint(db_session.messages, db_session.title)
+             # M10 F05 L04: refresh the cached platform field from the DB row
+             # so connector-attachment state stays in sync with the persisted
+             # truth across rejoins. Drives the WS storage-edge shim gate in
+             # ``_process_and_broadcast`` + ``_resume_paused_session``.
+             existing.platform = db_session.platform
+             # M11 F13 L5: refresh the routing-audit snapshot from the DB row
+             # so the next session_joined payload carries the latest entries
+             # the dispatcher has written via append_to_session_metadata.
+             existing.session_metadata = db_session.session_metadata
+             existing.last_activity = time.monotonic()  # F05 L01: touch on restore
+             return RestoredSession(existing, SESSION_STATUS_OK, db_session)
+ 
+         session = Session(
+             id=session_id,
+             agent=agent,
+             created=db_session.created_at,
+             title=db_session.title,
+             agent_name=db_session.agent_name,
+             history=ui_events,
+             db_fingerprint=_fingerprint(db_session.messages, db_session.title),
+             # M10 F05 L04: surface the persisted connector-attachment state to
+             # the in-memory Session so the WS storage-edge shim can gate on it.
+             platform=db_session.platform,
+             # M11 F13 L5: surface session_metadata so _build_session_joined_ok
+             # can ship the routing-audit entries in the join payload without a
+             # separate REST round-trip.
+             session_metadata=db_session.session_metadata,
+             last_activity=time.monotonic(),  # F05 L01: touch on restore
+         )
+         _sessions[session_id] = session
+     return RestoredSession(session, SESSION_STATUS_OK, db_session)
+ 
+ 
+ async def _resync_session_from_db(session: Session, *, rebuild: bool = True) -> None:
+     """Under the session lock, re-sync a cached session whose stored row changed: its
+     title, and its history if the messages did. ``rebuild`` (for a turn about to start)
+     first builds the agent afresh, to compare the row's chat record with it (sortie 38).
+     """
+     if session.db_fingerprint is None:
+         return
+     repo = await _chat_repo()
+     try:
+         row = await repo.get(session.id)
+     except KeyError:
+         return
+     fp = _fingerprint(row.messages, row.title)
+     if fp == session.db_fingerprint:
+         return
+     if _fingerprint(row.messages, session.title) == session.db_fingerprint:  # a rename only
+         session.title, session.db_fingerprint = row.title, fp
+         return
+     messages = decode_messages(row.messages)
+     repair_unanswered_tool_calls(messages)  # squawk 0353
+     session.history = messages_to_ui_events(messages)
+     session.title = row.title
+     session.db_fingerprint = fp
+     resuming = session.id in mcp_oauth_flow._resuming
+     await resync_history(session, _get_factory, messages, rebuild=rebuild, resuming=resuming)
+ 
+ 
+ async def _get_or_restore_session(session_id: str) -> RestoredSession:
+     """Delegate to _restore_session on every call (there is no cache short-circuit).
+ 
+     Every join rebinds the cached Session's `.agent` to the current config, so
+     edits to the agent config (system_prompt, model, tools) and agent deletions
+     propagate at the next join. The one exception lives in _restore_session: while
+-    a turn is running or registered in flight on the session, the cached Session
+-    is returned as is (rebuilding mid-turn would replace live history with a stale
+-    DB snapshot) and the rebind happens at the next join after the turn ends.
++    a turn is running or registered in flight, or a sign-in resume runs, the cached
++    Session is returned as is (rebuilding mid-turn would replace live history with a
++    stale DB snapshot) and the rebind happens at the next join after the turn ends.
+     """
+     return await _restore_session(session_id)
+ 
+ 
+ class _RoutineTurnHost:
+     """The runner's window onto this module (M33 F1 L4); keeps ``routines/`` free of
+     any import from ``interfaces/``."""
+ 
+     async def get_or_restore(self, sid: str) -> tuple[Session | None, str]:
+         restored = await _get_or_restore_session(sid)
+         return restored.session, restored.status
+ 
+     async def create_web_session(self, agent_name: str, title: str) -> str:
+         return (await _create_session(agent_name, "web", title=title)).id
+ 
+     def spawn_turn(self, session: Session, prompt: str, turn_info: dict[str, Any]) -> asyncio.Task:
+         if "proposal" in turn_info:
+             return _spawn_proposal_turn(session, prompt, turn_info)
+         return _spawn_routine_turn(session, prompt, turn_info)
+ 
+     def mark_silent_and_cancel(self, task: asyncio.Task) -> None:
+         _mark_silent_and_cancel(task)
+ 
+     def discard_silent(self, task: asyncio.Task) -> None:
+         _silent_cancel.discard(task)
+ 
+     def mirror_metadata(self, sid: str, key: str, value: Any) -> None:
+         cached = _sessions.get(sid)
+         if cached is not None:
+             cached.session_metadata = {**(cached.session_metadata or {}), key: value}
+ 
+     async def broadcast(self, sid: str, payload: dict[str, Any]) -> None:
+         await _broadcast_to_session(sid, payload)
+ 
+     async def append_marked_message(
+         self, session_id: str, text: str, marks: dict[str, Any]
+     ) -> bool:
+         """Append a marked USER message with no turn (M36 F2 L5, AC2).
+ 
+         Takes the session's lock directly (never ``track_turn``: that would push
+         ``sessions_changed`` twice and make the chat flash busy). ``False`` only for a chat
+         that is gone; an unready GleepGlorp chat restores degraded and still gets the message.
+         """
+         session, _status = await self.get_or_restore(session_id)
+         if session is None:
+             return False
+         async with hold_session_lock(session_id):
+             with contextlib.suppress(Exception):
+                 await _resync_session_from_db(session, rebuild=False)  # no turn starts
+             await _append_marked_user_message(session, text, marks)
+diff --git a/tests/test_join_during_resume.py b/tests/test_join_during_resume.py
+new file mode 100644
+index 00000000..3fb0f58c
+--- /dev/null
++++ b/tests/test_join_during_resume.py
+@@ -0,0 +1,172 @@
++"""A join while a sign-in resume runs keeps the cached session (squawk 0568).
++
++The resume takes no chat lock and is not in ``_session_inflight``, so ``_restore_session`` has
++to look at ``mcp_oauth_flow._resuming`` or it swaps the agent under the running resume.
++"""
++
++from __future__ import annotations
++
++import asyncio
++from types import SimpleNamespace
++from unittest.mock import AsyncMock
++
++import pytest
++from conftest import FakeLLM, StubTool
++
++from tests._schema_template import connect_template_db
++from the_one.agent.core import Agent
++from the_one.db.codec import decode_messages
++from the_one.db.repositories import ChatSessionRepository
++from the_one.interfaces.web import app as web_app
++from the_one.interfaces.web import mcp_oauth_flow
++from the_one.llm.base import Message, ToolCall
++from the_one.mcp.errors import MCPAuthRequired
++from the_one.tools.base import ToolRegistry
++
++SID = "s-join-resume"
++
++
++class _SignInTool(StubTool):
++    """Refuses with "sign in" until the sign-in is done."""
++
++    signed_in = False
++
++    async def execute(self, **kwargs):
++        if not self.signed_in:
++            raise MCPAuthRequired("src1")
++        return "signed-in result"
++
++
++class _HeldLLM(FakeLLM):
++    """Holds the resumed turn's model call until the test lets it go."""
++
++    def __init__(self, responses, rig) -> None:
++        super().__init__(responses)
++        self.rig = rig
++
++    async def complete(self, *args, **kwargs):
++        if len(self.calls) == 1:
++            self.rig.held.set()
++            await self.rig.release.wait()
++        return await super().complete(*args, **kwargs)
++
++
++@pytest.fixture
++async def rig(tmp_path, monkeypatch):
++    conn = await connect_template_db(tmp_path / "join.db")
++    tool = _SignInTool(name="connect")
++    state = SimpleNamespace(
++        tool=tool,
++        held=asyncio.Event(),
++        release=asyncio.Event(),
++        builds=[],
++        during_build=None,
++        repo=ChatSessionRepository(conn),
++    )
++
++    async def create(name="alpha"):
++        if state.during_build is not None:
++            await state.during_build()
++        tools = ToolRegistry()
++        tools.register(tool)
++        replies = [
++            Message.assistant("", tool_calls=[ToolCall(id="tc1", name="connect", arguments={})]),
++            Message.assistant("all done"),
++        ]
++        agent = Agent(llm=_HeldLLM(replies, state), tools=tools, system_prompt="sys")
++        state.builds.append(agent)
++        return agent
++
++    async def chat_repo():
++        return state.repo
++
++    monkeypatch.setattr(web_app, "_sessions", {})
++    monkeypatch.setattr(web_app, "_chat_repo", chat_repo)
++    monkeypatch.setattr(web_app, "_get_factory", lambda: SimpleNamespace(create=create))
++    monkeypatch.setattr(web_app, "get_connection", AsyncMock(return_value=conn))
++    monkeypatch.setattr(web_app, "_ensure_ollama_model_loaded", AsyncMock(return_value=None))
++    yield state
++    state.release.set()
++    await _resume_finished()
++    await conn.close()
++
++
++async def _paused_chat(rig):
++    """A stored chat paused for a sign-in that has just been completed."""
++    session = await web_app._create_session("alpha", session_id=SID)
++    await web_app._process_and_broadcast(session, "go")
++    assert session.agent._deferred_tool_calls is not None
++    rig.tool.signed_in = True
++    return session
++
++
++async def _start_resume(rig, session):
++    mcp_oauth_flow._schedule_resume(SID, session)
++    await asyncio.wait_for(rig.held.wait(), 5)
++
++
++async def _resume_finished():
++    async def drained():
++        while SID in mcp_oauth_flow._resuming:
++            await asyncio.sleep(0.01)
++
++    await asyncio.wait_for(drained(), 5)
++
++
++def _results(events):
++    return [e["content"] for e in events if e["type"] == "tool_result"]
++
++
++async def _stored_replies(rig):
++    row = await rig.repo.get(SID)
++    return [m.content for m in decode_messages(row.messages) if m.content]
++
++
++async def test_a_join_during_a_resume_loses_nothing(rig):
++    session = await _paused_chat(rig)
++    agent = session.agent
++    await _start_resume(rig, session)
++
++    joined = await web_app._restore_session(SID)
++    sent = _results(joined.session.history)  # what was already sent
++
++    rig.release.set()
++    await _resume_finished()
++    assert "all done" in await _stored_replies(rig)
++    assert sent == ["signed-in result"]
++    assert joined.session is session
++    assert session.agent is agent
++    assert len(rig.builds) == 1  # no rebuild was even started
++    later = await web_app._restore_session(SID)
++    assert [e["content"] for e in later.session.history if e["type"] == "assistant"] == ["all done"]
++    assert _results(later.session.history) == ["signed-in result"]
++
++
++async def test_a_resume_that_starts_while_the_join_builds_keeps_its_agent(rig):
++    session = await _paused_chat(rig)
++    agent = session.agent
++
++    async def resume_starts():
++        rig.during_build = None
++        await _start_resume(rig, session)
++
++    rig.during_build = resume_starts
++    joined = await web_app._restore_session(SID)
++
++    assert joined.session.agent is agent
++    rig.release.set()
++    await _resume_finished()
++    assert "all done" in await _stored_replies(rig)
++
++
++async def test_the_join_after_a_resume_rebuilds_the_agent(rig):
++    session = await _paused_chat(rig)
++    agent = session.agent
++    await _start_resume(rig, session)
++    rig.release.set()
++    await _resume_finished()
++
++    joined = await web_app._restore_session(SID)
++
++    assert joined.session is session
++    assert session.agent is rig.builds[-1] is not agent

@@ -1,0 +1,78 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0568-opening-a-chat-while-it-resumes"
+  },
+  "run": {
+    "id": "20261229t143635z-95ff8e17",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "tree": "613e10af4df059518eefd149f4793b627b0d35e1",
+  "target": "main",
+  "target_source": "config",
+  "base": "b6881d78239103c7be500e93c88d55d927af25ed",
+  "created": "2026-12-29T14:36:35Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "58708c26124ef95afc5f174ba8b5a244578e2774e2e91fe0e3352e5880d8f0fe",
+      "counts": {
+        "cases": 74,
+        "passed": 74,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 7,
+        "hash": "aad0f56d5b739e47330c24596f5a1a32c21dbabb56a3d74fcad6bca2f6d351ce",
+        "ids": [
+          "tests/test_app_websocket_pause_resume.py",
+          "tests/test_join_during_resume.py",
+          "tests/test_mcp_oauth_chat_sign_in_completion.py",
+          "tests/test_python_module_size.py",
+          "tests/test_resume_records_reply.py",
+          "tests/test_session_lifecycle.py",
+          "tests/test_ws_responsiveness.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "3395afb0cf62c5afe6898ffef859883bf5b3a063",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "3395afb0cf62c5afe6898ffef859883bf5b3a063",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/app.py",
+      "tests/test_join_during_resume.py"
+    ],
+    "total": 2,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

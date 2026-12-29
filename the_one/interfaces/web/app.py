@@ -1957,6 +1957,11 @@ async def _create_session(
     return session
 
 
+def _turn_running(session_id: str) -> bool:
+    """A turn holds the lock or is registered in flight, or a sign-in resume is running."""
+    return is_session_busy(session_id) or session_id in mcp_oauth_flow._resuming
+
+
 async def _restore_session(session_id: str) -> RestoredSession:
     """Load a session from DB and (re)build the Agent from CURRENT config.
 
@@ -2001,10 +2006,10 @@ async def _restore_session(session_id: str) -> RestoredSession:
     # `_session_inflight` but does not hold the lock yet (spawned, not yet
     # scheduled) — e.g. a `start_session` first turn — so a brand-new
     # session is never rebuilt from its empty DB snapshot mid-turn.
+    #
+    # Squawk 0568: a sign-in resume takes neither, so `_resuming` counts too.
     cached = _sessions.get(session_id)
-    if cached is not None and (
-        is_session_processing(session_id) or bool(_session_inflight.get(session_id))
-    ):
+    if cached is not None and _turn_running(session_id):
         cached.last_activity = time.monotonic()  # F05 L01: touch on restore
         return RestoredSession(cached, SESSION_STATUS_OK, db_session)
 
@@ -2084,9 +2089,7 @@ async def _restore_session(session_id: str) -> RestoredSession:
         # may have been spawned meanwhile; swapping the agent now would replace the
         # one the turn is writing to, and its save would persist a bare system prompt.
         racing = _sessions.get(session_id)
-        if racing is not None and (
-            is_session_processing(session_id) or bool(_session_inflight.get(session_id))
-        ):
+        if racing is not None and _turn_running(session_id):
             racing.last_activity = time.monotonic()
             return RestoredSession(racing, SESSION_STATUS_OK, db_session)
         if session_id in _sessions:
@@ -2165,9 +2168,9 @@ async def _get_or_restore_session(session_id: str) -> RestoredSession:
     Every join rebinds the cached Session's `.agent` to the current config, so
     edits to the agent config (system_prompt, model, tools) and agent deletions
     propagate at the next join. The one exception lives in _restore_session: while
-    a turn is running or registered in flight on the session, the cached Session
-    is returned as is (rebuilding mid-turn would replace live history with a stale
-    DB snapshot) and the rebind happens at the next join after the turn ends.
+    a turn is running or registered in flight, or a sign-in resume runs, the cached
+    Session is returned as is (rebuilding mid-turn would replace live history with a
+    stale DB snapshot) and the rebind happens at the next join after the turn ends.
     """
     return await _restore_session(session_id)
 
