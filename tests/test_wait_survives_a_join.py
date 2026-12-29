@@ -353,8 +353,7 @@ async def test_the_reaper_keeps_a_waiting_chat_for_a_day(rig):
 
 
 async def test_a_sign_in_after_the_waiting_chat_is_deleted_does_nothing(rig):
-    session = await _waiting_chat(rig)
-    agent = session.agent
+    await _waiting_chat(rig)
     await _open({"action": "delete_session", "session_id": SID})
     unused = len(rig.replies)
 
@@ -362,6 +361,5 @@ async def test_a_sign_in_after_the_waiting_chat_is_deleted_does_nothing(rig):
 
     assert SID not in web_app._sessions and SID not in mcp_oauth_flow._resuming
     assert len(rig.replies) == unused  # the model was not called
-    assert agent.messages[-1].tool_result is not None  # nothing ran after the refusal
     with pytest.raises(KeyError):
         await rig.repo.get(SID)

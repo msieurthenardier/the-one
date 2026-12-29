@@ -85,6 +85,16 @@
 
 **Files**: new `tests/test_wait_survives_a_join.py`; changed `app.py` (3992 lines), `_resume.py`, chat `sign-in.js` and `turn-frames.js`, `agents.md`, `test_resume_is_a_turn.py`, `test_join_during_resume.py`, the leg 01 browser file and the three stub tests above.
 
+### Review fixes after leg 02, and v1.7.4 prep (Developer, 2026-12-29)
+
+- A Stop from another window moves focus from the removed Sign in card to the composer (`signIn.removeCard`, shared with `auth_resolved`).
+- "Resuming…" stays until the resumed turn's first output or end (tool result, text, thinking, call, `done`, `cancelled`, system error, `auth_required`); no new live region.
+- The wait-ended line is drawn only when no further re-join will redraw the log: `!again`, and also not while the reply answers a `session_updated` re-join with a turn still running (that one re-joins again when the turn ends).
+- The delete test's empty assertion is gone.
+- Browser: both new assertions seen to fail (the line: before the fix; focus: with the focus line removed). Failing records are tagged infra.
+- `__version__` 1.7.4 and `docs/releases/v1.7.4.md`. The notes say **Stop** ends a wait only where the button shows (the sending window, until it reopens the chat): a window that opens a waiting chat has no Stop button.
+- Checks: ruff and format clean; the 29 unit files for version, release notes, chat JS, UI and size guards, 1096 passed; the 35 browser files that touch the sign-in card, Stop or cancel, 848 passed. No standard gate; the release gate runs on the final commit.
+
 ## Decisions
 
 ### Flight Director Notes

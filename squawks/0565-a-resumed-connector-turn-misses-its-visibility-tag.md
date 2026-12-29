@@ -1,9 +1,10 @@
 # Squawk 0565: A resumed connector turn can miss its visibility tag
 
-**Status**: in-progress
+**Status**: completed
 **Type**: defect
 **Severity**: routine
 **Reported**: 2026-12-28
+**Completed**: 2026-12-29
 
 ## Report
 In a connector chat, a turn that resumes after a sign-in can leave its first new message without the operator-only mark, so the web app can show it as if the person on the platform saw it. Traced in the code, not reproduced.
@@ -25,3 +26,8 @@ A test resumes a connector chat with one deferred call, and the real tool result
 resumes a connector chat with a deferred sign-in call and a platform send, and reads the stored
 marks: the assistant message, the first real result and the reply are operator-only, the successful
 send is not. Seen to fail with tagging started at the first message the resume adds.
+
+## Sign-Off
+**Reviewer**: independent Reviewer (Sonnet), with sortie 40
+**Verdict**: confirmed. The first review found a stopped resume could still leave an earlier result unmarked; fixed and re-checked
+**Commit**: branch `sortie/40-chats-carry-on-after-a-sign-in`

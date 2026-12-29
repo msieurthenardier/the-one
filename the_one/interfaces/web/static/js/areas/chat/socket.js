@@ -304,11 +304,12 @@
               { trailing: data.is_processing ? 'working' : 'closed' });
           }
           state.startBubbleNodes = [];
-          // Sortie 40 DD2: under the redrawn log, and above a held message sent below. Kept for
-          // the next reply when another re-join is about to redraw the log again.
-          if (state.waitEnded === joinedId) {
+          // Sortie 40 DD2: under the redrawn log, and above a held message sent below. Left to
+          // a later reply when another re-join is about to redraw the log again (now, or when
+          // the running turn ends), so it is announced once.
+          if (state.waitEnded === joinedId && !again && !(upd && data.is_processing)) {
             ctx.transcript.addWaitEndedNotice();
-            if (!again) state.waitEnded = null;
+            state.waitEnded = null;
           }
           // M16 F06 L02: synchronously restore persisted last_usage into
           // the overlay so the token counts aren't lost on session reopen.

@@ -1,6 +1,6 @@
 # Sortie: Chats carry on after a sign-in
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ When a chat stops to ask for a sign-in, it always picks up where it left off, an
 Fixing squawk 0568 (v1.7.4) turned up more ways for a sign-in to go wrong. The worst is that reloading the chat before the sign-in is finished means it never carries on. Sortie 05 recorded that edge and left it.
 
 ### Success Criteria
-- [ ] A chat waiting for a sign-in can be reloaded, switched away from or opened in a second window. The Sign in card is still there, and the chat carries on once the sign-in is done.
-- [ ] While it carries on, the chat shows as working wherever it is open, and Stop works. The Sign in card does not come back unless another sign-in is needed.
-- [ ] A message that arrives while it carries on, from the operator or from Discord or Telegram, waits its turn. Nothing is lost or put out of order.
-- [ ] In Discord and Telegram chats, the first result after a sign-in is marked as seen only by the operator (squawk 0565).
+- [x] A chat waiting for a sign-in can be reloaded, switched away from or opened in a second window. The Sign in card is still there, and the chat carries on once the sign-in is done.
+- [x] While it carries on, the chat shows as working wherever it is open, and Stop works. The Sign in card does not come back unless another sign-in is needed.
+- [x] A message that arrives while it carries on, from the operator or from Discord or Telegram, waits its turn. Nothing is lost or put out of order.
+- [x] In Discord and Telegram chats, the first result after a sign-in is marked as seen only by the operator (squawk 0565).
 
 ### Constraints
 - A message that reaches the server instead of a sign-in still abandons the wait. (Corrected after the design review: the window that started the turn holds a typed message until the turn ends, today and after this. A reloaded window sends it at once.)
@@ -69,7 +69,7 @@ Run the resume as an ordinary turn (same lock, same register, same settle order,
 - Routines, REST and proposals do not keep the wait: their message abandons it anyway, and a routine that pauses every night in one chat would otherwise never see its agent's edits.
 - The check under `_sessions_lock` after the factory await: if the cached session waits on a deferred list that is not the one seen at the first check, a turn ran and paused during the await, so the cached session is kept.
 - The placeholder is left out because the resume removes it and adds the real result. Keeping it would show two results for one call until the next join.
-- Consequence: settings edits reach a paused chat on the first join after the wait ends. The resume, or a web message that ends the wait, still runs with the settings the turn began with. This is the existing rule for a running turn. A provider or agent that has become unusable shows when the resume fails, not on the join.
+- Consequence: settings edits reach a paused chat on the first join after the wait ends. The resume, or a web message that ends the wait, still runs with the settings the turn began with. This is the existing rule for a running turn. A provider that has become unusable shows if the resume fails, not on the join.
 - Not chosen: moving the pause (deferred calls, remaining steps, loaded tools) onto a rebuilt agent. The new agent may lack the paused tool, and the chat's stored prompt record (sortie 38) could restart in the middle of an unanswered call.
 
 **DD4. The Sign in card is replayed only for a pause nobody has claimed.** `_send_pause_snapshot_if_needed` skips when the agent's `_deferred_tool_calls` **is** the list claimed in `_resuming`. An Ollama model that is still loading no longer brings the card back. A second pause inside the same resume is a new list, so its card is shown.
@@ -125,8 +125,8 @@ Checked on `main` at `09c76f0c`.
 Leg 1 makes the resume a turn. Leg 2 makes the wait survive a join. Then v1.7.4 in the same pull request.
 
 ### Legs
-- [ ] `01-the-resume-is-a-turn` - DD1, DD2, DD4, DD5: lock, register, Stop, settle order, `turn_resumed`, `wait_ended`, squawk 0565
-- [ ] `02-the-wait-survives-a-join` - DD3, DD6: opening a paused chat keeps its place
+- [x] `01-the-resume-is-a-turn` - DD1, DD2, DD4, DD5: lock, register, Stop, settle order, `turn_resumed`, `wait_ended`, squawk 0565
+- [x] `02-the-wait-survives-a-join` - DD3, DD6: opening a paused chat keeps its place
 
 ### Release
 On the same branch, after review: version `1.7.4`, `docs/releases/v1.7.4.md` (this sortie and squawk 0568), the debrief, the pull request, `make gate-release` on the final code, merge, then the tag `v1.7.4` and `release.yml` until the four packages and `SHA256SUMS` are published.

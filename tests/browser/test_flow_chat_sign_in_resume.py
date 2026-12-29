@@ -185,6 +185,8 @@ def test_a_resumed_chat_shows_working_holds_messages_and_shows_the_same_elsewher
         expect(window.locator(STOP)).to_be_visible()
         expect(window.locator(WORKING)).to_be_visible()
         expect(window.locator(SIGN_IN)).to_have_count(0)
+    # Nothing has come out of the resumed turn yet: the line is still there to be read.
+    expect(page.get_by_text("Resuming…")).to_be_visible()
     page.locator(INPUT).fill("next")
     page.locator(INPUT).press("Enter")
     expect(page.locator(CHIP)).to_be_visible()
@@ -202,6 +204,7 @@ def test_a_resumed_chat_shows_working_holds_messages_and_shows_the_same_elsewher
     expect(page.locator(ASSISTANT_MSG)).to_have_count(3, timeout=15000)
     for window in (page, watching, joiner):
         expect(window.locator(STOP)).to_be_hidden(timeout=15000)
+        expect(window.get_by_text("Resuming…")).to_have_count(0)
     watching.close()
     joiner.close()
 
@@ -264,6 +267,22 @@ def test_stop_on_a_waiting_chat_takes_the_card_away(signin_app: SignInApp, page:
     expect(page.locator(SIGN_IN)).to_have_count(0)
     expect(page.locator(STOP)).to_be_hidden()
     expect(page.locator(SEND)).to_be_enabled()
+
+
+def test_a_stop_from_another_window_keeps_focus_on_the_page(
+    signin_app: SignInApp, page: Page
+) -> None:
+    _new_chat(signin_app, page)
+    _pause(signin_app, page)
+    other = page.context.new_page()
+    _nav.goto(other, signin_app.base_url, f"chats/{_nav.seg(_chats.current_session_id(page))}")
+    other.locator(SIGN_IN).focus()
+
+    page.locator(STOP).click()  # only the window that sent the message shows Stop
+
+    expect(other.locator(SIGN_IN)).to_have_count(0)
+    expect(other.locator(INPUT)).to_be_focused()
+    other.close()
 
 
 def test_a_wait_overtaken_by_the_platform_says_so_and_sends_the_held_message(

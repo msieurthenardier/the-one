@@ -28,7 +28,7 @@ Flight DD3 and DD6. It builds on leg 1: the resume holds the lock and re-syncs f
 - `make gate` closes the leg.
 
 ## Edge Cases
-- The provider or agent became unusable during the wait: the join shows the chat; the resume fails with its sentence and `done`.
+- The provider or agent became unusable during the wait: the join shows the chat. The resume runs with the settings the turn began with, so it may still succeed; if it fails, its sentence and `done` follow. Deleting the agent closes its chats.
 - A sign-in that fails or is cancelled leaves the wait in place, and a join still shows the card.
 - A routine's chat that paused, opened later by the operator.
 

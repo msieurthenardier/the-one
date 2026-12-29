@@ -44,6 +44,7 @@
         // A refused turn never gets a chip: the slot is cleared (M36 F3 L4).
         state.pendingPageBubble = null;
         // Every other system frame ends the turn (the work group folds, or goes if empty).
+        if (ctx.signIn) ctx.signIn.dropResuming();
         ctx.turnWork.onSystemEnd();
         if (ctx.transcript.isAgentError(data.content)) {
           ctx.transcript.addAgentError(data.content);
@@ -96,7 +97,6 @@
       state.pendingCutOff = null;
       ctx.transcript.dropModelLoading();
       ctx.turnWork.onWaitEnded();
-      if (ctx.signIn) ctx.signIn.dropResuming();
       ctx.proposalCards.turnEnded();
       ctx.fillReceipts.turnEnded();
       if (!sid) return;
@@ -170,7 +170,12 @@
       }
     }
 
+    // A resumed turn's first output, or its end: "Resuming…" has said its piece.
+    var ENDS_RESUMING = ['assistant_chunk', 'assistant', 'thinking', 'tool_call', 'tool_result',
+      'done', 'cancelled', 'auth_required'];
+
     function handle(data) {
+      if (ctx.signIn && ENDS_RESUMING.indexOf(data.type) !== -1) ctx.signIn.dropResuming();
       if (data.type === 'user') {
         // M10 F05 L05 / M11 F06 L04: visibility and peer_name ride the live event; the
         // transcript's addUserEvent owns the bubble (routine marker, source prefix).
@@ -274,7 +279,6 @@
         // Sortie 40 DD2: a paused turn carries on. Like a routine turn: busy here whoever
         // started it (ownTurn is never written), Stop works and sends are held.
         if (data.session_id !== chatState.boundId()) return;
-        if (ctx.signIn) ctx.signIn.dropResuming(); // the work line says it now
         state.inFlightSessions[data.session_id] = true;
         ctx.send.updateStopControl();
         ctx.applyComposerState();
@@ -290,10 +294,7 @@
         ctx.transcript.dropModelLoading();
         ctx.turnWork.onCancelled();
         // Sortie 40 DD5: a Stop ends a sign-in wait, so its card goes too.
-        if (ctx.signIn) {
-          ctx.signIn.clearLoginRequiredButton({});
-          ctx.signIn.dropResuming();
-        }
+        if (ctx.signIn) ctx.signIn.removeCard({});
         var cancelledActive = chatState.activeId();
         // B9: "Stopped." after the sealed reply, then "Queued message discarded." when a held
         // message went with it: the Stop click recorded one, or one is still held here (a Stop
