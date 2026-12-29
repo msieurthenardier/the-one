@@ -1,6 +1,6 @@
 # Sortie: Step-limit stops survive a reload
 
-**Status**: in-flight
+**Status**: completed
 
 ## Charter
 
@@ -11,10 +11,10 @@ A chat that stopped at its step limit still says so, and still offers Continue, 
 On 2026-12-28 the operator's Sonos Agent chat used all 20 of its steps partway through a job. On return it ended after a tool call with no explanation, and read as a crash. Mission 31 Flight 6 (DD8) chose not to store the notice. Sortie 30 later made the "ran out of room" notice survive a reload, so the two now behave differently.
 
 ### Success Criteria
-- [ ] After a web chat stops at its step limit, reloading, switching away and back, or restarting the app still shows the notice with the number of steps used.
-- [ ] If that was the chat's latest turn, Continue is there and works. Once another message is sent, the older notice stays but its button does not.
-- [ ] A Discord or Telegram chat that hit the limit shows the same notice when opened in the web app.
-- [ ] A chat that was cancelled, failed or finished normally never shows it.
+- [x] After a web chat stops at its step limit, reloading, switching away and back, or restarting the app still shows the notice with the number of steps used.
+- [x] If that was the chat's latest turn, Continue is there and works. Once another message is sent, the older notice stays but its button does not.
+- [x] A Discord or Telegram chat that hit the limit shows the same notice when opened in the web app.
+- [x] A chat that was cancelled, failed or finished normally never shows it.
 
 ### Constraints
 - The stop record never reaches the model, so prompts do not change and no eval run is needed.
@@ -129,11 +129,11 @@ Checked against the working tree at `81d9e295`.
 One slice from the stored field to the drawn notice, following sortie 30's pattern of building an event once from the stored message. Then a patch release, v1.7.3, in the same pull request (see Release).
 
 ### Legs
-- [ ] `01-the-stop-is-stored` - The field, the three marks, the replay event, the replayed notice, and the tests and documents that change with them
+- [x] `01-the-stop-is-stored` - The field, the three marks, the replay event, the replayed notice, and the tests and documents that change with them
 
 ### Release
 After the review is confirmed, on the same branch:
-1. A Developer sets `__version__` to `1.7.3` in `the_one/__init__.py`, adds `docs/releases/v1.7.3.md` and runs the standard gate.
+1. A Developer sets `__version__` to `1.7.3` in `the_one/__init__.py`, adds `docs/releases/v1.7.3.md` and runs the related unit files. The release gate in step 3 covers the rest.
 2. The flight debrief joins the branch, and the pull request opens.
 3. A Developer runs `make gate-release` on the final code.
 4. Merge to `main`, check that the head is the intended commit, push the tag `v1.7.3`, and watch `release.yml` until the release is published with its four packages and `SHA256SUMS`.

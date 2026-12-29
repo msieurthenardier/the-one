@@ -53,9 +53,21 @@ From the leg 01 code and accessibility reviews, after commit 4347fdc9:
 - `tests/test_step_limit_web.py`: the record test is now `test_the_notice_is_never_message_text`; the asserts `test_step_limit_record.py` already makes are gone.
 - `tests/browser/test_flow_chat_step_limit_replay.py`: the link assertion moved into `test_the_notice_survives_a_reload_and_a_chat_switch`; `test_the_link_is_there_after_a_reload` and `test_a_cancelled_turn_shows_no_notice_after_a_reload` are deleted. AC11's cancelled half is now proven by `test_a_cancelled_turn_stores_nothing` (`tests/test_step_limit_record.py`) plus the replay drawing only stored events.
 
+**Gate for squawk 0567 and these cleanups** (`make gate`, one run, start load 4.14, on the tree committed as `6886402a`)
+- Passed: unit 15245 passed, 17 skipped; 100 browser items passed (floor 27, edited 10, ranked 63), Chromium only.
+- Tree fingerprint before, after and at commit: `887298632997ea43374f62e1b00740be7c9cc7dd50fe208a9e47a194e512507b` (equal).
+- Records: `.doodlebug/results/...20261229t052959z-2d7bd750.json` (unit) and `...20261229t053135z-68eb4b4e.json` (browser).
+
 ## Decisions
 
 ### Flight Director Notes
+- 2026-12-28, code review of `4347fdc9` (Sonnet): confirmed, nothing blocking. Its redundant-test and comment findings were fixed (see Review cleanups).
+- 2026-12-28, accessibility review of `4347fdc9` (Sonnet, source read only, no screen reader): confirmed, nothing blocking. Accepted: the notice's sentence change is not announced, and a late settings link may be read alone.
+- The code review also found an existing defect: a chat opened while it resumes after a sign-in can lose the resumed work. Logged as squawk 0568, outside the charter.
+- 2026-12-28: the operator put squawk 0567 on this branch for v1.7.3 and waived its eval run.
+- 2026-12-28, code review of `6886402a` (Sonnet): confirmed, nothing blocking. One finding is fixed before the release gate: a switch change between a pre-update chat's last turn and its first turn after the update was never seen.
+- 2026-12-28: the version bump and that fix have no standard gate of their own. `make gate-release` runs on the final commit and includes everything the standard gate would run.
+- 2026-12-28, debrief: squawk 0569 logged, squawk 0563 given its condition, sortie marked completed (Flight Director's own decisions, as the project rules allow).
 - 2026-12-28: logging this as a squawk was refused. It reverses a recorded operator decision (Mission 31 Flight 6 DD8) and needs a design call, so it became a sortie.
 - 2026-12-28: the operator agreed the charter, then asked for the work to be taken through to a patch release. That is taken as approval for the design, the merge and the release. A new product choice still goes to the operator.
 - 2026-12-28, Architect (Opus), cycle 1: approve with changes. Every issue was taken except 7 (a dismissed proposal), which DD4 accepts. DD2 lost its start index, DD3 now adds the event to the in-memory history, and DD4 keeps text delivered to a platform visible. No second cycle: each change is the reviewer's own fix.

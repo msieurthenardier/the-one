@@ -1,6 +1,6 @@
 # Leg: the-stop-is-stored
 
-**Status**: landed
+**Status**: completed
 **Flight**: [Step-limit stops survive a reload](../flight.md)
 
 ## Objective
