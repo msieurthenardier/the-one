@@ -409,7 +409,7 @@ class _Paused:
 
     def __init__(self, sid: str) -> None:
         self.id = sid
-        self.agent = type("A", (), {"_deferred_tool_calls": [object()]})()
+        self.agent = type("A", (), {"_deferred_tool_calls": [object()], "messages": []})()
 
 
 @pytest.fixture

@@ -1562,6 +1562,9 @@ def _release_start_reservation(session_id: str, fut: asyncio.Future[None]) -> No
 
 # ── Web-session idle reaper ───────────────────────────────────────────────
 
+# Sortie 40 DD6: a chat that waits for a sign-in with no window open is kept this long.
+_WAITING_WEB_SESSION_TTL_SECONDS = 24 * 3600
+
 
 def _get_web_session_idle_ttl() -> int:
     """Read ``THE_ONE_WEB_SESSION_IDLE_TTL_SECONDS`` at call time.
@@ -1611,7 +1614,10 @@ async def _reap_web_sessions_once() -> list[str]:
                 continue  # open chat tab — never reap
             if is_session_busy(sid):
                 continue  # mid-turn, or a turn (a sign-in resume too) spawned for it
-            if (now - session.last_activity) <= ttl:
+            waits = _resume.waiting_on(session) is not None
+            if (now - session.last_activity) <= (
+                max(ttl, _WAITING_WEB_SESSION_TTL_SECONDS) if waits else ttl
+            ):
                 continue  # not idle yet
             evicted.append((sid, session.agent))
             _sessions.pop(sid)
@@ -1955,7 +1961,7 @@ async def _create_session(
     return session
 
 
-async def _restore_session(session_id: str) -> RestoredSession:
+async def _restore_session(session_id: str, *, keep_wait: bool = False) -> RestoredSession:
     """Load a session from DB and (re)build the Agent from CURRENT config.
 
     Health is re-evaluated on every call. If a Session is already cached for
@@ -1971,7 +1977,11 @@ async def _restore_session(session_id: str) -> RestoredSession:
 
     Degraded states (agent_deleted, provider_missing) drop the entry from the
     cache so the next successful join starts clean.
+
+    ``keep_wait`` (sortie 40; the WebSocket ``join`` and ``start_session`` only) keeps the
+    agent of a chat that waits for a sign-in: see :func:`_resume.keep_waiting`.
     """
+    seen = _resume.waiting_on(_sessions.get(session_id))  # before the row is read
     try:
         repo = await _chat_repo()
         db_session = await repo.get(session_id)
@@ -2003,6 +2013,8 @@ async def _restore_session(session_id: str) -> RestoredSession:
     cached = _sessions.get(session_id)
     if cached is not None and is_session_busy(session_id):
         cached.last_activity = time.monotonic()  # F05 L01: touch on restore
+        return RestoredSession(cached, SESSION_STATUS_OK, db_session)
+    if keep_wait and cached is not None and _resume.keep_waiting(cached, db_session, seen):
         return RestoredSession(cached, SESSION_STATUS_OK, db_session)
 
     factory = _get_factory()
@@ -2084,6 +2096,11 @@ async def _restore_session(session_id: str) -> RestoredSession:
         if racing is not None and is_session_busy(session_id):
             racing.last_activity = time.monotonic()
             return RestoredSession(racing, SESSION_STATUS_OK, db_session)
+        # A turn may also have run, and paused, while the agent was built (sortie 40).
+        waits = _resume.waiting_on(racing)
+        if keep_wait and waits is not None and waits is not seen:
+            racing.last_activity = time.monotonic()
+            return RestoredSession(racing, SESSION_STATUS_OK, db_session)
         if session_id in _sessions:
             # Update existing Session in place — keeps identity. Subscribers
             # live in the neutral session registry keyed by session id, so
@@ -2154,17 +2171,18 @@ async def _resync_session_from_db(session: Session, *, rebuild: bool = True) -> 
     await resync_history(session, _get_factory, messages, rebuild=rebuild, resuming=resuming)
 
 
-async def _get_or_restore_session(session_id: str) -> RestoredSession:
+async def _get_or_restore_session(session_id: str, *, keep_wait: bool = False) -> RestoredSession:
     """Delegate to _restore_session on every call (there is no cache short-circuit).
 
     Every join rebinds the cached Session's `.agent` to the current config, so
     edits to the agent config (system_prompt, model, tools) and agent deletions
-    propagate at the next join. The one exception lives in _restore_session: while
-    a turn (a sign-in resume is one) is running or registered in flight, the cached
-    Session is returned as is (rebuilding mid-turn would replace live history with a
-    stale DB snapshot) and the rebind happens at the next join after the turn ends.
+    propagate at the next join. Two exceptions live in _restore_session, and the
+    rebind waits for the next join after each ends: while a turn (a sign-in resume
+    is one) is running or registered in flight, the cached Session is returned as is
+    (rebuilding mid-turn would replace live history with a stale DB snapshot); and
+    with ``keep_wait``, a chat waiting for a sign-in keeps its agent (sortie 40).
     """
-    return await _restore_session(session_id)
+    return await _restore_session(session_id, keep_wait=keep_wait)
 
 
 class _RoutineTurnHost:
@@ -3593,7 +3611,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     # surface in the new session's UI after a switch.
                     if session and session.id != session_id:
                         remove_subscriber(session.id, ws)
-                    restored = await _get_or_restore_session(session_id)
+                    restored = await _get_or_restore_session(session_id, keep_wait=True)
                     if restored.status == SESSION_STATUS_OK:
                         # `session` here is the WS-loop-scoped variable;
                         # restored.session is the dataclass field.
@@ -3738,7 +3756,7 @@ async def _websocket_loop(ws: WebSocket) -> None:
                     # few error types are mapped by `_restore_session`; a DB
                     # error or an ImportError must not kill the socket.
                     try:
-                        restored = await _get_or_restore_session(start_sid)
+                        restored = await _get_or_restore_session(start_sid, keep_wait=True)
                     except Exception as exc:
                         logger.exception("start_session lookup failed for %s", start_sid)
                         await ws.send_json(

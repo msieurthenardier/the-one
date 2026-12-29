@@ -17,6 +17,7 @@ import contextlib
 import logging
 import time
 import weakref
+from collections.abc import Coroutine
 from typing import Any
 
 from the_one.interfaces.web import mcp_oauth_flow
@@ -37,6 +38,9 @@ logger = logging.getLogger(__name__)
 # Resume tasks whose ``done`` went out: a cancel from then on has nothing to answer.
 _answered: weakref.WeakSet[asyncio.Task] = weakref.WeakSet()
 
+# Per chat, the pause a pending ``_end_wait_after`` ends and the cancel tokens of its Stops.
+_ending: dict[str, tuple[list, list]] = {}
+
 
 def _app() -> Any:
     from the_one.interfaces.web import app as web_app
@@ -56,6 +60,44 @@ def card_is_due(session: Any) -> bool:
     return deferred is not None and mcp_oauth_flow._resuming.get(session.id) is not deferred
 
 
+def waiting_on(session: Any) -> list | None:
+    """The deferred calls a cached chat waits on for a sign-in, else ``None``."""
+    return getattr(getattr(session, "agent", None), "_deferred_tool_calls", None)
+
+
+def keep_waiting(cached: Any, row: Any, seen: list | None) -> bool:
+    """A join of a waiting chat: keep its agent, take the row's names, redraw its history.
+
+    ``seen`` is what the chat waited on before the row was read. False when the chat does not
+    wait, or another writer changed its messages since this session saved them (the wait is
+    overtaken, and the join rebuilds). No ``await``: the caller's check stays true.
+    """
+    app = _app()
+    deferred = waiting_on(cached)
+    if deferred is None:
+        return False
+    cached.last_activity = time.monotonic()
+    if deferred is not seen:
+        return True  # it paused while the row was read or the agent was built: a stale row
+    # As the re-sync does: the same messages under the title this session saved them with
+    # mean a rename at most, which does not end the wait.
+    if app._fingerprint(row.messages, cached.title) != cached.db_fingerprint:
+        return False
+    cached.title, cached.agent_name = row.title, row.agent_name
+    cached.platform, cached.session_metadata = row.platform, row.session_metadata
+    cached.db_fingerprint = app._fingerprint(row.messages, row.title)
+    cached.history = app.messages_to_ui_events(_without_sign_in_results(cached.agent.messages))
+    return True
+
+
+def _without_sign_in_results(messages: list[Message]) -> list[Message]:
+    """``messages`` without the "sign in" placeholder the resume will replace with the real
+    result. Looked for after the calling message only: call ids can repeat across turns."""
+    app = _app()
+    start = _turn_start(messages)
+    return messages[:start] + [m for m in messages[start:] if not app._is_auth_required_pause(m)]
+
+
 def _turn_start(messages: list[Message]) -> int:
     """The index of the assistant message that made the deferred calls (else the end)."""
     index = _app()._find_parent_assistant_index(messages)
@@ -73,11 +115,15 @@ def drop_wait(session: Any, claimed: list) -> None:
     close_pause(session)
 
 
-def close_pause(session: Any) -> None:
-    """Drop any deferral, answer the calls left open and tag a connector chat's. In memory."""
+def close_pause(session: Any, start: int | None = None) -> None:
+    """Drop any deferral, answer the calls left open and tag a connector chat's. In memory.
+
+    ``start`` is where the turn being closed began; by default the last message with calls.
+    """
     app = _app()
     agent = session.agent
-    start = _turn_start(agent.messages)
+    if start is None:
+        start = _turn_start(agent.messages)
     agent._deferred_tool_calls = None
     app.repair_unanswered_tool_calls(agent.messages)
     if session.platform is not None:
@@ -110,7 +156,7 @@ async def run_resume(session: Any, claimed: list) -> None:
             drop_wait(session, claimed)
             token = app._cancel_tokens.get(session.id)
             if not (token is not None and token["running"]):
-                await app._notify_cancelled_once(session)
+                await _uninterrupted(app._notify_cancelled_once(session))
         raise
     finally:
         app._started_tasks.discard(me)
@@ -120,6 +166,7 @@ async def run_resume(session: Any, claimed: list) -> None:
 async def _run_locked(session: Any, claimed: list) -> None:
     app = _app()
     synced = False
+    start = None  # where this turn began: the resume adds later messages with calls
     try:
         if session.agent._deferred_tool_calls is claimed:
             overtaken = await _resync(session)
@@ -131,13 +178,14 @@ async def _run_locked(session: Any, claimed: list) -> None:
             return
         await app._send_to_session(session, {"type": "turn_resumed", "session_id": session.id})
         # ``/reset`` or a REST message may have cleared the pause while that was sent.
+        start = _turn_start(session.agent.messages)
         if session.agent._deferred_tool_calls is claimed:
             await app._resume_paused_session(session)
         else:
             await app._send_to_session(session, {"type": "done"})
     except asyncio.CancelledError:
         if asyncio.current_task() not in _answered:
-            await _stopped(session, synced)
+            await _uninterrupted(_stopped(session, synced, start))
         raise
     except Exception:
         logger.exception("Resume failed for session %s", session.id)
@@ -157,14 +205,30 @@ async def _wait_ended(session: Any, claimed: list) -> None:
         await app._send_to_session(session, wait_ended_frame(session.id))
 
 
-async def _stopped(session: Any, synced: bool) -> None:
+async def _uninterrupted(work: Coroutine[Any, Any, None]) -> None:
+    """Run a Stop's handling to its end whatever cancels arrive meanwhile (a second Stop).
+
+    Its own task, kept where shutdown drains it; the caller still holds what it held, and
+    raises its own ``CancelledError`` afterwards.
+    """
+    app = _app()
+    task = asyncio.create_task(work)
+    app._inflight_resume_tasks.add(task)
+    task.add_done_callback(app._inflight_resume_tasks.discard)
+    while not task.done():
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.wait([task])  # a cancel here leaves ``task`` running
+    task.result()
+
+
+async def _stopped(session: Any, synced: bool, start: int | None) -> None:
     """Stop, under the lock: end the wait, keep finished work, save, say ``cancelled``."""
     app = _app()
     # Never save over messages another writer stored while the chat waited.
     if not synced:
         await _resync(session)
     with contextlib.suppress(Exception):
-        close_pause(session)
+        close_pause(session, start)
     with contextlib.suppress(Exception):
         await app._save_session_to_db(session)
     await app._notify_cancelled_once(session)
@@ -179,35 +243,48 @@ async def stop_chat(session: Any) -> None:
         return
     if batch:
         # A turn that paused is often still finishing (its save), and its cancel handler
-        # keeps a live pause: end the wait once it is gone.
-        work = _end_wait_after(session, batch, deferred, app._cancel_tokens.get(session.id))
+        # keeps a live pause: end the wait once it is gone. One ender answers every Stop.
+        token = app._cancel_tokens.get(session.id)
+        pending = _ending.get(session.id)
+        if pending is not None and pending[0] is deferred:
+            pending[1].append(token)
+            return
+        tokens = [token]
+        _ending[session.id] = (deferred, tokens)
+        work = _end_wait_after(session, batch, deferred, tokens)
     else:
         close_pause(session)  # at once, so a sign-in finishing now finds nothing to resume
-        work = _save_stopped(session, send=True)
+        # Answered now, not after the lock: a connector turn may hold it, and a message
+        # sent meanwhile would otherwise get this ``cancelled`` just before its own turn.
+        await app._send_to_session(session, {"type": "cancelled"})
+        work = _save_stopped(session)
     task = asyncio.create_task(work)
     app._inflight_resume_tasks.add(task)
     task.add_done_callback(app._inflight_resume_tasks.discard)
 
 
 async def _end_wait_after(
-    session: Any, batch: list[asyncio.Task], deferred: list, token: dict | None
+    session: Any, batch: list[asyncio.Task], deferred: list, tokens: list
 ) -> None:
-    """End the wait a stopped turn left behind. ``token`` says whether it sent ``cancelled``."""
-    await asyncio.wait(batch)
+    """End the wait a stopped turn left behind. ``tokens`` (one per Stop) say whether the
+    turn sent ``cancelled`` itself."""
+    try:
+        await asyncio.wait(batch)
+    finally:
+        _ending.pop(session.id, None)
     if getattr(session.agent, "_deferred_tool_calls", None) is not deferred:
         return
     close_pause(session)
-    await _save_stopped(session, send=not (token and token["sent"]))
+    if not any(token and token["sent"] for token in tokens):
+        await _app()._send_to_session(session, {"type": "cancelled"})
+    await _save_stopped(session)
 
 
-async def _save_stopped(session: Any, *, send: bool) -> None:
+async def _save_stopped(session: Any) -> None:
     """Store a stopped wait, off the receive loop: a connector turn may hold the lock."""
-    app = _app()
     async with hold_session_lock(session.id):
         if not await _resync(session):
-            await app._save_session_to_db(session)
-    if send:
-        await app._send_to_session(session, {"type": "cancelled"})
+            await _app()._save_session_to_db(session)
 
 
 async def broadcast_one(session: Any, msg: Message) -> None:

@@ -1,0 +1,150 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "sortie/40-chats-carry-on-after-a-sign-in"
+  },
+  "run": {
+    "id": "20261229t164720z-ac2b8802",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "384faf13b69336868306fed5f1e47f2da5ddda06",
+  "tree": "b997c6b0208571fefc02dc620a4e1287d7797ba0",
+  "target": "main",
+  "target_source": "config",
+  "base": "09c76f0cde4a0c6698d3ec4097010e8dc0e7d848",
+  "created": "2026-12-29T16:47:20Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "4c0341cf7242b92eccd2a2fab83a407f5222c5e5380a21e950a3cd0c03308c51",
+      "counts": {
+        "cases": 281,
+        "passed": 280,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 15,
+        "hash": "802e8bd83b4c9ddfe04a79c3eb07ccedbd5ad055289c917d08e7bb5ea7741c5b",
+        "ids": [
+          "tests/browser/test_flow_chat_charts.py",
+          "tests/browser/test_flow_chat_gleepglorp.py",
+          "tests/browser/test_flow_chat_queued_render.py",
+          "tests/browser/test_flow_chat_sign_in_resume.py",
+          "tests/browser/test_flow_chat_transcript_library.py",
+          "tests/browser/test_flow_chats_list_unread.py",
+          "tests/browser/test_flow_chats_subagents.py",
+          "tests/browser/test_flow_chats_subagents_wake_frames.py",
+          "tests/browser/test_flow_gleepglorp_fill.py",
+          "tests/browser/test_flow_provider_plan_signin.py",
+          "tests/browser/test_flow_studio_mcp_editor_reconnect.py",
+          "tests/browser/test_flow_studio_tools_mcp_credentials.py",
+          "tests/browser/test_router_announce.py",
+          "tests/browser/test_store_mcp_state.py",
+          "tests/browser/test_ui_feedback_contract.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "3bc7c8849e0630b07a7bc36bb61a2f24dd00a6fe",
+      "changed": true
+    }
+  ],
+  "tests": [
+    {
+      "id": "tests/browser/test_flow_chat_transcript_library.py",
+      "class": "tests.browser.test_flow_chat_transcript_library",
+      "case": "test_a_restored_count_is_never_zeroed_by_a_zero_maximum[chromium]",
+      "file": null,
+      "expensive": true,
+      "outcomes": [
+        {
+          "attempt": 1,
+          "results": [
+            "failed"
+          ]
+        }
+      ],
+      "duration": 6.251,
+      "tag": "flaky",
+      "reason": "the chat's own context-window fetch overwrote the injected maximum under host load; passes alone; unrelated to sign-in",
+      "verified": false,
+      "broken_by": null,
+      "new": false
+    }
+  ],
+  "state": {
+    "fingerprint": "3bc7c8849e0630b07a7bc36bb61a2f24dd00a6fe",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": true,
+    "record_fingerprint": "e44fe202fd4f4072ae1ff05c354453f9679d43f7"
+  },
+  "change": {
+    "hash": null,
+    "bytes": 0,
+    "files": 0,
+    "withheld": 1,
+    "cut": 32,
+    "against": "base",
+    "fingerprint": "3bc7c8849e0630b07a7bc36bb61a2f24dd00a6fe",
+    "truncated": 0,
+    "withheld_by": {
+      "name": 0,
+      "size": 1,
+      "secret": 0
+    },
+    "withheld_kinds": {
+      "test": 0,
+      "source": 0,
+      "other": 1
+    },
+    "stored": "over_budget"
+  },
+  "trace": {
+    "paths": [
+      "the_one/interfaces/web/_resume.py",
+      "the_one/interfaces/web/app.py",
+      "the_one/interfaces/web/static/js/areas/chat/sign-in.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-frames.js",
+      "tests/fixtures/oauth/__init__.py",
+      "the_one/db/_read_state.py",
+      "the_one/db/codec.py",
+      "the_one/interfaces/web/_subagents_wake.py",
+      "the_one/interfaces/web/mcp_oauth_flow.py",
+      "the_one/interfaces/web/static/js/areas/chat/instance.js",
+      "the_one/interfaces/web/static/js/areas/chat/session-flow.js",
+      "the_one/interfaces/web/static/js/areas/chat/socket.js",
+      "the_one/interfaces/web/static/js/areas/chat/transcript.js",
+      "the_one/interfaces/web/static/js/areas/chat/turn-work.js",
+      "tests/browser/test_flow_chat_sign_in_resume.py",
+      "tests/test_join_during_resume.py",
+      "tests/test_mcp_oauth_chat_sign_in_completion.py",
+      "tests/test_resume_is_a_turn.py",
+      "tests/test_subagents_wiring_sites.py",
+      "tests/test_wait_survives_a_join.py",
+      "tests/test_ws_start_session.py",
+      "tests/test_cut_off_notice.py",
+      "tests/test_last_usage_persistence.py",
+      "tests/test_self_configuration_write.py"
+    ],
+    "total": 32,
+    "unlisted": 8,
+    "withheld": 1
+  }
+}

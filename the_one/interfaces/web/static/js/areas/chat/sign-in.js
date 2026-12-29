@@ -16,6 +16,7 @@
     var chatState = ctx.chatState;
     var messagesEl = ctx.messagesEl;
     var composer = ctx.composer;
+    var resumingLine = null; // the "Resuming…" line, while nothing says more
 
     // F5 L5: Login-required inline button helpers.
     //
@@ -254,7 +255,14 @@
       // re-running. The eventual tool_result event renders normally; this
       // placeholder is purely cosmetic so the chat doesn't go silent
       // between auth_resolved and the resumed tool_result arrival.
-      ctx.transcript.addMsg('system', 'Resuming…');
+      dropResuming();
+      resumingLine = ctx.transcript.addMsg('system', 'Resuming…');
+    }
+
+    // The line goes once the chat says what happens: the turn works, or the wait ended.
+    function dropResuming() {
+      if (resumingLine) resumingLine.remove();
+      resumingLine = null;
     }
 
     // Above the frame gate: the popup close and the login-flow cleanup for a settled flow.
@@ -336,6 +344,7 @@
       settleClose: settleClose,
       onAuthRequired: onAuthRequired,
       onAuthResolved: onAuthResolved,
+      dropResuming: dropResuming,
       onAuthFailed: onAuthFailed
     };
   }

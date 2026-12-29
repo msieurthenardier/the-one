@@ -1,6 +1,6 @@
 # Leg: the-wait-survives-a-join
 
-**Status**: ready
+**Status**: landed
 **Flight**: [Chats carry on after a sign-in](../flight.md)
 
 ## Objective
@@ -10,17 +10,17 @@ Opening a chat that waits for a sign-in, from any window and any number of times
 Flight DD3 and DD6. It builds on leg 1: the resume holds the lock and re-syncs first. Risk: high (it changes what a join keeps).
 
 ## Acceptance Criteria
-- [ ] AC1: After a join while the chat waits, `_deferred_tool_calls`, the remaining steps and the loaded tools are the same objects, the new window gets the Sign in card, and the finished sign-in resumes the chat with nothing lost.
-- [ ] AC2: The same with two windows. Both show the resumed work.
-- [ ] AC3: The joined history shows the chat as it did before this leg, thinking included, except that the sign-in placeholder is not shown as a result. After the resume, no window shows two results for one call.
-- [ ] AC4: If another writer changed the chat's messages during the wait, the join rebuilds from the stored row and shows no Sign in card; a sign-in that finishes later draws leg 1's `wait_ended` line. A rename of the chat or its agent keeps the wait and shows the new name.
-- [ ] AC4b: Only the WebSocket `join` and the `start_session` lookup keep the wait. A routine, a REST message and a proposal rebuild the agent as today.
-- [ ] AC5: A turn that starts and pauses while a join awaits the factory keeps its agent.
-- [ ] AC6: After the wait ends, by a resume or a new message, the next join rebuilds the agent, so settings edits apply.
-- [ ] AC7: The reaper keeps a paused chat with no window open for 24 hours, then closes it. Other chats keep their limit.
-- [ ] AC8: A paused chat deleted while it waits is gone, and a sign-in that finishes later does nothing.
-- [ ] AC9: In the browser: reload while waiting, sign in, and the reply arrives. The same after a chat switch.
-- [ ] AC10: The documents are true.
+- [x] AC1: After a join while the chat waits, `_deferred_tool_calls`, the remaining steps and the loaded tools are the same objects, the new window gets the Sign in card, and the finished sign-in resumes the chat with nothing lost.
+- [x] AC2: The same with two windows. Both show the resumed work.
+- [x] AC3: The joined history shows the chat as it did before this leg, thinking included, except that the sign-in placeholder is not shown as a result. After the resume, no window shows two results for one call.
+- [x] AC4: If another writer changed the chat's messages during the wait, the join rebuilds from the stored row and shows no Sign in card; a sign-in that finishes later draws leg 1's `wait_ended` line. A rename of the chat or its agent keeps the wait and shows the new name.
+- [x] AC4b: Only the WebSocket `join` and the `start_session` lookup keep the wait. A routine, a REST message and a proposal rebuild the agent as today.
+- [x] AC5: A turn that starts and pauses while a join awaits the factory keeps its agent.
+- [x] AC6: After the wait ends, by a resume or a new message, the next join rebuilds the agent, so settings edits apply.
+- [x] AC7: The reaper keeps a paused chat with no window open for 24 hours, then closes it. Other chats keep their limit.
+- [x] AC8: A paused chat deleted while it waits is gone, and a sign-in that finishes later does nothing.
+- [x] AC9: In the browser: reload while waiting, sign in, and the reply arrives. The same after a chat switch.
+- [x] AC10: The documents are true.
 
 ## Verification Steps
 - `tests/test_join_during_resume.py::test_a_resume_that_starts_while_the_join_builds_keeps_its_agent` needs a new setup: a join of a paused chat no longer calls the factory. A changed stored row still does. Keep what it proves.

@@ -10,6 +10,8 @@ Falls in the ``chats`` browser lane (``test_flow_chat*``).
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -24,6 +26,8 @@ from browser.seeders import seed_mock_provider, seed_stub_connector, stub_inboun
 from playwright.sync_api import Page, expect
 
 from tests.fixtures.oauth import Gate, OAuthASStub
+from the_one.db.codec import message_to_dict
+from the_one.llm.base import Message
 
 pytestmark = pytest.mark.browser
 
@@ -43,6 +47,26 @@ class SignInApp:
     base_url: str
     stub: OAuthASStub
     connector_id: str
+    data_dir: Path
+
+    def write_to_the_stored_chat(self, page: Page, chat_id: str, text: str) -> None:
+        """Another writer adds a message to the row once the pause is in it, telling no
+        window."""
+        with sqlite3.connect(str(self.data_dir / "the-one.db"), timeout=10.0) as conn:
+            for _ in range(100):
+                (stored,) = conn.execute(
+                    "SELECT messages FROM chat_sessions WHERE id = ?", (chat_id,)
+                ).fetchone()
+                if "is_auth_required" in stored:
+                    break
+                page.wait_for_timeout(100)
+            assert "is_auth_required" in stored, "the pausing turn was never saved"
+            messages = json.loads(stored)
+            messages.append(message_to_dict(Message.user(text)))
+            conn.execute(
+                "UPDATE chat_sessions SET messages = ? WHERE id = ?",
+                (json.dumps(messages), chat_id),
+            )
 
     def require_a_token(self, *methods: str) -> None:
         """The JSON-RPC methods that answer 401 without a token; ``"*"`` means every one,
@@ -69,7 +93,7 @@ def signin_app(tmp_path: Path, monkeypatch) -> Iterator[SignInApp]:
     port = _app_spawn._free_port()
     monkeypatch.setattr(_app_spawn, "_free_port", lambda: port)
     with OAuthASStub(auth_required_methods={"tools/call"}) as stub:
-        base, proc, _credential, _data_dir = _spawn_app(
+        base, proc, _credential, data_dir = _spawn_app(
             tmp_path,
             extra_env={"THE_ONE_STUB_TEST_ENDPOINT": "1", "THE_ONE_PORT": str(port)},
         )
@@ -111,7 +135,7 @@ def signin_app(tmp_path: Path, monkeypatch) -> Iterator[SignInApp]:
                 },
             )
             connector = seed_stub_connector(base, AGENT)
-            yield SignInApp(base, stub, connector)
+            yield SignInApp(base, stub, connector, Path(data_dir))
         finally:
             _unregister_credential(base)
             _teardown_proc(proc)
@@ -180,6 +204,54 @@ def test_a_resumed_chat_shows_working_holds_messages_and_shows_the_same_elsewher
         expect(window.locator(STOP)).to_be_hidden(timeout=15000)
     watching.close()
     joiner.close()
+
+
+@pytest.mark.parametrize("how", ["reload", "switch", "second_window"])
+def test_opening_a_waiting_chat_again_keeps_the_wait(
+    signin_app: SignInApp, page: Page, how: str
+) -> None:
+    """Sortie 40 leg 2: the join keeps the pause, so the sign-in still carries the chat on."""
+    _new_chat(signin_app, page)
+    _pause(signin_app, page)
+    route = f"chats/{_nav.seg(_chats.current_session_id(page))}"
+    windows = [page]
+    if how == "reload":
+        page.reload()
+        _nav.wait_router(page, route)
+    elif how == "switch":
+        chat_id = _chats.current_session_id(page)
+        _chats.start_chat(page, AGENT)
+        expect(page.locator(SIGN_IN)).to_have_count(0)
+        _chats.open_chat(page, chat_id)
+    else:
+        second = page.context.new_page()
+        _nav.goto(second, signin_app.base_url, route)
+        windows = [second, page]  # sign in from the window that joined
+    for window in windows:
+        expect(window.locator(SIGN_IN)).to_be_visible()
+
+    _sign_in(signin_app, windows[0])
+
+    for window in windows:
+        expect(window.locator(ASSISTANT_MSG)).to_have_text(["All done."], timeout=15000)
+        expect(window.locator(STOP)).to_be_hidden(timeout=15000)
+        expect(window.locator(SIGN_IN)).to_have_count(0)
+        expect(window.locator(USER_MSG)).to_have_text(["go"])
+        # One tool call and one result for it.
+        expect(_chats.turn_items(_chats.turn_group(window), "tool")).to_have_count(2)
+        expect(window.locator('[data-testid="chat-wait-ended"]')).to_have_count(0)
+
+
+def test_an_overtaken_wait_no_longer_says_it_is_resuming(signin_app: SignInApp, page: Page) -> None:
+    """Leg 01 review: with no re-join to redraw the log, "Resuming…" stayed above the line."""
+    _new_chat(signin_app, page)
+    _pause(signin_app, page)
+    signin_app.write_to_the_stored_chat(page, _chats.current_session_id(page), "from elsewhere")
+
+    _sign_in(signin_app, page)
+
+    expect(page.locator('[data-testid="chat-wait-ended"]')).to_be_visible(timeout=15000)
+    expect(page.get_by_text("Resuming…")).to_have_count(0)
 
 
 def test_stop_on_a_waiting_chat_takes_the_card_away(signin_app: SignInApp, page: Page) -> None:

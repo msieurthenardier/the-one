@@ -370,7 +370,7 @@ async def test_stop_ends_the_wait_with_one_cancelled(rig, point):
     assert agent._deferred_tool_calls is None
     assert SID not in mcp_oauth_flow._resuming
     answered = {m.tool_result.tool_call_id for m in agent.messages if m.role == Role.TOOL}
-    assert {"tc-connect", "tc-other"} <= answered or point == "lock"
+    assert {"tc-connect", "tc-other"} <= answered
     if point in ("during", "save"):  # finished work is kept
         stored = [m.content for m in await _stored(rig) if m.role == Role.TOOL]
         assert "signed-in result" in stored
@@ -392,6 +392,182 @@ async def test_stop_on_a_waiting_chat_does_not_write_over_a_connector_turn(rig):
 
     assert "peer says" in [m.content for m in await _stored(rig)]
     assert len(_of(rig, "cancelled")) == 1
+
+
+def _assert_stopped_once(rig, session) -> None:
+    assert len(_of(rig, "cancelled")) == 1
+    assert not _of(rig, "done")
+    assert session.agent._deferred_tool_calls is None
+    assert not is_session_busy(SID)
+
+
+@pytest.mark.parametrize("point", ["before", "during"])
+async def test_a_second_stop_cannot_interrupt_the_first(rig, point):
+    """Leg 01 review: the second cancel lands in the stop's own save."""
+    session = await _paused(rig, "connect", "other")
+    gate = rig.model_gate if point == "before" else rig.tool_gate
+    gate.armed = True
+    _sign_in_done(session)
+    await gate.wait()
+    rig.save_gate.armed = True  # the save the first Stop makes
+    await _resume.stop_chat(session)
+    await rig.save_gate.wait()
+
+    await _resume.stop_chat(session)
+    await asyncio.sleep(0)
+    rig.save_gate.release.set()
+    await _finished()
+
+    _assert_stopped_once(rig, session)
+    stored = await _stored(rig)
+    _assert_one_result_per_call_in_order(stored)
+    if point == "during":
+        assert "signed-in result" in [m.content for m in stored if m.role == Role.TOOL]
+
+
+async def test_two_stops_while_the_pausing_turn_is_in_its_loop(rig):
+    """The turn answers under the second Stop's token, so the first must not answer again."""
+    card = Gate()
+    card.armed = True
+
+    async def hold_the_card(frame):
+        if frame["type"] == "auth_required":
+            rig.on_frame = None
+            await card.pass_()
+
+    session = await web_app._create_session("alpha", session_id=SID)
+    rig.replies[:] = [_calls("connect")]
+    rig.on_frame = hold_the_card
+    web_app._spawn_web_message(session, "go", None)
+    await card.wait()
+
+    await _resume.stop_chat(session)
+    await _resume.stop_chat(session)
+    await _finished()
+
+    _assert_stopped_once(rig, session)
+
+
+@pytest.mark.parametrize("point", ["lock", "during", "waiting", "tail"])
+async def test_two_stops_at_once_send_one_cancelled(rig, point):
+    # Not for a task that has not started: each ``cancel`` is answered there, the socket's
+    # contract of at most one ``cancelled`` per ``cancel``.
+    held = Gate()
+    other_turn = None
+    if point == "tail":  # the pausing turn is still saving
+        session = await web_app._create_session("alpha", session_id=SID)
+        rig.replies[:] = [_calls("connect")]
+        rig.save_gate.armed = True
+        web_app._spawn_web_message(session, "go", None)
+        await rig.save_gate.wait()
+    else:
+        session = await _paused(rig, "connect", "other")
+        if point == "lock":
+            held.armed = True
+            other_turn = asyncio.create_task(_other_writer(rig, "peer says", held))
+            await held.wait()
+        if point == "during":
+            rig.tool_gate.armed = True
+        if point != "waiting":
+            _sign_in_done(session)
+        if point == "lock":
+            await asyncio.wait_for(_queued_on_the_lock(), 5)
+        if point == "during":
+            await rig.tool_gate.wait()
+
+    await _resume.stop_chat(session)
+    await _resume.stop_chat(session)
+    held.release.set()
+    if other_turn is not None:
+        await other_turn
+    await _finished()
+
+    _assert_stopped_once(rig, session)
+
+
+@pytest.mark.parametrize("state", ["waiting", "tail"])
+async def test_a_second_stop_while_a_waiting_chat_is_saved_sends_nothing_more(rig, state):
+    if state == "waiting":
+        session = await _paused(rig)
+        rig.save_gate.armed = True
+    else:
+        session = await web_app._create_session("alpha", session_id=SID)
+        rig.replies[:] = [_calls("connect")]
+        rig.save_gate.armed = True
+        web_app._spawn_web_message(session, "go", None)
+        await rig.save_gate.wait()  # the pausing turn's own save
+        rig.save_gate = stop_save = Gate()
+        stop_save.armed = True
+    await _resume.stop_chat(session)
+    await rig.save_gate.wait()  # the save that ends the wait
+
+    await _resume.stop_chat(session)
+    rig.save_gate.release.set()
+    await _finished()
+
+    _assert_stopped_once(rig, session)
+
+
+async def test_stop_on_a_waiting_chat_answers_before_a_connector_turn_ends(rig):
+    session = await _paused(rig)
+    held = Gate()
+    held.armed = True
+    other = asyncio.create_task(_other_writer(rig, "peer says", held))
+    await held.wait()
+
+    await _resume.stop_chat(session)
+
+    assert len(_of(rig, "cancelled")) == 1  # not once the connector turn lets go
+    held.release.set()
+    await other
+    await _finished()
+    assert len(_of(rig, "cancelled")) == 1
+    assert "peer says" in [m.content for m in await _stored(rig)]
+
+
+async def test_a_web_message_right_behind_a_stop_runs_after_it(rig):
+    session = await _paused(rig, "connect", "other")
+    rig.replies[:] = [Message.assistant("next reply")]
+
+    await _resume.stop_chat(session)
+    task = web_app._spawn_web_message(session, "next", None)
+    await task
+    await _finished()
+
+    assert rig.log.index("cancelled") < rig.log.index("done")
+    assert len(_of(rig, "cancelled")) == 1 and len(_of(rig, "done")) == 1
+    stored = await _stored(rig)
+    _assert_one_result_per_call_in_order(stored)
+    assert [m.content for m in stored][-2:] == ["next", "next reply"]
+    assert len(rig.connect.calls) == 1
+
+
+@pytest.mark.parametrize("end", ["stop", "failure"])
+async def test_a_connector_resume_cut_short_stays_operator_only(rig, end):
+    """Leg 01 review: a ``continue`` result is never yielded, so only the turn's own start
+    reaches it."""
+    session = await _paused(rig, platform="discord")
+    rig.replies[:] = [_calls("continue"), _calls("other"), Message.assistant("never")]
+    start = next(i for i, m in enumerate(session.agent.messages) if m.tool_calls)
+
+    async def cut_at_the_next_model_call(frame):
+        if frame["type"] == "tool_call" and frame["name"] == "other":
+            rig.on_frame = None
+            rig.llm_gate.armed = True
+            rig.llm_error = end == "failure"
+
+    rig.on_frame = cut_at_the_next_model_call
+    _sign_in_done(session)
+    await rig.llm_gate.wait()
+    if end == "stop":
+        await _resume.stop_chat(session)
+    rig.llm_gate.release.set()
+    await _finished()
+
+    messages = await _stored(rig)
+    ids = [m.tool_result.tool_call_id for m in messages if m.role == Role.TOOL]
+    assert ids == ["tc-connect", "tc-continue", "tc-other"]
+    assert {m.visibility for m in messages[start:]} == {OPERATOR_VISIBILITY}
 
 
 async def test_stop_while_the_pausing_turn_is_still_saving_ends_the_wait(rig):

@@ -737,7 +737,7 @@ class TestExistingIdJoins:
     async def test_lookup_failure_sends_start_failed_and_keeps_the_socket(
         self, recorder: _Recorder, monkeypatch: pytest.MonkeyPatch, exc: BaseException
     ) -> None:
-        async def _boom(_sid: str) -> Any:
+        async def _boom(_sid: str, **_kwargs: Any) -> Any:
             raise exc
 
         monkeypatch.setattr(app_module, "_get_or_restore_session", _boom)

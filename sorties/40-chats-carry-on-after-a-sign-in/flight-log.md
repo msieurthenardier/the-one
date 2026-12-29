@@ -44,6 +44,47 @@
 
 **Files**: new `interfaces/web/_resume.py`, the two test files; changed `app.py` (3974 lines), `mcp_oauth_flow.py`, `_subagents_wake.py`, `db/_read_state.py`, `db/codec.py`, chat `instance.js`, `session-flow.js`, `socket.js`, `transcript.js`, `turn-frames.js`, `turn-work.js`, `agents.md`, `docs/ui-testid-registry.md`, squawk 0565, the tests above.
 
+### Leg 01 review, cycle 1 (fixed in leg 02's pass)
+
+1. **Blocking: a second Stop interrupted the first.** Confirmed by failing tests (no `cancelled`, chat left busy, finished work lost). The Stop handling now runs as its own task (`_resume._uninterrupted`, kept in `_inflight_resume_tasks`); the resume task keeps the chat's lock until it ends, then re-raises. The ordinary turn and `_cancel_session_tasks` are unchanged (squawk 0570). The same double Stop was checked for a task waiting for the lock, `_end_wait_after` and a chat that only waits. Also found: two Stops on the pausing turn's tail made two pending enders, and the first, holding the replaced token, would send a second `cancelled`; one ender per wait now collects the tokens (`_ending`). Accepted: a resume task that has not started yet is answered once per `cancel` frame by `_cancel_session_tasks`, as before. This replaces point 8's first half.
+2. **Tagging on Stop.** `close_pause` takes the turn's start, captured before the resume, so a `continue` result of an earlier iteration is operator-only. The failure path already tagged correctly (`settle` tags from `turn_start`); both are now tested.
+3. **`cancelled` behind the lock.** A chat that only waits is answered at once and saved in the background; `_end_wait_after` now also sends before it takes the lock.
+4. **"Resuming…".** The line is removed on `turn_resumed`, `wait_ended` and `cancelled` (so it is gone before any `done`); `wait_ended` checks `data.session_id` as `turn_resumed` does. New browser test (another writer changes the row, no window told).
+5. **Test gaps.** Added: Stop with a web message right behind it. The "no unanswered call" assertion now holds for the lock case too, so the exemption is gone.
+
+### Leg 02, the-wait-survives-a-join (Developer, 2026-12-29)
+
+**Design check**: no high-severity finding. Settled by the Developer:
+1. A turn can finish and pause while the join reads the row, so what the chat waits on is read before the row (`seen`); a pause newer than that keeps the cached session, both before the factory and after it.
+2. The joined history is built from the agent's messages with only the sign-in placeholders dropped, looked for after the calling message (call ids repeat across turns). The calls still waiting are not "repaired", which would show two results after the resume.
+3. "Overtaken" is the re-sync's own test: the row's messages under the title this session saved them with. So a rename (chat or agent) keeps the wait, and the join takes the row's names.
+4. The reaper's limit for a waiting chat is 24 hours, or the configured TTL when that is longer. After it, a late sign-in draws the wait-ended line (accepted).
+5. A proposal, the wake scheduler, the routine host and REST keep the old lookup (`keep_wait` defaults to False).
+
+**Verification** (unit: `tests/test_wait_survives_a_join.py`, 11 cases; browser: the same file as leg 01, three new cases of `test_opening_a_waiting_chat_again_keeps_the_wait`):
+- AC1, AC2, AC3: two windows join, then sign in: same agent, deferred calls, no factory call; thinking and three calls in history with one result (no placeholder); stored and joined results one per call. AC1 also through `start_session`. Steps left and loaded tools live on the agent object that is kept; not asserted separately.
+- AC4: changed row rebuilds with no card, then `wait_ended`; rename of chat and agent keeps the wait.
+- AC4b: routine host and REST rebuild. AC5: pause during the row read and during the factory.
+- AC6: join after a resume, and after a new message, rebuilds. AC7: 2000 s, 23 h, 25 h. AC8: delete, then a sign-in calls no model.
+- AC9: browser reload, chat switch (New chat, then back) and second window, then sign in: one reply, one tool call with one result, no card, no wait-ended line.
+- AC10: `agents.md` (join, reaper, Stop, re-sync known edge); by reading, no test.
+
+**Falsification**: 6 of the new unit cases failed before the server code; the rest, and each rule, were seen to fail under a mutation on a scratch copy (join or `start_session` without `keep_wait`, every lookup keeping, stale row used, no check after the factory, rename ending the wait, changed row kept, history with the placeholder or not redrawn, wait kept after it ended, no long limit, never reaped, delete without eviction). Browser: without `keep_wait` on `join` the three cases fail. Review fixes: without the separate task, one ender per Stop, `cancelled` behind the lock, tagging from the last call, and (browser) without dropping "Resuming…". Deliberate failures are tagged infra.
+
+**Contract changes to existing tests**: `test_join_during_resume.py`: the resume-starts-while-building case now uses a lookup that does not keep the wait (a join of a waiting chat builds nothing), and the rebinding case joins with `keep_wait=True`. Lookup stubs in `test_ws_start_session.py` and `test_subagents_wiring_sites.py` accept the new argument. `_Paused` in `test_mcp_oauth_chat_sign_in_completion.py` gained `agent.messages`, which the resume now reads.
+
+**Before the gate**: the 84 unit files touching these paths, 2270 passed; the 46 browser files, three runs at once, 385 + 309 passed, and 280 passed with one failure, `test_a_restored_count_is_never_zeroed_by_a_zero_maximum` (the chat's own context-window fetch overwrote the injected maximum under load; passes alone; tagged flaky).
+
+**Gate** (covers leg 01's review fixes and leg 02): `make gate`, passed, exit 0 (label agent:developer). Unit tier 15300 passed, 17 skipped. `PARALLEL_RESULT rc=0 total=88s lanes=3 engines=chromium failed=-`. Load 6.18 before, 8.58 after. Tree fingerprint `2d51b911654790957dc20fea0476dbec998f7b36450994c24706268eb35e0cc4` before and after.
+- `standard gate: capped: 100 item(s) of at most 100 (floor 27, edited 3, ranked 70)`
+- `standard gate: left out: ranked 219 file(s) not reached of 270`
+- `standard gate: engines: chromium`
+- `standard gate: query: A join now keeps a chat waiting for a sign-in instead of rebuilding its agent, the reaper keeps it a day, and Stop during a sign-in resume survives a second Stop, which could break chat join, history replay, resume, cancel, reaping or the sign-in card.`
+- `standard gate: ranked: doodlebug 0.7.0 (fused), 270 files ranked, 0 without vectors`
+- `standard gate: ran 100 browser test item(s) (floor 27, edited 3, ranked 70); nothing more to run`
+
+**Files**: new `tests/test_wait_survives_a_join.py`; changed `app.py` (3992 lines), `_resume.py`, chat `sign-in.js` and `turn-frames.js`, `agents.md`, `test_resume_is_a_turn.py`, `test_join_during_resume.py`, the leg 01 browser file and the three stub tests above.
+
 ## Decisions
 
 ### Flight Director Notes

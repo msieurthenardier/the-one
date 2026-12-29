@@ -96,6 +96,7 @@
       state.pendingCutOff = null;
       ctx.transcript.dropModelLoading();
       ctx.turnWork.onWaitEnded();
+      if (ctx.signIn) ctx.signIn.dropResuming();
       ctx.proposalCards.turnEnded();
       ctx.fillReceipts.turnEnded();
       if (!sid) return;
@@ -118,7 +119,7 @@
 
     function onDone(data) {
       if (data.wait_ended) {
-        onWaitEnded();
+        if (data.session_id === chatState.boundId()) onWaitEnded();
         return;
       }
       state.pendingPageBubble = null;
@@ -273,6 +274,7 @@
         // Sortie 40 DD2: a paused turn carries on. Like a routine turn: busy here whoever
         // started it (ownTurn is never written), Stop works and sends are held.
         if (data.session_id !== chatState.boundId()) return;
+        if (ctx.signIn) ctx.signIn.dropResuming(); // the work line says it now
         state.inFlightSessions[data.session_id] = true;
         ctx.send.updateStopControl();
         ctx.applyComposerState();
@@ -288,7 +290,10 @@
         ctx.transcript.dropModelLoading();
         ctx.turnWork.onCancelled();
         // Sortie 40 DD5: a Stop ends a sign-in wait, so its card goes too.
-        if (ctx.signIn) ctx.signIn.clearLoginRequiredButton({});
+        if (ctx.signIn) {
+          ctx.signIn.clearLoginRequiredButton({});
+          ctx.signIn.dropResuming();
+        }
         var cancelledActive = chatState.activeId();
         // B9: "Stopped." after the sealed reply, then "Queued message discarded." when a held
         // message went with it: the Stop click recorded one, or one is still held here (a Stop
