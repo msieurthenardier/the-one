@@ -1,0 +1,114 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0572-proactive-sub-agent-wording"
+  },
+  "run": {
+    "id": "20261230t155516z-e35b0f2d",
+    "url": null,
+    "label": "agent:developer",
+    "selection": [
+      "--engines=chromium,webkit",
+      "gate=release"
+    ]
+  },
+  "commit": "a62cc226da9bae945d9dcbff8bc484b09379ec73",
+  "tree": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+  "target": "main",
+  "target_source": "config",
+  "base": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "created": "2026-12-30T15:55:16Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "routing.xml",
+        "agents.xml",
+        "layout.xml",
+        "agent-tabs.xml",
+        "library.xml",
+        "chats-transcript.xml",
+        "contracts-controls.xml",
+        "chats-list.xml",
+        "settings.xml",
+        "chats.xml",
+        "gleepglorp-kinds.xml",
+        "mcp.xml",
+        "knowledge.xml",
+        "providers.xml",
+        "shared.xml",
+        "mcp-connection.xml",
+        "agent-routines.xml",
+        "gleepglorp-chat.xml",
+        "settings-tools.xml",
+        "contracts-widget.xml",
+        "chats-widgets.xml",
+        "chats-subagents.xml",
+        "contracts-overlay.xml",
+        "gleepglorp-fill.xml",
+        "connectors.xml",
+        "contracts-chat.xml",
+        "contracts-widget-lifecycle.xml"
+      ],
+      "digest": "5929127381442a535de4ae28bd25998421b20a3f6de98dad73ed4ecc3a4363a0",
+      "counts": {
+        "cases": 5795,
+        "passed": 5788,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 7,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 270,
+        "hash": "4ebc8f1ca06ec8131a8009636a57a2f8a4f7bc88abd03a969a14d8a2db7215f5",
+        "ids": [],
+        "skipped": [],
+        "truncated": 270,
+        "complete": true,
+        "partial": [],
+        "tier_except": {
+          "tier": "expensive",
+          "ids": [
+            "tests/browser/test_visual_snapshots.py"
+          ]
+        }
+      },
+      "fingerprint": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+    "dirty": false,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "the_one/agent/platform_prompt.py",
+      "the_one/subagents/tools.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_evals_subagents.py",
+      "tests/test_platform_prompt.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_subagents_build.py",
+      "docs/releases/v1.7.5.md",
+      "squawks/0572-proactive-sub-agent-wording.md",
+      "squawks/0573-short-sub-agent-text-may-have-cost-small-models.md"
+    ],
+    "total": 11,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}
