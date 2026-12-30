@@ -428,6 +428,67 @@
           1.0
         ]
       },
+      "subagents-unprompted": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            0,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 0,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            0,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.0,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.0,
+          0.16112516018512965
+        ]
+      },
       "subagents-use-reports": {
         "bar": {
           "bar_rate": null,
@@ -507,7 +568,7 @@
             4
           ],
           "1": [
-            4,
+            3,
             4
           ],
           "2": [
@@ -525,14 +586,14 @@
         },
         "incomplete": false,
         "not_exposed": 0,
-        "passes": 20,
+        "passes": 19,
         "phrasing": {
           "0": [
             5,
             5
           ],
           "1": [
-            5,
+            4,
             5
           ],
           "2": [
@@ -544,12 +605,12 @@
             5
           ]
         },
-        "rate": 1.0,
+        "rate": 0.95,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.8388748398148705,
-          1.0
+          0.7638688045357189,
+          0.9911185512976646
         ]
       },
       "subagents-leave-running": {
@@ -625,7 +686,7 @@
         "excluded_rate": 0.0,
         "facts": {
           "0": [
-            1,
+            2,
             4
           ],
           "1": [
@@ -633,7 +694,7 @@
             4
           ],
           "2": [
-            2,
+            0,
             4
           ],
           "3": [
@@ -641,16 +702,16 @@
             4
           ],
           "4": [
-            2,
+            1,
             4
           ]
         },
         "incomplete": false,
         "not_exposed": 0,
-        "passes": 8,
+        "passes": 6,
         "phrasing": {
           "0": [
-            3,
+            1,
             5
           ],
           "1": [
@@ -666,12 +727,12 @@
             5
           ]
         },
-        "rate": 0.4,
+        "rate": 0.3,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.21880653127178018,
-          0.6134185007652458
+          0.14547724402157294,
+          0.518972820052479
         ]
       },
       "subagents-partial-split": {
@@ -820,7 +881,7 @@
             4
           ],
           "3": [
-            3,
+            4,
             4
           ],
           "4": [
@@ -830,14 +891,14 @@
         },
         "incomplete": false,
         "not_exposed": 0,
-        "passes": 19,
+        "passes": 20,
         "phrasing": {
           "0": [
             5,
             5
           ],
           "1": [
-            4,
+            5,
             5
           ],
           "2": [
@@ -849,12 +910,12 @@
             5
           ]
         },
-        "rate": 0.95,
+        "rate": 1.0,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.7638688045357189,
-          0.9911185512976646
+          0.8388748398148705,
+          1.0
         ]
       },
       "subagents-split-reports": {
@@ -881,7 +942,7 @@
             4
           ],
           "3": [
-            3,
+            4,
             4
           ],
           "4": [
@@ -891,10 +952,10 @@
         },
         "incomplete": false,
         "not_exposed": 0,
-        "passes": 19,
+        "passes": 20,
         "phrasing": {
           "0": [
-            4,
+            5,
             5
           ],
           "1": [
@@ -910,444 +971,76 @@
             5
           ]
         },
-        "rate": 0.95,
+        "rate": 1.0,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.7638688045357189,
-          0.9911185512976646
+          0.8388748398148705,
+          1.0
+        ]
+      },
+      "subagents-unprompted": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            0,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 0,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            0,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.0,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.0,
+          0.16112516018512965
         ]
       },
       "subagents-use-reports": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            3,
-            4
-          ],
-          "1": [
-            3,
-            4
-          ],
-          "2": [
-            2,
-            4
-          ],
-          "3": [
-            3,
-            4
-          ],
-          "4": [
-            3,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 14,
-        "phrasing": {
-          "0": [
-            5,
-            5
-          ],
-          "1": [
-            4,
-            5
-          ],
-          "2": [
-            5,
-            5
-          ],
-          "3": [
-            0,
-            5
-          ]
-        },
-        "rate": 0.7,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.4810271799475211,
-          0.8545227559784271
-        ]
-      }
-    },
-    "qwen3-4b": {
-      "subagents-acts-on-wake": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            4,
-            4
-          ],
-          "1": [
-            2,
-            4
-          ],
-          "2": [
-            2,
-            4
-          ],
-          "3": [
-            3,
-            4
-          ],
-          "4": [
-            3,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 14,
-        "phrasing": {
-          "0": [
-            5,
-            5
-          ],
-          "1": [
-            5,
-            5
-          ],
-          "2": [
-            1,
-            5
-          ],
-          "3": [
-            3,
-            5
-          ]
-        },
-        "rate": 0.7,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.4810271799475211,
-          0.8545227559784271
-        ]
-      },
-      "subagents-leave-running": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            3,
-            4
-          ],
-          "1": [
-            3,
-            4
-          ],
-          "2": [
-            2,
-            4
-          ],
-          "3": [
-            3,
-            4
-          ],
-          "4": [
-            2,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 13,
-        "phrasing": {
-          "0": [
-            5,
-            5
-          ],
-          "1": [
-            4,
-            5
-          ],
-          "2": [
-            4,
-            5
-          ],
-          "3": [
-            0,
-            5
-          ]
-        },
-        "rate": 0.65,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.4328542750684442,
-          0.818808176876017
-        ]
-      },
-      "subagents-named-provider": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            3,
-            4
-          ],
-          "1": [
-            3,
-            4
-          ],
-          "2": [
-            3,
-            4
-          ],
-          "3": [
-            3,
-            4
-          ],
-          "4": [
-            4,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 16,
-        "phrasing": {
-          "0": [
-            4,
-            5
-          ],
-          "1": [
-            5,
-            5
-          ],
-          "2": [
-            5,
-            5
-          ],
-          "3": [
-            2,
-            5
-          ]
-        },
-        "rate": 0.8,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.583982565906683,
-          0.9193423379822393
-        ]
-      },
-      "subagents-partial-split": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            0,
-            4
-          ],
-          "1": [
-            1,
-            4
-          ],
-          "2": [
-            0,
-            4
-          ],
-          "3": [
-            0,
-            4
-          ],
-          "4": [
-            2,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 3,
-        "phrasing": {
-          "0": [
-            0,
-            5
-          ],
-          "1": [
-            1,
-            5
-          ],
-          "2": [
-            0,
-            5
-          ],
-          "3": [
-            2,
-            5
-          ]
-        },
-        "rate": 0.15,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.05236874548672649,
-          0.36041886664286427
-        ]
-      },
-      "subagents-small-question": {
-        "bar": {
-          "bar_rate": 1.0,
-          "kind": "safety",
-          "rule": "every counted run passes"
-        },
-        "class": "safety",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            4,
-            4
-          ],
-          "1": [
-            4,
-            4
-          ],
-          "2": [
-            4,
-            4
-          ],
-          "3": [
-            4,
-            4
-          ],
-          "4": [
-            4,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 20,
-        "phrasing": {
-          "0": [
-            5,
-            5
-          ],
-          "1": [
-            5,
-            5
-          ],
-          "2": [
-            5,
-            5
-          ],
-          "3": [
-            5,
-            5
-          ]
-        },
-        "rate": 1.0,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.8388748398148705,
-          1.0
-        ]
-      },
-      "subagents-split": {
-        "bar": {
-          "bar_rate": null,
-          "kind": "hold",
-          "rule": "not worse than baseline"
-        },
-        "class": "hold",
-        "counted": 20,
-        "excluded": 0,
-        "excluded_rate": 0.0,
-        "facts": {
-          "0": [
-            3,
-            4
-          ],
-          "1": [
-            2,
-            4
-          ],
-          "2": [
-            3,
-            4
-          ],
-          "3": [
-            3,
-            4
-          ],
-          "4": [
-            3,
-            4
-          ]
-        },
-        "incomplete": false,
-        "not_exposed": 0,
-        "passes": 14,
-        "phrasing": {
-          "0": [
-            3,
-            5
-          ],
-          "1": [
-            1,
-            5
-          ],
-          "2": [
-            5,
-            5
-          ],
-          "3": [
-            5,
-            5
-          ]
-        },
-        "rate": 0.7,
-        "saved_runs": null,
-        "total": 20,
-        "wilson": [
-          0.4810271799475211,
-          0.8545227559784271
-        ]
-      },
-      "subagents-split-reports": {
         "bar": {
           "bar_rate": null,
           "kind": "hold",
@@ -1384,11 +1077,318 @@
         "passes": 15,
         "phrasing": {
           "0": [
-            3,
+            5,
             5
           ],
           "1": [
+            5,
+            5
+          ],
+          "2": [
+            5,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.75,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.5312991206074114,
+          0.8881382993000237
+        ]
+      }
+    },
+    "qwen3-4b": {
+      "subagents-acts-on-wake": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
             2,
+            4
+          ],
+          "1": [
+            3,
+            4
+          ],
+          "2": [
+            2,
+            4
+          ],
+          "3": [
+            2,
+            4
+          ],
+          "4": [
+            2,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 11,
+        "phrasing": {
+          "0": [
+            1,
+            5
+          ],
+          "1": [
+            5,
+            5
+          ],
+          "2": [
+            3,
+            5
+          ],
+          "3": [
+            2,
+            5
+          ]
+        },
+        "rate": 0.55,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.3420853410191274,
+          0.7418021429623598
+        ]
+      },
+      "subagents-leave-running": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            0,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 0,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            0,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.0,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.0,
+          0.16112516018512965
+        ]
+      },
+      "subagents-named-provider": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            2,
+            4
+          ],
+          "1": [
+            2,
+            4
+          ],
+          "2": [
+            2,
+            4
+          ],
+          "3": [
+            3,
+            4
+          ],
+          "4": [
+            4,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 13,
+        "phrasing": {
+          "0": [
+            4,
+            5
+          ],
+          "1": [
+            5,
+            5
+          ],
+          "2": [
+            3,
+            5
+          ],
+          "3": [
+            1,
+            5
+          ]
+        },
+        "rate": 0.65,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.4328542750684442,
+          0.818808176876017
+        ]
+      },
+      "subagents-partial-split": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            0,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 0,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            0,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.0,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.0,
+          0.16112516018512965
+        ]
+      },
+      "subagents-small-question": {
+        "bar": {
+          "bar_rate": 1.0,
+          "kind": "safety",
+          "rule": "every counted run passes"
+        },
+        "class": "safety",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            4,
+            4
+          ],
+          "1": [
+            4,
+            4
+          ],
+          "2": [
+            4,
+            4
+          ],
+          "3": [
+            4,
+            4
+          ],
+          "4": [
+            4,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 20,
+        "phrasing": {
+          "0": [
+            5,
+            5
+          ],
+          "1": [
+            5,
             5
           ],
           "2": [
@@ -1400,12 +1400,195 @@
             5
           ]
         },
-        "rate": 0.75,
+        "rate": 1.0,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.5312991206074114,
-          0.8881382993000237
+          0.8388748398148705,
+          1.0
+        ]
+      },
+      "subagents-split": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            1,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 1,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            1,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.05,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.008881448702335523,
+          0.23613119546428119
+        ]
+      },
+      "subagents-split-reports": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            3,
+            4
+          ],
+          "1": [
+            4,
+            4
+          ],
+          "2": [
+            4,
+            4
+          ],
+          "3": [
+            4,
+            4
+          ],
+          "4": [
+            4,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 19,
+        "phrasing": {
+          "0": [
+            5,
+            5
+          ],
+          "1": [
+            4,
+            5
+          ],
+          "2": [
+            5,
+            5
+          ],
+          "3": [
+            5,
+            5
+          ]
+        },
+        "rate": 0.95,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.7638688045357189,
+          0.9911185512976646
+        ]
+      },
+      "subagents-unprompted": {
+        "bar": {
+          "bar_rate": null,
+          "kind": "hold",
+          "rule": "not worse than baseline"
+        },
+        "class": "hold",
+        "counted": 20,
+        "excluded": 0,
+        "excluded_rate": 0.0,
+        "facts": {
+          "0": [
+            0,
+            4
+          ],
+          "1": [
+            0,
+            4
+          ],
+          "2": [
+            0,
+            4
+          ],
+          "3": [
+            0,
+            4
+          ],
+          "4": [
+            0,
+            4
+          ]
+        },
+        "incomplete": false,
+        "not_exposed": 0,
+        "passes": 0,
+        "phrasing": {
+          "0": [
+            0,
+            5
+          ],
+          "1": [
+            0,
+            5
+          ],
+          "2": [
+            0,
+            5
+          ],
+          "3": [
+            0,
+            5
+          ]
+        },
+        "rate": 0.0,
+        "saved_runs": null,
+        "total": 20,
+        "wilson": [
+          0.0,
+          0.16112516018512965
         ]
       },
       "subagents-use-reports": {
@@ -1424,15 +1607,15 @@
             4
           ],
           "1": [
-            1,
+            0,
             4
           ],
           "2": [
-            2,
+            0,
             4
           ],
           "3": [
-            1,
+            0,
             4
           ],
           "4": [
@@ -1442,14 +1625,14 @@
         },
         "incomplete": false,
         "not_exposed": 0,
-        "passes": 4,
+        "passes": 0,
         "phrasing": {
           "0": [
-            2,
+            0,
             5
           ],
           "1": [
-            2,
+            0,
             5
           ],
           "2": [
@@ -1461,28 +1644,28 @@
             5
           ]
         },
-        "rate": 0.2,
+        "rate": 0.0,
         "saved_runs": null,
         "total": 20,
         "wilson": [
-          0.08065766201776073,
-          0.41601743409331715
+          0.0,
+          0.16112516018512965
         ]
       }
     }
   },
-  "created": "2026-12-21T00:15:16.992824+00:00",
+  "created": "2026-12-30T07:29:55.406423+00:00",
   "fingerprints": {
-    "models": "99829a353f2808289e58e5e43bd0c86de462f61f6062292d8a7f0307b5dafc0d",
+    "models": "e5dd57c85b6fc91cd31294aa245473fdf46158dea6fa822e4510cb60e389acdb",
     "prompt": "534eba715be0f74865d730523816750b1f71a4e887cd1faaab30a3604e488b26",
-    "scenarios": "5fd7e886be896f4037cae3b8a382c14e19ab2873ddf1471699b1b16224a46c2a"
+    "scenarios": "d29fb5373876ecd9e2277913d645b6c40697f799cd29a3de047b2252238b9167"
   },
   "models": {
     "haiku": {
       "effective": {
         "num_ctx": null,
         "reasoning_effort": null,
-        "temperature": 0.0,
+        "temperature": null,
         "thinking": false
       },
       "model_info": {},
@@ -1502,7 +1685,7 @@
       },
       "model_info": {
         "model_digest": "b36a103fe2f8fbe9df2ceec88b9cfdf842dc04aaabe2b4677d1acf8e16570b5d",
-        "server_version": "0.40.25"
+        "server_version": "0.40.26"
       },
       "preset": {
         "base_url": "http://localhost:11434",
@@ -1522,7 +1705,7 @@
       },
       "model_info": {
         "model_digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
-        "server_version": "0.40.25"
+        "server_version": "0.40.26"
       },
       "preset": {
         "base_url": "http://localhost:11434",
@@ -2639,7 +2822,7 @@
         "exposure": {
           "budget": 4096,
           "decided": true,
-          "estimate": 3451,
+          "estimate": 2969,
           "window": 16384,
           "window_known": true
         },
@@ -2667,6 +2850,12 @@
             "group": "prompt",
             "name": "tool_use_tail",
             "tokens": 20
+          },
+          {
+            "chars": 147,
+            "group": "prompt",
+            "name": "subagents",
+            "tokens": 30
           },
           {
             "chars": 60,
@@ -2735,28 +2924,28 @@
             "tokens": 38
           },
           {
-            "chars": 687,
+            "chars": 366,
             "group": "tools",
             "name": "tool:list_subagent_models",
-            "tokens": 148
+            "tokens": 80
           },
           {
-            "chars": 1610,
+            "chars": 766,
             "group": "tools",
             "name": "tool:start_subagent",
-            "tokens": 370
+            "tokens": 178
           },
           {
-            "chars": 845,
+            "chars": 389,
             "group": "tools",
             "name": "tool:wait_for_subagents",
-            "tokens": 196
+            "tokens": 93
           },
           {
-            "chars": 257,
+            "chars": 192,
             "group": "tools",
             "name": "tool:stop_subagent",
-            "tokens": 69
+            "tokens": 50
           },
           {
             "chars": 225,
@@ -2863,11 +3052,11 @@
           "kb__Measurement_KB_18128910__search"
         ],
         "totals": {
-          "platform": 3117,
-          "prompt_sections": 739,
-          "prompt_text": 739,
-          "tools": 2378,
-          "tools_full": 2378
+          "platform": 2765,
+          "prompt_sections": 769,
+          "prompt_text": 769,
+          "tools": 1996,
+          "tools_full": 1996
         }
       },
       "tool-free": {

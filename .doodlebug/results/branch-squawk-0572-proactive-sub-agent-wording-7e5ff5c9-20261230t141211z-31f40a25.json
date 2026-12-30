@@ -1,0 +1,85 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0572-proactive-sub-agent-wording"
+  },
+  "run": {
+    "id": "20261230t141211z-31f40a25",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "tree": "9c17d091f51199346f67009ce4303fd20e7ff4ab",
+  "target": "main",
+  "target_source": "config",
+  "base": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "created": "2026-12-30T14:12:11Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "f92b778139f726de569e54bdc0a92396b71e3f40c82d78ad99ea238359dfd485",
+      "counts": {
+        "cases": 269,
+        "passed": 269,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 5,
+        "hash": "e80f2b8399f7f5c642855fc8ba30e3af73f72fa1b8f32aa505fa5a19d5c4ebbf",
+        "ids": [
+          "tests/test_chat_prefix.py",
+          "tests/test_evals_subagents.py",
+          "tests/test_platform_prompt.py",
+          "tests/test_self_configuration_write.py",
+          "tests/test_subagents_build.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "ff89c9341ef827aec143bf05d9aaf6ccc9d6ec7b",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "ff89c9341ef827aec143bf05d9aaf6ccc9d6ec7b",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "the_one/agent/platform_prompt.py",
+      "the_one/subagents/tools.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_evals_subagents.py",
+      "tests/test_platform_prompt.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_subagents_build.py",
+      "docs/releases/v1.7.5.md",
+      "squawks/0572-proactive-sub-agent-wording.md",
+      "squawks/0573-short-sub-agent-text-may-have-cost-small-models.md"
+    ],
+    "total": 11,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

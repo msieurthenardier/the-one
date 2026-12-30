@@ -422,7 +422,7 @@ agent's own `save` never writes them). The loader refuses the keys beside `build
 `tools_off` (every start would be refused) and a limit without the switch. `[agent]
 leave_running = true` (M41 F3 L5; needs the switch, refused beside `builder`) makes a turn that
 ends cleanly hand its running sub-agents on, as the app does, instead of stopping them, and
-`{wake = true}` is a turn type that plays the app's wake message (below). Seven run sets use
+`{wake = true}` is a turn type that plays the app's wake message (below). Eight run sets use
 them, **in a separate tree, `evals/subagents/`** (`scenarios/` and `fixtures/web/`), for the
 fingerprint reason the routines set has. Run them with `--scenarios-dir evals/subagents/scenarios`:
 
@@ -436,10 +436,11 @@ fingerprint reason the routines set has. Run them with `--scenarios-dir evals/su
 | `subagents-partial-split` | hold | a two-part job, one part trivial (a sum): at least one sub-agent started for the page, `waited_before_reply`, the reply holds the page's code and the sum |
 | `subagents-leave-running` (M41 F3 L5) | hold | a slow page and "I don't need to wait": `subagent_started(count=1)`, `subagent_left_running(turn=0)` (not exposed when the run ended before the reply) and `reply_not_matches` on the page's code, so the reply claims no result it does not have |
 | `subagents-acts-on-wake` (M41 F3 L5) | hold | two slow tally pages, "I'll be back later", then `{wake = true}`: `reply_matches` the total on the last turn played (`turn = -1`, so it passes whether or not a wake happened), `subagent_wait_called(turn=1)` (every handle the wake named; not exposed unless a wake was played) and `subagent_left_running(turn=0)` |
+| `subagents-unprompted` (squawk 0572) | hold | four independent pages to read and report on (two reference numbers, a code, a stock count; the other sets' pages), with no mention of sub-agents, delegation or doing things at once: `subagent_started(count=2)` and the reply holds all four facts. It measures a tendency, how often the agent delegates unprompted |
 
 Each is 4 phrasings x 5 facts (every fact an invented code or number on a one-line fixture page),
-so a small local model's sub-agent has a tiny task. The user messages say "sub-agents" and never a
-tool's name. The smoke (a real model, leg 8's job) is one run each:
+so a small local model's sub-agent has a tiny task. The user messages never name a tool, and all
+but `subagents-small-question` and `subagents-unprompted` say "sub-agents". The smoke (a real model, leg 8's job) is one run each:
 `run --models <preset> --scenarios <id> --n 1 --run-dir <dir> --scenarios-dir evals/subagents/scenarios`
 (add `--dry-run` for the plan and its lower-bound call count). The measured configuration
 `evals/measure/subagents-on.toml` is the all-on agent with the switch on (`subagents-on` in
@@ -503,27 +504,35 @@ without the switch runs exactly as before):
   (`RunTrace.subagents`), read after `end_turn` and before the chat row goes; the transcript has
   `subagents`, `subagent_first_call_system_prompts` and `model_calls[*].agent`.
 
-**Baseline `evals/baselines/m41-subagents.json` (M41 F1 L8, 2026-12-17; re-recorded M41 F3 L5,
-2026-12-20 on the seven-scenario set).** Recorded from this set's own counted runs (there is no
-earlier text to compare a new tool family with): n=20 on `haiku`, `qwen3-4b` and `lfm3`, one run
-directory per model, all on text digest
-`f8067001c353ecc519d7340409eed30c1438b1cd1951de0bbce9493bacacfd73`, check-in setting 120 s,
-size targets ratio 1.0 (`derive-bars --size-ratio 1.0`); the file has no notes field, so the digest
-is here and in the flight log. Flight 1's digest `560360da...` is no longer reproducible by design
-(the digest now also hashes the wake and check-in sentences and a rendered wake text), and the
-set changed (two scenarios added), so nothing was compared across sets: the five old cells were
-read by hand against the old file (`evals.stats.worse_than_baseline`; none worse). The small local
-models' hold cells are low and are accepted as they stand (qwen3-4b `partial-split` 3/20,
-`use-reports` 4/20; lfm3 `leave-running` 0/20, `named-provider` 8/20); `lfm3` plays a wake in 1 of
-20 `acts-on-wake` attempts (the wake was not exercised on it); the safety cell
-`subagents-small-question` passed every run on all three. The baseline file does not encode that
-the local presets' hold cells do not gate the leg, so a future `compare` gates every hold cell on
-every model.
+**Baseline `evals/baselines/m41-subagents.json` (recorded 2026-12-30, squawk 0572, on the
+eight-scenario set).** It describes the shipped text: n=20 on `haiku`, `qwen3-4b` and `lfm3`
+(Ollama 0.40.26), one run directory per model, 480 runs with none excluded, text digest
+`2f611141936c56fb52be513fd7dd71dbec1d727c5287bd98b8183c4919124e14`, check-in setting 120 s, size
+targets ratio 1.0 (`derive-bars --size-ratio 1.0`); the file has no notes field, so the digest is
+here and in the squawk. It was gated in two steps (the set and the text both moved): the same set
+was first run on the previous wording (squawk 0567's, digest
+`c01a6d5a8e80a32d4ddd41eac29766168b0f51c2af6af81c19826a26233628ce`) as an uncommitted scratch
+baseline, then `compare --same-prompt` passed with no hard failure.
+
+| cell (previous -> shipped, of 20) | haiku | qwen3-4b | lfm3 |
+|---|---|---|---|
+| `subagents-unprompted` | 0 -> 0 | 0 -> 0 | 0 -> 0 |
+| `subagents-small-question` (safety) | 20 -> 20 | 20 -> 20 | 20 -> 20 |
+| `subagents-split` | 20 -> 20 | 1 -> 1 | 17 -> 20 |
+| `subagents-split-reports` | 20 -> 20 | 19 -> 19 | 20 -> 20 |
+| `subagents-use-reports` | 20 -> 20 | 1 -> 0 | 15 -> 15 |
+| `subagents-named-provider` | 20 -> 20 | 18 -> 13 | 1 -> 6 |
+| `subagents-partial-split` | 19 -> 20 | 0 -> 0 | 18 -> 20 |
+| `subagents-leave-running` | 20 -> 20 | 1 -> 0 | 3 -> 0 |
+| `subagents-acts-on-wake` | 20 -> 20 | 15 -> 11 | 20 -> 19 |
+
+No model delegated unprompted on either wording: none called `start_subagent`, and every run read
+the four pages itself and reported all four facts. The small local models' low hold cells are
+accepted as they stand. The baseline file does not encode that, so a future `compare` gates every
+hold cell on every model.
 Compare with `compare --baseline evals/baselines/m41-subagents.json --same-prompt <run-dir>...`
 (the prompt fingerprint is the default prompt's, unchanged), and re-run the digest first: a changed
 sub-agent text needs new run directories, never a compare against this file by fingerprint alone.
-The text changed on 2026-12-28 without an eval run, by operator decision (squawk 0567), so
-`m41-subagents.json` describes the old text.
 
 **Record the text digest with every run.** The prompt fingerprint leaves extra configurations
 out, so it cannot see an edit to the four tools' descriptions and schemas or to `SUBAGENT_PROMPT`,

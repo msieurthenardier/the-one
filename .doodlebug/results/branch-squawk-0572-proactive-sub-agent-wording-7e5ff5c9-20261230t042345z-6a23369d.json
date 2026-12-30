@@ -1,0 +1,73 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0572-proactive-sub-agent-wording"
+  },
+  "run": {
+    "id": "20261230t042345z-6a23369d",
+    "url": null,
+    "label": "runner",
+    "selection": null
+  },
+  "commit": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "tree": "9c17d091f51199346f67009ce4303fd20e7ff4ab",
+  "target": "main",
+  "target_source": "config",
+  "base": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "created": "2026-12-30T04:23:45Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "fae9a12d38024644ef6c399391e3dcf2611848c3263a8e2b0bd27c93460aa113",
+      "counts": {
+        "cases": 173,
+        "passed": 173,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 2,
+        "hash": "e12bc22ef59951a81529a5c5987723719c7ce92f07a7cd499100e74eb8e4e48b",
+        "ids": [
+          "tests/test_evals_scenarios.py",
+          "tests/test_evals_subagents.py"
+        ],
+        "skipped": [],
+        "truncated": 0,
+        "complete": null,
+        "partial": []
+      },
+      "fingerprint": "c44cc15c17a0c4c6f574ae228439f812728f837e",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "c44cc15c17a0c4c6f574ae228439f812728f837e",
+    "dirty": true,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "tests/test_evals_subagents.py",
+      "squawks/0572-proactive-sub-agent-wording.md"
+    ],
+    "total": 2,
+    "unlisted": 0,
+    "withheld": 0
+  }
+}

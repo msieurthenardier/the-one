@@ -375,7 +375,7 @@ async def test_a_record_from_before_the_sub_agent_hash(api, agents, caplog, befo
         assert body["system"] == first["system"] and thinking_sent(body)
     else:
         assert thinking_sent(body) == []  # a new record
-        assert ("Sub-agents: use" in body["system"][0]["text"]) is after
+        assert ("Sub-agents: be proactive" in body["system"][0]["text"]) is after
         assert ("start_subagent" in _names(body)) is after
     assert "subagents" in (await _stored())[0].prefix["sources"]
     await _reopen("and again?")
@@ -396,7 +396,7 @@ async def test_gleepglorp_web_access_and_memory_start_a_new_record(
     session = await _new(agent="GleepGlorp")
     await _turn(session, "hello")
     assert "fetch_url" in _names(api.requests[0])
-    assert "Sub-agents: use" not in api.requests[0]["system"][0]["text"]
+    assert "Sub-agents: be proactive" not in api.requests[0]["system"][0]["text"]
     await _reopen("same?")
     assert thinking_sent(api.requests[-1])
 

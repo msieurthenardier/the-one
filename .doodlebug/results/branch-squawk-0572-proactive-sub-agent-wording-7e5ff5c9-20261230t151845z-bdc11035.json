@@ -1,0 +1,93 @@
+{
+  "schema": "doodlebug.record/2",
+  "created_by": "doodlebug 0.7.0",
+  "key": {
+    "branch": "squawk/0572-proactive-sub-agent-wording"
+  },
+  "run": {
+    "id": "20261230t151845z-bdc11035",
+    "url": null,
+    "label": "agent:developer",
+    "selection": null
+  },
+  "commit": "a62cc226da9bae945d9dcbff8bc484b09379ec73",
+  "tree": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+  "target": "main",
+  "target_source": "config",
+  "base": "6af542ca61471670c3b2a338082d10270610b5d5",
+  "created": "2026-12-30T15:18:45Z",
+  "attempts": [
+    {
+      "n": 1,
+      "source": "junit",
+      "tested_commit": null,
+      "files": [
+        "run.xml"
+      ],
+      "digest": "ce7fcd3699202d769f0973c6e58343975d58e6a53ef94f4fbf356e80167966d7",
+      "counts": {
+        "cases": 15322,
+        "passed": 15305,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 17,
+        "flaky": 0,
+        "unmapped": 0,
+        "truncated": 0
+      },
+      "ran": {
+        "tier": null,
+        "count": 577,
+        "hash": "2ddb9d52375d56d524427ce789f7e5b6d11566e344cf7880c4ecde4e40e53d96",
+        "ids": [],
+        "skipped": [
+          "tests/test_pty_windows.py"
+        ],
+        "truncated": 577,
+        "complete": null,
+        "partial": [],
+        "tier_except": {
+          "tier": "cheap",
+          "ids": [
+            "tests/test_aiat.py",
+            "tests/test_anthropic_live.py",
+            "tests/test_box_isolation.py",
+            "tests/test_builtin_tool_sandbox.py",
+            "tests/test_input_tokens_cross_provider_live.py",
+            "tests/test_ollama_recovery_live.py",
+            "tests/test_pty_sandbox.py"
+          ]
+        }
+      },
+      "fingerprint": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+      "changed": false
+    }
+  ],
+  "tests": [],
+  "state": {
+    "fingerprint": "5fc1dc8bceb7d207c277487c10029d7b82603c48",
+    "dirty": false,
+    "captured": "begin",
+    "changed_during_run": false,
+    "record_fingerprint": null
+  },
+  "change": null,
+  "trace": {
+    "paths": [
+      "the_one/__init__.py",
+      "the_one/agent/platform_prompt.py",
+      "the_one/subagents/tools.py",
+      "tests/test_chat_prefix.py",
+      "tests/test_evals_subagents.py",
+      "tests/test_platform_prompt.py",
+      "tests/test_self_configuration_write.py",
+      "tests/test_subagents_build.py",
+      "docs/releases/v1.7.5.md",
+      "squawks/0572-proactive-sub-agent-wording.md",
+      "squawks/0573-short-sub-agent-text-may-have-cost-small-models.md"
+    ],
+    "total": 11,
+    "unlisted": 0,
+    "withheld": 1
+  }
+}

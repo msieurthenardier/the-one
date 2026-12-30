@@ -293,10 +293,11 @@ class _Reg:
 
 
 def test_subagents_sentence_follows_the_registered_tools():
-    """Squawk 0567: only with the sub-agent tools, never tool-free, default text unmoved."""
+    """Squawk 0567: only with the sub-agent tools, never tool-free, default text unmoved.
+    Wording: squawk 0572."""
     sentence = (
-        "\nSub-agents: use `start_subagent` for independent parts of a job that can run in "
-        "parallel. Do small or sequential work yourself.\n"
+        "\nSub-agents: be proactive. Split work into independent parts and run them in "
+        "parallel with `start_subagent`. Do quick or sequential work yourself.\n"
     )
 
     def caps(*names):
