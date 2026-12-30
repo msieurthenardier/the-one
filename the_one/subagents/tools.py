@@ -194,10 +194,10 @@ async def _undo(run_id: str, agent: Agent | None, session_id: str, *, end_row: b
 class StartSubagentTool(SubagentToolBase):
     name = START_SUBAGENT_TOOL_NAME
     description = (
-        "Start a sub-agent on one task. It runs in parallel and sees only `task`, so include "
-        "the goal, all needed details and what to report. Never give two sub-agents the same "
-        "file. If your reply needs the reports, call `wait_for_subagents` first. Otherwise "
-        "reply; you will be told when they finish. Verify important claims in reports."
+        "Start a sub-agent on one task. It runs in parallel and sees only `task`: include the "
+        "goal, details and what to report. Never have two edit the same file. If your reply "
+        "needs the reports, call `wait_for_subagents` first; otherwise reply and you'll be "
+        "told when they finish. Verify important claims."
     )
     parameters: dict[str, Any] = {
         "type": "object",

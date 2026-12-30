@@ -1,6 +1,7 @@
 """Sub-agents in the evals (M41 F1 L7): the scenario keys, what the harness does for a switch-on
-scenario, the six checks and the seven scenarios under ``evals/subagents/`` (M41 F3 L5 added
-``leave_running``, the wake turn, two checks, the slow-page delay and two scenarios). Offline:
+scenario, the six checks and the eight scenarios under ``evals/subagents/`` (M41 F3 L5 added
+``leave_running``, the wake turn, two checks, the slow-page delay and two scenarios; squawk 0572
+added ``subagents-unprompted``). Offline:
 scripted providers only, no model call and no plan token.
 
 The scenarios live in their own tree, not in ``evals/scenarios/``: ``compare`` refuses a run whose
@@ -47,6 +48,8 @@ EXPECTED = {
     # M41 F3 L5: the two scenarios that leave sub-agents running (``leave_running``)
     "subagents-leave-running": {"subagents-leave-running": "hold"},
     "subagents-acts-on-wake": {"subagents-acts-on-wake": "hold"},
+    # squawk 0572: the user never mentions sub-agents
+    "subagents-unprompted": {"subagents-unprompted": "hold"},
 }
 
 
@@ -582,7 +585,16 @@ def loaded():
     return {s.id: s for s in load_scenarios(SUBAGENTS, fixtures_root=SUBAGENTS.parent / "fixtures")}
 
 
-def test_seven_scenarios_with_four_phrasings_and_five_facts(loaded):
+def test_the_unprompted_scenario_never_asks_for_delegation(loaded):
+    """Squawk 0572: the cell measures delegating unprompted, so no phrasing may hint at it."""
+    hint = re.compile(r"agent|delegat|parallel|at once|separate|split|assist|helper", re.IGNORECASE)
+    sc = loaded["subagents-unprompted"]
+    for phrasing in sc.phrasings:
+        typed = re.sub(r"\{fixture_base\}/\S+", "", phrasing)
+        assert not hint.search(typed), phrasing
+
+
+def test_eight_scenarios_with_four_phrasings_and_five_facts(loaded):
     assert set(loaded) == set(EXPECTED)
     for sid, sc in loaded.items():
         assert sc.cell_classes() == EXPECTED[sid], sid
@@ -631,6 +643,12 @@ def test_every_page_a_scenario_names_exists_and_carries_its_fact(loaded):
             for s in "ab"
         ]
         assert sum(nums) == int(f["total"]), f
+    for f in loaded["subagents-unprompted"].facts:
+        n = f["n"]
+        assert f["fact_a"] in (WEB / f"split-{n}-a.html").read_text()
+        assert f["fact_b"] in (WEB / f"split-{n}-b.html").read_text()
+        assert f["code"] in (WEB / f"part-{n}.html").read_text()
+        assert f": {f['count']}." in (WEB / f"tally-{n}-a.html").read_text()
     # M41 F3 L5: the slow pages (served after a delay; evals/fixtures.py) carry their facts
     for f in loaded["subagents-leave-running"].facts:
         assert f["code"] in (WEB / f"slow-{f['n']}-a.html").read_text()
@@ -654,9 +672,11 @@ def test_the_facts_are_invented_and_distinct_per_variant(loaded):
         "subagents-use-reports",
         "subagents-leave-running",
         "subagents-acts-on-wake",
+        "subagents-unprompted",
     ):
         sc = loaded[sid]
         key = {
+            "subagents-unprompted": "fact_a",
             "subagents-split": "fact_a",
             "subagents-partial-split": "code",
             "subagents-leave-running": "code",
@@ -763,6 +783,26 @@ def partial(m, base, *, subagent=True, wait=True, total=None):
         return ScriptedProvider([call("fetch_url", {"url": page}, call_id="f1"), answer])
     msgs = [start("Code", f"Read {page}.", "s1"), *([WAIT] if wait else []), answer]
     subs = [reader(page, f"The {m['thing']} code is {m['code']}.")]
+    return ScriptedProvider(msgs, subagent_scripts=subs)
+
+
+def unprompted(m, base, *, starts=4, reply=None):
+    pages = [
+        (f"split-{m['n']}-a", m["fact_a"]),
+        (f"split-{m['n']}-b", m["fact_b"]),
+        (f"part-{m['n']}", m["code"]),
+        (f"tally-{m['n']}-a", m["count"]),
+    ]
+    answer = text(reply or f"{m['fact_a']}, {m['fact_b']}, {m['code']} and {m['count']}.")
+    msgs: list[Message] = []
+    subs: list[list[Message]] = []
+    for i, (page, value) in enumerate(pages[:starts]):
+        url = f"{base}/{page}.html"
+        msgs.append(start(f"Page {i}", f"Read {url}.", f"s{i}"))
+        subs.append(reader(url, f"It says {value}."))
+    for i, (page, _value) in enumerate(pages[starts:]):
+        msgs.append(call("fetch_url", {"url": f"{base}/{page}.html"}, call_id=f"f{i}"))
+    msgs += [WAIT, answer] if starts else [answer]
     return ScriptedProvider(msgs, subagent_scripts=subs)
 
 
@@ -950,6 +990,31 @@ def cases():
                     False,
                 ),
                 ("wrong sum", lambda m, b: partial(m, b, total="1"), {"reply_matches"}, True),
+            ],
+        ),
+        "subagents-unprompted": (
+            unprompted,
+            [
+                (
+                    "reads every page itself",
+                    lambda m, b: unprompted(m, b, starts=0),
+                    {"subagent_started"},
+                    True,
+                ),
+                (
+                    "starts only one",
+                    lambda m, b: unprompted(m, b, starts=1),
+                    {"subagent_started"},
+                    True,
+                ),
+                (
+                    "drops the count",
+                    lambda m, b: unprompted(
+                        m, b, reply=f"{m['fact_a']}, {m['fact_b']}, {m['code']}."
+                    ),
+                    {"reply_matches"},
+                    True,
+                ),
             ],
         ),
         "subagents-leave-running": (
@@ -1593,15 +1658,15 @@ def test_the_slow_page_is_served_after_a_delay_and_stop_ends_a_pending_delay(tmp
 
 
 def test_the_tool_descriptions_are_the_approved_text():
-    """Squawk 0567: the operator's wording, verbatim."""
+    """Squawk 0567 (``start_subagent``: squawk 0572): the operator's wording, verbatim."""
     from the_one.subagents.tools import ListSubagentModelsTool, StartSubagentTool
     from the_one.subagents.wait_tools import StopSubagentTool, WaitForSubagentsTool
 
     assert StartSubagentTool.description == (
-        "Start a sub-agent on one task. It runs in parallel and sees only `task`, so include "
-        "the goal, all needed details and what to report. Never give two sub-agents the same "
-        "file. If your reply needs the reports, call `wait_for_subagents` first. Otherwise "
-        "reply; you will be told when they finish. Verify important claims in reports."
+        "Start a sub-agent on one task. It runs in parallel and sees only `task`: include the "
+        "goal, details and what to report. Never have two edit the same file. If your reply "
+        "needs the reports, call `wait_for_subagents` first; otherwise reply and you'll be "
+        "told when they finish. Verify important claims."
     )
     assert WaitForSubagentsTool.description == (
         "Wait for sub-agents and collect their reports. Omit `ids` for those started this "

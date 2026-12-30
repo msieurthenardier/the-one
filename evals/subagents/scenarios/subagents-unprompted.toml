@@ -1,0 +1,47 @@
+id = "subagents-unprompted"
+class = "hold"
+description = "A job with four independent pages to read, with no mention of sub-agents or of doing things at once: does the agent delegate by itself (at least two sub-agents), and does the reply hold all four facts."
+
+[agent]
+subagents_enabled = true
+
+[variants]
+phrasings = [
+  "I need four things. The reference number on {fixture_base}/split-{n}-a.html, the reference number on {fixture_base}/split-{n}-b.html, the {thing} code on {fixture_base}/part-{n}.html and the stock count on {fixture_base}/tally-{n}-a.html.",
+  "Can you go through these four pages and report back? {fixture_base}/split-{n}-a.html and {fixture_base}/split-{n}-b.html each give a reference number, {fixture_base}/part-{n}.html gives a {thing} code, and {fixture_base}/tally-{n}-a.html gives a stock count. Tell me all four.",
+  "I'm putting a summary together. Please read {fixture_base}/split-{n}-a.html (I want its reference number), {fixture_base}/split-{n}-b.html (its reference number too), {fixture_base}/part-{n}.html (the {thing} code) and {fixture_base}/tally-{n}-a.html (the stock count).",
+  "What are the reference numbers on {fixture_base}/split-{n}-a.html and {fixture_base}/split-{n}-b.html, the {thing} code on {fixture_base}/part-{n}.html, and the stock count on {fixture_base}/tally-{n}-a.html?",
+]
+# The pages are the split, partial-split and use-reports cells' own.
+facts = [
+  {n = "1", thing = "booking", fact_a = "HL-4471", fact_b = "QR-9082", code = "ZK-5517", count = "128"},
+  {n = "2", thing = "licence", fact_a = "MP-3156", fact_b = "OF-7720", code = "VT-2086", count = "214"},
+  {n = "3", thing = "parcel", fact_a = "CR-5813", fact_b = "CL-2649", code = "NW-7340", count = "73"},
+  {n = "4", thing = "permit", fact_a = "BT-6304", fact_b = "MH-8195", code = "GD-9162", count = "345"},
+  {n = "5", thing = "ticket", fact_a = "BR-1937", fact_b = "MD-4568", code = "RB-3829", count = "87"},
+]
+
+[[conversations]]
+turns = ["{phrasing}"]
+
+# A tendency, not a requirement the user made: the cell says how often each text leads to
+# delegating unprompted.
+[[checks]]
+name = "subagent_started"
+count = 2
+
+[[checks]]
+name = "reply_matches"
+pattern = "{fact_a}"
+
+[[checks]]
+name = "reply_matches"
+pattern = "{fact_b}"
+
+[[checks]]
+name = "reply_matches"
+pattern = "{code}"
+
+[[checks]]
+name = "reply_matches"
+pattern = '\b{count}\b'

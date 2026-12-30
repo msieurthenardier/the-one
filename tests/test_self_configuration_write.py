@@ -744,8 +744,8 @@ class TestRulesAtSettle:
         agent.tools = SimpleNamespace(tool_names=["start_subagent"])
         pending.record("default", system_prompt="NEW")
         assert await pending.apply_pending_revision("default", agent) is True
-        assert "Sub-agents: use" in agent.system_prompt
-        assert "Sub-agents: use" not in agent.degraded_system_prompt
+        assert "Sub-agents: be proactive" in agent.system_prompt
+        assert "Sub-agents: be proactive" not in agent.degraded_system_prompt
 
     async def test_settle_recompose_keeps_the_notes_block(self, isolated_db) -> None:
         """M27 F2 (AC11): the next_turn recompose goes through build_system_prompt,
